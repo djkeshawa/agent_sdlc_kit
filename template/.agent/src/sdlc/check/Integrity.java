@@ -1,6 +1,8 @@
 package sdlc.check;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -16,7 +18,13 @@ import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+
 import sdlc.core.Ctx;
+import sdlc.core.Git;
+import sdlc.util.Fs;
+import sdlc.util.Glob;
 import sdlc.util.Json;
 
 public final class Integrity {
@@ -32,20 +40,19 @@ public final class Integrity {
     }
 
     static boolean testNamed(String path) {
-        return TEST_NAME.matcher(path.substring(path.lastIndexOf('/') + 1)).matches();
+        return TEST_NAME.matcher(Fs.fileName(path)).matches();
     }
 
     public static boolean testFile(String path, List<String> testPaths) {
-        return isTestFile(path) || sdlc.util.Glob.any(testPaths, path);
+        return isTestFile(path) || Glob.any(testPaths, path);
     }
 
     private static boolean isJava(String path) {
         return path.endsWith(".java");
     }
 
-    private static boolean isScript(String path) {
-        return path.matches(".*\\.[cm]?[jt]sx?");
-    }
+    private static final Pattern SCRIPT = Pattern.compile(".*\\.[cm]?[jt]sx?");
+    private static final Pattern COVERAGE_CONFIG = Pattern.compile("(?:vitest|vite|jest)\\.config\\.[^/]+|package\\.json");
 
     private static final Pattern PIPELINE = Pattern.compile(
             "\\.github/workflows/.*|(?:.*/)?Jenkinsfile[^/]*|\\.gitlab-ci\\.yml|(?:.*/)?azure-pipelines[^/]*\\.ya?ml|\\.circleci/.*|bitbucket-pipelines\\.yml|\\.buildkite/.*");
@@ -58,7 +65,7 @@ public final class Integrity {
 
     private static boolean migration(String path) {
         if (MIGRATION.matcher(path).matches()) return true;
-        String name = path.substring(path.lastIndexOf('/') + 1);
+        String name = Fs.fileName(path);
         Matcher ext = CHANGELOG_EXTENSION.matcher(name);
         return ext.find() && name.substring(0, ext.start()).contains("changelog");
     }
@@ -71,8 +78,8 @@ public final class Integrity {
             "pnpm-lock.yaml", List.of("package.json"), "gradle.lockfile", List.of("build.gradle", "build.gradle.kts"), "poetry.lock", List.of("pyproject.toml"),
             "Pipfile.lock", List.of("Pipfile"), "Cargo.lock", List.of("Cargo.toml"), "go.sum", List.of("go.mod"), "Gemfile.lock", List.of("Gemfile"));
 
-    private static boolean isPackageJson(String path) {
-        return path.equals("package.json") || path.endsWith("/package.json");
+    private static boolean isPom(String path) {
+        return path.equals("pom.xml") || path.endsWith("/pom.xml");
     }
 
     private static boolean build(String path) {
@@ -80,13 +87,13 @@ public final class Integrity {
     }
 
     private boolean buildOrScript(String path) {
-        return build(path) || PIPELINE.matcher(path).matches() || SCRIPT_FILE.matcher(path).matches() || isPackageJson(path) || gradle().including(path) != null;
+        return build(path) || PIPELINE.matcher(path).matches() || SCRIPT_FILE.matcher(path).matches() || NodePackages.isManifest(path) || gradle().including(path) != null;
     }
 
     private GradleBuilds.Logic gradle;
 
     private GradleBuilds.Logic gradle() {
-        if (gradle == null) gradle = GradleBuilds.of(change);
+        if (gradle == null) gradle = GradleBuilds.of(new BuildTrees(change, Set.of()));
         return gradle;
     }
 
@@ -121,13 +128,23 @@ public final class Integrity {
     private static final Pattern ASSUME = Pattern.compile("(?=a)\\bassume(True|False)\\s*\\(");
     private static final Pattern KEYWORD = Pattern.compile("([A-Za-z_]\\w*)\\s*=(?!=)");
     private static final Set<String> CALLED_AFTER = Set.of("return", "await", "else", "yield", "do");
-    private static final Pattern KEY = Pattern.compile(
-            "(?=[sStofDIEaxfepr])(?:skip|Skip|todo|only|fixme|runIf|pending|Disabled|Ignore|EnabledIf|enabled|abort|assume|xfail|xit|xtest|xdescribe|xcontext|xspecify|fit|fdescribe)");
+    private static final String[] SWITCH_WORDS = {"skip", "Skip", "todo", "only", "fixme", "runIf", "pending", "Disabled", "Ignore", "EnabledIf",
+            "enabled", "abort", "assume", "xfail", "xit", "xtest", "xdescribe", "xcontext", "xspecify", "fit", "fdescribe"};
+    private static final Pattern KEY = Pattern.compile("(?=[sStofDIEaxfepr])(?:" + String.join("|", SWITCH_WORDS) + ")");
     private static final int SKIP = 1, MODIFIER = 2, ANNOTATED = 4, ABORTED = 8, ASSUMED = 16, XFAIL = 32, ALIASED = 64;
     private static final int NONE = 0, NOTE = 1, OPEN = 2, SURE = 3;
     private static final Pattern NUMBER = Pattern.compile("\\d[\\d_.]*");
 
     private static int keys(String decodedLine) {
+        // Ordinary lines have no switch. Preserve left-to-right, non-overlapping matches when words do occur.
+        for (String word : SWITCH_WORDS) {
+            work += decodedLine.length();
+            if (decodedLine.contains(word)) return matchedKeys(decodedLine);
+        }
+        return 0;
+    }
+
+    private static int matchedKeys(String decodedLine) {
         int keys = 0;
         for (Matcher k = KEY.matcher(new Counted(decodedLine)); k.find();) {
             keys |= switch (k.group()) {
@@ -200,12 +217,12 @@ public final class Integrity {
     private static int level(String line) {
         if (line.length() > LONGEST) return NONE;
         String d = decoded(line);
-        return judged(readDecoded(d), keys(d), true, () -> FREE).level();
+        return single(d, keys(d), () -> FREE).level();
     }
 
     static boolean seen(String line, Predicate<String> test) {
-        Reading r = reading(line);
-        return test.test(r.code()) || test.test(r.written());
+        String d = decoded(line);
+        return test.test(fold(code(d))) || test.test(fold(d, commentLine(d) ? afterComment(d) : 0, null, null));
     }
 
     static boolean commentLine(String line) {
@@ -221,36 +238,25 @@ public final class Integrity {
 
     private record Reading(String code, int[] codeAt, String written, int[] writtenAt) {}
 
-    private static Reading reading(String line) {
-        return readDecoded(decoded(line));
-    }
-
     private static Reading readDecoded(String d) {
-        int n = d.length();
-        int[] raw = new int[n + 1], codeAt = new int[n + 1], writtenAt = new int[n + 1];
-        String code = fold(code(d, raw), raw, codeAt);
-        int from = commentLine(d) ? afterComment(d) : 0;
-        int[] shifted = null;
-        if (from > 0) {
-            shifted = new int[n - from + 1];
-            for (int i = 0; i < n - from; i++) shifted[i] = from + i;
-        }
-        return new Reading(code, codeAt, fold(from > 0 ? d.substring(from) : d, shifted, writtenAt), writtenAt);
+        return reading(d, d, commentLine(d) ? afterComment(d) : 0, null);
     }
 
-    private static Reading joined(List<String> lines) {
-        List<String> decodedLines = new ArrayList<>(lines.size());
-        int size = lines.size() - 1;
-        for (String l : lines) {
-            String d = decoded(l);
-            decodedLines.add(d);
-            size += d.length();
-        }
+    private static Reading reading(String source, CharSequence written, int from, int[] positions) {
+        // Folding never expands the text. Each position is consumed before the output overwrites it.
+        int[] codeAt = new int[source.length() + 1], writtenAt = positions == null ? new int[source.length() + 1] : positions;
+        String code = fold(code(source, codeAt), 0, codeAt, codeAt);
+        return new Reading(code, codeAt, fold(written, from, positions, writtenAt), writtenAt);
+    }
+
+    private static Reading joined(String[] lines, int start, int width) {
+        int size = width - 1;
+        for (int k = start; k < start + width; k++) size += lines[k].length();
         StringBuilder all = new StringBuilder(size), written = new StringBuilder(size);
         int[] writtenRaw = new int[size + 1];
-        for (int k = 0; k < decodedLines.size(); k++) {
-            String d = decodedLines.get(k);
-            if (k > 0) {
+        for (int k = start; k < start + width; k++) {
+            String d = lines[k];
+            if (k > start) {
                 writtenRaw[written.length()] = all.length();
                 all.append('\n');
                 written.append(' ');
@@ -264,9 +270,7 @@ public final class Integrity {
                 written.append(d.charAt(j));
             }
         }
-        int[] raw = new int[size + 1], codeAt = new int[size + 1], writtenAt = new int[size + 1];
-        String code = fold(code(all.toString(), raw), raw, codeAt);
-        return new Reading(code, codeAt, fold(written, writtenRaw, writtenAt), writtenAt);
+        return reading(all.toString(), written, 0, writtenRaw);
     }
 
     static String decoded(String line) {
@@ -317,15 +321,15 @@ public final class Integrity {
     }
 
     private static String fold(CharSequence s) {
-        return fold(s, null, null);
+        return fold(s, 0, null, null);
     }
 
-    private static String fold(CharSequence s, int[] in, int[] at) {
+    private static String fold(CharSequence s, int from, int[] in, int[] at) {
         int n = s.length();
-        work += n;
-        StringBuilder out = new StringBuilder(n);
+        work += n - from;
+        StringBuilder out = new StringBuilder(n - from);
         int space = -1;
-        for (int i = 0; i < n; i++) {
+        for (int i = from; i < n; i++) {
             char c = s.charAt(i);
             if (blank(c)) {
                 if (space < 0) space = i;
@@ -358,16 +362,16 @@ public final class Integrity {
         int n = addedLines.size();
         List<String> sure = new ArrayList<>();
         TreeMap<Integer, String> notes = new TreeMap<>();
-        boolean[] read = new boolean[n], told = new boolean[n], byLine = new boolean[n];
+        String[] text = new String[n]; // decoded once per line, null where the length limit excluded it
+        boolean[] told = new boolean[n], byLine = new boolean[n];
         int[] keys = new int[n], level = new int[n];
         byte[] before = new byte[n];
         for (int i = 0; i < n; i++) {
             String line = addedLines.get(i);
-            read[i] = line.length() <= LONGEST;
-            if (!read[i]) continue;
-            String d = decoded(line);
-            keys[i] = keys(d);
-            Verdict v = judged(readDecoded(d), keys[i], true, lineBefore(addedLines, read, before, i));
+            if (line.length() > LONGEST) continue;
+            text[i] = decoded(line);
+            keys[i] = keys(text[i]);
+            Verdict v = single(text[i], keys[i], lineBefore(text, before, i));
             level[i] = v.level();
             byLine[i] = v.lineBefore();
             if (level[i] == SURE) {
@@ -377,10 +381,11 @@ public final class Integrity {
         }
         for (int i = 0; i < n; i++) {
             if (level[i] != OPEN || told[i]) continue;
-            int width = 1;
+            int width = 1, key = keys[i];
             Verdict judged = new Verdict(OPEN, false);
-            for (int w = 2; w <= 3 && judged.level() == OPEN && fresh(read, told, i, w); w++) {
-                judged = judged(addedLines, keys, i, w, lineBefore(addedLines, read, before, i));
+            for (int w = 2; w <= 3 && judged.level() == OPEN && fresh(text, told, i, w); w++) {
+                key |= keys[i + w - 1];
+                judged = judged(joined(text, i, w), key, false, lineBefore(text, before, i));
                 width = w;
             }
             if (judged.level() == OPEN) {
@@ -389,14 +394,14 @@ public final class Integrity {
             }
             told[i] = true;
             if (judged.level() == NONE) continue;
-            for (int k = i; k < i + width; k++) told[k] = true;
+            java.util.Arrays.fill(told, i, i + width, true);
             if (judged.level() == SURE) sure.add(shown(addedLines, i, width));
             else noted(notes, addedLines, i, width, judged.lineBefore());
         }
         int[] open = new int[n];
         for (int width = 2; width <= 3; width++) {
             for (int i = 0; i + width <= n; i++) {
-                if (!fresh(read, told, i, width)) continue;
+                if (!fresh(text, told, i, width)) continue;
                 int key = 0;
                 boolean alone = false;
                 for (int k = i; k < i + width; k++) {
@@ -404,21 +409,18 @@ public final class Integrity {
                     alone |= level[k] != NONE;
                 }
                 if (key == 0) continue;
-                Verdict judged = judged(addedLines, keys, i, width, lineBefore(addedLines, read, before, i));
+                Verdict judged = judged(joined(text, i, width), key, false, lineBefore(text, before, i));
                 open[i] = judged.level() == OPEN ? width : 0;
-                if (judged.level() == SURE) {
-                    for (int k = i; k < i + width; k++) told[k] = true;
-                    sure.add(shown(addedLines, i, width));
-                } else if (judged.level() == NOTE && !alone) {
-                    for (int k = i; k < i + width; k++) told[k] = true;
-                    noted(notes, addedLines, i, width, judged.lineBefore());
-                }
+                if (judged.level() != SURE && (judged.level() != NOTE || alone)) continue;
+                java.util.Arrays.fill(told, i, i + width, true);
+                if (judged.level() == SURE) sure.add(shown(addedLines, i, width));
+                else noted(notes, addedLines, i, width, judged.lineBefore());
             }
         }
         for (int width = 2; width <= 3; width++) {
             for (int i = 0; i < n; i++) {
-                if (open[i] != width || !fresh(read, told, i, width)) continue;
-                for (int k = i; k < i + width; k++) told[k] = true;
+                if (open[i] != width || !fresh(text, told, i, width)) continue;
+                java.util.Arrays.fill(told, i, i + width, true);
                 notes.putIfAbsent(i, shown(addedLines, i, width));
             }
         }
@@ -430,10 +432,10 @@ public final class Integrity {
         notes.putIfAbsent(i, lineBefore && i > 0 ? shown(lines, i - 1, width + 1) : shown(lines, i, width));
     }
 
-    private static IntSupplier lineBefore(List<String> lines, boolean[] read, byte[] memo, int i) {
+    private static IntSupplier lineBefore(String[] lines, byte[] memo, int i) {
         return () -> {
-            if (i == 0 || !read[i - 1]) return FREE;
-            if (memo[i] == 0) memo[i] = (byte) (holdsNext(lines.get(i - 1)) + 1);
+            if (i == 0 || lines[i - 1] == null) return FREE;
+            if (memo[i] == 0) memo[i] = (byte) (holdsNext(lines[i - 1]) + 1);
             return memo[i] - 1;
         };
     }
@@ -443,7 +445,7 @@ public final class Integrity {
             "await", "typeof", "void", "new", "delete", "in", "of", "instanceof", "is", "and", "or", "not", "lambda");
 
     private static int holdsNext(String line) {
-        String c = fold(code(decoded(line)));
+        String c = fold(code(line));
         if (c.isEmpty()) return FREE;
         char last = c.charAt(c.length() - 1);
         if ((last == '{' || last == ')' || last == ':') && CONDITION.matcher(new Counted(c)).find()) return HELD;
@@ -454,9 +456,9 @@ public final class Integrity {
         return w < c.length() && ENDS_GOING_ON.contains(c.substring(w)) ? HELD : FREE;
     }
 
-    private static boolean fresh(boolean[] read, boolean[] told, int i, int width) {
-        if (i + width > read.length) return false;
-        for (int k = i; k < i + width; k++) if (!read[k] || told[k]) return false;
+    private static boolean fresh(String[] text, boolean[] told, int i, int width) {
+        if (i + width > text.length) return false;
+        for (int k = i; k < i + width; k++) if (text[k] == null || told[k]) return false;
         return true;
     }
 
@@ -468,14 +470,14 @@ public final class Integrity {
 
     private static final Verdict NOTHING_FOUND = new Verdict(NONE, false), FOUND_SURE = new Verdict(SURE, false);
 
-    private static Verdict judged(List<String> lines, int[] keys, int i, int width, IntSupplier lineBefore) {
-        int key = 0;
-        for (int k = i; k < i + width; k++) key |= keys[k];
-        return judged(joined(lines.subList(i, i + width)), key, false, lineBefore);
+    private static Verdict single(String line, int keys, IntSupplier lineBefore) {
+        // A pending test is the only switch without a keyword. It must call a function with a quoted title.
+        if (keys == 0 && (line.indexOf('(') < 0 || line.indexOf(')') < 0
+                || line.indexOf('\'') < 0 && line.indexOf('"') < 0 && line.indexOf('`') < 0)) return NOTHING_FOUND;
+        return judged(readDecoded(line), keys, true, lineBefore);
     }
 
     private static Verdict judged(Reading r, int keys, boolean single, IntSupplier lineBefore) {
-        if (keys == 0 && !single) return NOTHING_FOUND;
         Read w = judge(r.written(), keys, false, single, lineBefore);
         if (w.level == SURE) return FOUND_SURE;
         Read c = judge(r.code(), keys, true, single, lineBefore);
@@ -541,6 +543,11 @@ public final class Integrity {
             budget = new Budget(s.length());
         }
 
+        Arguments following(Matcher name) {
+            int i = blanks(s, name.end());
+            return i < s.length() && s.charAt(i) == '(' ? arguments(s, i, budget) : null;
+        }
+
         boolean held(int at) {
             if (condition == -2) {
                 Matcher c = CONDITION.matcher(s);
@@ -592,7 +599,7 @@ public final class Integrity {
             char next = i + 1 < n ? s.charAt(i + 1) : '\0';
             if (c == '/' && next == '/' || c == '#' && !Character.isJavaIdentifierStart(next)) break;
             if (c == '/' && next == '*') {
-                int end = indexOf(s, "*/", i + 2);
+                int end = Literals.indexOf(s, "*/", i + 2);
                 if (end < 0) break;
                 i = end + 2;
                 state = AT_STATEMENT | AT_DECLARATION;
@@ -600,9 +607,9 @@ public final class Integrity {
             }
             out[i] = (byte) (depth == 0 && !lost ? state | OUTSIDE : OUTSIDE);
             int regex = c == '/' && !unclosed ? regexEnd(s, i) : -1;
-            if (c == '/' && regex == UNCLOSED) unclosed = true;
+            if (c == '/' && regex == Literals.UNCLOSED) unclosed = true;
             if (c == '"' || c == '\'' || c == '`' || regex > 0) {
-                i = regex > 0 ? regex : literalEnd(s, i);
+                i = regex > 0 ? regex : Literals.TEST.stringEnd(s, i);
                 state = 0;
             } else if (c == '(' || c == '[') {
                 depth++;
@@ -651,23 +658,13 @@ public final class Integrity {
         return out;
     }
 
-    private static final int UNCLOSED = -2;
-
     private static int regexEnd(CharSequence s, int at) {
         int n = s.length(), p = at - 1;
         while (p >= 0 && blank(s.charAt(p))) p--;
         boolean value = p < 0 || "(,=:[!&|?{};".indexOf(s.charAt(p)) >= 0;
         if (!value && p >= 5 && s.subSequence(p - 5, p + 1).toString().equals("return") && (p < 6 || !word(s.charAt(p - 6)))) value = true;
         if (!value || at + 1 >= n || s.charAt(at + 1) == '/' || s.charAt(at + 1) == '*') return -1;
-        boolean inClass = false;
-        for (int i = at + 1; i < n; i++) {
-            char c = s.charAt(i);
-            if (c == '\\') i++;
-            else if (c == '[') inClass = true;
-            else if (c == ']') inClass = false;
-            else if (c == '/' && !inClass) return i + 1;
-        }
-        return UNCLOSED;
+        return Literals.TEST.regexEnd(s, at);
     }
 
     private static boolean valueBrace(CharSequence s, int at) {
@@ -680,49 +677,6 @@ public final class Integrity {
         int w = p;
         while (w >= 0 && word(s.charAt(w))) w--;
         return p - w == 6 && s.subSequence(w + 1, p + 1).toString().equals("return");
-    }
-
-    private static int literalEnd(CharSequence s, int at) {
-        int n = s.length();
-        char q = s.charAt(at);
-        if (q != '`' && at + 2 < n && s.charAt(at + 1) == q && s.charAt(at + 2) == q) {
-            int end = indexOf(s, String.valueOf(q).repeat(3), at + 3);
-            return end < 0 ? n : end + 3;
-        }
-        int i = at + 1;
-        while (i < n) {
-            char c = s.charAt(i);
-            if (c == '\\') i += 2;
-            else if (c == q) return i + 1;
-            else if (q == '`' && c == '$' && i + 1 < n && s.charAt(i + 1) == '{') i = templateCodeEnd(s, i + 2);
-            else i++;
-        }
-        return n;
-    }
-
-    private static int templateCodeEnd(CharSequence s, int at) {
-        int n = s.length(), braces = 1, i = at;
-        while (i < n) {
-            char c = s.charAt(i);
-            if (c == '"' || c == '\'' || c == '`') {
-                i = literalEnd(s, i);
-                continue;
-            }
-            if (c == '{') braces++;
-            else if (c == '}' && --braces == 0) return i + 1;
-            i++;
-        }
-        return n;
-    }
-
-    private static int indexOf(CharSequence s, String text, int from) {
-        int n = s.length(), m = text.length();
-        outer:
-        for (int i = Math.max(0, from); i + m <= n; i++) {
-            for (int k = 0; k < m; k++) if (s.charAt(i + k) != text.charAt(k)) continue outer;
-            return i;
-        }
-        return -1;
     }
 
     private static int annotationEnd(CharSequence s, int at, Budget budget) {
@@ -803,14 +757,14 @@ public final class Integrity {
         Arguments a = arguments(r.s, m.end() - 1, r.budget);
         int i = a.closed() ? blanks(r.s, a.end()) : 0;
         if (i < r.s.length() && r.s.charAt(i) == ';') i = blanks(r.s, i + 1);
-        boolean whole = a.closed() && i >= r.s.length() && a.list().size() == 1 && literal(a.list().get(0));
+        boolean whole = a.closed() && i >= r.s.length() && literal(a.only());
         r.form(K_PENDING, 0, whole ? SURE : NONE, AS_STATEMENT);
     }
 
     private static boolean literal(String arg) {
         if (arg.isEmpty() || "'\"`".indexOf(arg.charAt(0)) < 0) return false;
         work += arg.length();
-        return stringEnd(arg, 0) == arg.length() && (arg.charAt(0) != '`' || !arg.contains("${"));
+        return stringEnd(arg, 0, arg.length(), null) == arg.length() && (arg.charAt(0) != '`' || !arg.contains("${"));
     }
 
     private static void scriptSwitch(Read r) {
@@ -825,7 +779,7 @@ public final class Integrity {
         Arguments a = arguments(r.s, m.end() - 1, r.budget);
         if (!a.closed()) return OPEN;
         boolean skipIf = m.group(1).equals("skipIf");
-        int level = whole(a.list().size() == 1 ? a.list().get(0) : "", skipIf ? "true" : "false", skipIf ? "false" : "true");
+        int level = whole(a.only(), skipIf ? "true" : "false", skipIf ? "false" : "true");
         return level == SURE ? registered(r, a.end(), false, true, true) : level;
     }
 
@@ -840,9 +794,9 @@ public final class Integrity {
         Call call = registering(r, after);
         if (call.args() == null) return call.level() == NOTE && !referenced ? NONE : call.level();
         Arguments a = call.args();
-        if (a.list().isEmpty()) return !a.closed() ? OPEN : computed ? NOTE : NONE;
-        if (a.ended() == 0) return OPEN;
-        String first = a.list().get(0);
+        if (a.parts.isEmpty()) return !a.closed() ? OPEN : computed ? NOTE : NONE;
+        if (!a.closed() && a.parts.size() == 1) return OPEN;
+        String first = a.parts.get(0).text;
         if (title(first)) return SURE;
         if (skips && !call.each() && (first.equals("false") || NUMBER.matcher(first).matches())) return NONE;
         return computed ? NOTE : NONE;
@@ -870,9 +824,8 @@ public final class Integrity {
                 if (!rows.closed()) return new Call(OPEN, null, true);
                 table = rows.end();
             } else if (s.charAt(i) == '`') {
-                int end = closingQuote(s, i, Math.min(n, i + SCAN), r.budget);
-                if (end < 0) return new Call(OPEN, null, true);
-                table = end + 1;
+                table = stringEnd(s, i, Math.min(n, i + SCAN), r.budget);
+                if (table < 0) return new Call(OPEN, null, true);
             } else {
                 return new Call(NOTE, null, true);
             }
@@ -890,9 +843,9 @@ public final class Integrity {
         for (boolean first = true;; first = false) {
             if (i >= n) return false;
             char c = arg.charAt(i);
-            if (c == '\'' || c == '"' || c == '`') i = stringEnd(arg, i);
+            if (c == '\'' || c == '"' || c == '`') i = stringEnd(arg, i, n, null);
             else if (first) return false;
-            else if (c == '(') i = groupEnd(arg, i);
+            else if (c == '(') i = groupEnd(arg, i, null);
             else if (Character.isJavaIdentifierStart(c) || Character.isDigit(c)) i = chainEnd(arg, i);
             else return false;
             if (i < 0) return false;
@@ -903,40 +856,36 @@ public final class Integrity {
         }
     }
 
-    private static int stringEnd(String t, int i) {
+    // Both scans return the first position after a complete string or group. A title has already
+    // been bounded and charged: it also allows template expressions and bracketed groups.
+    private static int stringEnd(CharSequence t, int i, int limit, Budget budget) {
         char quote = t.charAt(i);
+        boolean template = budget == null && quote == '`';
         int depth = 0;
-        for (int k = i + 1; k < t.length(); k++) {
+        for (int k = i + 1; k < limit && (budget == null || budget.spend()); k++) {
             char c = t.charAt(k);
-            if (c == '\\') {
-                k++;
-            } else if (quote == '`' && c == '$' && k + 1 < t.length() && t.charAt(k + 1) == '{') {
+            if (c == '\\') k++;
+            else if (template && c == '$' && k + 1 < limit && t.charAt(k + 1) == '{') {
                 depth++;
                 k++;
-            } else if (depth > 0 && c == '{') {
-                depth++;
-            } else if (depth > 0 && c == '}') {
-                depth--;
-            } else if (c == quote) {
-                return depth == 0 ? k + 1 : -1;
-            }
+            } else if (depth > 0 && c == '{') depth++;
+            else if (depth > 0 && c == '}') depth--;
+            else if (c == quote) return depth == 0 ? k + 1 : -1;
         }
         return -1;
     }
 
-    private static int groupEnd(String t, int i) {
-        int depth = 0;
-        for (int k = i; k < t.length(); k++) {
+    private static int groupEnd(CharSequence t, int i, Budget budget) {
+        boolean title = budget == null;
+        int depth = 0, limit = title ? t.length() : Math.min(t.length(), i + SCAN);
+        for (int k = i; k < limit && (title || budget.spend()); k++) {
             char c = t.charAt(k);
             if (c == '\'' || c == '"' || c == '`') {
-                int end = stringEnd(t, k);
+                int end = stringEnd(t, k, limit, budget);
                 if (end < 0) return -1;
                 k = end - 1;
-            } else if (c == '(' || c == '[' || c == '{') {
-                depth++;
-            } else if ((c == ')' || c == ']' || c == '}') && --depth == 0) {
-                return k + 1;
-            }
+            } else if (c == '(' || title && (c == '[' || c == '{')) depth++;
+            else if ((c == ')' || title && (c == ']' || c == '}')) && --depth == 0) return k + 1;
         }
         return -1;
     }
@@ -949,7 +898,7 @@ public final class Integrity {
             } else if (c == '?' && i + 1 < t.length() && t.charAt(i + 1) == '.') {
                 i += 2;
             } else if (c == '(' || c == '[') {
-                i = groupEnd(t, i);
+                i = groupEnd(t, i, null);
                 if (i < 0) return -1;
             } else {
                 break;
@@ -963,10 +912,11 @@ public final class Integrity {
         for (Matcher m = DECLARATION.matcher(r.s); r.level < SURE && m.find();) {
             Arguments a = arguments(r.s, m.end() - 1, r.budget);
             int found = NONE;
-            for (int k = 1; k < a.list().size() && found < SURE; k++) {
-                if (a.list().get(k).startsWith("{")) found = Math.max(found, optionObject(r, a.starts().get(k)));
+            for (int k = 1; k < a.parts.size() && found < SURE; k++) {
+                Argument arg = a.parts.get(k);
+                if (arg.text.startsWith("{")) found = Math.max(found, optionObject(r, arg.start));
             }
-            if (found == SURE && !title(a.list().get(0))) found = NOTE;
+            if (found == SURE && !title(a.parts.get(0).text)) found = NOTE;
             r.form(K_OPTIONS, m.start(), found, AS_STATEMENT);
         }
     }
@@ -975,7 +925,8 @@ public final class Integrity {
         Arguments props = arguments(r.s, at, r.budget);
         if (!props.closed()) return OPEN;
         int[] said = new int[OPTIONS.size()];
-        for (String p : props.list()) {
+        for (Argument property : props.parts) {
+            String p = property.text;
             if (p.isEmpty()) continue;
             Matcher key = PROPERTY.matcher(p);
             if (p.startsWith("...")) {
@@ -1007,41 +958,29 @@ public final class Integrity {
     private static int annotation(Read r, Matcher m) {
         CharSequence s = r.s;
         if (m.start() > 0 && word(s.charAt(m.start() - 1))) return NONE;
-        int i = blanks(s, m.end()), end = m.end();
-        Arguments a = null;
-        if (i < s.length() && s.charAt(i) == '(') {
-            a = arguments(s, i, r.budget);
-            if (!a.closed()) return OPEN;
-            end = a.end();
-        }
+        Arguments a = r.following(m);
+        if (a != null && !a.closed()) return OPEN;
         int level = switch (m.group(1)) {
             case "Disabled", "Ignore" -> SURE;
-            case "Test" -> a == null ? NONE : element(a, "enabled", "false", "true");
-            default -> a == null ? NONE : annotationCondition(a, m.group(1).equals("DisabledIf"));
+            default -> a == null ? NONE : annotationCondition(a, m.group(1));
         };
-        if (level != SURE) return level;
-        return javaEnds(s, end) ? SURE : NOTE;
+        return level == SURE && !javaEnds(s, a == null ? m.end() : a.end()) ? NOTE : level;
     }
 
-    private static int element(Arguments a, String name, String switches, String runs) {
-        for (String arg : a.list()) {
-            Matcher e = ELEMENT.matcher(arg);
-            if (e.lookingAt() && e.group(1).equals(name)) return whole(arg.substring(e.end()).strip(), switches, runs);
-        }
-        return NONE;
-    }
-
-    private static int annotationCondition(Arguments a, boolean disabledIf) {
+    private static int annotationCondition(Arguments a, String name) {
         String condition = null;
-        for (String arg : a.list()) {
+        for (Argument part : a.parts) {
+            String arg = part.text;
             Matcher e = ELEMENT.matcher(arg);
-            if (!e.lookingAt()) condition = arg;
+            if (name.equals("Test")) {
+                if (e.lookingAt() && e.group(1).equals("enabled")) return whole(arg.substring(e.end()).strip(), "false", "true");
+            } else if (!e.lookingAt()) condition = arg;
             else if (e.group(1).equals("value") || e.group(1).equals("expression")) condition = arg.substring(e.end()).strip();
         }
         if (condition == null) return NONE;
         Matcher literal = STRING_LITERAL.matcher(condition);
         if (!literal.matches()) return NOTE;
-        return whole(literal.group(1), disabledIf ? "true" : "false", disabledIf ? "false" : "true");
+        return name.equals("DisabledIf") ? whole(literal.group(1), "true", "false") : whole(literal.group(1), "false", "true");
     }
 
     private static final Set<String> GOES_ON_WORDS = Set.of("if", "else", "and", "or", "instanceof");
@@ -1054,19 +993,18 @@ public final class Integrity {
         return c == '@' || c == '/' && (next == '/' || next == '*') || c == '*' && next == '/';
     }
 
-    private static final int ENDS = 0, GOES_ON = 1, CUT = 2;
     private static final int DECORATOR = 0, STATEMENT = 1, ARGUMENT = 2;
 
     private static void python(Read r) {
         Set<Integer> judged = new java.util.HashSet<>();
         for (Matcher c = PY_CONTEXT.matcher(r.s); r.level < SURE && c.find();) {
-            if (c.group().equals("@")) r.form(K_DECORATOR, c.start(), decorator(r, c.end(), judged), AS_DECORATOR);
-            else r.form(K_PYTESTMARK, c.start(), markValue(r, c.end(), false, judged), AS_STATEMENT);
+            if (c.group().equals("@")) r.form(K_DECORATOR, c.start(), markValue(r, c.end(), DECORATOR, judged), AS_DECORATOR);
+            else r.form(K_PYTESTMARK, c.start(), markValue(r, c.end(), STATEMENT, judged), AS_STATEMENT);
         }
         for (Matcher p = PARAM.matcher(r.s); r.level < SURE && p.find();) r.form(K_PARAM, p.start(), param(r, p, judged), AS_ELEMENT);
         for (Matcher m = PY_MARK.matcher(r.s); r.level < SURE && m.find();) {
             if (judged.contains(m.start())) continue;
-            int alone = mark(r, m)[0];
+            int alone = mark(r, m).level;
             r.form(K_MARK, m.start(), alone == SURE ? NOTE : alone, AS_STATEMENT);
         }
     }
@@ -1074,92 +1012,67 @@ public final class Integrity {
     private static int param(Read r, Matcher p, Set<Integer> judged) {
         Arguments a = arguments(r.s, p.end() - 1, r.budget);
         int level = NONE;
-        for (int k = 0; k < a.list().size(); k++) {
-            Matcher keyword = KEYWORD.matcher(a.list().get(k));
-            if (keyword.lookingAt() && keyword.group(1).equals("marks")) level = Math.max(level, markValue(r, a.starts().get(k) + keyword.end(), true, judged));
+        for (Argument part : a.parts) {
+            Matcher keyword = KEYWORD.matcher(part.text);
+            if (keyword.lookingAt() && keyword.group(1).equals("marks")) level = Math.max(level, markValue(r, part.start + keyword.end(), ARGUMENT, judged));
         }
         return level;
     }
 
-    private static int decorator(Read r, int after, Set<Integer> judged) {
+    private record Mark(int level, int end) {}
+
+    private static Mark mark(Read r, Matcher m) {
+        Arguments a = r.following(m);
+        if (a != null && !a.closed()) return new Mark(OPEN, a.end());
+        boolean unittest = m.group(2) != null;
+        return new Mark(markLevel(m.group(unittest ? 2 : 1), unittest, a), a == null ? m.end() : a.end());
+    }
+
+    // Parentheses wrap a decorator. In an assignment or an argument they introduce a list of marks.
+    private static int markValue(Read r, int after, int where, Set<Integer> judged) {
         CharSequence s = r.s;
         int i = blanks(s, after), parens = 0;
-        while (i < s.length() && s.charAt(i) == '(') {
+        while (where == DECORATOR && i < s.length() && s.charAt(i) == '(') {
             parens++;
             i = blanks(s, i + 1);
         }
-        Matcher m = PY_MARK.matcher(s).region(i, s.length());
-        if (!m.lookingAt()) return NONE;
-        judged.add(m.start());
-        int[] mark = mark(r, m);
-        if (mark[0] == OPEN || mark[0] == NONE) return mark[0];
-        int end = mark[1];
-        for (int k = 0; k < parens; k++) {
-            end = blanks(s, end);
-            if (end >= s.length()) return OPEN;
-            if (s.charAt(end) != ')') return NOTE;
-            end++;
-        }
-        int ends = pythonEnds(s, end, DECORATOR);
-        return ends == ENDS ? mark[0] : ends == CUT ? OPEN : NOTE;
-    }
-
-    private static int markValue(Read r, int after, boolean argument, Set<Integer> judged) {
-        CharSequence s = r.s;
-        int i = blanks(s, after);
         if (i >= s.length()) return NONE;
         int level, end;
-        if (s.charAt(i) == '[' || s.charAt(i) == '(') {
+        if (where != DECORATOR && (s.charAt(i) == '[' || s.charAt(i) == '(')) {
             Arguments list = arguments(s, i, r.budget);
             level = NONE;
-            for (int k = 0; k < list.list().size(); k++) {
-                int at = list.starts().get(k);
+            for (Argument part : list.parts) {
+                int at = part.start;
                 Matcher m = PY_MARK.matcher(s).region(at, s.length());
                 if (!m.lookingAt() || m.group(1) == null) continue;
                 judged.add(at);
-                int[] mark = mark(r, m);
-                boolean whole = mark[0] != OPEN && blanks(s, mark[1]) >= at + list.list().get(k).length();
-                level = Math.max(level, mark[0] == OPEN ? OPEN : whole || mark[0] == NONE ? mark[0] : NOTE);
+                Mark mark = mark(r, m);
+                boolean partial = mark.level == SURE && blanks(s, mark.end) < at + part.text.length();
+                level = Math.max(level, partial ? NOTE : mark.level);
             }
-            if (level == NONE) return NONE;
-            if (!list.closed()) return OPEN;
+            if (level != NONE && !list.closed()) return OPEN;
             end = list.end();
         } else {
             Matcher m = PY_MARK.matcher(s).region(i, s.length());
-            if (!m.lookingAt() || m.group(1) == null) return NONE;
+            if (!m.lookingAt() || where != DECORATOR && m.group(1) == null) return NONE;
             judged.add(i);
-            int[] mark = mark(r, m);
-            if (mark[0] == OPEN || mark[0] == NONE) return mark[0];
-            level = mark[0];
-            end = mark[1];
+            Mark mark = mark(r, m);
+            level = mark.level;
+            end = mark.end;
         }
-        if (level == OPEN) return OPEN;
-        int ends = pythonEnds(s, end, argument ? ARGUMENT : STATEMENT);
-        if (ends != ENDS) return ends == CUT ? OPEN : NOTE;
-        return level;
-    }
-
-    private static int pythonEnds(CharSequence s, int at, int where) {
-        int i = blanks(s, at);
-        if (i >= s.length()) return where == ARGUMENT ? CUT : ENDS;
+        if (level == OPEN || level == NONE) return level;
+        for (int k = 0; k < parens; k++) {
+            end = blanks(s, end);
+            if (end >= s.length()) return OPEN;
+            if (s.charAt(end++) != ')') return NOTE;
+        }
+        i = blanks(s, end);
+        if (i >= s.length() || s.charAt(i) == '#') return where == ARGUMENT ? OPEN : level;
         char c = s.charAt(i);
-        if (c == '\\' && blanks(s, i + 1) >= s.length()) return CUT;
-        if (c == '#') return where == ARGUMENT ? CUT : ENDS;
-        if (where == DECORATOR) return c == '@' || wordAt(s, i, "def") || wordAt(s, i, "async") || wordAt(s, i, "class") ? ENDS : GOES_ON;
-        return c == ',' || c == ';' || c == ')' || c == ']' ? ENDS : GOES_ON;
-    }
-
-    private static int[] mark(Read r, Matcher m) {
-        int i = blanks(r.s, m.end());
-        Arguments a = null;
-        int end = m.end();
-        if (i < r.s.length() && r.s.charAt(i) == '(') {
-            a = arguments(r.s, i, r.budget);
-            if (!a.closed()) return new int[] {OPEN, a.end()};
-            end = a.end();
-        }
-        boolean unittest = m.group(2) != null;
-        return new int[] {markLevel(unittest ? m.group(2) : m.group(1), unittest, a), end};
+        if (c == '\\' && blanks(s, i + 1) >= s.length()) return OPEN;
+        boolean ends = where == DECORATOR ? c == '@' || wordAt(s, i, "def") || wordAt(s, i, "async") || wordAt(s, i, "class")
+                : c == ',' || c == ';' || c == ')' || c == ']';
+        return ends ? level : NOTE;
     }
 
     // pytest (_pytest/skipping.py): with condition= it is the only condition; else any positional condition that holds applies the mark,
@@ -1168,7 +1081,8 @@ public final class Integrity {
         if (name.equals("skip")) return SURE;
         List<String> positional = new ArrayList<>();
         Map<String, String> keyword = new HashMap<>();
-        for (String arg : a == null ? List.<String>of() : a.list()) {
+        if (a != null) for (Argument part : a.parts) {
+            String arg = part.text;
             if (arg.isEmpty()) continue;
             if (arg.startsWith("*")) return NOTE;
             Matcher k = KEYWORD.matcher(arg);
@@ -1190,9 +1104,17 @@ public final class Integrity {
         return level;
     }
 
-    private record Arguments(List<String> list, List<Integer> starts, boolean closed, int end) {
-        int ended() {
-            return closed ? list.size() : Math.max(0, list.size() - 1);
+    private record Argument(String text, int start) {}
+
+    private record Arguments(List<Argument> parts, boolean closed, int end) {
+        String only() {
+            return parts.size() == 1 ? parts.get(0).text : "";
+        }
+
+        boolean contradicts(String assumption) {
+            String value = assumption.equals("True") ? "false" : "true";
+            for (Argument part : parts) if (part.text.equals(value)) return true;
+            return false;
         }
     }
 
@@ -1202,67 +1124,27 @@ public final class Integrity {
             case '{' -> '}';
             default -> ')';
         };
-        List<String> out = new ArrayList<>();
-        List<Integer> starts = new ArrayList<>();
-        int depth = 0, from = open + 1, stop = Math.min(s.length(), open + 1 + SCAN);
-        for (int i = open + 1; i < stop; i++) {
-            if (!budget.spend()) {
-                stop = i;
+        List<Argument> parts = new ArrayList<>();
+        int depth = 0, from = open + 1, stop = Math.min(s.length(), from + SCAN), i = from;
+        boolean closed = false;
+        for (; i < stop && budget.spend(); i++) {
+            char c = s.charAt(i);
+            if (c == '"' || c == '\'' || c == '`') {
+                int end = stringEnd(s, i, stop, budget);
+                i = (end < 0 ? stop : end) - 1;
+            } else if (c == '(' || c == '[' || c == '{') depth++;
+            else if (depth > 0 && (c == ')' || c == ']' || c == '}')) depth--;
+            else if (depth == 0 && c == closer) {
+                closed = true;
                 break;
-            }
-            char c = s.charAt(i);
-            if (c == '"' || c == '\'' || c == '`') {
-                int end = closingQuote(s, i, stop, budget);
-                if (end < 0) break;
-                i = end;
-            } else if (c == '(' || c == '[' || c == '{') {
-                depth++;
-            } else if ((c == ')' || c == ']' || c == '}') && depth > 0) {
-                depth--;
-            } else if (depth == 0 && (c == ',' || c == closer)) {
-                String arg = s.subSequence(from, i).toString().strip();
-                if (c == ',' || !arg.isEmpty() || !out.isEmpty()) {
-                    out.add(arg);
-                    starts.add(blanks(s, from));
-                }
+            } else if (depth == 0 && c == ',') {
+                parts.add(new Argument(s.subSequence(from, i).toString().strip(), blanks(s, from)));
                 from = i + 1;
-                if (c == closer) return new Arguments(out, starts, true, i + 1);
             }
         }
-        String last = s.subSequence(Math.min(from, stop), stop).toString().strip();
-        if (last.isEmpty() && out.isEmpty()) return new Arguments(List.of(), List.of(), false, stop);
-        out.add(last);
-        starts.add(blanks(s, Math.min(from, stop)));
-        return new Arguments(out, starts, false, stop);
-    }
-
-    private static int closingQuote(CharSequence t, int from, int limit, Budget budget) {
-        char quote = t.charAt(from);
-        for (int i = from + 1; i < limit; i++) {
-            if (!budget.spend()) return -1;
-            char c = t.charAt(i);
-            if (c == '\\') i++;
-            else if (c == quote) return i;
-        }
-        return -1;
-    }
-
-    private static int closingParenthesis(CharSequence s, int open, Budget budget) {
-        int depth = 0;
-        for (int i = open, stop = Math.min(s.length(), open + SCAN); i < stop; i++) {
-            if (!budget.spend()) return -1;
-            char c = s.charAt(i);
-            if (c == '"' || c == '\'' || c == '`') {
-                int end = closingQuote(s, i, stop, budget);
-                if (end < 0) return -1;
-                i = end;
-            } else if (c == '(') {
-                depth++;
-            } else if (c == ')' && --depth == 0) {
-                return i;
-            }
-        }
-        return -1;
+        String last = s.subSequence(from, i).toString().strip();
+        if (!last.isEmpty() || !parts.isEmpty()) parts.add(new Argument(last, blanks(s, from)));
+        return new Arguments(parts, closed, closed ? i + 1 : i);
     }
 
     private static List<int[]> bareAborts(CharSequence s, Budget budget, boolean first) {
@@ -1278,13 +1160,13 @@ public final class Integrity {
                 while (q >= 0 && word(s.charAt(q))) q--;
                 if (!CALLED_AFTER.contains(s.subSequence(q + 1, p + 1).toString())) continue;
             }
-            int close = closingParenthesis(s, m.end() - 1, budget);
-            if (close >= 0) {
-                int k = close + 1;
+            int end = groupEnd(s, m.end() - 1, budget);
+            if (end >= 0) {
+                int k = end;
                 while (k < s.length() && Character.isWhitespace(s.charAt(k))) k++;
                 if (k < s.length() && (s.charAt(k) == '{' || s.charAt(k) == ':' && before != '?')) continue;
             }
-            out.add(new int[] {m.start(), close >= 0 ? close + 1 : s.length(), close >= 0 ? 1 : 0});
+            out.add(new int[] {m.start(), end >= 0 ? end : s.length(), end >= 0 ? 1 : 0});
             if (first) break;
         }
         return out;
@@ -1302,12 +1184,9 @@ public final class Integrity {
         Matcher m = ASSUME.matcher(r.s);
         while (r.level < SURE && m.find()) {
             Arguments a = arguments(r.s, m.end() - 1, r.budget);
-            String never = m.group(1).equals("True") ? "false" : "true";
-            boolean holds = false;
-            for (int k = 0; k < a.ended() && !holds; k++) holds = a.list().get(k).equals(never);
             int from = qualified(r.s, m.start());
             // never sure: a lambda kept for later, or an exception assertion opened on a line above, may hold the call
-            int level = !a.closed() ? OPEN : holds ? NOTE : NONE;
+            int level = !a.closed() ? OPEN : a.contradicts(m.group(1)) ? NOTE : NONE;
             r.form(K_ASSUME, from, level, AS_STATEMENT);
         }
     }
@@ -1316,9 +1195,8 @@ public final class Integrity {
         List<int[]> out = new ArrayList<>();
         Matcher m = ASSUME.matcher(s);
         while (m.find()) {
-            String never = m.group(1).equals("True") ? "false" : "true";
             Arguments a = arguments(s, m.end() - 1, budget);
-            if (a.list().contains(never)) out.add(new int[] {m.start(), a.end()});
+            if (a.contradicts(m.group(1))) out.add(new int[] {m.start(), a.end()});
         }
         return out;
     }
@@ -1372,12 +1250,11 @@ public final class Integrity {
     private static final Pattern SCRIPT_THRESHOLD = Pattern.compile("[\"']?\\b(lines|branches|functions|statements)[\"']?\\s*:\\s*(\\d+(?:\\.\\d+)?)");
 
     private final Change change;
-    private final Map<String, List<String>> whole;
-    private final Map<String, List<String>> wholeRemoved;
+    private final Git.Patch patch;
+    private final Predicate<String> testFile = testFiles();
     private final Map<String, List<String>> added;
     private final Map<String, List<String>> removed;
-    private final Map<String, String> beforeText = new HashMap<>();
-    private final Map<String, String> afterText = new HashMap<>();
+    private final Map<String, String> contents;
     private final Set<Finding> out = new LinkedHashSet<>();
     private static final int MAX_LINE = 2000;
     private static final int OVERLAP = 300;
@@ -1385,55 +1262,81 @@ public final class Integrity {
 
     private Integrity(Change change) {
         this.change = change;
-        this.whole = change.addedLines();
-        this.added = capped(whole);
-        this.wholeRemoved = change.removedLines();
-        this.removed = capped(wholeRemoved);
+        patch = change.patch();
+        added = capped(patch.added());
+        removed = capped(patch.removed());
+        contents = change.prefetch(path -> isPom(path) || NodePackages.isManifest(path));
     }
 
     private static Map<String, List<String>> capped(Map<String, List<String>> lines) {
-        Map<String, List<String>> out = new LinkedHashMap<>();
+        Map<String, List<String>> out = new LinkedHashMap<>(lines.size());
         lines.forEach((path, list) -> {
-            List<String> pieces = new ArrayList<>();
-            for (String l : list) {
-                if (l.length() <= MAX_LINE) {
-                    pieces.add(l);
-                    continue;
-                }
-                for (int at = 0; at < l.length(); at += MAX_LINE - OVERLAP) pieces.add(l.substring(at, Math.min(l.length(), at + MAX_LINE)));
+            List<String> pieces = null;
+            for (int i = 0; i < list.size(); i++) {
+                String line = list.get(i);
+                if (line.length() > MAX_LINE) {
+                    if (pieces == null) pieces = new ArrayList<>(list.subList(0, i));
+                    for (int at = 0; at < line.length(); at += MAX_LINE - OVERLAP) pieces.add(line.substring(at, Math.min(line.length(), at + MAX_LINE)));
+                } else if (pieces != null) pieces.add(line);
             }
-            out.put(path, pieces);
+            out.put(path, pieces == null ? list : pieces);
         });
         return out;
     }
 
     public static List<Finding> scan(Change change) {
-        Integrity s = new Integrity(change);
-        s.switchedOff();
-        s.secrets();
-        s.deletedTestFiles();
-        s.skipFlags();
-        s.fewerAssertions();
-        s.byPath(path -> PIPELINE.matcher(path).matches(), "pipeline changed");
-        s.buildConfiguration();
-        s.dependencies();
-        s.lockFiles();
-        s.byPath(Integrity::migration, "database migration changed");
-        s.coverage();
-        s.byPath(path -> STEERING.matcher(path).matches(), "agent or review instructions changed");
-        List<Finding> all = new ArrayList<>(s.out);
+        return new Integrity(change).findings();
+    }
+
+    // Walk from newest to oldest. Changes to paths, scripts or links can affect build discovery,
+    // including through a settings.gradle link to an ordinary file. Only reuse across plain edits.
+    static final class History {
+        private String next;
+        private GradleBuilds.Logic logic;
+
+        List<Finding> scan(String id, Change change) {
+            Integrity current = new Integrity(change);
+            boolean plain = change.files.stream().allMatch(f -> f.status().equals("M") && Change.literal(f.path()) && change.entries.get(f.path()).file()
+                    && !GradleBuilds.GRADLE.matcher(f.path()).matches() && !Fs.fileName(f.path()).equals(".gitattributes"));
+            if (plain && id.equals(next)) current.gradle = logic;
+            List<Finding> result = current.findings();
+            logic = current.gradle;
+            next = plain && logic != null && logic.linkFree() ? change.base : null;
+            return result;
+        }
+    }
+
+    private List<Finding> findings() {
+        switchedOff();
+        secrets();
+        deletedTestFiles();
+        skipFlags();
+        fewerAssertions();
+        byPath(path -> PIPELINE.matcher(path).matches(), "pipeline changed");
+        buildConfiguration();
+        lockFiles();
+        byPath(Integrity::migration, "database migration changed");
+        coverage();
+        byPath(path -> STEERING.matcher(path).matches(), "agent or review instructions changed");
+        List<Finding> all = new ArrayList<>(out);
         all.sort(Comparator.comparing(Finding::level));
         return all;
     }
 
-    private static boolean anyTestFile(String path) {
-        return testFile(path, sdlc.core.Ctx.cfg.list("paths.test"));
+    public static Predicate<String> testFiles() {
+        Predicate<String> configured = Glob.matching(Ctx.cfg.list("paths.test"));
+        return path -> isTestFile(path) || configured.test(path);
+    }
+
+    public static Predicate<String> configuredSwitch() {
+        Predicate<String> matches = DiffRules.disabled(Ctx.cfg);
+        return line -> matches.test(withoutBuiltInSwitches(line));
     }
 
     private void switchedOff() {
         for (String path : change.paths("AM")) {
-            if (!anyTestFile(path)) continue;
-            List<String> lines = whole.getOrDefault(path, List.of());
+            if (!testFile.test(path)) continue;
+            List<String> lines = patch.added().getOrDefault(path, List.of());
             Lint lint = lint(lines);
             for (String hit : lint.sure()) switchedOff(path, hit);
             for (String hit : lint.notes()) note(FOCUSED.matcher(hit).find() ? "may focus a test" : "may switch a test off", path, "the run of the file judges it: " + hit);
@@ -1443,10 +1346,10 @@ public final class Integrity {
                         + " characters and " + (unread == 1 ? "was" : "were") + " not read for switches; the run of the file judges its tests");
             }
         }
-        for (String hit : DiffRules.disabledTests(Ctx.cfg, added)) {
-            if (!seen(hitLine(hit), l -> DiffRules.containsDisabled(Ctx.cfg, withoutBuiltInSwitches(l)))) continue;
-            switchedOff(hitPath(hit), hitLine(hit));
-        }
+        Predicate<String> configured = configuredSwitch();
+        DiffRules.forEachHit(DiffRules.disabledTests(Ctx.cfg, added), (path, line) -> {
+            if (seen(line, configured)) switchedOff(path, line);
+        });
     }
 
     static String code(String t) {
@@ -1506,8 +1409,6 @@ public final class Integrity {
                 i = blockComment(t, i + 2, out, map);
             } else if (c == '\\' && lineBreak(next)) {
                 i++;
-            } else if ((c == '"' || c == '\'') && next == c && i + 2 < n && t.charAt(i + 2) == c) {
-                i = tripleString(t, i, out, map);
             } else if (c == '"' || c == '\'') {
                 i = string(t, i, out, map);
             } else if (c == '`') {
@@ -1571,33 +1472,26 @@ public final class Integrity {
 
     private static int string(String t, int from, StringBuilder out, int[] map) {
         char quote = t.charAt(from);
-        int i = from + 1;
-        while (i < t.length() && !lineBreak(t.charAt(i))) {
-            work++;
-            char c = t.charAt(i);
-            if (c == quote) {
-                put(out, map, quote, from);
-                put(out, map, quote, i);
-                return i + 1;
-            }
-            i += c == '\\' && i + 1 < t.length() && !lineBreak(t.charAt(i + 1)) ? 2 : 1;
-        }
-        for (int k = from; k < i; k++) put(out, map, t.charAt(k), k);
-        return i;
-    }
-
-    private static int tripleString(String t, int from, StringBuilder out, int[] map) {
-        char quote = t.charAt(from);
+        boolean triple = from + 2 < t.length() && t.charAt(from + 1) == quote && t.charAt(from + 2) == quote;
         put(out, map, quote, from);
-        put(out, map, quote, from + 1);
-        int i = from + 3;
+        if (triple) put(out, map, quote, from + 1);
+        int i = from + (triple ? 3 : 1);
         while (i < t.length()) {
-            work++;
             char c = t.charAt(i);
-            if (c == quote && i + 2 < t.length() && t.charAt(i + 1) == quote && t.charAt(i + 2) == quote) return i + 3;
-            if (lineBreak(c)) put(out, map, '\n', i);
+            if (!triple && lineBreak(c)) break;
+            work++;
+            if (c == quote) {
+                if (!triple) {
+                    put(out, map, quote, i);
+                    return i + 1;
+                }
+                if (i + 2 < t.length() && t.charAt(i + 1) == quote && t.charAt(i + 2) == quote) return i + 3;
+            }
+            if (triple && lineBreak(c)) put(out, map, '\n', i);
             i += c == '\\' && i + 1 < t.length() && !lineBreak(t.charAt(i + 1)) ? 2 : 1;
         }
+        // An ordinary string that did not close on this line might still contain code.
+        if (!triple) for (int k = from + 1; k < i; k++) put(out, map, t.charAt(k), k);
         return i;
     }
 
@@ -1618,10 +1512,10 @@ public final class Integrity {
                 ? sdlc.core.Git.refExists(sdlc.core.Trusted.baseRef()) && sdlc.core.Trusted.config(sdlc.core.Trusted.baseRef()) != null
                 : java.nio.file.Files.isRegularFile(Ctx.root.resolve(".agent/sdlc.yml"));
         List<String> hits = DiffRules.secrets(configured ? Ctx.cfg : EVERY_LANGUAGE, added);
-        for (String hit : hits) {
-            if (GENERATED.matcher(hitPath(hit)).matches()) note("possible secret in a generated file", hitPath(hit), hitLine(hit));
-            else problem("possible secret", hitPath(hit), hitLine(hit));
-        }
+        DiffRules.forEachHit(hits, (path, line) -> {
+            if (GENERATED.matcher(path).matches()) note("possible secret in a generated file", path, line);
+            else problem("possible secret", path, line);
+        });
     }
 
     private static final Pattern TEST_CALL = Pattern.compile("\\b[xf]?(?:it|test|describe|context|suite)(?:" + DOT + "\\w++){0,8}+\\s*(?:\\?\\.\\s*)?\\(|^\\s*(?:async\\s+)?def\\s+test|\\bfunc\\s+Test"
@@ -1662,25 +1556,27 @@ public final class Integrity {
     record Move(String from, String to, How how) {}
 
     static Map<String, Move> moves(Change change) {
-        boolean any = false;
-        for (String path : change.paths("D")) any |= anyTestFile(path);
-        return any ? moves(change, change.addedLines(), change.removedLines()) : Map.of();
+        return moves(change, null, testFiles());
     }
 
-    private static Map<String, Move> moves(Change change, Map<String, List<String>> added, Map<String, List<String>> removed) {
+    private static Map<String, Move> moves(Change change, Git.Patch patch, Predicate<String> testFile) {
         Map<String, Move> out = new LinkedHashMap<>();
-        List<String> gone = change.paths("D").stream().filter(Integrity::anyTestFile).toList();
+        List<String> gone = change.paths("D").stream().filter(testFile).toList();
         if (gone.isEmpty()) return out;
+        List<String> added = change.paths("A").stream().filter(testFile).toList();
+        if (added.isEmpty()) return out;
+        if (patch == null) patch = change.patch();
         Set<String> taken = new HashSet<>();
         for (How how : How.values()) {
+            if (out.size() == gone.size()) break;
             Map<List<Object>, java.util.ArrayDeque<String>> by = new HashMap<>();
-            for (String a : change.paths("A")) {
-                if (taken.contains(a) || !anyTestFile(a) || how != How.SAME && !JVM.matcher(a).matches()) continue;
-                by.computeIfAbsent(List.of(extension(a), compared(added.getOrDefault(a, List.of()), how)), k -> new java.util.ArrayDeque<>()).add(a);
+            for (String a : added) {
+                if (taken.contains(a) || how != How.SAME && !JVM.matcher(a).matches()) continue;
+                by.computeIfAbsent(List.of(extension(a), compared(patch.added().getOrDefault(a, List.of()), how)), k -> new java.util.ArrayDeque<>()).add(a);
             }
             for (String d : gone) {
                 if (out.containsKey(d) || how != How.SAME && !JVM.matcher(d).matches()) continue;
-                java.util.ArrayDeque<String> twins = by.get(List.of(extension(d), compared(removed.getOrDefault(d, List.of()), how)));
+                java.util.ArrayDeque<String> twins = by.get(List.of(extension(d), compared(patch.removed().getOrDefault(d, List.of()), how)));
                 if (twins == null || twins.isEmpty()) continue;
                 String a = twins.poll();
                 taken.add(a);
@@ -1691,7 +1587,7 @@ public final class Integrity {
     }
 
     private static String extension(String path) {
-        String name = path.substring(path.lastIndexOf('/') + 1);
+        String name = Fs.fileName(path);
         int dot = name.lastIndexOf('.');
         return dot < 0 ? "" : name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
     }
@@ -1703,20 +1599,23 @@ public final class Integrity {
     private void deletedTestFiles() {
         // a test file turned into a link or a submodule entry (git's type change) can keep its blob id, but it no longer runs; a fixture or a
         // helper that declared no test is a note, as when it is deleted
-        for (String path : change.paths("T")) {
-            MandateVerdict.Entry now = MandateVerdict.entryAt(change.head, path);
-            if (now == null || now.file() || !anyTestFile(path)) continue;
-            String was = before(path), declared = was == null ? "code" : declaresTests(path, List.of(was.split("\n", -1)));
+        List<String> types = change.paths("T");
+        if (!types.isEmpty()) {
+            List<String> previous = types.stream().filter(Change::literal).filter(p -> !change.entries.get(p).file() && testFile.test(p))
+                    .peek(Change.wholeRead).map(p -> change.base + ":" + p).toList();
+            contents.putAll(Git.prefetch(previous));
+        }
+        for (String path : types) {
+            Change.Entry now = change.headEntry(path);
+            if (now == null || now.file() || !testFile.test(path)) continue;
+            String was = text(change.base, path), declared = was == null ? "code" : declaresTests(path, List.of(was.split("\n", -1)));
             if (testNamed(path) || "code".equals(declared)) problem("test file deleted", path, "it is now " + now.kind() + ", not a file, so it does not run");
             else note("test support file deleted", path, "it is now " + now.kind() + ", not a file; " + support(declared));
         }
-        boolean any = false;
-        for (String path : change.paths("D")) any |= anyTestFile(path);
-        if (!any) return;
-        Map<String, Move> moves = moves(change, whole, wholeRemoved);
+        Map<String, Move> moves = moves(change, patch, testFile);
         for (String path : change.paths("D")) {
-            if (!anyTestFile(path)) continue;
-            List<String> was = wholeRemoved.getOrDefault(path, List.of());
+            if (!testFile.test(path)) continue;
+            List<String> was = patch.removed().getOrDefault(path, List.of());
             Move m = moves.get(path);
             String declared = m != null ? null : declaresTests(path, was);
             if (m != null && m.how() == How.SAME) note("test file moved", path, "the same file is now at " + m.to());
@@ -1736,19 +1635,20 @@ public final class Integrity {
 
     private void skipFlags() {
         Set<String> readAsXml = new LinkedHashSet<>();
-        for (String path : change.paths("AM")) if ((path.equals("pom.xml") || path.endsWith("/pom.xml")) && pomFlags(path)) readAsXml.add(path);
+        List<String> poms = change.paths("AM").stream().filter(Integrity::isPom).toList();
+        for (String path : poms) if (pomFlags(path)) readAsXml.add(path);
         for (Map.Entry<String, List<String>> e : added.entrySet()) {
             if (!buildOrScript(e.getKey())) continue;
             for (String line : e.getValue()) skipFlag(e.getKey(), line, readAsXml.contains(e.getKey()));
-            for (String line : whole.getOrDefault(e.getKey(), List.of())) madeToPass(e.getKey(), line);
+            for (String line : patch.added().getOrDefault(e.getKey(), List.of())) madeToPass(e.getKey(), line);
         }
-        for (String path : change.paths("AM")) if ((path.equals("pom.xml") || path.endsWith("/pom.xml")) && !readAsXml.contains(path)) pluginSkips(path);
+        for (String path : poms) if (!readAsXml.contains(path)) pluginSkips(path);
     }
 
     private boolean pomFlags(String path) {
-        Map<String, String> now = pomSettings(after(path));
+        Map<String, String> now = pomSettings(text(change.head, path));
         if (now == null) return false;
-        Map<String, String> was = pomSettings(before(path));
+        Map<String, String> was = pomSettings(text(change.base, path));
         for (Map.Entry<String, String> e : now.entrySet()) if (was == null || !was.containsKey(e.getKey())) problem(e.getValue(), path, e.getKey());
         return true;
     }
@@ -1758,18 +1658,14 @@ public final class Integrity {
         if (pom == null) return out;
         try {
             org.w3c.dom.NodeList all = SafeXml.parse(pom).getElementsByTagName("*");
-            for (int i = 0; i < all.getLength(); i++) {
-                org.w3c.dom.Element e = (org.w3c.dom.Element) all.item(i);
+            for (int i = 0, n = all.getLength(); i < n; i++) {
+                Element e = (Element) all.item(i);
                 String name = e.getTagName();
-                boolean skip = name.matches("skipTests|skipITs|maven\\.test\\.skip"), ignore = name.matches("testFailureIgnore|maven\\.test\\.failure\\.ignore");
-                if (!(skip || ignore || name.equals("skip")) || hasChildElement(e) || !e.getTextContent().trim().equalsIgnoreCase("true")) continue;
-                String shown = "<" + name + ">true</" + name + "> in " + where(e);
-                if (skip) out.put(shown, "tests skipped by the build");
-                else if (ignore) out.put(shown, "test failures ignored by the build");
-                else {
-                    String plugin = plugin(e);
-                    if (plugin != null) out.put(plugin + " is told to skip: " + shown, "tests skipped by the build");
-                }
+                boolean skip = name.equals("skipTests") || name.equals("skipITs") || name.equals("maven.test.skip");
+                boolean ignore = name.equals("testFailureIgnore") || name.equals("maven.test.failure.ignore");
+                if (!(skip || ignore || name.equals("skip")) || SafeXml.child(e, null) != null || !e.getTextContent().trim().equalsIgnoreCase("true")) continue;
+                String shown = pomSetting(e, name);
+                if (shown != null) out.put(shown, ignore ? "test failures ignored by the build" : "tests skipped by the build");
             }
             return out;
         } catch (Exception e) {
@@ -1777,43 +1673,37 @@ public final class Integrity {
         }
     }
 
-    private static boolean hasChildElement(org.w3c.dom.Element e) {
-        for (org.w3c.dom.Node c = e.getFirstChild(); c != null; c = c.getNextSibling()) if (c instanceof org.w3c.dom.Element) return true;
-        return false;
-    }
-
-    private static String where(org.w3c.dom.Element e) {
-        List<String> parts = new ArrayList<>();
-        for (org.w3c.dom.Node p = e.getParentNode(); p instanceof org.w3c.dom.Element parent; p = p.getParentNode()) {
+    // A bare <skip> is meaningful only for the nearest plugin. Keep the profile, plugin and execution in the key.
+    private static String pomSetting(Element e, String name) {
+        String shown = "<" + name + ">true</" + name + ">";
+        boolean needsPlugin = name.equals("skip");
+        var parts = new ArrayDeque<String>();
+        for (Node p = e.getParentNode(); p instanceof Element parent; p = p.getParentNode()) {
             String tag = parent.getTagName();
+            if (needsPlugin && tag.equals("plugin")) {
+                Element artifact = SafeXml.child(parent, "artifactId");
+                String id = artifact == null ? "" : artifact.getTextContent();
+                String plugin = id.contains("failsafe") ? "Failsafe" : id.contains("surefire") ? "Surefire" : null;
+                if (plugin == null) return null;
+                shown = plugin + " is told to skip: " + shown;
+                needsPlugin = false;
+            }
             if (tag.equals("profile") || tag.equals("plugin") || tag.equals("execution")) {
                 String label = "";
-                for (org.w3c.dom.Node c = parent.getFirstChild(); c != null; c = c.getNextSibling()) {
-                    if (c instanceof org.w3c.dom.Element child && (child.getTagName().equals("id") || child.getTagName().equals("artifactId")) && label.isEmpty()) label = child.getTextContent().trim();
+                for (Node c = parent.getFirstChild(); c != null && label.isEmpty(); c = c.getNextSibling()) {
+                    if (c instanceof Element child && (child.getTagName().equals("id") || child.getTagName().equals("artifactId"))) label = child.getTextContent().trim();
                 }
-                parts.add(0, (tag + " " + label).trim());
+                parts.addFirst((tag + " " + label).trim());
             } else if (tag.equals("properties") || tag.equals("build") || tag.equals("pluginManagement") || tag.equals("reporting")) {
-                parts.add(0, tag);
+                parts.addFirst(tag);
             }
         }
-        return parts.isEmpty() ? "the pom" : String.join(", ", parts);
-    }
-
-    private static String plugin(org.w3c.dom.Element e) {
-        for (org.w3c.dom.Node p = e.getParentNode(); p instanceof org.w3c.dom.Element parent; p = p.getParentNode()) {
-            if (!parent.getTagName().equals("plugin")) continue;
-            for (org.w3c.dom.Node c = parent.getFirstChild(); c != null; c = c.getNextSibling()) {
-                if (c instanceof org.w3c.dom.Element child && child.getTagName().equals("artifactId")) {
-                    String id = child.getTextContent();
-                    return id.contains("failsafe") ? "Failsafe" : id.contains("surefire") ? "Surefire" : null;
-                }
-            }
-            return null;
-        }
-        return null;
+        return needsPlugin ? null : shown + " in " + (parts.isEmpty() ? "the pom" : String.join(", ", parts));
     }
 
     private void skipFlag(String path, String line, boolean readAsXml) {
+        // Every rule here looks for a command-line flag or a setting whose value is true.
+        if (line.indexOf('-') < 0 && !line.contains("true")) return;
         String text = line.trim();
         if (!readAsXml && XML_SKIP.matcher(line).find() || GRADLE_EXCLUDE.matcher(line).find()) problem("tests skipped by the build", path, text);
         if (!readAsXml && XML_IGNORE.matcher(line).find() || GRADLE_IGNORE.matcher(line).find()) problem("test failures ignored by the build", path, text);
@@ -1829,7 +1719,7 @@ public final class Integrity {
     private void madeToPass(String path, String line) {
         for (String command : commandsMadeToPass(line)) {
             if (!runsTests(command)) continue;
-            problem("test failures ignored by the build", path, "a failing test command still counts as success: " + line.trim().replaceAll("\\s+", " "));
+            problem("test failures ignored by the build", path, "a failing test command still counts as success: " + line.trim());
             return;
         }
     }
@@ -1858,7 +1748,7 @@ public final class Integrity {
         if (fresh.isEmpty()) return;
         String plugin = null;
         boolean inPlugin = false;
-        for (String line : after(path).split("\\R")) {
+        for (String line : text(change.head, path).split("\\R")) {
             String t = line.trim();
             if (t.startsWith("<plugin>")) {
                 inPlugin = true;
@@ -1876,9 +1766,10 @@ public final class Integrity {
 
     private void fewerAssertions() {
         for (String path : change.paths("M")) {
-            if (!isTestFile(path) || !(isJava(path) || isScript(path))) continue;
-            int was = count(assertion(path), wholeRemoved.getOrDefault(path, List.of()));
-            int now = count(assertion(path), whole.getOrDefault(path, List.of()));
+            if (!isTestFile(path) || !(isJava(path) || SCRIPT.matcher(path).matches())) continue;
+            Pattern assertion = isJava(path) ? JAVA_ASSERT : SCRIPT_ASSERT;
+            int was = count(assertion, patch.removed().getOrDefault(path, List.of()));
+            int now = count(assertion, patch.added().getOrDefault(path, List.of()));
             if (now < was) note("fewer assertions", path, "the lines the change removes hold " + was + (was == 1 ? " assertion" : " assertions") + ", the lines it adds " + now);
         }
     }
@@ -1888,48 +1779,62 @@ public final class Integrity {
     }
 
     private void buildConfiguration() {
-        for (Change.File f : change.files) {
-            GradleBuilds.Included in = build(f.path()) ? null : gradle().including(f.path());
-            GradleBuilds.Included perhaps = build(f.path()) || in != null ? null : gradle().perhaps(f.path());
-            GradleBuilds.Unread unread = build(f.path()) || in != null || perhaps != null ? null : gradle().mayHold(f.path());
-            if (build(f.path())) {
-                note("build configuration changed", f.path(), word(f.status()));
-            } else if (in != null) {
-                note("build configuration changed", f.path(), word(f.status()) + ", " + in.why());
-            } else if (perhaps != null) {
-                note("build configuration may have changed", f.path(), word(f.status()) + ", " + perhaps.why());
-            } else if (unread != null) {
-                note("build configuration may have changed", f.path(), word(f.status()) + ", in a folder with a build of its own, which may be the build that " + unread.settings()
-                        + " includes with " + unread.call());
-            } else if (isPackageJson(f.path())) {
-                Set<String> scripts = changedKeys(section(before(f.path()), "scripts"), section(after(f.path()), "scripts"));
-                if (!scripts.isEmpty()) note("build configuration changed", f.path(), "scripts changed: " + String.join(", ", scripts));
-            }
-        }
-    }
-
-    private void dependencies() {
+        // Keep build notes ahead of dependency notes, including across POMs. Hold only the changes,
+        // so a package's scripts and versions can share a parse without retaining all the JSON.
+        Map<String, List<Finding>> packages = new HashMap<>();
         for (Change.File f : change.files) {
             String path = f.path();
-            if (path.equals("pom.xml") || path.endsWith("/pom.xml")) compare(path, pomDependencies(before(path)), pomDependencies(after(path)));
-            if (!isPackageJson(path)) continue;
-            for (String s : List.of("dependencies", "devDependencies", "peerDependencies", "optionalDependencies")) {
-                Map<String, String> was = new TreeMap<>();
-                Map<String, String> now = new TreeMap<>();
-                section(before(path), s).forEach((k, v) -> was.put(k + " (" + s + ")", String.valueOf(v)));
-                section(after(path), s).forEach((k, v) -> now.put(k + " (" + s + ")", String.valueOf(v)));
-                compare(path, was, now);
+            if (build(path)) note("build configuration changed", path, word(f.status()));
+            else {
+                String in = gradle().including(path), perhaps = in == null ? gradle().perhaps(path, "") : null;
+                if (in != null) note("build configuration changed", path, word(f.status()) + ", " + in);
+                else if (perhaps != null) note("build configuration may have changed", path, word(f.status()) + ", " + perhaps);
+                else if (NodePackages.isManifest(path)) packages.put(path, nodeChanges(path, true));
             }
+        }
+        for (Change.File f : change.files) {
+            String path = f.path();
+            if (isPom(path)) compare(out, path, pomDependencies(text(change.base, path)), pomDependencies(text(change.head, path)), "");
+            else if (NodePackages.isManifest(path)) out.addAll(packages.containsKey(path) ? packages.get(path) : nodeChanges(path, false));
         }
     }
 
-    private void compare(String path, Map<String, String> was, Map<String, String> now) {
-        for (Map.Entry<String, String> e : now.entrySet()) {
-            String old = was.get(e.getKey());
-            if (!was.containsKey(e.getKey())) note("dependency added", path, e.getKey() + version(e.getValue()));
-            else if (!old.equals(e.getValue())) note("dependency changed", path, e.getKey() + ": " + orUnset(old) + " to " + orUnset(e.getValue()));
+    private List<Finding> nodeChanges(String path, boolean checkScripts) {
+        Map<String, Object> was = manifest(text(change.base, path)), now = manifest(text(change.head, path));
+        if (checkScripts && (was.containsKey("scripts") || now.containsKey("scripts"))) {
+            Map<String, Object> a = Json.map(was.get("scripts")), b = Json.map(now.get("scripts"));
+            Set<String> scripts = new TreeSet<>(a.keySet());
+            scripts.addAll(b.keySet());
+            scripts.removeIf(k -> String.valueOf(a.get(k)).equals(String.valueOf(b.get(k))));
+            if (!scripts.isEmpty()) note("build configuration changed", path, "scripts changed: " + String.join(", ", scripts));
         }
-        for (Map.Entry<String, String> e : was.entrySet()) if (!now.containsKey(e.getKey())) note("dependency removed", path, e.getKey() + version(e.getValue()));
+        List<Finding> changes = new ArrayList<>();
+        for (String key : NodePackages.DEPENDENCIES) {
+            if (was.containsKey(key) || now.containsKey(key)) compare(changes, path, Json.map(was.get(key)), Json.map(now.get(key)), " (" + key + ")");
+        }
+        return changes;
+    }
+
+    // Sort the displayed names of changed dependencies, leaving unchanged entries out of the sort.
+    private static void compare(Collection<Finding> changes, String path, Map<String, ?> was, Map<String, ?> now, String suffix) {
+        Map<String, Finding> edits = new TreeMap<>(), removals = new TreeMap<>();
+        now.forEach((key, v) -> {
+            String old = was.containsKey(key) ? String.valueOf(was.get(key)) : null, value = String.valueOf(v);
+            if (!value.equals(old)) dependency(edits, path, key + suffix, old, value);
+        });
+        was.forEach((key, v) -> {
+            if (!now.containsKey(key)) dependency(removals, path, key + suffix, String.valueOf(v), null);
+        });
+        changes.addAll(edits.values());
+        changes.addAll(removals.values());
+    }
+
+    private static void dependency(Map<String, Finding> changes, String path, String name, String was, String now) {
+        String change = was == null ? "added" : now == null ? "removed" : "changed";
+        String version = was == null ? now : was;
+        String detail = was == null || now == null ? name + (version.isEmpty() ? "" : " " + version)
+                : name + ": " + (was.isEmpty() ? "no version" : was) + " to " + (now.isEmpty() ? "no version" : now);
+        changes.put(name, new Finding(Finding.Level.NOTE, "dependency " + change, path, Check.brief(detail, MAX_DETAIL, MAX_DETAIL - 3)));
     }
 
     private void lockFiles() {
@@ -1946,9 +1851,9 @@ public final class Integrity {
     private void coverage() {
         for (Change.File f : change.files) {
             String path = f.path();
-            String name = path.substring(path.lastIndexOf('/') + 1);
+            String name = Fs.fileName(path);
             if (name.equals("pom.xml") || name.startsWith("build.gradle")) minimums(path);
-            else if (name.matches("(?:vitest|vite|jest)\\.config\\.[^/]+|package\\.json")) scriptThresholds(path);
+            else if (COVERAGE_CONFIG.matcher(name).matches()) scriptThresholds(path);
         }
     }
 
@@ -1961,7 +1866,7 @@ public final class Integrity {
     }
 
     private void scriptThresholds(String path) {
-        String now = after(path);
+        String now = text(change.head, path);
         if (now == null || !now.toLowerCase().contains("threshold")) return;
         Map<String, Double> was = keyed(removed.getOrDefault(path, List.of()));
         for (Map.Entry<String, Double> e : keyed(added.getOrDefault(path, List.of())).entrySet()) {
@@ -1970,24 +1875,16 @@ public final class Integrity {
         }
     }
 
-    private String before(String path) {
-        return beforeText.computeIfAbsent(path, p -> text(p, change.before(p)));
-    }
-
-    private String after(String path) {
-        return afterText.computeIfAbsent(path, p -> text(p, change.after(p)));
-    }
-
-    private String text(String path, String content) {
+    private String text(String tree, String path) {
+        String object = tree + ":" + path;
+        if (!contents.containsKey(object)) contents.put(object, tree.equals(change.base) ? change.before(path) : change.after(path));
+        String content = contents.get(object);
         if (content == null || content.length() <= MAX_FILE) return content;
+        contents.put(object, null);
         String detail = "larger than " + MAX_FILE / 1_000_000 + " MB, so the scan did not read it";
         if (buildOrScript(path)) problem("too large to scan", path, detail);
         else note("too large to scan", path, detail);
         return null;
-    }
-
-    private static Pattern assertion(String path) {
-        return isJava(path) ? JAVA_ASSERT : SCRIPT_ASSERT;
     }
 
     private static int count(Pattern p, List<String> lines) {
@@ -2002,20 +1899,12 @@ public final class Integrity {
         return n;
     }
 
-    private static Map<String, Object> section(String packageJson, String key) {
-        if (packageJson == null) return Map.of();
+    private static Map<String, Object> manifest(String packageJson) {
         try {
-            return Json.map(Json.at(Json.parse(packageJson), key));
+            return packageJson == null ? Map.of() : Json.map(Json.parse(packageJson));
         } catch (RuntimeException e) {
             return Map.of();
         }
-    }
-
-    private static Set<String> changedKeys(Map<String, Object> was, Map<String, Object> now) {
-        Set<String> keys = new TreeSet<>(was.keySet());
-        keys.addAll(now.keySet());
-        keys.removeIf(k -> String.valueOf(was.get(k)).equals(String.valueOf(now.get(k))));
-        return keys;
     }
 
     static String withoutComments(String xml) {
@@ -2031,8 +1920,12 @@ public final class Integrity {
         }
     }
 
+    private static final Pattern ARTIFACT = Pattern.compile("<artifactId>([^<]*)</artifactId>");
+    private static final Pattern GROUP = Pattern.compile("<groupId>([^<]*)</groupId>");
+    private static final Pattern VERSION = Pattern.compile("<version>([^<]*)</version>");
+
     private static Map<String, String> pomDependencies(String pom) {
-        Map<String, String> out = new TreeMap<>();
+        Map<String, String> out = new HashMap<>();
         if (pom == null) return out;
         String text = withoutComments(pom);
         int at = 0;
@@ -2042,26 +1935,31 @@ public final class Integrity {
             if (close < 0) return out;
             String block = text.substring(open + "<dependency>".length(), close);
             at = close + "</dependency>".length();
-            String artifact = tag(block, "artifactId");
+            String artifact = tag(block, ARTIFACT);
             if (artifact.isEmpty()) continue;
-            String key = out.containsKey(artifact) && !out.get(artifact).equals(tag(block, "version")) ? tag(block, "groupId") + ":" + artifact : artifact;
-            out.put(key, tag(block, "version"));
+            String version = tag(block, VERSION);
+            String key = out.containsKey(artifact) && !out.get(artifact).equals(version) ? tag(block, GROUP) + ":" + artifact : artifact;
+            out.put(key, version);
         }
     }
 
-    private static String tag(String xml, String name) {
+    private static String tag(String xml, Pattern tag) {
         // [^<]* then trim, not \s*([^<]*?)\s*: the two would share a run of white space and try every way of splitting it
-        Matcher m = Pattern.compile("<" + name + ">([^<]*)</" + name + ">").matcher(xml);
+        Matcher m = tag.matcher(xml);
         return m.find() ? m.group(1).trim() : "";
     }
 
     private static List<Double> numbers(Pattern p, List<String> lines) {
         List<Double> out = new ArrayList<>();
+        Matcher m = p.matcher("");
         for (String line : lines) {
-            Matcher m = p.matcher(new Counted(line));
+            m.reset(new Counted(line));
             while (m.find()) {
-                Double d = number(m.group(1) != null ? m.group(1) : m.group(2));
-                if (d != null) out.add(d);
+                try {
+                    out.add(Double.valueOf(m.group(1) != null ? m.group(1) : m.group(2)));
+                } catch (NumberFormatException e) {
+                    // A malformed minimum such as 0..5 gives no threshold to compare.
+                }
             }
         }
         return out;
@@ -2069,34 +1967,16 @@ public final class Integrity {
 
     private static Map<String, Double> keyed(List<String> lines) {
         Map<String, Double> out = new LinkedHashMap<>();
+        Matcher m = SCRIPT_THRESHOLD.matcher("");
         for (String line : lines) {
-            Matcher m = SCRIPT_THRESHOLD.matcher(new Counted(line));
-            while (m.find()) {
-                Double d = number(m.group(2));
-                if (d != null) out.putIfAbsent(m.group(1), d);
-            }
+            m.reset(new Counted(line));
+            while (m.find()) out.putIfAbsent(m.group(1), Double.valueOf(m.group(2)));
         }
         return out;
     }
 
-    private static Double number(String s) {
-        try {
-            return Double.valueOf(s);
-        } catch (NumberFormatException e) {
-            return null;
-        }
-    }
-
     private static String plain(double d) {
         return d == Math.rint(d) ? String.valueOf((long) d) : String.valueOf(d);
-    }
-
-    private static String version(String v) {
-        return v == null || v.isEmpty() ? "" : " " + v;
-    }
-
-    private static String orUnset(String v) {
-        return v == null || v.isEmpty() ? "no version" : v;
     }
 
     private static String word(String status) {
@@ -2107,26 +1987,11 @@ public final class Integrity {
         };
     }
 
-    private static String hitPath(String hit) {
-        int at = hit.indexOf(": ");
-        return at < 0 ? hit : hit.substring(0, at);
-    }
-
-    private static String hitLine(String hit) {
-        int at = hit.indexOf(": ");
-        return at < 0 ? "" : hit.substring(at + 2);
-    }
-
     private void problem(String kind, String path, String detail) {
-        out.add(Finding.problem(kind, path, clip(detail)));
+        out.add(new Finding(Finding.Level.PROBLEM, kind, path, Check.brief(detail, MAX_DETAIL, MAX_DETAIL - 3)));
     }
 
     private void note(String kind, String path, String detail) {
-        out.add(Finding.note(kind, path, clip(detail)));
-    }
-
-    static String clip(String detail) {
-        String line = detail.replaceAll("\\s+", " ").strip();
-        return line.length() <= MAX_DETAIL ? line : line.substring(0, MAX_DETAIL - 3) + "...";
+        out.add(new Finding(Finding.Level.NOTE, kind, path, Check.brief(detail, MAX_DETAIL, MAX_DETAIL - 3)));
     }
 }

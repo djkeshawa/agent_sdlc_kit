@@ -85,4 +85,56 @@
 # name files, and what only names the tool: 5703 not as root, so the floor is 5700.
 # The tool refuses its commands for a person under a coding agent (AgentRun), the guard refuses taking the agent's variables
 # away, and the bare sdlc counts only where a program runs it: 5941 not as root, so the floor is 5938 (the marker rules read in the words of each command, launchers with fresh variables ask).
-5938
+# The outcomes and craft branch, joined with the rules above: the counts in its lines are those of the branch alone.
+# Then 21 for shared Git reads, acceptance locks, UTF-8 rules and names, fingerprints, configuration, globs and JSON.
+# Then 2 for the shared JVM file reads in a pull request report and distinct scenario verdicts.
+# Then 8 for token shapes in lines filtered by their required text, including a mixed-case JDBC URL.
+# Then 4 for the common base and the pre-commit hook reading staged locks together.
+# Then 2 for the limit of a single Git read and the hook retrying a group of large staged tests.
+# Then 3 for names ending in CR, names unsuitable for a line-based Git batch, and mixed file sizes.
+# 5645 not as root, so the floor is 5642.
+# Then 2 for modified UTF-8 in the constant pool, including an unused malformed text.
+# Then 1 for interleaved JVM suites and 2 for Vitest titles shared across files or states.
+# Then 1 for checking the presence of test files shared by separate runs.
+# Then 1 for finding the base branch without a process for every missing ref.
+# Then 1 for reading Vitest environments from both versions in a batch.
+# Then 2 for reporting idioms across boundaries and files in analyse.
+# Then 1 for strict and permissive Unicode escapes in JSON.
+# Then 1 for batching the files that Vitest imports and names as projects.
+# Then 1 for restoring Git replacement settings after a report failure.
+# Then 1 for Jira's subtask and child issue fields.
+# Then 2 for reusing the raw diff in proof and coverage.
+# Then 2 for filtering paths by suffix and required literals.
+# Then 1 for the per-commit inherited test count.
+# Then 1 for reading a commit's parent and tree together.
+# Then 2 for mandate show and check during concurrent edits.
+# Then 1 for the guard's bound on combinations of variable values.
+# Then 17 for links, QA evidence, matching commits, approved snapshots and the review workflow.
+# Then 2 for long arrays and literal shell values in the packaged runtime.
+# Both generated reviewers point directly to the review guide.
+# The team's saved solution and slice come from the same read.
+# Then 4 for recently published and moved pages during discovery.
+# Preserve creative freedom and refine the result before review.
+# The build and one-page evidence agree on current and stale files.
+# The status command scans current files only once.
+# Shared publication rules and the reason for a test failure.
+# Draft assumptions, delegated choices and early alternatives.
+# Grouped proving tests, changed contents, order, missing and unreadable files.
+# An executable LLD scope example and waiting for a delegated result.
+# Keep the goal and required evidence in the implementation handoff and the review blind.
+# Sparse fingerprints with separated omissions, restored files, a broken link and no local files.
+# Creative handoff, direct checks and credit for observed manual results.
+# Revisit partial results, observable data, session scratch and both designers' checks.
+# The paired examples assign all test scenarios exactly once and leave every one visible.
+# The author owns the creative idea and checks that the chosen data exposes a mistake.
+# Check manual evidence, original work and scenario transitions.
+# Interleaved links preserve error order and reflect edits on the next check.
+# Check direct page lookup, issue text and the bound on parent reads.
+# Approval output uses one successful issue type read per command.
+# Required QA evidence, unavailable checks and a corrected report on the same commit.
+# Distinguish observed behavior from committed regression coverage in three roles.
+# First-hand inspection by author and reviewer.
+# A mutation command that changes the files does not certify the build.
+# A mutation command that changes nothing certifies the build. The floor had stayed about 80 below the
+# count since the two branches were joined: 6169 not as root, so the floor is 6166.
+6166

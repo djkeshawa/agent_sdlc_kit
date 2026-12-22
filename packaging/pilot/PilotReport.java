@@ -61,6 +61,7 @@ final class PilotReport {
         boolean incomplete = caught.isEmpty() || !result.unsupported().isEmpty() || !result.notJudged().isEmpty();
         for (String path : result.unsupported()) out.println("UNKNOWN | No supported runner for " + SafeOut.oneLine(path));
         for (String reason : result.notJudged()) out.println("UNKNOWN | " + SafeOut.oneLine(reason));
+        var candidateOnly = result.candidateOnly();
         for (Verdict v : result.verdicts()) {
             Mark mark = mark(v, caught);
             review |= mark == Mark.REVIEW;
@@ -69,7 +70,7 @@ final class PilotReport {
             String test = v.file() + (v.name().isEmpty() ? "" : " > " + v.name());
             out.println(mark + " | " + SafeOut.oneLine(test) + " | " + explain(v.kind()));
             if (!v.detail().isBlank()) out.println("  " + SafeOut.oneLine(v.detail()));
-            if (Witness.candidateOnly(result, v)) out.println("  " + Witness.CANDIDATE_ONLY);
+            if (candidateOnly.test(v)) out.println("  " + Witness.CANDIDATE_ONLY);
         }
         if (caught.isEmpty()) out.println("No changed test showed a failing assertion before and a pass after.");
         out.println("Run the full suite and review correctness separately.");

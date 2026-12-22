@@ -10,13 +10,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.stream.Stream;
 
 import sdlc.core.Ctx;
 import sdlc.core.Locks;
 import sdlc.core.Store;
 import sdlc.core.UsageException;
 import sdlc.core.Work;
+import sdlc.util.Fs;
 import sdlc.util.Glob;
 import sdlc.util.Json;
 import sdlc.util.Proc;
@@ -27,37 +27,32 @@ public final class TestLocks {
 
     public static int lock(String story, String paths) throws IOException {
         Path draft = Work.storyDir(story).resolve("drafts").resolve("acceptance");
-        List<String> tests = Ctx.cfg.list("paths.test");
+        var tests = Glob.matching(Ctx.cfg.list("paths.test"));
         Set<String> files = new LinkedHashSet<>();
         if (Files.isDirectory(draft)) {
-            try (Stream<Path> s = Files.walk(draft)) {
-                List<Path> drafted = s.filter(Files::isRegularFile).sorted().toList();
-                for (Path f : drafted) { // every draft is judged before the first one is copied: a refusal leaves the work tree as it was
-                    String rel = draft.relativize(f).toString().replace('\\', '/');
-                    oddName(rel);
-                    if (!Glob.any(tests, rel)) throw new UsageException("drafted file " + rel + " is not test code (paths.test): acceptance tests only");
-                }
-                for (Path f : drafted) {
-                    String rel = draft.relativize(f).toString().replace('\\', '/');
-                    Path to = Ctx.root.resolve(rel);
-                    sdlc.util.Fs.makeParent(to);
-                    Files.copy(f, to, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                    files.add(rel);
-                }
+            List<Path> drafted = Fs.sortedFiles(draft);
+            // Validate every draft before copying the first one, so a refusal leaves the work tree as it was.
+            for (Path f : drafted) {
+                String rel = Fs.relative(draft, f);
+                oddName(rel);
+                if (!tests.test(rel)) throw new UsageException("drafted file " + rel + " is not test code (paths.test): acceptance tests only");
+            }
+            for (Path f : drafted) {
+                String rel = Fs.relative(draft, f);
+                Path to = Ctx.root.resolve(rel);
+                Fs.makeParent(to);
+                Files.copy(f, to, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                files.add(rel);
             }
         }
         if (!paths.isBlank()) {
-            List<String> globs = List.of(paths.split(","));
-            try (Stream<Path> s = Files.walk(Ctx.root)) {
-                for (Path f : s.filter(Files::isRegularFile).sorted().toList()) {
-                    String rel = Ctx.root.relativize(f).toString().replace('\\', '/');
-                    if (rel.startsWith(".git/") || rel.startsWith(".sdlc/")) continue;
-                    if (Glob.any(globs, rel)) {
-                        oddName(rel);
-                        if (!Glob.any(tests, rel)) throw new UsageException(rel + " is not test code (paths.test): only tests are locked");
-                        files.add(rel);
-                    }
-                }
+            var selected = Glob.matching(List.of(paths.split(",")));
+            for (Path f : Fs.sortedFiles(Ctx.root)) {
+                String rel = Fs.relative(Ctx.root, f);
+                if (rel.startsWith(".git/") || rel.startsWith(".sdlc/") || !selected.test(rel)) continue;
+                oddName(rel);
+                if (!tests.test(rel)) throw new UsageException(rel + " is not test code (paths.test): only tests are locked");
+                files.add(rel);
             }
         }
         Path lockFile = Ctx.root.resolve(Locks.DIR).resolve(story + ".json");
@@ -83,17 +78,16 @@ public final class TestLocks {
     }
 
     public static int status(String story) {
-        Map<String, Locks.Entry> all = Locks.locked(Ctx.root);
-        List<String> broken = Locks.broken(Ctx.root);
+        Locks.Snapshot locks = Locks.current(Ctx.root);
         int n = 0;
-        for (Locks.Entry e : all.values()) {
+        for (Locks.Entry e : locks.entries().values()) {
             if (!story.isBlank() && !story.equals(e.story())) continue;
             n++;
             System.out.println(e.story() + "  " + e.path());
         }
         if (n == 0) System.out.println("No locked acceptance tests" + (story.isBlank() ? "" : " for " + story) + ".");
         List<String> mine = new ArrayList<>();
-        for (String b : broken) if (story.isBlank() || b.contains("(" + story + ")")) mine.add(b);
+        for (String b : locks.broken(Ctx.root)) if (story.isBlank() || b.contains("(" + story + ")")) mine.add(b);
         mine.forEach(b -> System.out.println("BROKEN " + b));
         return mine.isEmpty() ? 0 : 1;
     }

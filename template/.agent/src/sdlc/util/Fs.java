@@ -1,13 +1,40 @@
 package sdlc.util;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
-/** A path's name and parent without a null: Path.getFileName and Path.getParent return null for a root, and getParent for a relative path of one name ("out.png"). */
+/** Shared file operations. Name and parent are non-null even for roots and single-component relative paths. */
 public final class Fs {
     private Fs() {}
+
+    // The next LF or the end of the file. A bare CR stays in the line.
+    public static int lineEnd(String text, int i) {
+        int end = text.indexOf('\n', i);
+        return end < 0 ? text.length() : end;
+    }
+
+    // Like /+$, including its match just before a final line break. Scan the suffix only once.
+    public static String stripTrailingSlashes(String path) {
+        int end = path.length();
+        if (path.endsWith("\r\n")) end -= 2;
+        else if (end > 0 && "\n\r\u0085\u2028\u2029".indexOf(path.charAt(end - 1)) >= 0) end--;
+        int at = end;
+        while (at > 0 && path.charAt(at - 1) == '/') at--;
+        return at == end ? path : path.substring(0, at).concat(path.substring(end));
+    }
+
+    /** The last component of a slash-delimited string. Backslashes here are part of the name. */
+    public static String fileName(String path) {
+        return path.substring(path.lastIndexOf('/') + 1);
+    }
+
+    public static String relative(Path root, Path path) {
+        return root.relativize(path).toString().replace('\\', '/');
+    }
 
     public static String name(Path p) {
         Path n = p.getFileName();
@@ -25,6 +52,14 @@ public final class Fs {
     }
 
     private static final java.nio.file.LinkOption NOFOLLOW = java.nio.file.LinkOption.NOFOLLOW_LINKS;
+
+    /** Read strict UTF-8 without following a link at the file. Null if it exceeds the byte limit. */
+    public static String utf8(Path file, int limit) throws IOException {
+        try (var in = Files.newInputStream(file, NOFOLLOW)) {
+            byte[] bytes = in.readNBytes(limit + 1);
+            return bytes.length > limit ? null : StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+        }
+    }
 
     // Removes the tree at root and says whether nothing of it is left. It does not throw, and it ends: it walks the tree once, depth first, with a
     // stack of its own. Each entry is read once; a folder is given rights at most twice and listed at most twice, and is never gone down again;
@@ -44,7 +79,7 @@ public final class Fs {
             while (!down.isEmpty()) {
                 if (clock.getAsLong() >= deadline) return false;
                 Folder f = down.peek();
-                if (f.next < f.kids.size()) enter(f.kids.get(f.next++), root, down);
+                if (f.kids.hasNext()) enter(f.kids.next(), root, down);
                 else {
                     down.pop();
                     gone(f.path, true, root);
@@ -56,16 +91,7 @@ public final class Fs {
         }
     }
 
-    private static final class Folder {
-        final Path path;
-        final List<Path> kids;
-        int next;
-
-        Folder(Path path, List<Path> kids) {
-            this.path = path;
-            this.kids = kids;
-        }
-    }
+    private record Folder(Path path, java.util.Iterator<Path> kids) {}
 
     // A folder is opened where its owner lacks a right, listed and put on the stack; anything else is deleted now. What cannot be read is left.
     private static void enter(Path p, Path root, java.util.Deque<Folder> down) {
@@ -79,10 +105,10 @@ public final class Fs {
             gone(p, false, root);
             return;
         }
-        if (shut(p)) open(p);
+        open(p, false);
         List<Path> kids = list(p);
-        if (kids == null && open(p)) kids = list(p);
-        down.push(new Folder(p, kids == null ? List.of() : kids));
+        if (kids == null && open(p, true)) kids = list(p);
+        down.push(new Folder(p, kids == null ? java.util.Collections.emptyIterator() : kids.iterator()));
     }
 
     // Deletes one entry whose folder's entries were dealt with; it never goes down into it again.
@@ -93,25 +119,34 @@ public final class Fs {
             if (delete(p)) return true;
         }
         Path up = p.getParent();
-        return up != null && !p.equals(root) && up.startsWith(root) && open(up) && delete(p);
-    }
-
-    // Whether the owner of a folder, read without following a link, lacks the right to read, write or enter it.
-    private static boolean shut(Path dir) {
-        try {
-            java.util.Set<java.nio.file.attribute.PosixFilePermission> rights = Files.getPosixFilePermissions(dir, NOFOLLOW);
-            return !rights.containsAll(OWNER);
-        } catch (IOException | RuntimeException e) {
-            return false;
-        }
+        return up != null && !p.equals(root) && up.startsWith(root) && open(up, true) && delete(p);
     }
 
     private static final List<java.nio.file.attribute.PosixFilePermission> OWNER = List.of(java.nio.file.attribute.PosixFilePermission.OWNER_READ,
             java.nio.file.attribute.PosixFilePermission.OWNER_WRITE, java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE);
 
+    public static List<Path> children(Path dir) throws IOException {
+        try (var paths = Files.list(dir)) {
+            return paths.toList();
+        }
+    }
+
+    public static List<Path> sortedChildren(Path dir, java.util.function.Predicate<Path> keep) throws IOException {
+        try (var paths = Files.list(dir)) {
+            return paths.filter(keep).sorted().toList();
+        }
+    }
+
+    // As with Files.walk followed by isRegularFile, include file links without descending into directory links.
+    public static List<Path> sortedFiles(Path root) throws IOException {
+        try (var paths = Files.find(root, Integer.MAX_VALUE, (p, a) -> a.isRegularFile() || a.isSymbolicLink() && Files.isRegularFile(p))) {
+            return paths.sorted().toList();
+        }
+    }
+
     private static List<Path> list(Path dir) {
-        try (java.util.stream.Stream<Path> s = Files.list(dir)) {
-            return s.toList();
+        try {
+            return children(dir);
         } catch (IOException | RuntimeException e) {
             return null;
         }
@@ -154,34 +189,33 @@ public final class Fs {
 
     // Gives the owner read, write and enter rights on a folder that is no link; whether it could. The JDK sets rights without following a link only
     // by opening the file, which a folder of no rights does not allow: so the rights are set on the path just found to be a folder, not a link.
-    private static boolean open(Path dir) {
+    // Before listing, leave accessible directories alone. On a retry, also clear DOS read-only.
+    private static boolean open(Path dir, boolean retry) {
         try {
             java.nio.file.attribute.PosixFileAttributeView posix = Files.getFileAttributeView(dir, java.nio.file.attribute.PosixFileAttributeView.class, NOFOLLOW);
             if (posix != null) {
                 java.nio.file.attribute.PosixFileAttributes now = posix.readAttributes();
                 if (!now.isDirectory()) return false;
+                if (!retry && now.permissions().containsAll(OWNER)) return true;
                 java.util.Set<java.nio.file.attribute.PosixFilePermission> rights = new java.util.HashSet<>(now.permissions());
                 rights.addAll(OWNER);
                 Files.setPosixFilePermissions(dir, rights);
                 return true;
             }
-            if (!Files.isDirectory(dir, NOFOLLOW)) return false;
-            java.nio.file.attribute.DosFileAttributeView dos = Files.getFileAttributeView(dir, java.nio.file.attribute.DosFileAttributeView.class, NOFOLLOW);
-            if (dos == null) return false;
-            dos.setReadOnly(false);
-            return true;
+            return retry && Files.isDirectory(dir, NOFOLLOW) && writable(dir);
         } catch (IOException | RuntimeException e) {
             return false;
         }
     }
 
     // A file marked read-only (which Windows will not delete) is made writable, never through a link.
-    private static void writable(Path file) {
+    private static boolean writable(Path file) {
         try {
             java.nio.file.attribute.DosFileAttributeView dos = Files.getFileAttributeView(file, java.nio.file.attribute.DosFileAttributeView.class, NOFOLLOW);
             if (dos != null) dos.setReadOnly(false);
+            return dos != null;
         } catch (IOException | RuntimeException e) {
-            // left as it is: the caller sees the file is still there
+            return false;
         }
     }
 }

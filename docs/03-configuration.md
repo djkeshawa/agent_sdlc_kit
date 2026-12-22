@@ -149,7 +149,7 @@ no line break at its end.
 | `catalog.repos` | `[]` | more repositories (`owner/name`) for `catalog sync`, besides `github.relatedRepos` |
 | `tests.lockAcceptance` | `false` | `true`: `task start` refuses until QE has locked the story's acceptance tests (`tests lock`) |
 | `holdout.jenkinsJob` | `""` | QE's Jenkins job that runs the hold-out scenarios against the PR build (on `ci.jenkins.url`); read by `holdout status` |
-| `build.mutation` | `""` | optional mutation test command run by `verify` after the build (e.g. PIT on changed code); non-zero fails verify |
+| `build.mutation` | `""` | optional mutation test command run by `verify` after the build (e.g. PIT on changed code); non-zero fails verify, and so does a command that leaves changed files behind: name a report it writes in `.gitignore` or `verify.ignore` |
 | `lanes.enabled` | `false` | `true`: `tasks create` checks the LLD's `lane:` and `solutionSlice:`, the PR policy refuses contract file changes in a patch-lane story |
 
 ## Coding agents, models and MCP

@@ -5,47 +5,33 @@ import java.util.Map;
 import sdlc.core.Store;
 
 public enum HookFormat {
-    COPILOT {
-        @Override
-        public Map<String, Object> permission(String word, String reason) {
-            return Store.map("permissionDecision", word, "permissionDecisionReason", reason, "hookSpecificOutput", STRICT.permission(word, reason).get("hookSpecificOutput"));
-        }
-
-        @Override
-        public Map<String, Object> context(String event, String text) {
-            return Store.map("additionalContext", text, "hookSpecificOutput", STRICT.context(event, text).get("hookSpecificOutput"));
-        }
-
-        @Override
-        public Map<String, Object> block(String reason) {
-            return Store.map("decision", "block", "reason", reason, "hookSpecificOutput", Store.map("hookEventName", "Stop", "decision", "block", "reason", reason));
-        }
-    },
-
-    STRICT {
-        @Override
-        public Map<String, Object> permission(String word, String reason) {
-            return Store.map("hookSpecificOutput", Store.map("hookEventName", "PreToolUse", "permissionDecision", word, "permissionDecisionReason", reason));
-        }
-
-        @Override
-        public Map<String, Object> context(String event, String text) {
-            return Store.map("hookSpecificOutput", Store.map("hookEventName", event, "additionalContext", text));
-        }
-
-        @Override
-        public Map<String, Object> block(String reason) {
-            return Store.map("decision", "block", "reason", reason);
-        }
-    };
+    COPILOT, STRICT;
 
     public static HookFormat of(String tool) {
         return "claude".equals(tool) || "codex".equals(tool) ? STRICT : COPILOT;
     }
 
-    public abstract Map<String, Object> permission(String word, String reason);
+    public Map<String, Object> permission(String word, String reason) {
+        return output(Store.map("hookEventName", "PreToolUse", "permissionDecision", word, "permissionDecisionReason", reason));
+    }
 
-    public abstract Map<String, Object> context(String event, String text);
+    public Map<String, Object> context(String event, String text) {
+        return output(Store.map("hookEventName", event, "additionalContext", text));
+    }
 
-    public abstract Map<String, Object> block(String reason);
+    public Map<String, Object> block(String reason) {
+        return this == STRICT ? Store.map("decision", "block", "reason", reason)
+                : output(Store.map("hookEventName", "Stop", "decision", "block", "reason", reason));
+    }
+
+    // Copilot also reads the decision or context at the top level.
+    private Map<String, Object> output(Map<String, Object> event) {
+        Map<String, Object> out = Store.map();
+        if (this == COPILOT) {
+            out.putAll(event);
+            out.remove("hookEventName");
+        }
+        out.put("hookSpecificOutput", event);
+        return out;
+    }
 }

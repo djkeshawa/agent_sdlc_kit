@@ -1,16 +1,16 @@
 package sdlc.selftest;
 
+import static sdlc.selftest.TestRepo.commit;
+import static sdlc.selftest.TestRepo.delete;
+import static sdlc.selftest.TestRepo.git;
+import static sdlc.selftest.TestRepo.write;
 import static sdlc.selftest.VitestStartTests.FROM_BOTH;
 import static sdlc.selftest.VitestStartTests.LINE;
 import static sdlc.selftest.VitestStartTests.account;
-import static sdlc.selftest.VitestStartTests.commit;
-import static sdlc.selftest.VitestStartTests.delete;
-import static sdlc.selftest.VitestStartTests.git;
 import static sdlc.selftest.VitestStartTests.line;
 import static sdlc.selftest.VitestStartTests.ran;
 import static sdlc.selftest.VitestStartTests.setup;
 import static sdlc.selftest.VitestStartTests.vitestSays;
-import static sdlc.selftest.VitestStartTests.write;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;

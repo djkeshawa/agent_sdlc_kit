@@ -30,15 +30,16 @@ public final class CoChange {
 
     public int run(List<String> epics, int min) {
         if (epics.isEmpty()) throw new UsageException("usage: sdlc catalog cochange <EPIC> [<EPIC> ...] [--min 2]");
+        Catalog c = Catalog.load();
+        List<String> known = Catalog.knownRepos();
         Map<String, Set<String>> byEpic = new LinkedHashMap<>();
         for (String epic : epics) {
             List<String> keys = Eval.keysOf(w, epic);
             Set<String> comps = new TreeSet<>();
-            for (String repo : GitHub.reposFor(keys, Catalog.knownRepos()).keySet()) comps.add(Catalog.componentOfRepo(repo));
+            for (String repo : GitHub.reposFor(keys, known).keySet()) comps.add(c.componentFor(repo));
             byEpic.put(epic, comps);
             w.console.out(epic + ": " + comps);
         }
-        Catalog c = Catalog.load();
         List<Pair> pairs = pairs(byEpic, declared(c), seen(c));
         StringBuilder sb = new StringBuilder("\n# Components that change together\n\n| Pair | Epics together | Explained by |\n| --- | --- | --- |\n");
         List<Object> json = new ArrayList<>();
@@ -90,9 +91,10 @@ public final class CoChange {
 
     static Set<String> seen(Catalog c) {
         Set<String> out = new TreeSet<>();
+        CatalogScan scan = new CatalogScan(c);
         for (CatalogScan.Edge e : CatalogScan.allEdges()) {
             if (e.kind().equals("provides")) continue;
-            String by = CatalogScan.provider(c, e.target());
+            String by = scan.provider(e.target());
             if (by != null && !by.equals(e.component())) out.add(key(e.component(), by));
         }
         return out;
@@ -104,10 +106,10 @@ public final class CoChange {
         List<Object> edges = new ArrayList<>();
         for (Object o : rows) {
             Map<String, Object> r = Json.map(o);
-            String from = Work.str(r.containsKey("parent") ? r.get("parent") : r.get("from")).strip().toLowerCase(Locale.ROOT);
-            String to = Work.str(r.containsKey("child") ? r.get("child") : r.get("to")).strip().toLowerCase(Locale.ROOT);
+            String from = Work.str(r.getOrDefault("parent", r.get("from"))).strip().toLowerCase(Locale.ROOT);
+            String to = Work.str(r.getOrDefault("child", r.get("to"))).strip().toLowerCase(Locale.ROOT);
             if (from.isBlank() || to.isBlank() || from.equals(to)) continue;
-            String calls = Work.str(r.containsKey("callCount") ? r.get("callCount") : r.getOrDefault("calls", "0"));
+            String calls = Work.str(r.getOrDefault("callCount", r.getOrDefault("calls", "0")));
             edges.add(Store.map("from", from, "kind", "runtime", "target", "host " + to, "file", "traces (" + calls.replaceAll("\\.0$", "") + " calls)", "line", 0));
         }
         Store.write(Catalog.dir().resolve("edges").resolve("runtime.json"), Store.map("component", "runtime", "edges", edges));

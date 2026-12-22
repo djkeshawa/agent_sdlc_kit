@@ -150,7 +150,7 @@ public final class Http {
     }
 
     public static String abbreviate(String s, int max) {
-        return s == null ? "" : s.length() <= max ? s : s.substring(0, max) + "...";
+        return SafeOut.abbreviate(s, max);
     }
 
     public static String query(Map<String, String> params) {

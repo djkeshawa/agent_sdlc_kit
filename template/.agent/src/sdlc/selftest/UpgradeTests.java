@@ -1,6 +1,9 @@
 package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.commit;
+import static sdlc.selftest.TestRepo.delete;
+import static sdlc.selftest.TestRepo.write;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -8,10 +11,8 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.stream.Stream;
 
 import sdlc.cli.Setup;
 import sdlc.cli.Upgrade;
@@ -34,12 +35,9 @@ final class UpgradeTests {
     private record Result(int code, String refusal, String printed) {}
 
     static void run() throws IOException {
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        PrintStream out = System.out;
-        Path kit = Files.createTempDirectory("sdlc-upgrade-kit").toRealPath();
-        System.setOut(new PrintStream(PRINTED, true, StandardCharsets.UTF_8));
-        try {
+        TestRepo.run(repos -> {
+            Path kit = repos.temp("sdlc-upgrade-kit");
+            System.setOut(new PrintStream(PRINTED, true, StandardCharsets.UTF_8));
             Ctx.cfg = Config.parse("stack: java-maven\n");
             write(kit, ".agent/Sdlc.java", "class Sdlc {}\n");
             write(kit, HOOK, "#!/bin/sh\necho kit r2\n");
@@ -47,12 +45,7 @@ final class UpgradeTests {
             write(kit, LLD, "# LLD of the kit, r2\n");
             uncommitted(kit);
             record();
-        } finally {
-            System.setOut(out);
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            delete(kit);
-        }
+        });
     }
 
     // A project at kit r1, committed, with git's own settings for the self tests.
@@ -71,12 +64,6 @@ final class UpgradeTests {
         }
         Ctx.root = repo;
         return repo;
-    }
-
-    private static void commit(Path repo, String message) {
-        Proc.run(repo, "git", "add", "-A");
-        Proc.run(repo, "git", "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
-                "commit", "-q", "-m", message);
     }
 
     private static void uncommitted(Path kit) throws IOException {
@@ -254,23 +241,8 @@ final class UpgradeTests {
         return out;
     }
 
-    private static void write(Path repo, String rel, String text) throws IOException {
-        Path f = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(f);
-        Files.writeString(f, text);
-    }
-
     private static String read(Path repo, String rel) throws IOException {
         Path f = repo.resolve(rel);
         return Files.isRegularFile(f) ? Files.readString(f) : "";
-    }
-
-    private static void delete(Path dir) throws IOException {
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                p.toFile().setWritable(true);
-                Files.deleteIfExists(p);
-            }
-        }
     }
 }

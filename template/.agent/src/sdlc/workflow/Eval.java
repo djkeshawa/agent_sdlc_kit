@@ -44,16 +44,20 @@ public final class Eval {
     public int collect(List<String> epics) throws IOException {
         if (epics.isEmpty()) throw new UsageException("usage: sdlc eval collect <EPIC> [<EPIC> ...]");
         int written = 0;
+        Catalog catalog = null;
+        List<String> known = null;
         for (String epic : epics) {
             if (!Work.isKey(epic)) throw new UsageException("'" + epic + "' is not a Jira key");
             List<String> keys = keysOf(w, epic);
-            Map<String, Integer> repos = GitHub.reposFor(keys, Catalog.knownRepos());
+            if (known == null) known = Catalog.knownRepos();
+            Map<String, Integer> repos = GitHub.reposFor(keys, known);
             if (repos.isEmpty()) {
-                w.console.err(epic + ": no commits found for " + keys + " (commit search with github.org = '" + Ctx.cfg.str("github.org") + "', and every branch of " + Catalog.knownRepos() + "); skipped");
+                w.console.err(epic + ": no commits found for " + keys + " (commit search with github.org = '" + Ctx.cfg.str("github.org") + "', and every branch of " + known + "); skipped");
                 continue;
             }
+            if (catalog == null) catalog = Catalog.load();
             Set<String> components = new TreeSet<>();
-            for (String repo : repos.keySet()) components.add(Catalog.componentOfRepo(repo));
+            for (String repo : repos.keySet()) components.add(catalog.componentFor(repo));
             StringBuilder truth = new StringBuilder("# Ground truth for " + epic + ", collected by `sdlc eval collect`. Review it: remove a repository\n"
                     + "# whose commit only mentioned the key in passing. Hidden from agents; keep a copy outside this repository.\n");
             truth.append("components: [").append(String.join(", ", components)).append("]\nrepos:\n");
@@ -69,13 +73,12 @@ public final class Eval {
     }
 
     static List<String> keysOf(Workflow w, String epic) {
-        List<String> keys = new ArrayList<>(List.of(epic));
+        Set<String> keys = new LinkedHashSet<>(List.of(epic));
         for (IssueTracker.Issue story : w.issues.children(epic)) {
-            if (keys.contains(story.key())) continue;
-            keys.add(story.key());
-            for (IssueTracker.Issue task : w.issues.children(story.key())) if (!keys.contains(task.key())) keys.add(task.key());
+            if (!keys.add(story.key())) continue;
+            for (IssueTracker.Issue task : w.issues.children(story.key())) keys.add(task.key());
         }
-        return keys;
+        return new ArrayList<>(keys);
     }
 
     private String caseText(String epic) {
@@ -102,8 +105,7 @@ public final class Eval {
         String text = render(r);
         Store.writeText(Ctx.work("hidden", "eval", "report.md"), text);
         w.console.out(text);
-        w.console.out("Saved: " + Ctx.rel(Ctx.work("hidden", "eval", "report.md")));
-        return 0;
+        return w.console.done("Saved: " + Ctx.rel(Ctx.work("hidden", "eval", "report.md")));
     }
 
     public static Report report(List<String> wanted) throws IOException {
@@ -117,17 +119,15 @@ public final class Eval {
         }
         if (runs.isEmpty()) throw new UsageException("no answers in " + Ctx.rel(answers()) + "/<run>/<KEY>.yml");
         List<CaseScore> cases = new ArrayList<>();
-        try (Stream<Path> s = Files.list(truthDir)) {
-            for (Path f : s.filter(p -> p.toString().endsWith(".yml")).sorted().toList()) {
-                String key = sdlc.util.Fs.name(f).replaceFirst("\\.yml$", "");
-                Set<String> truth = components(Files.readString(f));
-                List<Set<String>> answers = new ArrayList<>();
-                for (String run : runs) {
-                    Path a = answer(run, key);
-                    answers.add(a == null ? Set.of() : components(Files.readString(a)));
-                }
-                cases.add(score(key, truth, answers));
+        for (Path f : sdlc.util.Fs.sortedChildren(truthDir, p -> p.toString().endsWith(".yml"))) {
+            String key = sdlc.util.Fs.name(f).replaceFirst("\\.yml$", "");
+            Set<String> truth = components(Files.readString(f));
+            List<Set<String>> answers = new ArrayList<>();
+            for (String run : runs) {
+                Path a = answer(run, key);
+                answers.add(a == null ? Set.of() : components(Files.readString(a)));
             }
+            cases.add(score(key, truth, answers));
         }
         double p = cases.stream().mapToDouble(CaseScore::precision).average().orElse(0);
         double rc = cases.stream().mapToDouble(CaseScore::recall).average().orElse(0);

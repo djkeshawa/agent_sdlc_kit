@@ -84,7 +84,8 @@ public final class Trusted {
     // A rules file at a ref, or null: text that is not UTF-8 is not valid, as in the checkout, and is not read with signs replaced.
     private static String rulesText(String ref, String path) {
         String text = read(ref, path);
-        if (text == null) return null;
+        // Proc reads UTF-8. Only a replacement character needs a second look to tell it from a malformed byte.
+        if (text == null || text.indexOf('\uFFFD') < 0) return text;
         Proc.Raw raw = Proc.raw(Ctx.root, null, 120, "git", "show", ref + ":" + path);
         if (raw.code() != 0) throw new UsageException("cannot read " + path + " at " + shortName(ref) + " (git show)");
         try {

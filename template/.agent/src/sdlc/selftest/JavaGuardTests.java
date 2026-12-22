@@ -47,6 +47,9 @@ final class JavaGuardTests {
         expect("force push", shell("git push -fu origin x"), Decision.Kind.DENY);
         expect("tag", shell("git tag v1.0.0"), Decision.Kind.DENY);
         expect("no-verify", shell("git commit --no-verify -m x"), Decision.Kind.DENY);
+        expect("no-verify inside a short flag bundle", shell("git commit -snm x"), Decision.Kind.DENY);
+        expect("a long option with an n keeps the hooks", shell("git commit --signoff -m x"), Decision.Kind.ALLOW);
+        expect("an attached config key is still checked", shell("git --config-env=core.hooksPath=HOME status"), Decision.Kind.DENY);
         expect("no-verify after --namespace and its value", shell("git --namespace x commit -n -m y"), Decision.Kind.DENY);
         expect("no-verify after -C and its value", shell("git -C . commit -n -m y"), Decision.Kind.DENY);
         expect("no-verify after --config-env and its value", shell("git --config-env color.ui=HOME commit -n -m y"), Decision.Kind.DENY);
@@ -357,6 +360,14 @@ final class JavaGuardTests {
         expect("ps MAVEN_OPTS", shell("$env:MAVEN_OPTS = \"-DskipTests\"; ./mvnw verify"), Decision.Kind.DENY);
         check("verify refuses smuggled flags", EnvRules.buildEnvProblem(Ctx.cfg, "JAVA_TOOL_OPTIONS", "-Dfoo=1 -DskipITs") != null
                 && EnvRules.buildEnvProblem(Ctx.cfg, "MAVEN_OPTS", "-Xmx1g") == null && EnvRules.buildEnvProblem(Ctx.cfg, "PATH", "-DskipTests") == null);
+        var ordered = sdlc.core.Config.parse("build:\n  forbiddenArgs: ['block.*', '[']\n  askArgs: ['[']\n");
+        check("build rules: stop at the first matching argument, before an invalid pattern",
+                EnvRules.buildEnvProblem(ordered, "MAVEN_ARGS", "blockA blockB").contains("`blockA`"));
+        check("build rules: an exact ask argument need not be a valid pattern",
+                "[".equals(ordered.firstBuildMatch("askArgs", java.util.stream.Stream.of("["))));
+        check("build rules: pattern matching starts over for each argument and each command",
+                EnvRules.buildEnvProblem(Ctx.cfg, "MAVEN_ARGS", "-Xmx1g -DskipTests").contains("`-DskipTests`")
+                        && EnvRules.buildEnvProblem(Ctx.cfg, "MAVEN_ARGS", "-Xmx1g verify") == null);
         expect("jacoco haltOnFailure", shell("./mvnw verify -Djacoco.haltOnFailure=false"), Decision.Kind.DENY);
         expect("checkstyle failOnViolation", shell("./mvnw verify -Dcheckstyle.failOnViolation=false"), Decision.Kind.DENY);
         expect("profile switched off asks", shell("./mvnw verify -P!quality"), Decision.Kind.ASK);
@@ -442,6 +453,8 @@ final class JavaGuardTests {
         expect("cd then relative code write", shell("cd src/main/java && echo x > demo/A.java"), Decision.Kind.DENY);
         expect("cd then climb to a guardrail file", shell("cd src && echo x > ../.agent/sdlc.yml"), Decision.Kind.DENY);
         expect("cd then climb to a secret by glob", shell("cd src && cat ../.agent/loc*"), Decision.Kind.DENY);
+        expect("check a relative glob from the original folder too", shell("cd src && cat .agent/loc[ab]l.e*"), Decision.Kind.DENY);
+        expect("a literal folder after cd also uses every possible base", shell("cd src && grep -r TOKEN .agent"), Decision.Kind.DENY);
         expect("cd then substitution glob to a secret", shell("cd src && echo $(cat ../.agent/loc*)"), Decision.Kind.DENY);
         expect("subshell cd does not hide a guardrail write", shell("(cd docs); echo x > AGENTS.md"), Decision.Kind.DENY);
         expect("function cd does not hide a guardrail write", shell("f() { cd docs; }; echo x > .agent/sdlc.yml"), Decision.Kind.DENY);
@@ -625,6 +638,8 @@ final class JavaGuardTests {
         expect("an array of plain words that names a credential file", shell("files=(docs/a.md .agent/local.env); cat \"${files[@]}\""), Decision.Kind.DENY);
         expect("an array of plain words that is a command", shell("c=(rm -rf /); \"${c[@]}\""), Decision.Kind.DENY);
         expect("a credential file added to an array", shell("a=(docs/a.md); a+=(.agent/local.env); cat \"${a[@]}\""), Decision.Kind.DENY);
+        expect("an appended element with a zero-padded index", shell("t=(docs/a.md docs/b.md); t+=(AGENTS.md); echo x >> \"${t[002]}\""), Decision.Kind.DENY);
+        expect("the last element of a long list", shell("t=(" + "docs/a.md ".repeat(999) + "AGENTS.md); echo x >> \"${t[999]}\""), Decision.Kind.DENY);
         expect("a write below the root git names", shell("ROOT=$(git rev-parse --show-toplevel); echo x >> \"$ROOT/docs/a.md\""), Decision.Kind.ALLOW);
         expect("a guardrail file below the root git names", shell("ROOT=$(git rev-parse --show-toplevel); echo x > \"$ROOT/AGENTS.md\""), Decision.Kind.DENY);
         expect("a copy into the folder pwd names", shell("D=$(pwd); cp /tmp/x/AGENTS.md \"$D/\""), Decision.Kind.DENY);
@@ -744,6 +759,9 @@ final class JavaGuardTests {
         expect("two harmless values of one variable", shell("F=docs/a.md; wc -l $F; F=docs/b.md; wc -l $F"), Decision.Kind.ALLOW);
         expect("a counter in a while loop", shell("i=0; while [ $i -lt 3 ]; do echo $i; i=$((i+1)); done"), Decision.Kind.ALLOW);
         expect("more values than the guard follows asks", shell("a=1; a=2; b=1; b=2; c=1; c=2; d=1; d=2; e=1; e=2; f=1; f=2; g=1; g=2; echo $a$b$c$d$e$f$g"), Decision.Kind.ASK);
+        StringBuilder combinations = new StringBuilder();
+        for (int i = 0; i < 64; i++) combinations.append("v").append(i).append("=a; v").append(i).append("=b; ");
+        expect("too many combinations to fit in a long still asks", shell(combinations + "echo done"), Decision.Kind.ASK);
         check("a variable with two values is not known inside $(...)", shell("D=.agent; echo \"$(echo x > $D/sdlc.yml)\"; D=docs").kind() != Decision.Kind.ALLOW);
 
         // IFS set for the rest of the line changes where a variable's value is cut into words.
@@ -1037,6 +1055,29 @@ final class JavaGuardTests {
         Files.writeString(tmp.resolve("docs/test-links/PROJ-1.md"), "| Scenario | Test |\n|---|---|\n| TS-01 | src/test/java/com/acme/orders/RefundTest.java#refundsPaidOrder |\n| TS-02 | src/test/java/com/acme/orders/RefundTest.java#missing |\n");
         List<String> trace = Trace.problems("PROJ-1");
         check("trace finds the missing test only", trace.size() == 1 && trace.get(0).startsWith("TS-02"));
+        Path links = tmp.resolve("docs/test-links/PROJ-1.md");
+        Path suite = tmp.resolve("orders.test.js");
+        Files.writeString(links, "| TS-01 | orders.test.js#paid [today] |\n| TS-02 | orders.test.js#refund |\n");
+        Files.writeString(suite, "test('paid [today]', other); pre_refund(); function refund () {}");
+        check("trace: two names in a file, including a later whole word", Trace.problems("PROJ-1").isEmpty());
+        Files.writeString(suite, "test('paid [today]', other); pre_refund();");
+        check("trace: read the file again next time and respect word boundaries",
+                Trace.problems("PROJ-1").equals(List.of("TS-02: test 'refund' not found in orders.test.js")));
+        t.put("scenarios", List.of("TS-01", "TS-02", "TS-03", "TS-04"));
+        Work.save("PROJ-1", state);
+        Files.writeString(links, "| TS-04 | missing.js |\n| TS-03 | orders.test.js#refund |\n| TS-02 | missing.js |\n| TS-01 | orders.test.js#paid [today] |\n");
+        check("trace: interleaved suites report missing files and tests in scenario order", Trace.problems("PROJ-1").equals(List.of(
+                "TS-02: test file missing.js does not exist", "TS-03: test 'refund' not found in orders.test.js", "TS-04: test file missing.js does not exist")));
+        Files.writeString(tmp.resolve("missing.js"), "");
+        Files.writeString(suite, "test('paid [today]', other); refund();");
+        check("trace: creating and editing interleaved suites takes effect on the next check", Trace.problems("PROJ-1").isEmpty());
+        Files.delete(tmp.resolve("missing.js"));
+        t.put("scenarios", List.of("TS-01", "TS-02"));
+        Work.save("PROJ-1", state);
+        Files.writeString(links, "| TS-01 | manual: inspect the result |\n| TS-02 | other-repo: QE hold-out |\n");
+        TestOutput result = TestOutput.both(() -> Trace.run("PROJ-1"));
+        check("trace: manual and remote scenarios are visible and do not claim execution",
+                result.code() == 0 && result.out().contains("No local test link") && result.out().contains("[TS-01, TS-02]") && result.out().contains("TRACE OK"));
         Store.write(Ctx.work("current.json"), Store.map());
     }
 

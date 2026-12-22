@@ -5,19 +5,21 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import sdlc.core.Console;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.core.Store;
 import sdlc.core.UsageException;
 import sdlc.core.Work;
+import sdlc.util.Digests;
 import sdlc.util.Json;
-import sdlc.util.Proc;
 
 public final class Loops {
     private static final Pattern VERDICT = Pattern.compile("(?m)^\\s*VERDICT:\\s*([A-Z_]+)");
@@ -26,7 +28,7 @@ public final class Loops {
     private static final Pattern CITES = Pattern.compile("(?i)cites\\s+([A-Za-z]+-?[0-9]*|[a-z][a-z -]+?)(?:\\s+-|\\s*$|,)");
     private static final Pattern LOCATION = Pattern.compile("([\\w./\\\\-]+\\.[A-Za-z]+(?::\\d+)?)");
     private static final Pattern REPRO = Pattern.compile("(?i)repro:\\s*\\S.*?->\\s*\\S"); // a command, an arrow, what it printed
-    private static final Pattern CASE = Pattern.compile("(?m)^\\s*-\\s*(TS-[0-9]+)\\s+(PASS|FAIL|SKIPPED)\\b\\s*-?\\s*(.*)$");
+    private static final Pattern CASE = Pattern.compile("(?m)^\\h*-\\h*(TS-[0-9]+)\\h+(PASS|FAIL|SKIPPED)\\b\\h*-?\\h*(.*)$");
 
     private Loops() {}
 
@@ -34,104 +36,89 @@ public final class Loops {
     public static int recordReview(String key, Path report) throws IOException {
         String story = needStory();
         Map<String, Object> state = Work.state(story);
-        List<String> covered = covered(story, state, key);
+        List<Review> covered = covered(story, state, key);
         if (covered.isEmpty()) return refuse("no task of " + story + " is started or approved, so a review of the story covers nothing. Start a task first (java .agent/Sdlc.java task start <TASK>).");
         int max = Ctx.cfg.num("loops.review.max", 5);
-        for (String task : covered) {
-            List<Object> reviews = reviews(state, task);
-            if (reviews.size() >= max && !lastApproved(reviews)) {
-                System.err.println("REFUSED: " + task + " already used all " + max + " review rounds. Hand over to the human (java .agent/Sdlc.java retro " + story + ").");
-                return 1;
-            }
+        for (Review review : covered) {
+            if (review.history.size() >= max && !Gates.lastApproved(review.history))
+                return Console.TERMINAL.fail("REFUSED: " + review.key + " already used all " + max + " review rounds. Hand over to the human (java .agent/Sdlc.java retro " + story + ").");
         }
         String text = Files.readString(report);
         String verdict = match(VERDICT, text);
         String commit = match(COMMIT, text);
-        if (!verdict.equals("APPROVE") && !verdict.equals("CHANGES_REQUESTED")) return refuse("the report has no 'VERDICT: APPROVE' or 'VERDICT: CHANGES_REQUESTED' line");
-        String head = Git.head();
-        if (commit.isEmpty() || !head.startsWith(commit.toLowerCase(Locale.ROOT))) return refuse("REVIEWED_COMMIT (" + commit + ") is not the current HEAD (" + Git.shortHead() + "). Review the current commit.");
+        boolean approved = verdict.equals("APPROVE");
+        if (!approved && !verdict.equals("CHANGES_REQUESTED")) return refuse("the report has no 'VERDICT: APPROVE' or 'VERDICT: CHANGES_REQUESTED' line");
+        Mistakes log = new Mistakes(story);
+        if (commit.isEmpty() || !log.head.startsWith(commit.toLowerCase(Locale.ROOT))) return refuse("REVIEWED_COMMIT (" + commit + ") is not the current HEAD (" + log.commit + "). Review the current commit.");
         int min = Ctx.cfg.num("loops.review.min", 1);
         String reviewed = commitId(commit);
-        if (reviewed.isEmpty()) reviewed = head; // a short sha that became ambiguous: the check above showed it is HEAD's
-        for (String task : covered) {
-            List<Object> reviews = reviews(state, task);
-            if (reviews.isEmpty()) continue;
-            Map<String, Object> previous = Json.obj(reviews.get(reviews.size() - 1));
+        if (reviewed.isEmpty()) reviewed = log.head; // a short sha that became ambiguous: the check above showed it is HEAD's
+        for (Review review : covered) {
+            if (review.history.isEmpty()) continue;
+            Map<String, Object> previous = Gates.last(review.history);
             // One round on the commit approved in the round before it is the confirmation round that loops.review.min asks for.
-            boolean confirmation = "APPROVE".equals(previous.get("verdict")) && reviews.size() < min;
+            boolean confirmation = "APPROVE".equals(previous.get("verdict")) && review.history.size() < min;
             if (sameCommit(previous, reviewed) && !confirmation) {
-                return refuse("REVIEWED_COMMIT (" + commit + ") is the same commit as review round " + reviews.size() + " of " + task + " (" + previous.get("commit")
+                return refuse("REVIEWED_COMMIT (" + commit + ") is the same commit as review round " + review.history.size() + " of " + review.key + " (" + previous.get("commit")
                         + "). A new round reviews a new commit: commit the fix first, then review again. If a person decided the finding and no code changes,"
                         + " the commit is their decision, one line in docs/agent/review-decisions/" + story + ".md. This report did not use up a round.");
             }
         }
         List<String> dirty = Git.dirtyFiles().stream().filter(f -> !f.startsWith(".sdlc/")).map(sdlc.util.SafeOut::oneLine).toList();
         if (!dirty.isEmpty()) return refuse("the working tree has uncommitted changes " + dirty + ". A review covers committed code only (and the reviewer never edits code).");
-        List<String> blocking = new ArrayList<>();
-        Matcher f = FINDING.matcher(text);
-        while (f.find()) if (f.group(1).equals("BLOCKING")) blocking.add(f.group(2).trim());
-        if (verdict.equals("APPROVE") && !blocking.isEmpty()) return refuse("APPROVE with " + blocking.size() + " BLOCKING finding(s) is contradictory");
+        List<String> blocking = FINDING.matcher(text).results().filter(f -> f.group(1).equals("BLOCKING")).map(f -> f.group(2).trim()).toList();
+        if (approved && !blocking.isEmpty()) return refuse("APPROVE with " + blocking.size() + " BLOCKING finding(s) is contradictory");
         List<String> unproven = blocking.stream().filter(b -> !REPRO.matcher(b).find()).map(sdlc.util.SafeOut::oneLine).toList();
         if (!unproven.isEmpty()) {
             return refuse("a finding blocks only when it was reproduced, and these BLOCKING findings name no reproduction: " + String.join("; ", unproven)
                     + ". Add `repro: <command> -> <what it printed>` to each, or mark it ADVISORY.");
         }
-        String sha = Verify.sha256(text);
-        for (String task : covered) {
-            List<Object> reviews = reviews(state, task);
-            if (!reviews.isEmpty() && sha.equals(Json.obj(reviews.get(reviews.size() - 1)).get("sha256"))) {
-                return refuse("the report is identical to round " + reviews.size() + " of " + task + ". Each round is a fresh review by the reviewer.");
+        String sha = Digests.sha256(text);
+        int last = 0, fewest = Integer.MAX_VALUE;
+        for (Review review : covered) {
+            last = Math.max(last, review.history.size() + 1);
+            fewest = Math.min(fewest, review.history.size() + 1);
+            if (sha.equals(Gates.last(review.history).get("sha256"))) {
+                return refuse("the report is identical to round " + review.history.size() + " of " + review.key + ". Each round is a fresh review by the reviewer.");
             }
         }
-        int last = 0;
-        for (String task : covered) last = Math.max(last, reviews(state, task).size() + 1);
-        Path filed = file(story, key + "-review-" + last + ".md", text);
+        String filed = file(story, key + "-review-" + last + ".md", text);
         String at = Instant.now().toString();
         List<String> rounds = new ArrayList<>();
-        int fixed = 0, fewest = Integer.MAX_VALUE;
-        for (String task : covered) {
-            Map<String, Object> t = Work.taskState(state, task);
-            List<Object> reviews = Work.list(t, "reviews");
-            int round = reviews.size() + 1;
-            reviews.add(Store.map("round", round, "commit", Git.shortHead(), "commitId", head, "verdict", verdict, "blocking", blocking.size(), "file", Ctx.rel(filed),
+        for (Review review : covered) {
+            int round = review.history.size() + 1;
+            review.history.add(Store.map("round", round, "commit", log.commit, "commitId", log.head, "verdict", verdict, "blocking", blocking.size(), "file", filed,
                     "sha256", sha, "at", at));
-            rounds.add(task + " (round " + round + ")");
-            fewest = Math.min(fewest, round);
-            t.put("status", verdict.equals("APPROVE") ? "approved" : "started");
-            if (verdict.equals("APPROVE")) fixed += Mistakes.fixAll(story, task, List.of("review", "qa", "ci", "sonar"));
+            rounds.add(review.key + " (round " + round + ")");
+            review.task.put("status", approved ? "approved" : "started");
         }
         boolean ofStory = key.equals(story);
-        for (String b : blocking) Mistakes.found(story, key, "review", last, cites(b), location(b), b);
-        if (ofStory && verdict.equals("APPROVE")) fixed += Mistakes.fixAll(story, story, List.of("review"));
+        for (String b : blocking) log.found(key, "review", last, cites(b), location(b), b);
+        int fixed = approved ? log.reviewed(covered.stream().map(Review::key).toList(), ofStory) : 0;
         Work.save(story, state);
         String what = ofStory ? "the review of " + story + " as a round of " + String.join(", ", rounds) : "review round " + last + " of " + key;
         System.out.println("Recorded " + what + ": " + verdict + " (" + blocking.size() + " blocking finding(s)" + (fixed > 0 ? ", " + fixed + " earlier mistake(s) marked fixed" : "") + ").");
-        if (verdict.equals("APPROVE") && fewest < min) System.out.println("Minimum is " + min + " rounds: run a confirmation round (implementer re-checks, then review again).");
-        else if (!verdict.equals("APPROVE")) System.out.println(last >= max ? "That was the last allowed round: hand over to the human." : blocking.stream().anyMatch(b -> b.contains("SAME CLASS AS round"))
+        if (approved && fewest < min) System.out.println("Minimum is " + min + " rounds: run a confirmation round (implementer re-checks, then review again).");
+        else if (!approved) System.out.println(last >= max ? "That was the last allowed round: hand over to the human." : blocking.stream().anyMatch(b -> b.contains("SAME CLASS AS round"))
                 ? "A finding is of the same class as an earlier round's: start no implementer run, stop and ask a person. Rounds left: " + (max - last) + "."
                 : "Send the blocking findings to the implementer. Rounds left: " + (max - last) + ".");
         return 0;
     }
 
-    // The tasks a review is a round of: the task named, or for the story's key every task of it that is started or approved.
-    private static List<String> covered(String story, Map<String, Object> state, String key) {
-        if (!key.equals(story)) {
-            if (!Work.tasks(state).containsKey(key)) throw new UsageException(key + " is not a task of " + story + " (java .agent/Sdlc.java status)");
-            return List.of(key);
-        }
-        List<String> out = new ArrayList<>();
-        for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {
-            if (List.of("started", "approved").contains(Work.str(Json.obj(e.getValue()).get("status")))) out.add(e.getKey());
+    private record Review(String key, Map<String, Object> task, List<Object> history) {}
+
+    // One task by key, or all the story's started and approved tasks in recording order.
+    private static List<Review> covered(String story, Map<String, Object> state, String key) {
+        var tasks = Work.tasks(state);
+        boolean all = key.equals(story);
+        if (!all && !tasks.containsKey(key)) throw new UsageException(key + " is not a task of " + story + " (java .agent/Sdlc.java status)");
+        List<Review> out = new ArrayList<>();
+        for (String id : all ? tasks.keySet() : List.of(key)) {
+            if (all && !List.of("started", "approved").contains(Work.str(Json.obj(tasks.get(id)).get("status")))) continue;
+            var task = Work.taskState(state, id);
+            out.add(new Review(id, task, Work.list(task, "reviews")));
         }
         return out;
-    }
-
-    private static List<Object> reviews(Map<String, Object> state, String task) {
-        return Work.list(Work.taskState(state, task), "reviews");
-    }
-
-    private static boolean lastApproved(List<Object> reviews) {
-        return !reviews.isEmpty() && "APPROVE".equals(Json.obj(reviews.get(reviews.size() - 1)).get("verdict"));
     }
 
     public static int recordQa(String story, Path report) throws IOException {
@@ -140,53 +127,58 @@ public final class Loops {
         List<Object> qa = Work.list(state, "qa");
         int max = Ctx.cfg.num("loops.qa.max", 3);
         long failed = qa.stream().filter(r -> "FAIL".equals(Json.obj(r).get("verdict"))).count();
-        if (failed >= max) {
-            System.err.println("REFUSED: the QA loop used all " + max + " failed rounds. Hand over to the human.");
-            return 1;
-        }
+        if (failed >= max) return Console.TERMINAL.fail("REFUSED: the QA loop used all " + max + " failed rounds. Hand over to the human.");
         String text = Files.readString(report);
         String verdict = match(VERDICT, text);
         if (!verdict.equals("PASS") && !verdict.equals("FAIL")) return refuse("the report has no 'VERDICT: PASS' or 'VERDICT: FAIL' line");
-        if (!Git.dirtyFiles().stream().filter(x -> !x.startsWith(".sdlc/")).toList().isEmpty()) return refuse("commit the QA tests first; QA is recorded for a commit");
-        String head = Git.head();
+        if (Git.dirtyFiles().stream().anyMatch(x -> !x.startsWith(".sdlc/"))) return refuse("commit the QA tests first; QA is recorded for a commit");
+        Mistakes log = new Mistakes(story);
         // Only failed rounds count against loops.qa.max, so a failed round on the commit of the round before it is the duplicate that would use one up.
-        if (verdict.equals("FAIL") && !qa.isEmpty() && sameCommit(Json.obj(qa.get(qa.size() - 1)), head)) {
-            return refuse("QA round " + qa.size() + " was already recorded for this commit (" + Git.shortHead() + "). A failed round is for a new commit: commit the fix first, then run QA again. This report did not use up a round.");
+        if (verdict.equals("FAIL") && sameCommit(Gates.last(qa), log.head)) {
+            return refuse("QA round " + qa.size() + " was already recorded for this commit (" + log.commit + "). A failed round is for a new commit: commit the fix first, then run QA again. This report did not use up a round.");
         }
         int round = qa.size() + 1;
-        Matcher c = CASE.matcher(text);
+        Map<String, Boolean> confirmed = new LinkedHashMap<>();
         int fails = 0, passes = 0, skipped = 0;
+        Matcher c = CASE.matcher(text);
         while (c.find()) {
+            String id = c.group(1);
+            // A duplicate line cannot establish a single result, even if the last one says PASS.
+            confirmed.merge(id, c.group(2).equals("PASS") && !c.group(3).isBlank(), (first, second) -> false);
             switch (c.group(2)) {
                 case "FAIL" -> {
+                    if (verdict.equals("PASS")) return refuse("VERDICT: PASS with failing cases is contradictory");
                     fails++;
-                    Mistakes.found(story, "", "qa", round, c.group(1), "", c.group(1) + " " + c.group(3).trim());
+                    log.found("", "qa", round, id, "", id + " " + c.group(3).trim());
                 }
                 case "PASS" -> passes++;
                 default -> skipped++;
             }
         }
-        if (verdict.equals("PASS") && fails > 0) return refuse("VERDICT: PASS with failing cases is contradictory");
-        Path filed = file(story, "qa-" + round + ".md", text);
-        qa.add(Store.map("round", round, "commit", Git.shortHead(), "commitId", head, "verdict", verdict, "pass", passes, "fail", fails, "skipped", skipped, "file", Ctx.rel(filed), "at", Instant.now().toString()));
-        if (verdict.equals("PASS")) Mistakes.fixAll(story, null, List.of("qa"));
+        String filed = file(story, "qa-" + round + ".md", text);
+        if (VERDICT.matcher(text).results().skip(1).findAny().isPresent()) confirmed.clear();
+        else confirmed.values().removeIf(v -> !v);
+        var result = Store.map("round", round, "commit", log.commit, "commitId", log.head, "verdict", verdict, "pass", passes, "fail", fails,
+                "skipped", skipped, "confirmed", List.copyOf(confirmed.keySet()), "file", filed, "at", Instant.now().toString());
+        qa.add(result);
+        String warning = Gates.qaWarning(state, result);
+        if (verdict.equals("PASS") && warning.isEmpty()) log.fixAll(List.of("qa"));
         Work.save(story, state);
-        System.out.println("Recorded QA round " + round + ": " + verdict + (passes + fails + skipped > 0 ? " (" + passes + " pass, " + fails + " fail, " + skipped + " skipped)."
+        if (!warning.isEmpty()) System.out.println(warning);
+        return Console.TERMINAL.done("Recorded QA round " + round + ": " + verdict + (passes + fails + skipped > 0 ? " (" + passes + " pass, " + fails + " fail, " + skipped + " skipped)."
                 : ", but no scenario line was read, so no pass or fail count: write one line per scenario, `- TS-05 PASS - <command> - <key output>` (a table is not read)."));
-        return 0;
     }
 
-    private static Path file(String story, String name, String text) {
+    private static String file(String story, String name, String text) {
         Path p = Work.storyDir(story).resolve("rounds").resolve(name);
         Store.writeText(p, text);
-        return p;
+        return Ctx.rel(p);
     }
 
     // The full id of the commit a short or long sha names; empty when git does not know it as one commit.
     static String commitId(String sha) {
         if (sha == null || !sha.matches("[0-9a-fA-F]{4,40}")) return "";
-        Proc p = Proc.run(Ctx.root, "git", "rev-parse", "--verify", "-q", sha + "^{commit}");
-        return p.ok() ? p.out().trim().toLowerCase(Locale.ROOT) : "";
+        return Git.commitId(sha).toLowerCase(Locale.ROOT);
     }
 
     // Whether a recorded round was for the commit with this full id. Rounds recorded before commitId was kept have only
@@ -202,8 +194,7 @@ public final class Loops {
     }
 
     private static int refuse(String why) {
-        System.err.println("NOT RECORDED: " + why);
-        return 1;
+        return Console.TERMINAL.fail("NOT RECORDED: " + why);
     }
 
     static String needStory() {
@@ -218,12 +209,10 @@ public final class Loops {
     }
 
     public static String cites(String finding) {
-        Matcher m = CITES.matcher(finding);
-        return m.find() ? m.group(1).trim() : "";
+        return match(CITES, finding);
     }
 
     public static String location(String finding) {
-        Matcher m = LOCATION.matcher(finding);
-        return m.find() ? m.group(1) : "";
+        return match(LOCATION, finding);
     }
 }

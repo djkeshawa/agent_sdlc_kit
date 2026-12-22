@@ -2,14 +2,10 @@ package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.PrintStream;
 import java.lang.reflect.Proxy;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.function.IntSupplier;
@@ -18,7 +14,6 @@ import java.util.stream.Stream;
 import sdlc.Main;
 import sdlc.cli.HookFormat;
 import sdlc.cli.Hooks;
-import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.util.Json;
 import sdlc.util.Proc;
@@ -34,10 +29,8 @@ final class HookTests {
     private static String out = "";
 
     static void run() throws IOException {
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path repo = Files.createTempDirectory("sdlc-hooktest").toRealPath();
-        try {
+        TestRepo.run(repos -> {
+            Path repo = repos.temp("sdlc-hooktest");
             Proc.run(repo, "git", "init", "-q", "-b", "develop");
             Files.createDirectories(repo.resolve(".agent"));
             Files.writeString(repo.resolve(".agent/sdlc.yml"), "stack: java-maven\n");
@@ -49,16 +42,7 @@ final class HookTests {
             prNotes(repo);
             registered(repo);
             gitHooks(repo);
-        } finally {
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            try (Stream<Path> s = Files.walk(repo)) {
-                for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                    p.toFile().setWritable(true);
-                    Files.deleteIfExists(p);
-                }
-            }
-        }
+        });
     }
 
     // A tool that only read a file changed nothing: no note says it did.
@@ -105,6 +89,11 @@ final class HookTests {
         check("hooks: after gh pr create that made no pull request, the note names each ticket the sync moved" + (out.contains("PROJ-2 -> ") ? "" : " (said " + out.strip() + ")"),
                 code == 0 && out.contains("No open pull request was found for this branch. Jira: PROJ-2 -> In Progress, PROJ-1 -> In Progress.")
                         && !out.contains("nothing moved"));
+        // A damaged audit log must not make a successful update look like nothing moved.
+        Files.write(repo.resolve(".sdlc/logs/sync.jsonl"), new byte[] { (byte) 0xff }, java.nio.file.StandardOpenOption.APPEND);
+        hook(repo, new Fakes.Tracker(), "Bash", create);
+        check("hooks: Jira updates come from this sync even if the history is unreadable",
+                code == 0 && out.contains("PROJ-2 -> In Progress, PROJ-1 -> In Progress.") && !out.contains("nothing moved"));
         // an earlier sync saw pull request #7; gh sees none now (logged out, no network)
         Files.writeString(repo.resolve(".sdlc/PROJ-1/state.json"),
                 "{\"story\":\"PROJ-1\",\"tasks\":{},\"pr\":{\"number\":\"7\",\"url\":\"https://github.test/pull/7\",\"state\":\"OPEN\",\"linked\":\"true\"}}");
@@ -155,6 +144,15 @@ final class HookTests {
                 + (quiet ? "" : " (said " + out.strip() + ")"), quiet);
         check("hooks: doctor says OK for git hooks active, also with core.hooksPath ./.githooks, .githooks/ or the folder's full path", doctor);
         Proc.run(repo, "git", "config", "core.hooksPath", ".githooks");
+        List<List<String>> calls = new java.util.ArrayList<>();
+        try {
+            Proc.watch(calls::add);
+            main(repo, "", "git-hook", "pre-commit");
+        } finally {
+            Proc.watch(null);
+        }
+        check("hooks: without locked tests the hook checks staged files and skips the separate query for deletions",
+                calls.stream().anyMatch(c -> c.contains("--cached")) && calls.stream().noneMatch(c -> c.contains("--diff-filter=D")));
     }
 
     // "*" or nothing: every tool, as both agents read it
@@ -178,16 +176,8 @@ final class HookTests {
     }
 
     private static void capture(IntSupplier run) {
-        PrintStream so = System.out, se = System.err;
-        ByteArrayOutputStream o = new ByteArrayOutputStream(), e = new ByteArrayOutputStream();
-        System.setOut(new PrintStream(o, true, StandardCharsets.UTF_8));
-        System.setErr(new PrintStream(e, true, StandardCharsets.UTF_8));
-        try {
-            code = run.getAsInt();
-        } finally {
-            System.setOut(so);
-            System.setErr(se);
-        }
-        out = o.toString(StandardCharsets.UTF_8).replace("\r\n", "\n") + e.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
+        TestOutput result = TestOutput.both(run::getAsInt);
+        code = result.code();
+        out = result.out() + result.err();
     }
 }

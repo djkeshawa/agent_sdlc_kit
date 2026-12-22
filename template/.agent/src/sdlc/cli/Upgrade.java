@@ -1,23 +1,21 @@
 package sdlc.cli;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.stream.Stream;
 
 import sdlc.core.Ctx;
+import sdlc.core.Git;
 import sdlc.core.Store;
 import sdlc.core.UsageException;
+import sdlc.util.Digests;
+import sdlc.util.Fs;
 import sdlc.util.Glob;
 import sdlc.util.Proc;
 import sdlc.util.SafeOut;
@@ -35,19 +33,19 @@ public final class Upgrade {
     public static int run(String from, String version, boolean check) throws IOException {
         if (from.isBlank()) throw new UsageException("usage: sdlc upgrade --from <kit checkout or git URL> [--version <tag>] [--check]");
         Path tmp = null;
-        Path src;
-        if (from.matches("^(https?://|git@|ssh://).*")) {
-            tmp = Files.createTempDirectory("sdlc-kit");
-            List<String> cmd = new ArrayList<>(List.of("git", "clone", "-q", "--depth", "1"));
-            if (!version.isBlank()) cmd.addAll(List.of("--branch", version));
-            cmd.addAll(List.of("--", from, tmp.toString()));
-            Proc r = Proc.run(Ctx.root, cmd.toArray(new String[0]));
-            if (r.code() != 0) throw new UsageException("could not clone " + from + (version.isBlank() ? "" : " at " + version) + ": " + (r.out() + r.err()).strip());
-            src = tmp;
-        } else {
-            src = Path.of(from).toAbsolutePath().normalize();
-        }
         try {
+            Path src;
+            if (from.matches("^(https?://|git@|ssh://).*")) {
+                tmp = Files.createTempDirectory("sdlc-kit");
+                List<String> cmd = new ArrayList<>(List.of("git", "clone", "-q", "--depth", "1"));
+                if (!version.isBlank()) cmd.addAll(List.of("--branch", version));
+                cmd.addAll(List.of("--", from, tmp.toString()));
+                Proc r = Proc.run(Ctx.root, cmd.toArray(new String[0]));
+                if (r.code() != 0) throw new UsageException("could not clone " + from + (version.isBlank() ? "" : " at " + version) + ": " + (r.out() + r.err()).strip());
+                src = tmp;
+            } else {
+                src = Path.of(from).toAbsolutePath().normalize();
+            }
             Path root = Files.isDirectory(src.resolve("template/.agent")) ? src.resolve("template") : src;
             if (!Files.isRegularFile(root.resolve(".agent/Sdlc.java"))) throw new UsageException(from + " is not the kit (no template/.agent/Sdlc.java or .agent/Sdlc.java)");
             if (root.equals(Ctx.root)) throw new UsageException("--from is this repository");
@@ -78,7 +76,7 @@ public final class Upgrade {
             if (!check) committed(changed, here);
             for (String rel : check ? List.<String>of() : writes) {
                 Path to = Ctx.root.resolve(rel);
-                sdlc.util.Fs.makeParent(to);
+                Fs.makeParent(to);
                 Files.writeString(to, wants.get(rel));
                 if (rel.startsWith(".agent/bin/") || rel.startsWith(".githooks/")) to.toFile().setExecutable(true);
             }
@@ -104,7 +102,7 @@ public final class Upgrade {
             if (!edits.isEmpty()) System.out.println(edits);
             return 0;
         } finally {
-            if (tmp != null) delete(tmp);
+            if (tmp != null && !Fs.removeTree(tmp)) throw new IOException("cannot remove temporary kit checkout " + tmp);
         }
     }
 
@@ -117,24 +115,13 @@ public final class Upgrade {
             throw new UsageException("Upgrade would replace " + files.size() + " file(s) here, but git cannot read this folder as a repository (" + SafeOut.oneLine(why)
                     + "), so their present text would be lost: " + names(files) + ". Nothing was written. Make it a git repository (git init), commit the files, then run upgrade again.");
         }
-        List<String> asked = files.stream().filter(f -> !SafeOut.breaksLine(f)).toList();
-        StringBuilder in = new StringBuilder();
-        asked.forEach(f -> in.append("HEAD:./").append(f).append('\n'));
-        Proc.Raw r = Proc.raw(Ctx.root, in.toString().getBytes(StandardCharsets.UTF_8), 120, "git", "cat-file", "--batch");
-        if (r.code() != 0) throw new UsageException("Upgrade could not read the last commit with git (exit " + r.code() + "). Nothing was written.");
-        byte[] out = r.out();
-        List<String> lost = new ArrayList<>(files);
-        int at = 0;
-        for (String rel : asked) {
-            int end = at;
-            while (end < out.length && out[end] != '\n') end++;
-            String[] head = new String(out, at, end - at, StandardCharsets.UTF_8).split(" ");
-            at = end + 1;
-            if (head.length != 3 || !head[2].matches("\\d{1,9}") || !head[0].matches("[0-9a-f]{40,64}")) continue;
-            int size = Integer.parseInt(head[2]);
-            if (at + size > out.length) break;
-            if (head[1].equals("blob") && lf(new String(out, at, size, StandardCharsets.UTF_8)).equals(lf(here.get(rel)))) lost.remove(rel);
-            at += size + 1;
+        List<String> asked = files.stream().filter(f -> !SafeOut.breaksLine(f)).map(f -> "HEAD:./" + f).toList();
+        Git.Blobs batch = Git.blobs(asked);
+        if (batch.code() != 0) throw new UsageException("Upgrade could not read the last commit with git (exit " + batch.code() + "). Nothing was written.");
+        List<String> lost = new ArrayList<>();
+        for (String rel : files) {
+            String committed = batch.texts().get("HEAD:./" + rel);
+            if (committed == null || !lf(committed).equals(lf(here.get(rel)))) lost.add(rel);
         }
         if (lost.isEmpty()) return;
         throw new UsageException("Upgrade would replace " + lost.size() + " file(s) whose text here is not in the last commit, so it would be lost: "
@@ -158,12 +145,7 @@ public final class Upgrade {
     // Line ends do not count, nor an agent's model line, which upgrade and config apply write from sdlc.yml.
     private static String hash(String rel, String text) {
         String t = lf(text);
-        if (agent(rel)) t = Setup.setModel(t, "");
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(t.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+        return Digests.sha256(agent(rel) ? Setup.setModel(t, "") : t);
     }
 
     private static String names(List<String> files) {
@@ -187,12 +169,10 @@ public final class Upgrade {
     static List<String> owned(Path root) throws IOException {
         List<String> out = new ArrayList<>();
         if (!Files.isDirectory(root)) return out;
-        try (Stream<Path> s = Files.walk(root)) {
-            for (Path p : s.filter(Files::isRegularFile).sorted().toList()) {
-                String rel = root.relativize(p).toString().replace('\\', '/');
-                if (rel.startsWith(".agent/.build/") || rel.startsWith(".git/")) continue;
-                if (Glob.any(OWNED, rel)) out.add(rel);
-            }
+        var owned = Glob.matching(OWNED);
+        for (Path p : Fs.sortedFiles(root)) {
+            String rel = Fs.relative(root, p);
+            if (!rel.startsWith(".agent/.build/") && !rel.startsWith(".git/") && owned.test(rel)) out.add(rel);
         }
         return out;
     }
@@ -200,11 +180,5 @@ public final class Upgrade {
     private static String describe(Path src) {
         Proc r = Proc.run(src, "git", "describe", "--tags", "--always", "--dirty");
         return r.code() == 0 && !r.out().isBlank() ? r.out().strip() : src.toString();
-    }
-
-    private static void delete(Path dir) throws IOException {
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
-        }
     }
 }

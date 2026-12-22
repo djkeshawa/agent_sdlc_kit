@@ -2,16 +2,10 @@ package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.PrintStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
 import java.util.List;
-import java.util.function.Function;
-import java.util.stream.Stream;
 
 import sdlc.Main;
 import sdlc.core.BranchRule;
@@ -35,12 +29,9 @@ final class CliTests {
     private static String err = "";
 
     static void run() throws IOException {
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Function<String, String> savedEnv = Trusted.env;
-        Path repo = Files.createTempDirectory("sdlc-cli").toRealPath();
-        Path source = Files.createTempDirectory("sdlc-cli-source").toRealPath();
-        try {
+        TestRepo.run(repos -> {
+            Path repo = repos.temp("sdlc-cli");
+            Path source = repos.temp("sdlc-cli-source");
             Trusted.env = name -> null;
             Files.createDirectories(repo.resolve(".agent"));
             Files.writeString(repo.resolve(".agent/sdlc.yml"), RULES);
@@ -54,13 +45,26 @@ final class CliTests {
             noTasks(repo);
             otherBranch(repo);
             nextStep(repo);
-        } finally {
-            Trusted.env = savedEnv;
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            delete(repo);
-            delete(source);
-        }
+            analyse(repos.temp("sdlc-cli-analyse"));
+        });
+    }
+
+    private static void analyse(Path repo) throws IOException {
+        Proc.run(repo, "git", "init", "-q", "-b", "develop");
+        Files.createDirectories(repo.resolve("src/main"));
+        Files.writeString(repo.resolve("src/main/A.java"), """
+                included export default class A
+                export default class B
+                _await await@Valid @Validated @ValidSuffix
+                app.get() router.patch() myapp.delete()
+                """);
+        Files.writeString(repo.resolve("src/main/B.java"), "router.put() await awaitable\n");
+        commit(repo, "README.md");
+        main(repo, "", "analyse");
+        check("analyse: word and line boundaries use the original text", code == 0 && out.contains("- @Valid: 2 ")
+                && out.contains("- async/await: 2 ") && out.contains("- classes: 1 ") && out.contains("- default exports: 1 "));
+        check("analyse: alternatives share a count and show the first example",
+                out.contains("- Express/router routes: 3 (e.g. `src/main/A.java`)"));
     }
 
     // Only start starts and only finish finishes a task: `task help` lost the active task of a trial.
@@ -385,26 +389,9 @@ final class CliTests {
     }
 
     private static void main(Path repo, String stdin, String... args) {
-        PrintStream so = System.out, se = System.err;
-        ByteArrayOutputStream o = new ByteArrayOutputStream(), e = new ByteArrayOutputStream();
-        System.setOut(new PrintStream(o, true, StandardCharsets.UTF_8));
-        System.setErr(new PrintStream(e, true, StandardCharsets.UTF_8));
-        try {
-            code = Main.run(args, stdin, repo);
-        } finally {
-            System.setOut(so);
-            System.setErr(se);
-        }
-        out = o.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
-        err = e.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
-    }
-
-    private static void delete(Path dir) throws IOException {
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                p.toFile().setWritable(true);
-                Files.deleteIfExists(p);
-            }
-        }
+        TestOutput result = TestOutput.both(() -> Main.run(args, stdin, repo));
+        code = result.code();
+        out = result.out();
+        err = result.err();
     }
 }

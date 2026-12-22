@@ -1,6 +1,10 @@
 package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.commit;
+import static sdlc.selftest.TestRepo.delete;
+import static sdlc.selftest.TestRepo.git;
+import static sdlc.selftest.TestRepo.write;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -10,7 +14,6 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,7 +22,6 @@ import java.util.stream.Stream;
 
 import sdlc.cli.Hooks;
 import sdlc.cli.Setup;
-import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.Trusted;
 import sdlc.core.UsageException;
@@ -39,7 +41,7 @@ final class LineBreakNameTests {
 
     private static final PrintStream NOTE = System.out;
     private static final Map<String, String> BREAKS = breaks();
-    private static final String YML = "stack: java-maven\njira:\n  projectKeys: [PROJ]\ntools: [claude]\n";
+    static final String YML = "stack: java-maven\njira:\n  projectKeys: [PROJ]\ntools: [claude]\n";
     static final String AGENT = "---\nname: reviewer\ndescription: 'Reviews.'\ntools: ['read']\n---\nReview.\n";
     private static final String PROMPT = "---\nname: ship-it\ndescription: 'Ships.'\nagent: reviewer\nargument-hint: 'KEY'\n---\nShip.\n";
 
@@ -53,36 +55,31 @@ final class LineBreakNameTests {
         return m;
     }
 
+    static void namesRepo(Path repo) throws IOException {
+        write(repo, ".agent/sdlc.yml", YML);
+        write(repo, "README.md", "# demo\n");
+        write(repo, "src/main/java/demo/pay/In.java", "package demo.pay;\nclass In {}\n");
+        write(repo, ".gitignore", ".sdlc/\n");
+        git(repo, "init", "-q", "-b", "develop");
+        commit(repo, "chore(PROJ-1): the base");
+        git(repo, "update-ref", "refs/remotes/origin/develop", "HEAD");
+        git(repo, "switch", "-q", "-c", "feature/PROJ-1-names");
+        Ctx.init(repo);
+        Trusted.env = Map.<String, String>of()::get;
+    }
+
     static void run() throws IOException {
         matcher();
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path repo = Files.createTempDirectory("sdlc-line-break").toRealPath();
-        PrintStream out = System.out;
-        try {
-            write(repo, ".agent/sdlc.yml", YML);
-            write(repo, "README.md", "# demo\n");
-            write(repo, "src/main/java/demo/pay/In.java", "package demo.pay;\nclass In {}\n");
-            write(repo, ".gitignore", ".sdlc/\n");
-            git(repo, "init", "-q", "-b", "develop");
-            commit(repo, "chore(PROJ-1): the base");
-            git(repo, "update-ref", "refs/remotes/origin/develop", "HEAD");
-            git(repo, "switch", "-q", "-c", "feature/PROJ-1-names");
-            Ctx.init(repo);
-            Trusted.env = Map.<String, String>of()::get;
+        TestRepo.run(repos -> {
+            Path repo = repos.temp("sdlc-line-break");
+            namesRepo(repo);
             guard(repo);
             mandate();
             System.setOut(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
             checkPr(repo);
             configApply(repo);
             testsLock(repo);
-        } finally {
-            System.setOut(out);
-            Trusted.env = System::getenv;
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            delete(repo);
-        }
+        });
     }
 
     // ** (.*), **/ ((?:.*/)?), a trailing /** and the tail (?:/.*)? of every glob take a line break as * ([^/]*) does.
@@ -349,33 +346,5 @@ final class LineBreakNameTests {
             }
         }
         return out;
-    }
-
-    static void write(Path repo, String rel, String text) throws IOException {
-        Path f = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(f);
-        Files.writeString(f, text);
-    }
-
-    static void commit(Path repo, String subject) {
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", subject);
-    }
-
-    static void git(Path repo, String... args) {
-        String[] cmd = new String[args.length + 1];
-        cmd[0] = "git";
-        System.arraycopy(args, 0, cmd, 1, args.length);
-        Proc p = Proc.run(repo, cmd);
-        if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
-    }
-
-    static void delete(Path dir) throws IOException {
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                p.toFile().setWritable(true);
-                Files.deleteIfExists(p);
-            }
-        }
     }
 }

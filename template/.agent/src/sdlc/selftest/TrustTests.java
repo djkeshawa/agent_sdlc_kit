@@ -1,18 +1,22 @@
 package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.commit;
+import static sdlc.selftest.TestRepo.delete;
+import static sdlc.selftest.TestRepo.git;
+import static sdlc.selftest.TestRepo.write;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Stream;
 
+import sdlc.cli.GitHooks;
 import sdlc.core.Config;
 import sdlc.core.Ctx;
+import sdlc.core.Git;
 import sdlc.core.Locks;
 import sdlc.core.Trusted;
 import sdlc.core.UsageException;
@@ -26,10 +30,8 @@ final class TrustTests {
     private static final String WEAK = STRICT + "git:\n  branchPattern: \".*\"\n  commitPattern: \".*\"\ntests:\n  requireTestsForMainChanges: false\n";
 
     static void run() throws IOException {
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path repo = Files.createTempDirectory("sdlc-trust").toRealPath();
-        try {
+        TestRepo.run(repos -> {
+            Path repo = repos.temp("sdlc-trust");
             eventBase();
             repository(repo);
             rulesFromTheBase(repo);
@@ -37,21 +39,8 @@ final class TrustTests {
             blinding(repo);
             ownCommitPattern(repo);
             declaredStory(repo);
-        } finally {
-            Trusted.env = System::getenv;
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            delete(repo);
-        }
-    }
-
-    private static void delete(Path dir) throws IOException {
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                p.toFile().setWritable(true);
-                Files.deleteIfExists(p);
-            }
-        }
+            stagedLocks(repos.temp("sdlc-staged-locks"));
+        });
     }
 
     // The sentence of each rule's passing case. A failed rule must say what is wrong, so it never starts with one of these.
@@ -108,8 +97,15 @@ final class TrustTests {
         Ctx.init(repo);
         Config own = Ctx.cfg;
         check("trust: the checkout's rules are the weakened ones", own.str("git.branchPattern").equals(".*"));
-        check("trust: the base branch's rules are read from git, not from the checkout",
-                !Trusted.config("origin/main").str("git.branchPattern").equals(".*") && Trusted.config("origin/bare") == null);
+        List<List<String>> reads = new ArrayList<>();
+        Proc.watch(reads::add);
+        try {
+            check("trust: the base branch's rules are read from git, not from the checkout",
+                    !Trusted.config("origin/main").str("git.branchPattern").equals(".*") && Trusted.config("origin/bare") == null);
+        } finally {
+            Proc.watch(null);
+        }
+        check("trust: ordinary UTF-8 rules are read once", reads.stream().filter(c -> c.contains("show")).count() == 1);
 
         env(Map.of());
         Checks.Result local = Checks.prPolicy(null, false);
@@ -185,9 +181,69 @@ final class TrustTests {
         String latin = rules("refs/remotes/origin/latin");
         check("trust: rules at the base branch that are not UTF-8 are not valid, as in the checkout (said " + latin + ")",
                 latin.equals(".agent/sdlc.yml at the tip of the base branch origin/latin is not valid: it is not UTF-8 text"));
+        write(repo, ".agent/sdlc.yml", STRICT + "git:\n  branchPattern: \"\uFFFD\"\n");
+        commit(repo, "rules with a literal replacement character");
+        check("trust: an actual U+FFFD is valid UTF-8", Trusted.rules("HEAD").str("git.branchPattern").equals("\uFFFD"));
         write(repo, ".agent/sdlc.yml", WEAK);
         commit(repo, "wip: no org rules");
         env(Map.of());
+    }
+
+    private static void stagedLocks(Path repo) throws IOException {
+        repository(repo);
+        List<String> tests = List.of("test/A", "test/B", "test/C");
+        String text = "caf\u00e9\n", hash = Locks.hashText(text);
+        for (String path : tests) write(repo, path, text);
+        String lock = Locks.DIR + "/PROJ-9.json";
+        write(repo, lock, "{\"story\":\"PROJ-9\",\"files\":{\"test/A\":\"" + hash + "\",\"test/B\":\"" + hash + "\",\"test/C\":\"" + hash + "\"}}");
+        commit(repo, "test(PROJ-9): lock the tests");
+        git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+        git(repo, "switch", "-q", "-c", "feature/PROJ-9");
+        env(Map.of("GITHUB_BASE_REF", "main"));
+        Ctx.init(repo);
+        List<List<String>> commands = new ArrayList<>();
+        int limit = Proc.maxOutput;
+        try {
+            Proc.watch(commands::add);
+            Checks.Result policy = Checks.prPolicy(null, false);
+            check("locks: the branch point and an identical base tip share one lock read",
+                    policy.fails().isEmpty() && commands.stream().filter(c -> c.contains("cat-file")).count() == 1
+                    && commands.stream().filter(c -> c.contains("merge-base")).count() == 1);
+            check("trust: one diff for the paths and a separate patch for the lines",
+                    commands.stream().filter(c -> c.contains("diff")).count() == 2);
+            write(repo, "test/A", "changed\n");
+            write(repo, "test/B", "caf\u00e9\r\n");
+            Files.delete(repo.resolve("test/C"));
+            git(repo, "add", "-A");
+            write(repo, "test/A", text);
+            write(repo, "test/B", "only in the checkout\n");
+            commands.clear();
+            List<String> want = List.of("test/A (PROJ-9): changed", "test/C (PROJ-9): deleted");
+            List<String> staged = List.of("test/B", "test/A"), deleted = List.of("test/C");
+            check("locks: one index read keeps UTF-8, normalizes CRLF, ignores unstaged edits and reports in lock order",
+                    GitHooks.stagedLockProblems(staged, deleted).equals(want) && commands.size() == 1 && commands.get(0).contains("--batch"));
+            // Each reply fits on its own, but both headers and bodies together exceed this limit.
+            commands.clear();
+            Proc.maxOutput = 96;
+            check("locks: an oversized read retries with smaller batches and keeps the same verdict",
+                    GitHooks.stagedLockProblems(staged, deleted).equals(want)
+                    && commands.size() == 3 && commands.stream().allMatch(c -> c.contains("--batch")));
+            Proc.watch(null);
+            Proc.maxOutput = limit;
+            Git.Changes paths = Git.changes("--cached");
+            Proc.maxOutput = 7 * paths.all().size(); // Each test/X and its NUL, without room for the statuses.
+            check("trust: if only the paths fit, the separate Git filters give the same changes",
+                    paths.deleted().equals(deleted) && paths.edited().contains("test/A") && paths.remaining().equals(paths.edited())
+                    && paths.equals(Git.changes("--cached")));
+            Proc.maxOutput = 48;
+            check("locks: the same staged changes are refused when even one batch header and its file exceed the output limit",
+                    GitHooks.stagedLockProblems(staged, deleted).equals(want));
+            check("locks: a missing index entry cannot count as an unchanged test",
+                    GitHooks.stagedLockProblems(List.of("test/C"), List.of()).equals(List.of("test/C (PROJ-9): unreadable")));
+        } finally {
+            Proc.maxOutput = limit;
+            Proc.watch(null);
+        }
     }
 
     private static void locksAddedOnTheBase(Path repo) throws IOException {
@@ -545,12 +601,6 @@ final class TrustTests {
         check("trust: on a developer's machine it is not", Checks.declaredStory("", "feature/PROJ-7-x", fails, warns).equals("PROJ-7") && warns.isEmpty() && fails.isEmpty());
     }
 
-    private static void write(Path repo, String rel, String text) throws IOException {
-        Path f = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(f);
-        Files.writeString(f, text);
-    }
-
     private static String rules(String ref) {
         try {
             Trusted.rules(ref);
@@ -558,18 +608,5 @@ final class TrustTests {
         } catch (RuntimeException e) {
             return e.getMessage();
         }
-    }
-
-    private static void commit(Path repo, String subject) {
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", subject);
-    }
-
-    private static void git(Path repo, String... args) {
-        String[] cmd = new String[args.length + 1];
-        cmd[0] = "git";
-        System.arraycopy(args, 0, cmd, 1, args.length);
-        Proc p = Proc.run(repo, cmd);
-        if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
     }
 }

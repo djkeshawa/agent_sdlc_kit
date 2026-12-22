@@ -66,7 +66,7 @@ final class InstallPlan {
             for (var entry : jar.stream().filter(e -> !e.isDirectory() && e.getName().startsWith("template/")).toList()) {
                 Path to = dir.resolve(entry.getName().substring("template/".length())).normalize();
                 if (!to.startsWith(dir) || to.startsWith(dir.resolve(".git"))) throw new IOException("Invalid template entry");
-                Files.createDirectories(to.getParent());
+                Fs.makeParent(to);
                 try (var in = jar.getInputStream(entry)) { Files.copy(in, to); }
             }
         } catch (java.net.URISyntaxException e) {
@@ -85,7 +85,7 @@ final class InstallPlan {
             for (String rel : APPEND) if (Files.exists(target(rel))) Files.copy(target(rel), dir.resolve(rel));
             // Use the same model, hook, MCP and ignore generation as setup. Run the self-test once on application.
             PrintStream output = System.out;
-            try (PrintStream quiet = new PrintStream(OutputStream.nullOutputStream())) {
+            try (PrintStream quiet = new PrintStream(OutputStream.nullOutputStream(), false, StandardCharsets.UTF_8)) {
                 Ctx.init(dir);
                 System.setOut(quiet);
                 Setup.setup(() -> 0);
@@ -96,7 +96,7 @@ final class InstallPlan {
             try (var paths = Files.walk(dir)) {
                 for (Path p : paths.filter(Files::isRegularFile).sorted().toList()) {
                     if (p.startsWith(dir.resolve(".git")) || p.startsWith(dir.resolve(".sdlc"))) continue;
-                    String rel = dir.relativize(p).toString().replace('\\', '/');
+                    String rel = Fs.relative(dir, p);
                     if (rel.equals(Setup.LESSONS) && Files.exists(target(rel))) continue;
                     offer(rel, Files.readAllBytes(p));
                 }
@@ -154,7 +154,7 @@ final class InstallPlan {
     private void write(String rel) throws IOException {
         Path p = target(rel);
         byte[] bytes = add.get(rel);
-        Files.createDirectories(p.getParent());
+        Fs.makeParent(p);
         if (original.containsKey(rel)) {
             byte[] old = original.get(rel);
             if (!Arrays.equals(Files.readAllBytes(p), old)) throw new UsageException(rel + " changed during preview. Run again.");
@@ -174,7 +174,7 @@ final class InstallPlan {
             throw new UsageException(rel + " appeared during preview. Run again.");
         if (add.containsKey(".gitignore")) write(".gitignore");
         requireIgnored();
-        Files.createDirectories(target(PENDING).getParent());
+        Fs.makeParent(target(PENDING));
         if (settings != null && !resume) {
             Files.writeString(target(PENDING), settings.owner() + "\n" + settings.yaml(), StandardOpenOption.CREATE_NEW);
         }

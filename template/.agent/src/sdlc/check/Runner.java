@@ -1,45 +1,56 @@
 package sdlc.check;
 
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-interface Runner {
+interface Runner extends TestBatch {
+    @Override default Runner owner() { return this; }
+
     String name();
 
-    boolean runs(Path checkout, String path);
+    // A selection ends before the first build can change the checkout.
+    java.util.function.Predicate<String> tests(Path checkout);
+
+    default boolean runs(Path checkout, String path) {
+        return tests(checkout).test(path);
+    }
 
     boolean support(String path);
 
-    Map<String, FileRun> run(Path checkout, List<String> files, int timeoutSeconds);
-
-    default String sharedBySides(Change change, Path checkout, String file) {
-        return null;
+    default java.util.function.Function<String, String> sharedBySides(Change change, Path checkout) {
+        return file -> null;
     }
 
     default void forgetBuilt(Path checkout, List<String> files) {
     }
 
-    // Whether the file's class may be abstract by what is compiled in the checkout now, whoever wrote it: only then does the check build to know.
-    default boolean mayBeAbstract(Path checkout, String file) {
-        return false;
+    // A runner that can select a single reported case. A filter applies to one file only.
+    interface Filtered extends Runner {
+        Alone alone(String file, JUnitXml.Case c);
+        FileRun runAlone(Path checkout, String file, String filter, int timeoutSeconds);
+
+        // The files beside the selected files are not named to the build. Keep their nested classes' results too.
+        Map<String, FileRun> run(Path checkout, List<String> files, List<String> beside, int timeoutSeconds, String filter);
+
+        @Override default Map<String, FileRun> run(Path checkout, List<String> files, int timeoutSeconds) {
+            return run(checkout, files, List.of(), timeoutSeconds, null);
+        }
     }
 
-    // Whether a class file the checkout holds now, whoever wrote it, says the file's class is abstract: only to name the file in a line.
-    default boolean knownAbstract(Path checkout, String file) {
-        return false;
+    // An existing class file can suggest an abstract class. Discovery only trusts a fresh build.
+    interface Inherited extends Filtered {
+        enum ClassHint { ABSTRACT, OTHER, UNKNOWN }
+        ClassHint classHint(Path checkout, String file);
+
+        // Discover concrete subclasses from clean test output only, excluding the files set apart.
+        Map<String, Heirs> abstracts(Path checkout, List<String> files, java.util.Set<String> apart, int timeoutSeconds);
     }
 
-    // Builds the test classes of the files' modules from nothing in the checkout, and reads only what that build wrote: for each file whose class is
-    // abstract (not an interface), the test files that extend it, but for those set apart, or why none is run; for a file whose class cannot be
-    // told abstract or not (its module did not build, say), why. Only a file whose class is not abstract, or is an interface, is not in the answer.
-    default Map<String, Heirs> abstracts(Path checkout, List<String> files, java.util.Set<String> apart, int timeoutSeconds) {
-        return Map.of();
-    }
-
-    // As run, and besides, for each file beside them, the cases its nested classes reported in that run; those files are not named to the runner.
-    default Map<String, FileRun> run(Path checkout, List<String> files, List<String> beside, int timeoutSeconds) {
-        return run(checkout, files, timeoutSeconds);
+    interface Coverage extends Runner {
+        // A JaCoCo run leaves its report at Lines.REPORT in the module. Return null, or why it did not.
+        String coverage(Path checkout, String module, List<String> files, int timeoutSeconds, String session);
     }
 
     // A test file that extends an abstract file: the suite its cases are reported under, the files of the classes above it as far as they were
@@ -56,15 +67,11 @@ interface Runner {
             this(files, why, notes, true, null);
         }
 
-        Heirs(Map<String, Heir> files, String why) {
-            this(files, why, List.of(), true, null);
-        }
-
         // A file whose class is not abstract, or is an interface: nothing to look for.
         static final Heirs CONCRETE = new Heirs(Map.of(), null, List.of());
 
         static Heirs none(String why) {
-            return new Heirs(Map.of(), why);
+            return new Heirs(Map.of(), why, List.of());
         }
 
         // The build may choose the test classes itself, so no class that extends the file is judged: why, as the start of a sentence this ends.
@@ -85,73 +92,68 @@ interface Runner {
         }
     }
 
-    default boolean measuresLines() {
-        return false;
-    }
-
-    // One run of the module's test files with JaCoCo, which leaves its report at Lines.REPORT in the module: null, or why it did not.
-    default String coverage(Path checkout, String module, List<String> files, int timeoutSeconds, String session) {
-        return "this runner does not measure lines";
-    }
-
-    default boolean runsAlone() {
-        return false;
-    }
-
-    // How one reported case of a file is run alone: a filter for the runner, or why it cannot be.
-    default Alone alone(String file, JUnitXml.Case c) {
-        throw new UnsupportedOperationException("this runner runs no test alone");
-    }
-
-    default FileRun runAlone(Path checkout, String file, String filter, int timeoutSeconds) {
-        throw new UnsupportedOperationException("this runner runs no test alone");
-    }
-
     record Alone(String filter, String why) {}
 
     // timedOut: the seconds of the bound the run reached, 0 when it ended. alone: in a run before the change made of single runs, the seconds of the
     // bound the run of the file reached; 0 otherwise.
     // unloaded: where the runner reported the file that did not load as a case of its own, what it said; null otherwise.
-    record FileRun(List<JUnitXml.Case> cases, String problem, boolean broken, String retriesUnknown, int timedOut, int alone, String unloaded, String isolationHint) {
-        FileRun(List<JUnitXml.Case> cases, String problem, boolean broken, String retriesUnknown, int timedOut, int alone, String unloaded) {
-            this(cases, problem, broken, retriesUnknown, timedOut, alone, unloaded, null);
+    record FileRun(Cases report, String problem, boolean broken, String retriesUnknown, int timedOut, int alone, String unloaded, String isolationHint) {
+        static FileRun reported(List<JUnitXml.Case> cases, String retriesUnknown) {
+            return new FileRun(new Cases(cases), null, false, retriesUnknown, 0, 0, null, null);
+        }
+
+        static FileRun singles(List<JUnitXml.Case> cases, int seconds) {
+            return new FileRun(new Cases(cases), null, false, null, 0, seconds, null, null);
+        }
+
+        List<JUnitXml.Case> cases() {
+            return report.all;
+        }
+
+        FileRun withCases(List<JUnitXml.Case> cases) {
+            return new FileRun(new Cases(cases), problem, broken, retriesUnknown, timedOut, alone, unloaded, isolationHint);
         }
 
         // Keep the established build verdict intact. Only the advisory replay reads this hint.
         FileRun withHint(String hint) {
-            return new FileRun(cases, problem, broken, retriesUnknown, timedOut, alone, unloaded, hint);
-        }
-
-        FileRun(List<JUnitXml.Case> cases, String problem, boolean broken, String retriesUnknown, int timedOut, int alone) {
-            this(cases, problem, broken, retriesUnknown, timedOut, alone, null);
+            return new FileRun(report, problem, broken, retriesUnknown, timedOut, alone, unloaded, hint);
         }
 
         FileRun unloaded(String said) {
-            return new FileRun(cases, problem, broken, retriesUnknown, timedOut, alone, said, isolationHint);
-        }
-
-        FileRun(List<JUnitXml.Case> cases, String problem) {
-            this(cases, problem, false, null, 0, 0);
-        }
-
-        FileRun(List<JUnitXml.Case> cases, String problem, boolean broken) {
-            this(cases, problem, broken, null, 0, 0);
-        }
-
-        FileRun(List<JUnitXml.Case> cases, String problem, boolean broken, String retriesUnknown) {
-            this(cases, problem, broken, retriesUnknown, 0, 0);
+            return new FileRun(report, problem, broken, retriesUnknown, timedOut, alone, said, isolationHint);
         }
 
         static FileRun failed(String problem) {
-            return new FileRun(List.of(), problem, false, null);
+            return new FileRun(Cases.EMPTY, problem, false, null, 0, 0, null, null);
         }
 
         static FileRun broken(String problem) {
-            return new FileRun(List.of(), problem, true, null);
+            return new FileRun(Cases.EMPTY, problem, true, null, 0, 0, null, null);
         }
 
         static FileRun timedOut(int seconds) {
-            return new FileRun(List.of(), "timed out after " + seconds + " s", false, null, seconds, 0);
+            return new FileRun(Cases.EMPTY, "timed out after " + seconds + " s", false, null, seconds, 0, null, null);
+        }
+    }
+
+    // Only a comparison needs the index. Keep all occurrences of a name in report order.
+    final class Cases {
+        static final Cases EMPTY = new Cases(List.of());
+        final List<JUnitXml.Case> all;
+        private volatile Map<String, List<JUnitXml.Case>> index;
+
+        Cases(List<JUnitXml.Case> all) {
+            this.all = List.copyOf(all);
+        }
+
+        Map<String, List<JUnitXml.Case>> byKey() {
+            if (index == null) index = all.stream().collect(java.util.stream.Collectors.groupingBy(
+                    JUnitXml.Case::key, LinkedHashMap::new, java.util.stream.Collectors.toList()));
+            return index;
+        }
+
+        List<JUnitXml.Case> named(String key) {
+            return byKey().getOrDefault(key, List.of());
         }
     }
 }

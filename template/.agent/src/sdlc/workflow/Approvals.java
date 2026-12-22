@@ -8,11 +8,12 @@ import java.util.regex.Pattern;
 import sdlc.core.Ctx;
 import sdlc.core.Markers;
 import sdlc.core.UsageException;
+import sdlc.util.Digests;
 
 public final class Approvals {
     public static final String BOT_MARK = "[sdlc-bot]";
 
-    public record Result(boolean approved, String by, Docs.Doc doc, List<String> reasons, String expectedLine) {}
+    public record Result(boolean approved, String by, Docs.Doc doc, List<String> reasons, String expectedLine, Wiki.Page page) {}
 
     private final Workflow w;
 
@@ -38,21 +39,24 @@ public final class Approvals {
     }
 
     public static String hash(String storage) {
-        return Verify.sha256(storage.replaceAll(">\\s+<", "><").replaceAll("\\s+", " ").trim());
+        return Digests.sha256(storage.replaceAll(">\\s+<", "><").replaceAll("\\s+", " ").trim());
     }
 
     public Result check(String key, String type) {
+        return check(key, type, type.equals("lld") ? typed(key) : Route.FULL);
+    }
+
+    private Result check(String key, String type, Route route) {
         List<String> reasons = new ArrayList<>();
-        Route route = type.equals("lld") ? typed(key) : Route.FULL;
         Docs.Doc doc = w.docs.own(key, type, !route.listed());
         if (doc == null) {
             String space = Ctx.cfg.str("confluence.publish." + type + ".space");
             if (!route.listed()) reasons.add("no " + Docs.label(type) + " titled '" + Docs.title(type, key) + "' (or for a parent issue) in space " + space);
             else reasons.add(key + " is a " + route.type() + ", which takes the one-page route: it needs its own LLD titled '" + Docs.title(type, key) + "' in space " + space
                     + (w.docs.own(key, type) == null ? "" : ", and the LLD of a parent issue does not count") + ". Write it with /design " + key);
-            return new Result(false, "", null, reasons, "");
+            return new Result(false, "", null, reasons, "", null);
         }
-        return checkDoc(doc, type);
+        return checkDoc(doc, w.wiki.page(doc.id()));
     }
 
     public static final String ONE_PAGE = ".agent/templates/bugfix.md";
@@ -107,9 +111,13 @@ public final class Approvals {
                 + "A person approves that page; it is the ticket's only approval.";
     }
 
-    public Result checkDoc(Docs.Doc doc, String type) {
+    Result checkDoc(Docs.Doc doc, Wiki.Page page) {
+        String type = doc.type();
+        if (!doc.id().equals(page.id()) || !doc.title().equalsIgnoreCase(page.title()) || !doc.space().equalsIgnoreCase(page.space())
+                || type.equals("solution") && !doc.ours()) {
+            return new Result(false, "", doc, List.of("the page does not match the expected title and space for " + doc.key()), "", page);
+        }
         List<String> reasons = new ArrayList<>();
-        Wiki.Page page = w.wiki.page(doc.id());
         String expected = line(doc.key(), type, page);
         List<String> approvers = doc.ours() ? Ctx.cfg.list("gates.approvers." + type) : List.of();
         List<String> bots = Ctx.cfg.list("gates.botAccounts");
@@ -127,10 +135,10 @@ public final class Approvals {
             else if (!selfApproval && sameAccount(id, page.author())) reasons.add("comment by " + c.authorName() + ": the person who saved this version of the page cannot approve it; "
                     + "someone else approves (or set gates.allowSelfApproval: true)");
             else if (c.edited()) reasons.add("comment by " + c.authorName() + " was edited; post a fresh one");
-            else return new Result(true, c.authorName() + " on " + c.created(), doc, reasons, expected);
+            else return new Result(true, c.authorName() + " on " + c.created(), doc, reasons, expected, page);
         }
         if (reasons.isEmpty()) reasons.add("no approval comment yet");
-        return new Result(false, "", doc, reasons, expected);
+        return new Result(false, "", doc, reasons, expected, page);
     }
 
     record Earlier(int version, String by) {}
@@ -162,49 +170,60 @@ public final class Approvals {
         return line.replaceAll("\\{(noformat|code)(:[^}]*)?\\}|`", "").strip();
     }
 
-    String statusLine(String key, String type) {
+    String statusLine(Docs.Doc doc, Wiki.Page page) {
         try {
-            Result r = check(key, type);
+            // Label the exact copy in sources. A second lookup can find a later version.
+            Result r = checkDoc(doc, page);
             return r.approved() ? "APPROVED by " + r.by() : "NOT APPROVED (" + String.join("; ", r.reasons()) + ")";
         } catch (RuntimeException e) {
             return "approval unknown (" + e.getMessage() + ")";
         }
     }
 
-    boolean gate(String key, String type) {
+    Result gate(String key, String type) {
+        return gate(key, type, Route.FULL);
+    }
+
+    // A null result stops the caller. Otherwise use the same page we just checked.
+    Result gate(String key, String type, Route route) {
         String mode = Ctx.cfg.str("gates." + type, "required");
+        if (mode.equals("off")) {
+            Docs.Doc doc = w.docs.own(key, type);
+            return new Result(false, "", doc, List.of(), "", doc == null ? null : w.wiki.page(doc.id()));
+        }
+        return decide(key, type, mode, check(key, type, route));
+    }
+
+    boolean allowsSolution(Docs.Doc doc, Wiki.Page page) {
+        String mode = Ctx.cfg.str("gates.solution", "required");
         if (mode.equals("off")) return true;
-        Result r = check(key, type);
+        return decide(doc.key(), "solution", mode, checkDoc(doc, page)) != null;
+    }
+
+    private Result decide(String key, String type, String mode, Result r) {
         if (r.approved()) {
             w.console.out(Docs.label(type) + " of " + r.doc().key() + " APPROVED by " + r.by());
-            return true;
+            return r;
         }
         w.console.err(Docs.label(type) + " of " + key + " is NOT approved: " + String.join("; ", r.reasons()));
         if (!r.expectedLine().isEmpty()) w.console.err("The approver posts this line as a new Jira comment on " + r.doc().key() + ":\n    " + r.expectedLine());
         if (mode.equals("optional")) {
             w.console.err("(gates." + type + " is optional: continuing)");
-            return true;
+            return r;
         }
-        return false;
+        return null;
     }
 
     public int cli(String action, String key, String type) {
         if (action.equals("line")) {
             Docs.Doc d = w.docs.own(key, type);
             if (d == null) throw new UsageException("no published " + Docs.label(type) + " for " + key);
-            w.console.out(line(d.key(), type, w.wiki.page(d.id())));
-            return 0;
+            return w.console.done(line(d.key(), type, w.wiki.page(d.id())));
         }
         Route route = type.equals("solution") ? Route.FULL : route(key);
-        if (type.equals("testDesign") && route.onePage()) {
-            w.console.out(notNeeded(key, route));
-            return 0;
-        }
-        Result r = check(key, type);
-        if (r.approved()) {
-            w.console.out("APPROVED: " + Docs.label(type) + " v" + r.doc().version() + " of " + r.doc().key() + " by " + r.by());
-            return 0;
-        }
+        if (type.equals("testDesign") && route.onePage()) return w.console.done(notNeeded(key, route));
+        Result r = inspect(key, type, route);
+        if (r.approved()) return w.console.done("APPROVED: " + Docs.label(type) + " v" + r.page().version() + " of " + r.doc().key() + " by " + r.by());
         if (!route.note().isEmpty()) w.console.err(route.note());
         w.console.err("NOT APPROVED: " + String.join("; ", r.reasons()));
         if (!r.expectedLine().isEmpty()) w.console.err("Line to post on " + r.doc().key() + ":\n    " + r.expectedLine());
@@ -215,6 +234,11 @@ public final class Approvals {
         return 1;
     }
 
+    // Reuse a known type only within this command. Keep the normal lookup after a failed read.
+    private Result inspect(String key, String type, Route route) {
+        return type.equals("lld") && !route.type().isEmpty() ? check(key, type, route) : check(key, type);
+    }
+
     // The steps of the flow still open for a ticket, in order, as the gates are set: test design, LLD (tasks come from it), then /feature.
     private String next(String key, String type, Result known, Route route) {
         List<String> steps = new ArrayList<>();
@@ -222,7 +246,7 @@ public final class Approvals {
             for (String t : List.of("testDesign", "lld")) {
                 String mode = Ctx.cfg.str("gates." + t, "required");
                 if (t.equals("testDesign") && (mode.equals("off") || route.onePage())) continue;
-                Result r = t.equals(type) ? known : check(key, t);
+                Result r = t.equals(type) ? known : inspect(key, t, route);
                 if (r.doc() == null) steps.add(t.equals("testDesign") ? "/test-design " + key : "/design " + key + (route.onePage() ? " (" + key + " is a " + route.type()
                         + ", which takes the one-page route: one page from " + ONE_PAGE + " with exactly one task, and no test design)" : ""));
                 else if (!r.approved() && mode.equals("required")) steps.add("a person approves the " + (t.equals("lld") ? "LLD" : "test design"));

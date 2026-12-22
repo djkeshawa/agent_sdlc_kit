@@ -1,6 +1,8 @@
 package sdlc.workflow;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -8,31 +10,54 @@ import java.util.TreeMap;
 
 import sdlc.core.Git;
 import sdlc.core.Store;
-import sdlc.core.Work;
+import sdlc.util.Digests;
 import sdlc.util.Http;
 import sdlc.util.Json;
 
 public final class Mistakes {
-    private Mistakes() {}
+    // One log per round. Every event belongs to the commit recorded for that round.
+    private final String story;
+    final String head, commit;
 
-    static void found(String story, String task, String source, int round, String category, String location, String summary) {
-        String id = source + ":" + Verify.sha256(story + task + source + summary.trim().toLowerCase()).substring(0, 10);
-        Store.log("mistakes", Store.map("event", "found", "id", id, "story", story, "task", task, "source", source, "round", round,
-                "category", category, "location", location, "summary", summary, "commit", Git.shortHead()));
+    Mistakes(String story) {
+        this.story = story;
+        head = Git.head();
+        commit = head.substring(0, Math.min(7, head.length()));
     }
 
-    static int fixAll(String story, String task, List<String> sources) {
+    void found(String task, String source, int round, String category, String location, String summary) {
+        String id = source + ":" + Digests.sha256(story + task + source + summary.trim().toLowerCase()).substring(0, 10);
+        Store.log("mistakes", Store.map("event", "found", "id", id, "story", story, "task", task, "source", source, "round", round,
+                "category", category, "location", location, "summary", summary, "commit", commit));
+    }
+
+    // A story review closes findings in task order, then the story's own review findings.
+    int reviewed(List<String> tasks, boolean wholeStory) {
+        Map<String, List<Map<String, Object>>> byTask = new HashMap<>();
+        for (var m : open()) {
+            if (m.get("task") instanceof String task) byTask.computeIfAbsent(task, k -> new ArrayList<>()).add(m);
+        }
         int n = 0;
-        for (Map<String, Object> m : open(story)) {
+        for (String task : tasks) n += fix(byTask.remove(task), List.of("review", "qa", "ci", "sonar"));
+        return wholeStory ? n + fix(byTask.get(story), List.of("review")) : n;
+    }
+
+    void fixAll(List<String> sources) {
+        fix(open(), sources);
+    }
+
+    private int fix(Collection<Map<String, Object>> mistakes, List<String> sources) {
+        if (mistakes == null) return 0;
+        int n = 0;
+        for (var m : mistakes) {
             if (!sources.contains(String.valueOf(m.get("source")))) continue;
-            if (task != null && !task.equals(m.get("task"))) continue;
-            Store.log("mistakes", Store.map("event", "fixed", "id", m.get("id"), "story", story, "task", m.get("task"), "source", m.get("source"), "fixedIn", Git.shortHead()));
+            Store.log("mistakes", Store.map("event", "fixed", "id", m.get("id"), "story", story, "task", m.get("task"), "source", m.get("source"), "fixedIn", commit));
             n++;
         }
         return n;
     }
 
-    static List<Map<String, Object>> open(String story) {
+    private Collection<Map<String, Object>> open() {
         Map<String, Map<String, Object>> byId = new LinkedHashMap<>();
         for (Map<String, Object> e : Store.readLog("mistakes")) {
             if (!story.equals(e.get("story"))) continue;
@@ -40,7 +65,7 @@ public final class Mistakes {
             if ("found".equals(e.get("event"))) byId.put(id, e);
             if ("fixed".equals(e.get("event"))) byId.remove(id);
         }
-        return new ArrayList<>(byId.values());
+        return byId.values();
     }
 
     public static int retro(IssueTracker issues, String story, boolean comment) {
@@ -68,10 +93,8 @@ public final class Mistakes {
         sb.append("By source: ").append(bySource).append('\n');
         if (!byCategory.isEmpty()) sb.append("By rule/category: ").append(byCategory).append('\n');
         if (!story.isEmpty()) {
-            Map<String, Object> state = Work.state(story);
             sb.append("Loops:\n");
             for (String line : Gates.summary(story)) sb.append("  ").append(line).append('\n');
-            if (state.isEmpty()) sb.append("  (no local state)\n");
         }
         sb.append("\nDetails:\n");
         for (Map<String, Object> f : found) {

@@ -4,14 +4,14 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
+
+import sdlc.util.Fs;
 
 // The agent's own scratch folder. Claude Code gives each session one below the system's temp folder
 // (<temp>/claude-<user>/.../scratchpad) and tells the agent to keep its throwaway files there. Below it the agent may write
@@ -41,20 +41,27 @@ final class Scratch {
 
     // The real path of a file or folder below a scratch folder, or null.
     Path below(String word) {
-        if (word == null || word.isBlank() || word.contains("$") || word.contains("`") || FileRules.isGlob(word)) return null;
+        return inTemp(word, true);
+    }
+
+    // The agent may remove its own scratch files and folders. Elsewhere in temp, only one named file.
+    boolean removable(String word, boolean recursive) {
+        return below(word) != null || !recursive && inTemp(word, false) != null;
+    }
+
+    private Path inTemp(String word, boolean scratch) {
+        if (word == null || scratch && word.isBlank() || word.contains("$") || word.contains("`") || FileRules.isGlob(word)) return null;
         try {
-            Path p = Path.of(ShellRules.expandHome(word).replace('\\', '/'));
-            Path abs = (p.isAbsolute() ? p : g.folders.base().resolve(p)).normalize();
-            Path existing = abs;
-            while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) existing = existing.getParent();
-            if (existing == null) return null;
-            Path real = existing.toRealPath().resolve(existing.relativize(abs)).normalize();
-            if (real.startsWith(g.root) || g.root.startsWith(real)) return null;
+            Path abs = g.folders.resolve(scratch ? ShellRules.expandHome(word) : word).normalize();
+            if (!scratch && Files.isSymbolicLink(abs)) return null;
+            Path real = Folders.real(abs);
+            if (real == null || real.startsWith(g.root) || g.root.startsWith(real)) return null;
             for (String t : List.of("/tmp", "/var/tmp", System.getProperty("java.io.tmpdir"))) {
                 Path temp = Path.of(t);
                 if (!Files.isDirectory(temp)) continue;
                 temp = temp.toRealPath();
-                if (!real.startsWith(temp)) continue;
+                if (!real.startsWith(temp) || real.equals(temp)) continue;
+                if (!scratch) return Files.isDirectory(real) ? null : real;
                 Path rel = temp.relativize(real);
                 if (rel.getNameCount() < 3 || !rel.getName(0).toString().startsWith("claude")) continue;
                 for (int i = 1; i < rel.getNameCount() - 1; i++) if (rel.getName(i).toString().equals("scratchpad")) return real;
@@ -78,7 +85,7 @@ final class Scratch {
                 why = "the file is larger than " + LARGEST / 1024 + " KB";
             } else if (!Files.getOwner(file).equals(Files.getOwner(g.root))) {
                 why = "the file belongs to another user";
-            } else if (!runsFirst(name(file))) {
+            } else if (!runsFirst(Fs.name(file))) {
                 why = "the line does something else before it or beside it, or names the file twice, so the file could change before it runs";
             } else if (writesTo(file)) {
                 why = "the line sends its output to the script itself (under another name), which empties the file before it runs";
@@ -96,25 +103,20 @@ final class Scratch {
     // An output file among the script's words that is the script under another name (a link to it): the shell would open
     // and empty it before the script runs. A file that is not there yet cannot be one.
     private boolean writesTo(Path script) throws IOException {
-        String after = line.substring(line.indexOf(name(script)) + name(script).length());
+        String name = Fs.name(script);
+        String after = line.substring(line.indexOf(name) + name.length());
         java.util.regex.Matcher m = OUTPUT.matcher(after);
         while (m.find()) {
             String word = m.group(1).replace("\"", "").replace("'", "");
             if (word.startsWith("&")) continue; // 2>&1
             try {
-                Path p = Path.of(ShellRules.expandHome(word).replace('\\', '/'));
-                Path target = p.isAbsolute() ? p : g.folders.base().resolve(p);
+                Path target = g.folders.resolve(ShellRules.expandHome(word));
                 if (Files.exists(target) && Files.isSameFile(target, script)) return true;
             } catch (RuntimeException e) {
                 return true; // a name the guard cannot read as a path
             }
         }
         return false;
-    }
-
-    private static String name(Path file) {
-        Path n = file.getFileName();
-        return n == null ? "" : n.toString();
     }
 
     private boolean runsFirst(String name) {
@@ -134,13 +136,13 @@ final class Scratch {
             Map<String, String> kept = new LinkedHashMap<>();
             kept.put("file", e.getKey().toString());
             try {
-                String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(e.getValue()));
+                String sha = HexFormat.of().formatHex(sdlc.util.Digests.sha256().digest(e.getValue()));
                 kept.put("sha256", sha);
-                Path copy = folder.resolve(sha.substring(0, 16) + "-" + name(e.getKey()).replaceAll("[^A-Za-z0-9._-]", "_"));
+                Path copy = folder.resolve(sha.substring(0, 16) + "-" + Fs.name(e.getKey()).replaceAll("[^A-Za-z0-9._-]", "_"));
                 Files.createDirectories(folder);
                 if (!Files.exists(copy)) Files.write(copy, e.getValue());
-                kept.put("copy", g.root.relativize(copy).toString().replace('\\', '/'));
-            } catch (IOException | NoSuchAlgorithmException | RuntimeException x) {
+                kept.put("copy", Fs.relative(g.root, copy));
+            } catch (IOException | RuntimeException x) {
                 kept.put("problem", String.valueOf(x));
             }
             out.add(kept);

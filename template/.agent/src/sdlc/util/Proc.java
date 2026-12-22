@@ -143,6 +143,12 @@ public record Proc(int code, String out, String err) {
         return new Proc(r.code(), r.out().text(), r.err().text());
     }
 
+    // A speculative query: give the caller its own bytes, or null to retry if either stream exceeded the limit.
+    public static byte[] capture(Path dir, String... cmd) {
+        Ran r = launch(dir, java.util.Map.of(), null, 120, maxOutput, 0, null, null, cmd);
+        return r.code() == 0 && r.error() == null && r.out().dropped() == 0 && r.err().dropped() == 0 ? r.out().bytes() : null;
+    }
+
     // A program whose input and output are bytes, not text: file names exactly as git holds them, whatever their encoding.
     public record Raw(int code, byte[] out) {
         public Raw {
@@ -156,7 +162,12 @@ public record Proc(int code, String out, String err) {
     }
 
     public static Raw raw(Path dir, byte[] stdin, int timeoutSeconds, String... cmd) {
-        Ran r = launch(dir, java.util.Map.of(), stdin, timeoutSeconds, maxOutput, 0, null, null, cmd);
+        return raw(dir, stdin, timeoutSeconds, maxOutput, cmd);
+    }
+
+    // Bound a speculative read without changing the limit of any other command.
+    public static Raw raw(Path dir, byte[] stdin, int timeoutSeconds, int limit, String... cmd) {
+        Ran r = launch(dir, java.util.Map.of(), stdin, timeoutSeconds, Math.min(limit, maxOutput), 0, null, null, cmd);
         if (r.out() == null || r.error() != null) return new Raw(r.code(), new byte[0]);
         if (r.out().dropped() > 0) return new Raw(TOO_MUCH_OUTPUT, new byte[0]);
         return new Raw(r.code(), r.out().bytes());
@@ -177,20 +188,19 @@ public record Proc(int code, String out, String err) {
                 else pb.environment().put(k, v);
             });
             Process p = pb.start();
-            Thread writer = new Thread(() -> {
+            Runnable input = () -> {
                 try (OutputStream o = p.getOutputStream()) {
                     if (stdin != null) o.write(stdin);
                 } catch (IOException ignored) {
                 }
-            });
+            };
+            // Only a write can fill the pipe. Most Git commands just need EOF.
+            Thread writer = stdin == null || stdin.length == 0 ? null : background(input);
+            if (writer == null) input.run();
             Kept out = new Kept(head, tail, outLines);
             Kept err = new Kept(head, tail, errLines);
-            Thread readErr = new Thread(() -> copy(p.getErrorStream(), err));
-            Thread readOut = new Thread(() -> copy(p.getInputStream(), out));
-            for (Thread t : List.of(writer, readErr, readOut)) t.setDaemon(true);
-            writer.start();
-            readErr.start();
-            readOut.start();
+            Thread readErr = background(() -> copy(p.getErrorStream(), err));
+            Thread readOut = background(() -> copy(p.getInputStream(), out));
             if (!p.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
                 p.descendants().forEach(ProcessHandle::destroyForcibly);
                 p.destroyForcibly();
@@ -199,7 +209,7 @@ public record Proc(int code, String out, String err) {
             }
             readOut.join(5000);
             readErr.join(5000);
-            writer.join(5000);
+            if (writer != null) writer.join(5000);
             return new Ran(p.exitValue(), out, err, null);
         } catch (IOException e) {
             return new Ran(127, null, null, e.toString());
@@ -207,6 +217,13 @@ public record Proc(int code, String out, String err) {
             Thread.currentThread().interrupt();
             return new Ran(130, null, null, "interrupted");
         }
+    }
+
+    private static Thread background(Runnable task) {
+        Thread thread = new Thread(task);
+        thread.setDaemon(true);
+        thread.start();
+        return thread;
     }
 
     // Reads past what is kept: a child must never block on a full pipe.
@@ -220,41 +237,48 @@ public record Proc(int code, String out, String err) {
     }
 
     static final class Kept {
-        private final int head;
-        private final byte[] ring;
+        private static final int PIECE = 16384, OVERLAP = 512;
+        private final int head, tail;
         private final ByteArrayOutputStream first = new ByteArrayOutputStream();
+        private byte[] ring;
         private long total;
         private final Lines listener;
-        private final ByteArrayOutputStream line = new ByteArrayOutputStream();
+        private byte[] line;
+        private int used;
 
         Kept(int head, int tail, Lines listener) {
             this.head = head;
-            this.ring = new byte[tail];
+            // Keep the usual small build output in first alone. Preserve the old array semantics for invalid limits.
+            if (tail < 0 || head < 0) ring = new byte[tail];
+            this.tail = tail;
             this.listener = listener;
         }
 
+        // Split very long lines into overlapping pieces so that a diagnostic spanning a boundary is still seen.
+        private void emit(boolean end) {
+            listener.accept(new String(line, 0, used, StandardCharsets.UTF_8), end);
+            if (!end) System.arraycopy(line, used - OVERLAP, line, 0, OVERLAP);
+            used = end ? 0 : OVERLAP;
+        }
+
         private void lines(byte[] buf, int n) {
-            for (int i = 0; i < n; i++) {
-                if (buf[i] != '\n') {
-                    line.write(buf[i]);
-                    if (line.size() >= 16384) {
-                        byte[] piece = line.toByteArray();
-                        listener.accept(new String(piece, StandardCharsets.UTF_8), false);
-                        line.reset();
-                        line.write(piece, piece.length - 512, 512);
-                    }
-                    continue;
+            for (int at = 0; at < n;) {
+                int from = at, limit = Math.min(n, at + PIECE - used);
+                while (at < limit && buf[at] != '\n') at++;
+                boolean endsLine = at < limit;
+                if (used == 0 && endsLine) listener.accept(new String(buf, from, at - from, StandardCharsets.UTF_8), true);
+                else {
+                    if (line == null) line = new byte[PIECE];
+                    System.arraycopy(buf, from, line, used, at - from);
+                    used += at - from;
+                    if (used == PIECE || endsLine) emit(endsLine);
                 }
-                listener.accept(line.toString(StandardCharsets.UTF_8), true);
-                line.reset();
+                if (endsLine) at++;
             }
         }
 
         synchronized void end() {
-            if (listener != null && line.size() > 0) {
-                listener.accept(line.toString(StandardCharsets.UTF_8), true);
-                line.reset();
-            }
+            if (used > 0) emit(true);
         }
 
         synchronized void write(byte[] buf, int n) {
@@ -263,13 +287,21 @@ public record Proc(int code, String out, String err) {
                 at = (int) Math.min(n, head - total);
                 first.write(buf, 0, at);
             }
-            for (int i = at; i < n && ring.length > 0; i++) ring[(int) ((total + i - head) % ring.length)] = buf[i];
+            // Only the last tail bytes of a chunk can survive. Copy up to the wrap, then from the start.
+            int keep = Math.min(n - at, tail);
+            if (keep > 0) {
+                if (ring == null) ring = new byte[tail];
+                int pos = (int) ((total + n - head - keep) % tail);
+                int firstPart = Math.min(keep, tail - pos);
+                System.arraycopy(buf, n - keep, ring, pos, firstPart);
+                System.arraycopy(buf, n - keep + firstPart, ring, 0, keep - firstPart);
+            }
             if (listener != null) lines(buf, n);
             total += n;
         }
 
         synchronized long dropped() {
-            return Math.max(0, total - head - ring.length);
+            return Math.max(0, total - head - tail);
         }
 
         synchronized byte[] bytes() {
@@ -277,13 +309,19 @@ public record Proc(int code, String out, String err) {
         }
 
         synchronized String text() {
-            if (total <= head) return first.toString(StandardCharsets.UTF_8);
-            long past = total - head;
-            int kept = (int) Math.min(past, ring.length);
-            byte[] last = new byte[kept];
-            for (int i = 0; i < kept; i++) last[i] = ring[(int) ((past - kept + i) % ring.length)];
-            String gap = dropped() == 0 ? "" : "\n... " + dropped() + " bytes of output left out here ...\n";
-            return first.toString(StandardCharsets.UTF_8) + gap + new String(last, StandardCharsets.UTF_8);
+            String prefix = first.toString(StandardCharsets.UTF_8);
+            if (total <= head) return prefix;
+            long skip = dropped();
+            String gap = skip == 0 ? "" : "\n... " + skip + " bytes of output left out here ...\n";
+            if (tail == 0) return prefix + gap;
+            int pos = (int) (skip % tail);
+            byte[] last = ring;
+            if (pos != 0) {
+                last = new byte[tail];
+                System.arraycopy(ring, pos, last, 0, tail - pos);
+                System.arraycopy(ring, 0, last, tail - pos, pos);
+            }
+            return prefix + gap + new String(last, 0, (int) Math.min(total - head, tail), StandardCharsets.UTF_8);
         }
     }
 

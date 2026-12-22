@@ -1,18 +1,19 @@
 package sdlc.workflow;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 
 import sdlc.check.DiffRules;
+import sdlc.check.Integrity;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
+import sdlc.core.Locks;
 import sdlc.core.Trusted;
 import sdlc.core.Work;
 import sdlc.util.Glob;
@@ -40,72 +41,84 @@ public final class Checks {
     }
 
     public static boolean isMainCode(String f) {
-        return Ctx.cfg.list("tests.codeExtensions").contains(ext(f)) && Glob.any(Ctx.cfg.list("paths.main"), f) && !Glob.any(Ctx.cfg.list("paths.test"), f);
+        return mainCode().test(f);
+    }
+
+    public static Predicate<String> mainCode() {
+        List<String> extensions = Ctx.cfg.list("tests.codeExtensions");
+        Predicate<String> main = Glob.matching(Ctx.cfg.list("paths.main")), tests = Glob.matching(Ctx.cfg.list("paths.test"));
+        return f -> extensions.contains(ext(f)) && main.test(f) && !tests.test(f);
     }
 
     public static boolean testsMissing(List<String> files) {
         if (!Ctx.cfg.bool("tests.requireTestsForMainChanges", true)) return false;
-        boolean main = files.stream().anyMatch(Checks::isMainCode);
-        boolean tests = files.stream().anyMatch(f -> Glob.any(Ctx.cfg.list("paths.test"), f));
-        return main && !tests;
+        return files.stream().anyMatch(mainCode()) && files.stream().noneMatch(Glob.matching(Ctx.cfg.list("paths.test")));
     }
 
     public record Result(List<String> passes, List<String> fails, List<String> warns) {
         boolean ok() { return fails.isEmpty(); }
+
+        private Result fail(String message) {
+            fails.add(message);
+            return this;
+        }
+
+        private void check(boolean ok, String pass, String fail) {
+            if (ok) passes.add(pass);
+            else fails.add(fail);
+        }
     }
 
     public static Result prPolicy(String title, boolean withTrace) {
         return prPolicy(title, withTrace, "");
     }
 
-    // In a pull request build the rules are the base branch tip's: a pull request cannot loosen the rules it is judged by.
     public static Result prPolicy(String title, boolean withTrace, String declaredStory) {
+        return prPolicy(title, withTrace, declaredStory, true);
+    }
+
+    // The gates check the build themselves and use only failures. Don't hash the tree for a discarded warning.
+    public static List<String> prFailures(String title, boolean withTrace) {
+        return prPolicy(title, withTrace, "", false).fails();
+    }
+
+    // In a pull request build the rules are the base branch tip's: a pull request cannot loosen the rules it is judged by.
+    private static Result prPolicy(String title, boolean withTrace, String declaredStory, boolean proofWarning) {
         sdlc.core.Config own = Ctx.cfg;
         try {
-            Result r = policy(title, withTrace, declaredStory);
+            Result r = policy(title, withTrace, declaredStory, proofWarning);
             // Each line on one line of printable signs: a changed file's name, a commit subject or the title may hold a line break.
-            return new Result(oneLine(r.passes()), oneLine(r.fails()), oneLine(r.warns()));
+            for (List<String> lines : List.of(r.passes(), r.fails(), r.warns())) lines.replaceAll(SafeOut::oneLine);
+            return r;
         } finally {
             Ctx.cfg = own;
         }
     }
 
-    private static List<String> oneLine(List<String> lines) {
-        return new ArrayList<>(lines.stream().map(SafeOut::oneLine).toList());
-    }
-
-    private static Result policy(String title, boolean withTrace, String declaredStory) {
+    private static Result policy(String title, boolean withTrace, String declaredStory, boolean proofWarning) {
         List<String> passes = new ArrayList<>(), fails = new ArrayList<>(), warns = new ArrayList<>();
+        Result result = new Result(passes, fails, warns);
         String base = Git.base();
         String shown = Trusted.shortName(base);
         String branch = Git.branch();
-        if (!Git.refExists(base)) {
-            fails.add("Base " + shown + " is missing locally: run git fetch origin");
-            return new Result(passes, fails, warns);
-        }
-        if (!Proc.run(Ctx.root, "git", "merge-base", base, "HEAD").ok()) {
-            // without a common ancestor every diff below would fail or be empty, and an empty diff passes every rule
-            fails.add("This checkout has no commit in common with " + shown + " (a shallow clone?): fetch more history, e.g. git fetch --unshallow");
-            return new Result(passes, fails, warns);
-        }
+        Proc tip = Proc.run(Ctx.root, "git", "rev-parse", "--verify", "-q", base);
+        if (!tip.ok()) return result.fail("Base " + shown + " is missing locally: run git fetch origin");
+        Proc common = Proc.run(Ctx.root, "git", "merge-base", base, "HEAD");
+        // Without a common ancestor the diffs would fail or be empty, and an empty diff passes every rule.
+        if (!common.ok()) return result.fail("This checkout has no commit in common with " + shown + " (a shallow clone?): fetch more history, e.g. git fetch --unshallow");
+        String from = common.out().isBlank() ? base : common.out().strip();
         boolean ci = Trusted.inCi();
         if (ci) {
             sdlc.core.Config trusted;
             try {
                 trusted = Trusted.config(base);
-            } catch (sdlc.core.Config.Invalid e) {
-                fails.add("The rules on " + shown + " cannot be read: " + e.file + " is not valid: " + e.reason);
-                return new Result(passes, fails, warns);
             } catch (RuntimeException e) {
-                fails.add("The rules on " + shown + " cannot be read: " + e.getMessage());
-                return new Result(passes, fails, warns);
+                String problem = e instanceof sdlc.core.Config.Invalid bad ? bad.file + " is not valid: " + bad.reason : e.getMessage();
+                return result.fail("The rules on " + shown + " cannot be read: " + problem);
             }
             if (trusted == null) {
-                if (!Trusted.flag(Trusted.FIRST_INSTALLATION)) {
-                    fails.add(shown + " has no .agent/sdlc.yml, so there are no rules to judge this pull request by. For the pull request that installs the kit, "
-                            + "the pipeline sets " + Trusted.FIRST_INSTALLATION + "=true (the pipeline, not the pull request)");
-                    return new Result(passes, fails, warns);
-                }
+                if (!Trusted.flag(Trusted.FIRST_INSTALLATION)) return result.fail(shown + " has no .agent/sdlc.yml, so there are no rules to judge this pull request by. For the pull request that installs the kit, "
+                        + "the pipeline sets " + Trusted.FIRST_INSTALLATION + "=true (the pipeline, not the pull request)");
                 warns.add(shown + " has no .agent/sdlc.yml and the pipeline says this is the first installation (" + Trusted.FIRST_INSTALLATION
                         + "): this pull request's own rules were used (a tech lead reviews it)");
             } else {
@@ -113,19 +126,20 @@ public final class Checks {
                 passes.add("The rules are read from " + shown + ", not from this pull request");
             }
         }
-        check(sdlc.core.BranchRule.ok(branch), "Branch '" + branch + "' matches the naming rule", !sdlc.core.BranchRule.compiles() ? sdlc.core.BranchRule.broken()
-                : "Branch '" + branch + "' does not match the naming rule " + sdlc.core.BranchRule.pattern() + ": make a branch that matches with git switch -c <new-name>", passes, fails);
+        result.check(sdlc.core.BranchRule.ok(branch), "Branch '" + branch + "' matches the naming rule", !sdlc.core.BranchRule.compiles() ? sdlc.core.BranchRule.broken()
+                : "Branch '" + branch + "' does not match the naming rule " + sdlc.core.BranchRule.pattern() + ": make a branch that matches with git switch -c <new-name>");
         if (title != null) {
             Matcher km = Ctx.cfg.keyPattern().matcher(title);
-            check(km.find(), "PR title '" + title + "' names a Jira issue of " + Ctx.cfg.projectKeys(),
-                    "PR title '" + title + "' names no Jira issue of " + Ctx.cfg.projectKeys() + ": put the issue key in the title", passes, fails);
+            result.check(km.find(), "PR title '" + title + "' names a Jira issue of " + Ctx.cfg.projectKeys(),
+                    "PR title '" + title + "' names no Jira issue of " + Ctx.cfg.projectKeys() + ": put the issue key in the title");
         }
         Proc log = Proc.run(Ctx.root, "git", "log", "--no-merges", "--format=%s", base + "..HEAD");
         if (!log.ok()) throw new sdlc.core.UsageException("git log failed (" + log.err().strip() + ")");
         List<String> subjects = Git.lines(log.out());
         String pattern = Ctx.cfg.str("git.commitPattern", ".*");
         String brokenRule = commitRuleBroken();
-        List<String> bad = brokenRule != null ? List.of() : subjects.stream().filter(s -> !s.matches(pattern) && !s.startsWith("fixup! ") && !s.startsWith("Revert \"")).toList();
+        List<String> bad = brokenRule != null ? List.of() : subjects.stream().filter(java.util.regex.Pattern.compile(pattern).asMatchPredicate().negate())
+                .filter(s -> !s.startsWith("fixup! ") && !s.startsWith("Revert \"")).toList();
         String example = "feat(" + (Ctx.cfg.projectKeys().isEmpty() ? "PROJ" : Ctx.cfg.projectKeys().get(0)) + "-123): add refund endpoint";
         // --amend changes only HEAD: it is advised only when HEAD itself, no merge, is one of them. Rewording any other commit rewrites history.
         // A pushed commit that is amended cannot be pushed again without a force push, which the guard refuses. A run in CI or a remote-tracking
@@ -136,51 +150,56 @@ public final class Checks {
                 + (example.matches(pattern) ? "like " + example : "to match " + pattern) + "." : "";
         String stop = ": stop and tell a person that this check stays red until they reword " + (bad.size() == 1 ? "it" : "them") + " or change git.commitPattern.";
         String others = !headBad ? " Change no commit" + stop : bad.size() == 1 ? " If it is pushed, change no commit" + stop : " Change no other commit, nor HEAD if it is pushed" + stop;
-        check(brokenRule == null && bad.isEmpty(), "All " + subjects.size() + " commit subjects follow the format", brokenRule != null ? brokenRule
-                : bad.size() + " of " + subjects.size() + " commit subjects do not follow the format: " + bad + "." + amend + others, passes, fails);
-        List<String> files = Git.changed("--diff-filter=ACMR", base + "...HEAD");
-        List<String> everyChange = Git.changed(base + "...HEAD");
+        result.check(brokenRule == null && bad.isEmpty(), "All " + subjects.size() + " commit subjects follow the format", brokenRule != null ? brokenRule
+                : bad.size() + " of " + subjects.size() + " commit subjects do not follow the format: " + bad + "." + amend + others);
+        Git.Changes diff = Git.changes(base + "...HEAD");
+        List<String> files = diff.edited(), everyChange = diff.all();
         // A name a reader of lines cuts in two (git without -z, a message, a list) is never judged by the rules below: it fails here.
         // Only a name the change leaves behind counts, so a pull request may delete such a file or give it a plain name.
-        List<String> odd = Git.changed("--diff-filter=d", base + "...HEAD").stream().filter(SafeOut::breaksLine).map(SafeOut::oneLine).toList();
-        check(odd.isEmpty(), "No changed file has a line break or a control character in its name",
-                "Changed files have a line break or a control character in their name: " + odd + " (shown as ?). Give them names of printable characters", passes, fails);
-        check(!testsMissing(files), "Main code changes come with test changes", "Main code changes come without test changes: add or change a test for the changed code", passes, fails);
+        List<String> odd = diff.remaining().stream().filter(SafeOut::breaksLine).map(SafeOut::oneLine).toList();
+        result.check(odd.isEmpty(), "No changed file has a line break or a control character in its name",
+                "Changed files have a line break or a control character in their name: " + odd + " (shown as ?). Give them names of printable characters");
+        result.check(!testsMissing(files), "Main code changes come with test changes", "Main code changes come without test changes: add or change a test for the changed code");
         Map<String, List<String>> added = Git.addedLines(Git.patch(base + "...HEAD"));
         Set<String> disabled = new LinkedHashSet<>();
-        for (String hit : disabledTests(added)) if (containsDisabled(sdlc.check.Integrity.withoutBuiltInSwitches(hit.substring(hit.indexOf(": ") + 2)))) disabled.add(hit);
+        Predicate<String> configured = Integrity.configuredSwitch();
+        for (String hit : disabledTests(added)) if (configured.test(hit.substring(hit.indexOf(": ") + 2))) disabled.add(hit);
+        Predicate<String> tests = Integrity.testFiles();
         for (String f : files) {
-            if (!sdlc.check.Integrity.testFile(f, Ctx.cfg.list("paths.test"))) continue;
-            sdlc.check.Integrity.Lint lint = sdlc.check.Integrity.lint(added.getOrDefault(f, List.of()));
+            if (!tests.test(f)) continue;
+            List<String> lines = added.getOrDefault(f, List.of());
+            Integrity.Lint lint = Integrity.lint(lines);
             for (String hit : lint.sure()) disabled.add(f + ": " + hit);
             if (!lint.notes().isEmpty()) {
                 warns.add(f + ": may switch a test off under a condition or in a test's body, or is no switch at all (a text check; sdlc check shows whether a test"
                         + " stopped running): " + lint.notes());
             }
-            int unread = sdlc.check.Integrity.unlinted(added.getOrDefault(f, List.of()));
+            int unread = Integrity.unlinted(lines);
             if (unread > 0) {
-                warns.add(f + ": " + unread + " added line(s) longer than " + sdlc.check.Integrity.LONGEST + " characters were not read for switches (sdlc check runs the file)");
+                warns.add(f + ": " + unread + " added line(s) longer than " + Integrity.LONGEST + " characters were not read for switches (sdlc check runs the file)");
             }
         }
-        check(disabled.isEmpty(), "No switch that turns a test off or focuses one was found on the added test lines (a text check; a test run is the proof)",
-                "A test is switched off or focused on the added test lines: " + disabled + ". Remove the switch and fix the test", passes, fails);
+        result.check(disabled.isEmpty(), "No switch that turns a test off or focuses one was found on the added test lines (a text check; a test run is the proof)",
+                "A test is switched off or focused on the added test lines: " + disabled + ". Remove the switch and fix the test");
         List<String> secrets = secrets(added);
-        check(secrets.isEmpty(), "No secrets added", "Possible secrets added: " + secrets
-                + ". Take them out of the branch's commits and rotate a real key. Not a secret? Ask a person", passes, fails);
+        result.check(secrets.isEmpty(), "No secrets added", "Possible secrets added: " + secrets
+                + ". Take them out of the branch's commits and rotate a real key. Not a secret? Ask a person");
         List<String> state = everyChange.stream().filter(f -> f.startsWith(".sdlc/")).toList();
-        check(state.isEmpty(), "No local state (.sdlc/) is committed", "Local state (.sdlc/) is committed: " + state + ". Ask a person to remove it from the commits (git rm -r --cached .sdlc)", passes, fails);
+        result.check(state.isEmpty(), "No local state (.sdlc/) is committed", "Local state (.sdlc/) is committed: " + state + ". Ask a person to remove it from the commits (git rm -r --cached .sdlc)");
         String story = ci ? "" : Work.currentStory();
         List<String> outside = story.isEmpty() ? null : outsideScope(story, everyChange);
         if (outside != null) {
-            check(outside.isEmpty(), "Changed code stays inside the allowed paths of " + story + "'s tasks", "Changed code is outside the allowed paths of " + story + "'s tasks: " + outside
-                    + ". Change the LLD's task scope and get it re-approved, or move this change to its own story", passes, fails);
+            result.check(outside.isEmpty(), "Changed code stays inside the allowed paths of " + story + "'s tasks", "Changed code is outside the allowed paths of " + story + "'s tasks: " + outside
+                    + ". Change the LLD's task scope and get it re-approved, or move this change to its own story");
         }
-        List<String> broken = sdlc.core.Locks.broken(Ctx.root);
-        if (!sdlc.core.Locks.locked(Ctx.root).isEmpty() || !broken.isEmpty()) {
-            check(broken.isEmpty(), "Locked acceptance tests unchanged", "Locked acceptance tests were changed: " + broken
-                    + ". Restore them: the code must pass them as QE locked them", passes, fails);
+        Locks.Snapshot current = Locks.current(Ctx.root);
+        List<String> broken = current.broken(Ctx.root);
+        if (!current.entries().isEmpty() || !broken.isEmpty()) {
+            result.check(broken.isEmpty(), "Locked acceptance tests unchanged", "Locked acceptance tests were changed: " + broken
+                    + ". Restore them: the code must pass them as QE locked them");
         }
-        List<String> loosened = sdlc.core.Locks.loosened(Ctx.root, Contracts.mergeBase(base));
+        Locks.Snapshot branchPoint = Locks.at(Ctx.root, from);
+        List<String> loosened = current.loosened(branchPoint);
         // Taking a lock away is never the reviewed exception: the test could then be deleted in the same pull request.
         Set<String> removable = Trusted.list(Trusted.LOCKS_REMOVABLE);
         List<String> removed = loosened.stream().filter(l -> l.endsWith(": lock removed") && !removable.contains(storyOf(l))).toList();
@@ -192,57 +211,48 @@ public final class Checks {
         }
         if (!released.isEmpty()) warns.add("acceptance test locks removed, as the pipeline allows (" + Trusted.LOCKS_REMOVABLE + "): " + released + " (QE leads review it, CODEOWNERS)");
         if (!rehashed.isEmpty()) {
-            if (lockOnly(everyChange, Contracts.mergeBase(base))) warns.add("acceptance tests of the base branch are locked again with new content in a lock-only pull request: " + rehashed + " (QE leads review it, CODEOWNERS)");
+            if (lockOnly(everyChange, current, branchPoint)) warns.add("acceptance tests of the base branch are locked again with new content in a lock-only pull request: " + rehashed + " (QE leads review it, CODEOWNERS)");
             else fails.add("Locked acceptance tests keep the lock they have on " + shown + ": " + rehashed
                     + " (QE changes a lock in its own pull request that holds only the lock files and their tests)");
         }
-        String mergeBase = Contracts.mergeBase(base);
-        Map<String, sdlc.core.Locks.Entry> atBranchPoint = sdlc.core.Locks.lockedAt(Ctx.root, mergeBase, new ArrayList<>());
         List<String> lockedOnBase = new ArrayList<>(), relocked = new ArrayList<>();
-        List<String> damagedOnBase = new ArrayList<>();
-        Map<String, sdlc.core.Locks.Entry> onBase = sdlc.core.Locks.lockedAt(Ctx.root, base, damagedOnBase);
-        if (!damagedOnBase.isEmpty()) fails.add("Lock files on " + shown + " cannot be read, so its locked tests cannot be checked: " + damagedOnBase);
-        for (sdlc.core.Locks.Entry e : onBase.values()) {
-            sdlc.core.Locks.Entry before = atBranchPoint.get(e.path());
+        // Reuse a common base only if every lock was read. Failures name the ref that was checked.
+        Locks.Snapshot onBase = from.equals(tip.out().strip()) && branchPoint.damaged().isEmpty() ? branchPoint : Locks.at(Ctx.root, base);
+        if (!onBase.damaged().isEmpty()) fails.add("Lock files on " + shown + " cannot be read, so its locked tests cannot be checked: " + onBase.damaged());
+        Set<String> changed = new LinkedHashSet<>(everyChange);
+        for (Locks.Entry e : onBase.entries().values()) {
+            Locks.Entry before = branchPoint.entries().get(e.path());
             if (before != null && before.hash().equals(e.hash())) continue;
-            if (!everyChange.contains(e.path())) continue;
-            java.nio.file.Path f = Ctx.root.resolve(e.path());
-            String content;
-            try {
-                content = java.nio.file.Files.isRegularFile(f) ? sdlc.core.Locks.hash(java.nio.file.Files.readAllBytes(f)) : "";
-            } catch (java.io.IOException ex) {
-                content = "";
-            }
+            if (!changed.contains(e.path())) continue;
+            String content = java.util.Objects.toString(e.workingHash(Ctx.root), "");
             if (content.equals(e.hash())) continue;
-            sdlc.core.Locks.Entry own = sdlc.core.Locks.locked(Ctx.root).get(e.path());
-            (own != null && own.hash().equals(content) ? relocked : lockedOnBase).add(e.path() + " (" + e.story() + ")");
+            Locks.Entry own = current.entries().get(e.path());
+            (own != null && own.hash().equals(content) ? relocked : lockedOnBase).add(e.label());
         }
         if (!relocked.isEmpty()) {
-            if (lockOnly(everyChange, base)) warns.add("tests locked on " + shown + " are locked again in a lock-only pull request: " + relocked + " (QE leads review it, CODEOWNERS)");
+            if (lockOnly(everyChange, current, onBase)) warns.add("tests locked on " + shown + " are locked again in a lock-only pull request: " + relocked + " (QE leads review it, CODEOWNERS)");
             else lockedOnBase.addAll(relocked);
         }
         if (!lockedOnBase.isEmpty()) {
             fails.add("This pull request changes tests that " + shown + " has locked since the branch was made: " + lockedOnBase
                     + " (the code must pass them as QE locked them; update the branch from " + shown + ")");
         }
-        List<String> lockChanges = everyChange.stream().filter(f -> f.startsWith(sdlc.core.Locks.DIR + "/")).toList();
+        List<String> lockChanges = everyChange.stream().filter(f -> f.startsWith(Locks.DIR + "/")).toList();
         if (!lockChanges.isEmpty() && loosened.isEmpty()) warns.add("acceptance test locks added: " + lockChanges + " (a QE lead reviews them, CODEOWNERS)");
-        Contracts.Policy contracts = Contracts.prPolicy(story.isEmpty() ? declaredStory(declaredStory, branch, fails, warns) : story, base, files);
+        Contracts.Policy contracts = Contracts.prPolicy(story.isEmpty() ? declaredStory(declaredStory, branch, fails, warns) : story, base, from, files, diff.deleted());
         passes.addAll(contracts.passes());
         fails.addAll(contracts.fails());
         warns.addAll(contracts.warns());
-        List<String> guardrails = files.stream().filter(f -> Glob.any(Ctx.cfg.list("paths.protected"), f)).toList();
+        List<String> guardrails = files.stream().filter(Glob.matching(Ctx.cfg.list("paths.protected"))).toList();
         if (!guardrails.isEmpty()) warns.add(guardrails.size() + " guardrail file(s) changed (CODEOWNERS review required)");
-        String unproved = story.isEmpty() ? null : Verify.proof(story).warning();
+        String unproved = proofWarning && Verify.onePage(story) ? Verify.proof(story).warning() : null;
         if (unproved != null) warns.add(unproved);
-        if (withTrace) {
-            if (!story.isEmpty()) {
-                List<String> trace = Trace.problems(story);
-                check(trace.isEmpty(), "Every test scenario of " + story + "'s tasks links to an existing test", "Test scenarios of " + story + "'s tasks do not link to an existing test: "
-                        + trace + ". Fix the links in " + Ctx.root.relativize(Trace.linksFile(story)), passes, fails);
-            }
+        if (withTrace && !story.isEmpty()) {
+            List<String> trace = Trace.problems(story);
+            result.check(trace.isEmpty(), "Scenario links checked for " + story + " (references only, no test execution)", "Test scenarios of " + story + "'s tasks do not link to an existing test: "
+                    + trace + ". Fix the links in " + Ctx.root.relativize(Trace.linksFile(story)));
         }
-        return new Result(passes, fails, warns);
+        return result;
     }
 
     private static String storyOf(String loosened) {
@@ -251,10 +261,12 @@ public final class Checks {
     }
 
     public static boolean lockOnly(List<String> changed, String ref) {
-        Set<String> locked = new LinkedHashSet<>(sdlc.core.Locks.locked(Ctx.root).keySet());
-        locked.addAll(sdlc.core.Locks.lockedAt(Ctx.root, ref, new ArrayList<>()).keySet());
-        List<String> tests = Ctx.cfg.list("paths.test");
-        return changed.stream().allMatch(f -> f.startsWith(sdlc.core.Locks.DIR + "/") || locked.contains(f) && Glob.any(tests, f));
+        return lockOnly(changed, Locks.current(Ctx.root), Locks.at(Ctx.root, ref));
+    }
+
+    private static boolean lockOnly(List<String> changed, Locks.Snapshot current, Locks.Snapshot previous) {
+        Predicate<String> tests = Glob.matching(Ctx.cfg.list("paths.test"));
+        return changed.stream().allMatch(f -> f.startsWith(Locks.DIR + "/") || (current.entries().containsKey(f) || previous.entries().containsKey(f)) && tests.test(f));
     }
 
     public static String declaredStory(String declared, String branch, List<String> fails, List<String> warns) {
@@ -283,19 +295,15 @@ public final class Checks {
         List<String> scopes = new ArrayList<>();
         for (Object t : Work.tasks(Work.state(story)).values()) scopes.addAll(Work.strings(Json.obj(t).get("scope")));
         if (scopes.isEmpty()) return null;
-        Map<String, sdlc.core.Locks.Entry> locked = sdlc.core.Locks.locked(Ctx.root);
-        return changed.stream().filter(f -> Glob.any(Ctx.cfg.list("paths.code"), f) && !Glob.any(scopes, f) && !locked.containsKey(f) && !Glob.any(Ctx.cfg.list("paths.ask"), f)
-                && !Glob.any(Ctx.cfg.list("paths.protected"), f) && !Glob.any(Ctx.cfg.list("paths.doc"), f)).toList();
+        Map<String, Locks.Entry> locked = Locks.locked(Ctx.root);
+        Predicate<String> code = Glob.matching(Ctx.cfg.list("paths.code")), scope = Glob.matching(scopes), ask = Glob.matching(Ctx.cfg.list("paths.ask"));
+        Predicate<String> protectedPaths = Glob.matching(Ctx.cfg.list("paths.protected")), doc = Glob.matching(Ctx.cfg.list("paths.doc"));
+        return changed.stream().filter(f -> code.test(f) && !scope.test(f) && !locked.containsKey(f) && !ask.test(f) && !protectedPaths.test(f) && !doc.test(f)).toList();
     }
 
     private static boolean seenOnRemote() {
         Proc p = Proc.run(Ctx.root, "git", "branch", "-r", "--contains", "HEAD");
         return p.ok() && !p.out().isBlank();
-    }
-
-    private static void check(boolean ok, String pass, String fail, List<String> passes, List<String> fails) {
-        if (ok) passes.add(pass);
-        else fails.add(fail);
     }
 
     public static int printPolicy(Result r) {
@@ -328,13 +336,5 @@ public final class Checks {
             }
         }
         return m;
-    }
-
-    static boolean exists(String rel) {
-        return Files.exists(Ctx.root.resolve(rel));
-    }
-
-    static Path path(String rel) {
-        return Ctx.root.resolve(rel);
     }
 }

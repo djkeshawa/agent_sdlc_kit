@@ -1,10 +1,7 @@
 package sdlc.check;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -21,6 +18,7 @@ import sdlc.core.Git;
 import sdlc.core.Trusted;
 import sdlc.core.UsageException;
 import sdlc.mandate.Mandate;
+import sdlc.util.Fs;
 import sdlc.util.Proc;
 
 // sdlc check --landed, the reconciler of the base branch: each commit that landed on it, first parent only, is mapped to the record of a verdict on
@@ -31,10 +29,8 @@ final class Landed {
     private Landed() {}
 
     private static final Set<String> OPTIONS = Set.of("landed", "records", "since", "max", "out");
-    static final long MAX_RECORD_BYTES = 5L << 20;
+    static final int MAX_RECORD_BYTES = 5 << 20;
     static final int MAX_COMMITS = 200;
-    private static final int MAX_NAMES = 5;
-    private static final String NO_REPLACE = "GIT_NO_REPLACE_OBJECTS";
 
     // One landed commit: whether a record file of its tree is there; why it is not covered; and what the record says, where it covers it.
     private record Walked(String commit, String tree, String subject, boolean hasRecord, List<String> exceptions, String covered) {}
@@ -49,30 +45,16 @@ final class Landed {
         String since = PrReport.value(opt, "since", "--since takes the last commit of the base branch that an earlier run walked");
         if (since != null && since.startsWith("-")) throw new UsageException("--since takes a commit, not '" + since + "'");
         int max = max(opt);
-        String event = Trusted.eventBase();
-        if (event.isEmpty()) {
-            throw new UsageException("--landed takes the base branch from the environment only, and none is set: set " + String.join(", ", Trusted.BASE_VARIABLES)
-                    + " (the first that is set counts)");
-        }
+        String event = PrReport.eventBase("--landed", "the environment");
         String ref = Trusted.baseRef(), name = Trusted.shortName(ref);
-        if (!Git.refExists(ref + "^{commit}")) throw new UsageException("the base branch " + name + " is not in this checkout: fetch it first (git fetch origin " + event + ")");
-        if (out != null) {
-            String link = PrReport.throughLink(Path.of(out));
-            if (link != null) throw new UsageException("--out " + out + " " + link + ": the report is not written there");
-        }
-        String replace = Proc.ENV.get(NO_REPLACE);
-        // a replace ref of the checkout would show another commit or tree in the place of the one that landed
-        Proc.ENV.put(NO_REPLACE, "1");
-        try {
-            String tip = PrReport.rev(ref + "^{commit}");
-            Config rules = PrReport.rules(ref, name);
+        return Git.withoutReplacements(() -> {
+            String tip = Change.baseTip(ref, event);
+            PrReport.checkOutput(out);
+            Config rules = Trusted.rules(ref);
             Ctx.cfg = rules != null ? rules : Config.parse("stack: java-maven\n");
             PrReport.write("--landed", out, report(name, tip, rules != null, records, since, max));
-        } finally {
-            if (replace == null) Proc.ENV.remove(NO_REPLACE);
-            else Proc.ENV.put(NO_REPLACE, replace);
-        }
-        return 0;
+            return 0;
+        });
     }
 
     private static String report(String name, String tip, boolean rules, String recordsOption, String since, int max) {
@@ -80,29 +62,26 @@ final class Landed {
         md.add("## sdlc check --landed: what landed on " + PrReport.code(name));
         md.add("");
         md.add("- base: " + PrReport.code(name) + " at " + tip + ", named by " + PrReport.variable());
-        md.add("- rules: .agent/sdlc.yml and .agent/org.yml as they are at " + PrReport.brief(tip) + (rules ? "" : " (there is no .agent/sdlc.yml there, so the defaults)"));
+        md.add("- rules: .agent/sdlc.yml and .agent/org.yml as they are at " + Git.shortId(tip) + (rules ? "" : " (there is no .agent/sdlc.yml there, so the defaults)"));
         md.add("- run: nothing of the checkout; git objects and the records folder are read as data");
 
-        String from = null, sinceProblem = null;
-        if (since != null) {
-            Proc p = Proc.run(Ctx.root, "git", "rev-parse", "--verify", "-q", since + "^{commit}");
-            if (!p.ok() || p.out().isBlank()) {
-                sinceProblem = "--since " + PrReport.code(since) + " is not a commit of this checkout: the base branch was rewritten and it is gone, or it was never fetched. "
-                        + "The newest commits of " + PrReport.code(name) + " are walked";
-            } else {
-                from = p.out().strip();
-                if (!Proc.run(Ctx.root, "git", "merge-base", "--is-ancestor", from, tip).ok()) {
-                    sinceProblem = "--since " + from + " is no longer in the history of " + PrReport.code(name) + ": the branch was rewritten after it. The commits after the point "
-                            + "where the two histories part are walked";
-                }
-            }
+        String from = since == null ? "" : Git.commitId(since);
+        String sinceProblem = null;
+        if (since != null && from.isEmpty()) {
+            sinceProblem = "--since " + PrReport.code(since) + " is not a commit of this checkout: the base branch was rewritten and it is gone, or it was never fetched. "
+                    + "The newest commits of " + PrReport.code(name) + " are walked";
+        } else if (!from.isEmpty() && !Proc.run(Ctx.root, "git", "merge-base", "--is-ancestor", from, tip).ok()) {
+            sinceProblem = "--since " + from + " is no longer in the history of " + PrReport.code(name) + ": the branch was rewritten after it. The commits after the point "
+                    + "where the two histories part are walked";
         }
-        String range = from == null ? tip : from + ".." + tip;
+        String range = from.isEmpty() ? tip : from + ".." + tip;
         Proc count = Proc.run(Ctx.root, "git", "rev-list", "--first-parent", "--count", range);
-        Proc list = Proc.run(Ctx.root, "git", "rev-list", "--first-parent", "--max-count=" + max, range);
+        Proc list = Proc.run(Ctx.root, "git", "rev-list", "--first-parent", "--parents", "--max-count=" + max, range);
+        boolean batch = list.ok();
+        if (!batch) list = Proc.run(Ctx.root, "git", "rev-list", "--first-parent", "--max-count=" + max, range);
         if (!count.ok() || !list.ok()) throw new UsageException("git rev-list failed: " + (count.ok() ? list : count).err().strip());
         long total = Long.parseLong(count.out().strip());
-        List<String> commits = list.out().isBlank() ? List.of() : List.of(list.out().strip().split("\\R"));
+        List<Change.Revision> commits = Change.parents(list.out());
 
         Path records = null;
         String recordsLine;
@@ -121,10 +100,18 @@ final class Landed {
         }
 
         List<Walked> walked = new ArrayList<>();
-        for (String c : commits) walked.add(walk(c, records));
+        for (int start = 0; start < commits.size(); start += MAX_COMMITS) {
+            var group = commits.subList(start, Math.min(start + MAX_COMMITS, commits.size()));
+            var diffs = batch ? Change.firstParentDiffs(group, true) : Map.<String, String>of();
+            Map<String, String> texts = group.size() < 2 ? Map.of() : Git.commitTexts(group.stream().map(Change.Revision::id).toList());
+            for (Change.Revision c : group) {
+                String text = texts.get(c.id());
+                walked.add(walk(c.id(), c.change(text, diffs.get(c.id())), subject(c.id(), text), records));
+            }
+        }
         long withRecord = walked.stream().filter(Walked::hasRecord).count(), covered = walked.stream().filter(w -> w.covered() != null).count();
         md.add("- walked: " + walked.size() + " commit" + (walked.size() == 1 ? "" : "s") + " of " + PrReport.code(name) + ", first parent only, newest first, "
-                + (from == null ? "from its tip down" : "after " + from) + (total > walked.size() ? "; " + (total - walked.size()) + " older " + (total - walked.size() == 1 ? "one was" : "ones were")
+                + (from.isEmpty() ? "from its tip down" : "after " + from) + (total > walked.size() ? "; " + (total - walked.size()) + " older " + (total - walked.size() == 1 ? "one was" : "ones were")
                 + " not walked (--max " + max + ")" : ""));
         md.add("- records: " + recordsLine);
         md.add("- with a record: " + withRecord + " of " + walked.size());
@@ -137,7 +124,7 @@ final class Landed {
         for (Walked w : walked) {
             if (w.covered() != null) continue;
             none = false;
-            md.add("- " + PrReport.brief(w.commit()) + " " + PrReport.code(w.subject()) + ", tree " + PrReport.brief(w.tree()) + ":");
+            md.add("- " + Git.shortId(w.commit()) + " " + PrReport.code(w.subject()) + ", tree " + Git.shortId(w.tree()) + ":");
             for (String e : w.exceptions()) md.add("  - " + e);
         }
         if (none) md.add("None.");
@@ -145,7 +132,7 @@ final class Landed {
         md.add("### Covered");
         md.add("");
         if (covered == 0) md.add("None.");
-        for (Walked w : walked) if (w.covered() != null) md.add("- " + PrReport.brief(w.commit()) + " " + PrReport.code(w.subject()) + ", tree " + PrReport.brief(w.tree()) + ": " + w.covered());
+        for (Walked w : walked) if (w.covered() != null) md.add("- " + Git.shortId(w.commit()) + " " + PrReport.code(w.subject()) + ", tree " + Git.shortId(w.tree()) + ": " + w.covered());
         md.add("");
         md.add("### What this report does not say");
         md.add("");
@@ -157,8 +144,7 @@ final class Landed {
         return String.join("\n", md) + "\n";
     }
 
-    private static Walked walk(String commit, Path records) {
-        Change change = Change.ofCommit(commit);
+    private static Walked walk(String commit, Change change, String subject, Path records) {
         String tree = change.head;
         List<String> why = new ArrayList<>();
         List<String> brought = new ArrayList<>(), edited = new ArrayList<>();
@@ -189,15 +175,15 @@ final class Landed {
             record = null;
         }
 
-        if (!edited.isEmpty()) why.add("the commit edits a mandate that was there before it (" + codes(edited) + "): an amendment needs a verdict with the change in view");
-        if (brought.size() > 1) why.add("the commit brings " + brought.size() + " mandates (" + codes(brought) + "): one change has one mandate");
+        if (!edited.isEmpty()) why.add("the commit edits a mandate that was there before it (" + PrReport.codes(edited) + "): an amendment needs a verdict with the change in view");
+        if (brought.size() > 1) why.add("the commit brings " + brought.size() + " mandates (" + PrReport.codes(brought) + "): one change has one mandate");
         String id = brought.size() == 1 ? brought.get(0) : brought.isEmpty() && record != null ? record.mandate() : null;
         if (brought.isEmpty() && id == null) why.add("the commit brings no mandate");
 
         Mandate.Loaded mandate = null;
         List<String> outside = List.of();
         if (id != null) {
-            String rel = dir + id + ".json";
+            String rel = Mandate.relativePath(id);
             try {
                 mandate = PrReport.atTree(tree, id, rel);
                 if (mandate == null) why.add("the record's mandate " + PrReport.code(rel) + " is not in this tree");
@@ -210,79 +196,69 @@ final class Landed {
             outside = MandateVerdict.outside(m, change);
             if (!outside.isEmpty()) {
                 why.add("git shows " + outside.size() + (outside.size() == 1 ? " changed file" : " changed files") + " outside the scope of the mandate " + PrReport.code(id) + ": "
-                        + codes(outside));
+                        + PrReport.codes(outside));
             }
             for (Line l : MandateVerdict.fromGit(m, change).lines()) {
-                if (l.state() == State.VIOLATED) why.add("git shows that this obligation is violated: " + l.what() + (l.details().isEmpty() ? "" : " (" + codes(l.details()) + ")"));
+                if (l.state() == State.VIOLATED) why.add("git shows that this obligation is violated: " + l.what() + (l.details().isEmpty() ? "" : " (" + PrReport.codes(l.details()) + ")"));
             }
         }
 
-        if (record != null) {
-            if (record.mandate() == null) {
-                why.add("the record names no mandate");
-            } else {
-                String rel = dir + record.mandate() + ".json";
-                MandateVerdict.Entry at = MandateVerdict.entryAt(tree, rel);
-                if (brought.size() == 1 && !record.mandate().equals(id)) {
-                    why.add("the record names the mandate " + PrReport.code(record.mandate()) + ", and the commit brings " + PrReport.code(id));
-                } else if (at == null || !at.file()) {
-                    why.add("the record names the mandate " + PrReport.code(record.mandate()) + ", which is not a file of this tree");
-                } else if (!at.id().equals(record.mandateBlob())) {
-                    why.add("the record's mandate is blob " + record.mandateBlob() + ", and this tree has blob " + at.id() + " at " + PrReport.code(rel));
-                } else if (mandate != null) {
-                    if (!outside.isEmpty() && !record.scope().equals("OUTSIDE")) why.add("the record says the scope is " + record.scope() + ", and git shows changed files outside it");
-                    if (outside.isEmpty() && record.scope().equals("OUTSIDE")) why.add("the record says OUTSIDE, and git shows every changed file inside the scope");
-                }
-                if (record.scope().equals("OUTSIDE")) why.add("the record says OUTSIDE");
-                else if (!record.scope().equals("INSIDE")) why.add("the record says the scope is " + record.scope() + ", not INSIDE an approved mandate");
+        if (record == null) return new Walked(commit, tree, subject, has, why, null);
+        if (record.mandate() == null) {
+            why.add("the record names no mandate");
+        } else {
+            String rel = Mandate.relativePath(record.mandate());
+            Change.Entry at = change.headEntry(rel);
+            if (brought.size() == 1 && !record.mandate().equals(id)) {
+                why.add("the record names the mandate " + PrReport.code(record.mandate()) + ", and the commit brings " + PrReport.code(id));
+            } else if (at == null || !at.file()) {
+                why.add("the record names the mandate " + PrReport.code(record.mandate()) + ", which is not a file of this tree");
+            } else if (!at.id().equals(record.mandateBlob())) {
+                why.add("the record's mandate is blob " + record.mandateBlob() + ", and this tree has blob " + at.id() + " at " + PrReport.code(rel));
+            } else if (mandate != null) {
+                if (!outside.isEmpty() && !record.scope().equals("OUTSIDE")) why.add("the record says the scope is " + record.scope() + ", and git shows changed files outside it");
+                if (outside.isEmpty() && record.scope().equals("OUTSIDE")) why.add("the record says OUTSIDE, and git shows every changed file inside the scope");
             }
-            for (TreeRecord.Obligation o : record.obligations()) if (o.state().equals("violated")) why.add("the record says that this obligation is violated: " + PrReport.code(o.what()));
-            if (!record.approval().result().equals("satisfied")) why.add("the record says the approval is " + record.approval().result() + approval(record.approval()));
+            if (record.scope().equals("OUTSIDE")) why.add("the record says OUTSIDE");
+            else if (!record.scope().equals("INSIDE")) why.add("the record says the scope is " + record.scope() + ", not INSIDE an approved mandate");
         }
-        String covered = record != null && why.isEmpty() ? "mandate " + PrReport.code(record.mandate()) + ", blob " + PrReport.brief(record.mandateBlob()) + ", scope " + record.scope()
+        for (TreeRecord.Obligation o : record.obligations()) if (o.state().equals("violated")) why.add("the record says that this obligation is violated: " + PrReport.code(o.what()));
+        if (!record.approval().result().equals("satisfied")) why.add("the record says the approval is " + record.approval().result() + approval(record.approval()));
+        String covered = why.isEmpty() ? "mandate " + PrReport.code(record.mandate()) + ", blob " + Git.shortId(record.mandateBlob()) + ", scope " + record.scope()
                 + ", approval satisfied" + approval(record.approval()) + (brought.isEmpty() ? "; the mandate came with an earlier commit of the base branch" : "") : null;
-        return new Walked(commit, tree, subject(commit), has, why, covered);
+        return new Walked(commit, tree, subject, has, why, covered);
     }
 
     private static String approval(TreeRecord.Approval a) {
-        return (a.review() == null ? "" : " in review " + a.review()) + (a.login() == null ? "" : " by " + PrReport.code(a.login())) + (a.commit() == null ? "" : " on " + PrReport.brief(a.commit()));
+        return (a.review() == null ? "" : " in review " + a.review()) + (a.login() == null ? "" : " by " + PrReport.code(a.login())) + (a.commit() == null ? "" : " on " + Git.shortId(a.commit()));
     }
 
     // A record file, read as data: never through a link, at most MAX_RECORD_BYTES, strict UTF-8 and strict JSON.
     static TreeRecord read(Path file) {
         if (Files.isSymbolicLink(file)) throw new IllegalArgumentException("it is a link, so it was not read");
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IllegalArgumentException("it is not a file");
-        byte[] bytes;
-        try (InputStream in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
-            bytes = in.readNBytes((int) MAX_RECORD_BYTES + 1);
+        try {
+            String text = Fs.utf8(file, MAX_RECORD_BYTES);
+            if (text == null) throw new IllegalArgumentException("it is larger than " + (MAX_RECORD_BYTES >> 20) + " MB, so it was not read");
+            return TreeRecord.read(text);
+        } catch (CharacterCodingException e) {
+            throw new IllegalArgumentException("it is not UTF-8 text");
         } catch (IOException e) {
             throw new IllegalArgumentException("it could not be read (" + e.getMessage() + ")");
         }
-        if (bytes.length > MAX_RECORD_BYTES) throw new IllegalArgumentException("it is larger than " + (MAX_RECORD_BYTES >> 20) + " MB, so it was not read");
-        String text;
-        try {
-            text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
-        } catch (CharacterCodingException e) {
-            throw new IllegalArgumentException("it is not UTF-8 text");
-        }
-        return TreeRecord.read(text);
     }
 
     // The first line of the commit's message, as git keeps it.
-    private static String subject(String commit) {
-        Proc p = Proc.run(Ctx.root, "git", "cat-file", "commit", commit);
-        if (!p.ok()) return "";
-        int body = p.out().indexOf("\n\n");
-        if (body < 0) return "";
-        String message = p.out().substring(body + 2);
-        int end = message.indexOf('\n');
-        return end < 0 ? message : message.substring(0, end);
-    }
-
-    private static String codes(List<String> names) {
-        List<String> shown = new ArrayList<>();
-        for (String n : names.subList(0, Math.min(names.size(), MAX_NAMES))) shown.add(PrReport.code(n));
-        return String.join(", ", shown) + (names.size() > MAX_NAMES ? " and " + (names.size() - MAX_NAMES) + " more" : "");
+    private static String subject(String commit, String text) {
+        if (text == null) {
+            Proc p = Proc.run(Ctx.root, "git", "cat-file", "commit", commit);
+            if (!p.ok()) return "";
+            text = p.out();
+        }
+        int at = text.indexOf("\n\n");
+        if (at < 0) return "";
+        int end = text.indexOf('\n', at + 2);
+        return text.substring(at + 2, end < 0 ? text.length() : end);
     }
 
     private static int max(Map<String, String> opt) {

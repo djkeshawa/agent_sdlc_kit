@@ -1,6 +1,7 @@
 package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.write;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -8,11 +9,8 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
 import java.util.Map;
-import java.util.stream.Stream;
 
-import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.UsageException;
 import sdlc.mandate.Mandate;
@@ -48,21 +46,10 @@ final class MandateTests {
         strictJson();
         format();
         scope();
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path repo = Files.createTempDirectory("sdlc-mandatetest").toRealPath();
-        try {
+        TestRepo.run(repos -> {
+            Path repo = repos.temp("sdlc-mandatetest");
             commands(repo);
-        } finally {
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            try (Stream<Path> s = Files.walk(repo)) {
-                for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                    p.toFile().setWritable(true);
-                    Files.deleteIfExists(p);
-                }
-            }
-        }
+        });
     }
 
     private static void strictJson() {
@@ -74,6 +61,10 @@ final class MandateTests {
         check("mandate: strict JSON says where, by line and column", refusal("{\n  \"a\": 1,\n  \"a\": 2\n}").contains("line 3, column 3"));
         check("mandate: strict JSON refuses a number JSON does not allow", refusal("[01]").contains("not a JSON number") && refusal("[+1]").contains("not a JSON number"));
         check("mandate: strict JSON refuses a bad escape and a raw line break", refusal("[\"\\x\"]").contains("not a JSON escape") && refusal("[\"a\nb\"]").contains("line break"));
+        check("mandate: strict Unicode escapes require four ASCII hex digits at the backslash",
+                refusal("[\n  \"\\u+041\"]").contains("four hexadecimal digits (line 2, column 4)")
+                && refusal("\"\\u００４１\"").contains("four hexadecimal digits")
+                && Json.parse("\"\\u+041\\u００４１\"").equals("AA"));
         check("mandate: strict JSON refuses a file that ends too early", refusal("{\"a\": [1, 2").contains("ends too early") && refusal("").contains("ends too early"));
     }
 
@@ -156,6 +147,11 @@ final class MandateTests {
                 && sdlc.check.TestNames.plain("ATest.java", "refunds(int)[2]").equals("refunds") && sdlc.check.TestNames.plain("ATest.java", "rows{1}").equals("rows"));
         check("mandate: such characters in other text (a file name, a name from git) are shown as a question mark",
                 sdlc.mandate.MandateCard.safe("a\u202eb\u200bc\u001bd\ud83d\ude00").equals("a?b?c?d\ud83d\ude00"));
+        String mixed = "a\tb\nc\uFFFD\ud83d_\ude00";
+        check("mandate: cards, console text and one-line paths keep different formatting",
+                sdlc.mandate.MandateCard.safe(mixed).equals("a?b?c\uFFFD?_?")
+                && sdlc.util.SafeOut.clean(mixed).equals("a\tb\nc\uFFFD?_?")
+                && sdlc.util.SafeOut.oneLine(mixed).equals("a?b?c??_?"));
         rule("mandate: half of a surrogate pair alone is refused", EXAMPLE.replace("returns an empty list", "returns an \\ud83d empty list"), "intent has a control character");
         rule("mandate: so is the other half alone, in a key", EXAMPLE.replace("\"scope\": {", "\"scope\": { \"apis\": {\"x\\ude00\": \"y\"},"), "a key under scope.apis has a control character");
         String emoji = "😀".repeat(62_000);
@@ -229,6 +225,28 @@ final class MandateTests {
                 Asserts.throwsUsage(() -> Mandate.file(repo, "../x")) && Asserts.throwsUsage(() -> Mandate.file(repo, "a/b"))
                 && Asserts.throwsUsage(() -> Mandate.load(repo, "..")) && Asserts.throwsUsage(() -> Mandate.file(repo, "")));
         check("mandate: a missing mandate says so", loadMessage(repo, "nope").contains("docs/mandates/nope.json does not exist"));
+
+        Path file = Mandate.file(repo, "fix-search");
+        String firstText = Files.readString(file);
+        for (String sub : new String[]{"show", "check"}) {
+            Proc.watch(cmd -> {
+                if (cmd.contains("hash-object") && cmd.contains("--stdin")) {
+                    try {
+                        Files.writeString(file, firstText + "\n");
+                    } catch (IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                }
+            });
+            try {
+                String shown = cli("mandate", sub, "fix-search");
+                check("mandate " + sub + ": an edit during hashing cannot put a different blob on the result",
+                        !Files.readString(file).equals(firstText) && shown.contains(sub.equals("show") ? blob : blob.substring(0, 12)));
+            } finally {
+                Proc.watch(null);
+                Files.writeString(file, firstText);
+            }
+        }
 
         String ok = cli("mandate", "check", "fix-search");
         check("mandate check: a valid mandate says so with its blob, and exits 0",
@@ -483,22 +501,6 @@ final class MandateTests {
     private static int code;
 
     private static String cli(String... args) {
-        PrintStream out = System.out;
-        ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        System.setOut(new PrintStream(sink, true, StandardCharsets.UTF_8));
-        try {
-            code = MandateCli.run(args, Map.of());
-        } catch (IOException e) {
-            throw new java.io.UncheckedIOException(e);
-        } finally {
-            System.setOut(out);
-        }
-        return sink.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
-    }
-
-    private static void write(Path repo, String rel, String text) throws IOException {
-        Path f = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(f);
-        Files.writeString(f, text);
+        return TestOutput.stdout(() -> code = MandateCli.run(args, Map.of()));
     }
 }

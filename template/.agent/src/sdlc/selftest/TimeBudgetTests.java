@@ -2,10 +2,7 @@ package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.PrintStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -13,10 +10,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.stream.Stream;
 
 import sdlc.cli.Status;
 import sdlc.core.Config;
@@ -51,19 +46,13 @@ final class TimeBudgetTests {
 
     static void run() throws IOException {
         views();
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path tmp = Files.createTempDirectory("sdlc-time").toRealPath();
-        try {
+        TestRepo.run(repos -> {
+            Path tmp = repos.temp("sdlc-time");
             Files.createDirectories(tmp.resolve(".agent"));
             Proc.run(tmp, "git", "init", "-q", "-b", "feature/PROJ-9-time");
             Ctx.root = tmp;
             flow();
-        } finally {
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            delete(tmp);
-        }
+        });
     }
 
     private static Config budget(String minutes) {
@@ -203,8 +192,9 @@ final class TimeBudgetTests {
         said.out.clear();
         check("time budget flow: past the limit a task already started may start again to finish", w.tasks.start("PROJ-9/T2") == 0
                 && said.out.stream().anyMatch(l -> l.contains("time used: 95 min, left: 0 min") && l.contains("spent")));
-        check("time budget flow: past the limit status shows the time used and left", status().contains("Time budget: time used: ")
-                && status().contains("spent, no new task starts"));
+        String pastLimit = status();
+        check("time budget flow: past the limit status shows the time used and left", pastLimit.contains("Time budget: time used: ")
+                && pastLimit.contains("spent, no new task starts"));
 
         // the hook after a tool use carries the line at most once in ten minutes
         Store.write(Ctx.work("current.json"), Store.map("story", "PROJ-9", "task", "PROJ-9/T2"));
@@ -249,20 +239,6 @@ final class TimeBudgetTests {
     }
 
     private static String status() {
-        PrintStream out = System.out;
-        ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        System.setOut(new PrintStream(sink, true, StandardCharsets.UTF_8));
-        try {
-            Status.run();
-        } finally {
-            System.setOut(out);
-        }
-        return sink.toString(StandardCharsets.UTF_8);
-    }
-
-    private static void delete(Path dir) throws IOException {
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
-        }
+        return TestOutput.stdout(Status::run);
     }
 }

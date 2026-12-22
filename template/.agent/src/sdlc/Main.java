@@ -29,7 +29,7 @@ import sdlc.integrations.Confluence;
 import sdlc.integrations.Jira;
 import sdlc.selftest.SelfTest;
 import sdlc.util.Http;
-import sdlc.util.Markdown;
+import sdlc.util.SafeOut;
 import sdlc.workflow.Approvals;
 import sdlc.workflow.Catalog;
 import sdlc.workflow.CatalogScan;
@@ -42,11 +42,9 @@ import sdlc.workflow.IssueTracker;
 import sdlc.workflow.Loops;
 import sdlc.workflow.MindMap;
 import sdlc.workflow.Mistakes;
-import sdlc.workflow.Tasks;
 import sdlc.workflow.TestLocks;
 import sdlc.workflow.Trace;
 import sdlc.workflow.Verify;
-import sdlc.workflow.Wiki;
 import sdlc.workflow.Workflow;
 
 public final class Main {
@@ -136,12 +134,8 @@ public final class Main {
         Integer fresh = rerunIfStale(args);
         if (fresh != null) System.exit(fresh);
         if (guard(args)) refuseWhenSlow(args);
-        String stdin = hook(args) && (args[0].equals("hook") || args.length > 1 && args[1].equals("pre-push")) ? readStdin() : "";
-        System.exit(run(args, stdin, home()));
-    }
-
-    private static boolean hook(String[] args) {
-        return args[0].equals("hook") || args[0].equals("git-hook");
+        boolean input = args[0].equals("hook") || args[0].equals("git-hook") && args.length > 1 && args[1].equals("pre-push");
+        System.exit(run(args, input ? readStdin() : "", home()));
     }
 
     private static boolean guard(String[] args) {
@@ -150,38 +144,30 @@ public final class Main {
 
     // What main does before it exits: the settings of the repository at home, the command, and one line for what went wrong.
     public static int run(String[] args, String stdin, Path home) {
-        boolean hook = hook(args), guard = guard(args);
-        int code;
         try {
             if (sdlc.check.ReviewPlanning.handles(args)) {
                 return sdlc.check.ReviewPlanning.run(args, home, System.out);
             }
             if (prReport(args)) Ctx.initWithoutSettings(home);
             else Ctx.init(home);
-            code = dispatch(args, stdin);
+            return dispatch(args, stdin);
         } catch (UsageException e) {
-            if (guard) {
-                code = Hooks.emit(Decision.deny(sdlc.util.SafeOut.clean("the guard could not decide (" + e.getMessage() + ").")), hookFormat(args));
-            } else {
-                System.err.println(sdlc.util.SafeOut.clean(e.getMessage()));
-                code = 3;
-            }
+            if (guard(args)) return Hooks.emit(Decision.deny(SafeOut.clean("the guard could not decide (" + e.getMessage() + ").")), hookFormat(args));
+            System.err.println(SafeOut.clean(e.getMessage()));
+            return 3;
         } catch (Http.ApiException e) {
-            System.err.println(sdlc.util.SafeOut.clean("Remote call failed: " + e.getMessage()));
-            code = 4;
+            System.err.println(SafeOut.clean("Remote call failed: " + e.getMessage()));
+            return 4;
         } catch (Throwable e) { // also StackOverflowError and OutOfMemoryError: the guard fails closed
             String what = e instanceof Config.Invalid ? e.getMessage() : e.toString();
-            if (guard) {
-                code = Hooks.emit(Decision.deny(sdlc.util.SafeOut.clean("the guard failed (" + what + "). " + advice(e))), hookFormat(args));
-            } else if (hook) {
-                System.err.println(sdlc.util.SafeOut.clean("[sdlc] hook error (ignored): " + what));
-                code = args[0].equals("git-hook") ? 1 : 0;
-            } else {
-                System.err.println(sdlc.util.SafeOut.clean("error: " + what));
-                code = 3;
+            if (guard(args)) return Hooks.emit(Decision.deny(SafeOut.clean("the guard failed (" + what + "). " + advice(e))), hookFormat(args));
+            if (args[0].equals("hook") || args[0].equals("git-hook")) {
+                System.err.println(SafeOut.clean("[sdlc] hook error (ignored): " + what));
+                return args[0].equals("git-hook") ? 1 : 0;
             }
+            System.err.println(SafeOut.clean("error: " + what));
+            return 3;
         }
-        return code;
     }
 
     // What a human does when the guard fails: a rules file that is not valid is fixed, at the line named; anything else is a fault of the kit.
@@ -192,11 +178,12 @@ public final class Main {
 
     // sdlc check --pr-report and --landed read their settings at the tip of the base branch only, never the checkout's.
     private static boolean prReport(String[] args) {
-        return args[0].equals("check") && (Arrays.asList(args).contains("--pr-report") || Arrays.asList(args).contains("--landed"));
+        List<String> words = Arrays.asList(args);
+        return args[0].equals("check") && (words.contains("--pr-report") || words.contains("--landed"));
     }
 
     private static HookFormat hookFormat(String[] args) {
-        return HookFormat.of(Checks.options(args, 1).getOrDefault("for", "copilot"));
+        return HookFormat.of(Checks.options(args, 1).get("for"));
     }
 
     // The hosts give a hook 30 s and let the call through when it runs out.
@@ -239,28 +226,14 @@ public final class Main {
     static int dispatch(String[] a, String stdin) throws Exception {
         String c0 = a[0];
         String c1 = a.length > 1 ? a[1] : "";
-        Map<String, String> opt = Checks.options(a, 1);
-        Options.check(a);
+        Map<String, String> opt = Options.parse(a);
         sdlc.core.AgentRun.check(a);
-        if (c0.equals("check")) {
-            var seen = new java.util.HashSet<String>();
-            for (int i = 1; i < a.length; i++) {
-                String flag = a[i];
-                if ((flag.equals("--strict-review") || flag.equals("--isolate") || flag.equals("--linked"))
-                        && (!seen.add(flag) || i + 1 < a.length && !a[i + 1].startsWith("--"))) {
-                    throw new UsageException(flag + " takes no value and may be given once.");
-                }
-            }
-            return sdlc.check.Check.run(opt);
-        }
-        if (c0.equals("mandate")) return sdlc.mandate.MandateCli.run(a, opt);
-        Workflow w = new Workflow(new Jira(Ctx.cfg), new Confluence(Ctx.cfg), Console.TERMINAL);
         return switch (c0) {
-            case "hook" -> Hooks.run(c1, stdin, hookFormat(a), w.sync);
+            case "check" -> sdlc.check.Check.run(opt);
+            case "mandate" -> sdlc.mandate.MandateCli.run(a, opt);
             case "git-hook" -> GitHooks.run(c1, Arrays.copyOfRange(a, 2, a.length), stdin);
             case "setup" -> a.length == 1 ? Setup.setup(Main::selfTest) : refuse("setup");
             case "upgrade" -> Upgrade.run(opt.getOrDefault("from", ""), opt.getOrDefault("version", ""), opt.containsKey("check"));
-            case "doctor" -> Setup.doctor(w.issues, w.wiki);
             case "selftest" -> SelfTest.run(opt.containsKey("quick"), opt.containsKey("kit-texts"));
             case "config" -> c1.equals("apply") ? Setup.configApply() : Setup.configCheck();
             case "status" -> Status.run();
@@ -268,6 +241,20 @@ public final class Main {
             case "verify" -> Verify.run();
             case "trace" -> Trace.run(pos(a, 1));
             case "check-pr" -> Checks.printPolicy(Checks.prPolicy(opt.get("title"), true, opt.getOrDefault("story", "")));
+            case "mindmap" -> MindMap.cli(file(opt), Path.of(opt.getOrDefault("out", file(opt).resolveSibling("mindmap.png").toString())));
+            case "repos" -> c1.equals("sync") ? Repos.sync() : refuse("repos sync");
+            case "review" -> c1.equals("record") ? Loops.recordReview(need(a, 2, "TASK or STORY"), file(opt)) : refuse("review record <TASK|STORY> --file <report> | review help");
+            case "qa" -> c1.equals("record") ? Loops.recordQa(pos(a, 2), file(opt)) : refuse("qa record [<STORY>] --file <report>");
+            case "tests" -> c1.equals("lock") ? TestLocks.lock(need(a, 2, "STORY"), opt.getOrDefault("paths", "")) : TestLocks.status(pos(a, 2));
+            default -> workflow(a, c1, stdin, opt);
+        };
+    }
+
+    private static int workflow(String[] a, String c1, String stdin, Map<String, String> opt) throws IOException, InterruptedException {
+        Workflow w = new Workflow(new Jira(Ctx.cfg), new Confluence(Ctx.cfg), Console.TERMINAL);
+        return switch (a[0]) {
+            case "hook" -> Hooks.run(c1, stdin, HookFormat.of(opt.get("for")), w.sync);
+            case "doctor" -> Setup.doctor(w.issues, w.wiki);
             case "docs" -> switch (c1) {
                 case "find" -> w.docs.printFind(need(a, 2, "KEY"));
                 case "pull" -> w.docs.pull(need(a, 2, "KEY"));
@@ -275,8 +262,6 @@ public final class Main {
                 default -> usage();
             };
             case "approval" -> w.approvals.cli(c1, need(a, 2, "KEY"), Approvals.fromCli(need(a, 3, "test-design|lld|solution")));
-            case "mindmap" -> MindMap.cli(file(opt), Path.of(opt.getOrDefault("out", file(opt).resolveSibling("mindmap.png").toString())));
-            case "repos" -> c1.equals("sync") ? Repos.sync() : refuse("repos sync");
             case "tasks" -> c1.equals("create") ? w.tasks.create(need(a, 2, "STORY"), opt.containsKey("create-anyway")) : w.tasks.list(pos(a, 2));
             case "task" -> switch (c1) {
                 case "start" -> w.tasks.start(need(a, 2, "TASK"));
@@ -284,8 +269,6 @@ public final class Main {
                 case "help" -> help("task", "tasks");
                 default -> refuse("task start <TASK> | task finish | task help");
             };
-            case "review" -> c1.equals("record") ? Loops.recordReview(need(a, 2, "TASK or STORY"), file(opt)) : refuse("review record <TASK|STORY> --file <report> | review help");
-            case "qa" -> c1.equals("record") ? Loops.recordQa(pos(a, 2), file(opt)) : refuse("qa record [<STORY>] --file <report>");
             case "ci" -> switch (c1) {
                 case "wait" -> Ci.waitFor(w.issues, opt);
                 case "failures" -> Ci.failures(w.issues, opt);
@@ -306,7 +289,6 @@ public final class Main {
             case "stories" -> c1.equals("create") ? w.stories.create(need(a, 2, "EPIC"), opt.containsKey("create-anyway")) : usage();
             case "feature" -> c1.equals("status") ? w.feature.status(need(a, 2, "EPIC")) : usage();
             case "classify" -> Lanes.classify(w, need(a, 1, "KEY"));
-            case "tests" -> c1.equals("lock") ? TestLocks.lock(need(a, 2, "STORY"), opt.getOrDefault("paths", "")) : TestLocks.status(pos(a, 2));
             case "holdout" -> w.holdout.status(pos(a, 2), opt.getOrDefault("build", ""));
             case "eval" -> switch (c1) {
                 case "collect" -> w.eval.collect(positional(a, 2));
@@ -380,18 +362,15 @@ public final class Main {
     }
 
     private static String need(String[] a, int i, String what) {
-        if (i >= a.length || a[i].startsWith("--") || a[i].isBlank()) throw new UsageException("missing " + what + "\n" + USAGE);
+        if (pos(a, i).isBlank()) throw new UsageException("missing " + what + "\n" + USAGE);
         return a[i];
     }
 
     private static List<String> positional(String[] a, int i) {
         List<String> out = new ArrayList<>();
         for (int j = i; j < a.length; j++) {
-            if (a[j].startsWith("--")) {
-                j++;
-                continue;
-            }
-            out.add(a[j]);
+            if (a[j].startsWith("--")) j++;
+            else out.add(a[j]);
         }
         return out;
     }
@@ -406,11 +385,11 @@ public final class Main {
         return Gates.guard(null).files.safeInput(f);
     }
 
-    static String fingerprint(Path src) throws IOException, java.security.NoSuchAlgorithmException {
-        java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+    static String fingerprint(Path src) throws IOException {
+        var md = sdlc.util.Digests.sha256();
         try (Stream<Path> files = Files.walk(src)) {
             for (Path p : files.filter(f -> f.toString().endsWith(".java")).sorted().toList()) {
-                md.update(src.relativize(p).toString().replace('\\', '/').getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                md.update(sdlc.util.Fs.relative(src, p).getBytes(StandardCharsets.UTF_8));
                 md.update((byte) 0);
                 md.update(Files.readAllBytes(p));
                 md.update((byte) 0);
@@ -432,7 +411,7 @@ public final class Main {
             boolean fresh;
             try {
                 fresh = Files.readString(stamp).trim().equals(fingerprint(src));
-            } catch (java.io.IOException | java.security.NoSuchAlgorithmException | RuntimeException e) {
+            } catch (IOException | RuntimeException e) {
                 fresh = false;
             }
             if (fresh) return null;

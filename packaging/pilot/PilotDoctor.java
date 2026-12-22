@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import sdlc.core.Trusted;
 import sdlc.core.UsageException;
 import sdlc.util.Json;
 import sdlc.util.Proc;
@@ -103,7 +104,8 @@ final class PilotDoctor {
         String name = maven ? "Maven" : "Gradle";
         String command = maven ? "mvn" : "gradle";
         String wrapper = command + "w" + (Proc.WINDOWS ? (maven ? ".cmd" : ".bat") : "");
-        String home = System.getenv("JAVA_HOME");
+        // Check the project JDK that Standalone will launch, even from a bundled runtime.
+        String home = Trusted.env.apply("JAVA_HOME");
         boolean jdk = home == null || home.isBlank() ? onPath("java") && onPath("javac")
                 : hasJdk(Path.of(home, "bin"));
         if (!jdk) note("Set JAVA_HOME to a project JDK with java and javac, or put both on PATH.");

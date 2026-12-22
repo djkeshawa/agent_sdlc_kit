@@ -44,11 +44,26 @@ final class SecretShapeTests {
         lines.put("config/azure.conf", "conn=DefaultEndpointsProtocol=https;AccountName=demo;" + "Account" + "Key=" + fill(86) + "==");
         lines.put("README.md", "-----BEGIN " + "PRIVATE KEY-----");
         lines.put("config/old.properties", "github=" + "gh" + "p_" + fill(36));
+        lines.put("docs/github.md", "  github" + "_pat_" + fill(40));
+        lines.put("docs/aws.md", "AK" + "IA" + "0".repeat(16));
+        lines.put("docs/chat.md", "xox" + "b-" + fill(10));
+        lines.put("docs/atlassian.md", "ATAT" + "T3" + fill(20));
+        lines.put("docs/quality.md", "sq" + "u_" + hex(40));
+        lines.put("docs/api.md", "AI" + "za" + fill(35));
+        lines.put("docs/packages.md", "npm" + "_" + fill(36));
+        lines.put("docs/database.md", "JdBc:Test://local?Pass" + "Word=demo");
         for (Map.Entry<String, String> e : lines.entrySet()) {
             check("secret shape: " + e.getKey() + " is caught", !DiffRules.secrets(RULES, Map.of(e.getKey(), List.of(e.getValue()))).isEmpty());
         }
         check("secret shape: the caught line is masked", DiffRules.secrets(RULES, Map.of("docs/payments.md", List.of(lines.get("docs/payments.md")))).stream()
                 .noneMatch(h -> h.contains(stripe)));
+        String key = "customer." + "a".repeat(900) + "-Api_Key.backup";
+        String value = "FakeValueForFixture";
+        List<String> assignments = List.of(key + "=" + value, "tokenName=reference, " + key + ": '" + value + "'",
+                "token=" + value, key + ".path=" + value, "notAKey=" + value, key + "=${ENV_VAR}");
+        List<String> hits = DiffRules.secrets(RULES, Map.of("demo.properties", assignments));
+        check("secret shape: long dotted and hyphenated keys, references and a second assignment on the same line",
+                hits.size() == 3 && hits.stream().noneMatch(line -> line.contains(value)));
     }
 
     private static void clean() {

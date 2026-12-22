@@ -26,6 +26,8 @@ public final class Jira implements IssueTracker {
 
     private final Config cfg;
     private final Transport transport;
+    private final String epic;
+    private final String parentFields;
 
     public Jira(Config cfg) {
         this(cfg, null);
@@ -34,12 +36,8 @@ public final class Jira implements IssueTracker {
     public Jira(Config cfg, Transport transport) {
         this.cfg = cfg;
         this.transport = transport;
-    }
-
-    private String base() {
-        String b = Ctx.secret("JIRA_BASE_URL", cfg.str("jira.url"));
-        if (b.isBlank()) throw new UsageException("jira.url is not set in .agent/sdlc.yml");
-        return b.replaceAll("/+$", "");
+        epic = cfg.str("jira.epicLinkField");
+        parentFields = epic.isBlank() ? "parent" : "parent," + epic;
     }
 
     private String auth() {
@@ -49,15 +47,11 @@ public final class Jira implements IssueTracker {
     }
 
     private Object call(String method, String path, Object body) {
-        return transport != null ? transport.call(method, path, body) : Http.json(method, base() + path, auth(), body);
+        return transport != null ? transport.call(method, path, body) : Http.json(method, cfg.serviceUrl("jira") + path, auth(), body);
     }
 
     private Map<String, Object> issue(String key, String fields) {
         return Json.obj(call("GET", "/rest/api/2/issue/" + Http.enc(key) + "?fields=" + fields, null));
-    }
-
-    private Map<String, Object> myself() {
-        return Json.obj(call("GET", "/rest/api/2/myself", null));
     }
 
     private static String accountId(Map<String, Object> user) {
@@ -71,14 +65,13 @@ public final class Jira implements IssueTracker {
 
     @Override
     public String text(String key, int maxComments) {
-        Map<String, Object> i = issue(key, "summary,status,issuetype,priority,assignee,reporter,labels,components,fixVersions,description,parent,subtasks,issuelinks,comment");
-        Object f = i.get("fields");
-        StringBuilder sb = new StringBuilder();
-        sb.append("# ").append(key).append(": ").append(Json.str(f, "summary")).append("\n\n");
+        var row = issue(key, "summary,status,issuetype,priority,assignee,reporter,labels,components,fixVersions,description,subtasks,issuelinks,comment," + parentFields);
+        Object f = row.get("fields");
+        StringBuilder sb = new StringBuilder("# ").append(key).append(": ").append(Json.str(f, "summary")).append("\n\n");
         sb.append("- Type: ").append(Json.str(f, "issuetype.name")).append("\n- Status: ").append(Json.str(f, "status.name"))
                 .append("\n- Priority: ").append(Json.str(f, "priority.name")).append("\n- Assignee: ").append(display(Json.at(f, "assignee")))
                 .append("\n- Reporter: ").append(display(Json.at(f, "reporter"))).append("\n- Labels: ").append(Json.at(f, "labels")).append('\n');
-        List<String> parents = parents(key);
+        List<String> parents = parents(row);
         if (!parents.isEmpty()) sb.append("- Parents: ").append(String.join(" -> ", parents)).append('\n');
         List<Object> subs = Json.list(Json.at(f, "subtasks"));
         if (!subs.isEmpty()) {
@@ -86,10 +79,11 @@ public final class Jira implements IssueTracker {
             for (Object o : subs) sb.append("  - ").append(Json.str(o, "key")).append(" [").append(Json.str(o, "fields.status.name")).append("] ").append(Json.str(o, "fields.summary")).append('\n');
         }
         for (Object o : Json.list(Json.at(f, "issuelinks"))) {
-            String dir = Json.at(o, "outwardIssue") != null ? "outwardIssue" : "inwardIssue";
-            sb.append("- Link: ").append(Json.str(o, "type.name")).append(" ").append(Json.str(o, dir + ".key")).append(" ").append(Json.str(o, dir + ".fields.summary")).append('\n');
+            Object link = Json.at(o, "outwardIssue");
+            if (link == null) link = Json.at(o, "inwardIssue");
+            sb.append("- Link: ").append(Json.str(o, "type.name")).append(" ").append(Json.str(link, "key")).append(" ").append(Json.str(link, "fields.summary")).append('\n');
         }
-        sb.append("\n## Description\n\n").append(Json.at(f, "description") == null ? "(empty)" : Json.at(f, "description")).append('\n');
+        sb.append("\n## Description\n\n").append(java.util.Objects.toString(Json.at(f, "description"), "(empty)")).append('\n');
         List<Object> comments = Json.list(Json.at(f, "comment.comments"));
         if (!comments.isEmpty() && maxComments > 0) {
             sb.append("\n## Last ").append(Math.min(maxComments, comments.size())).append(" of ").append(comments.size()).append(" comments\n\n");
@@ -100,18 +94,24 @@ public final class Jira implements IssueTracker {
         return sb.toString();
     }
 
+    private static String parent(Object row, String epic) {
+        String key = Json.str(row, "fields.parent.key");
+        return key.isBlank() && !epic.isBlank() ? Json.str(row, "fields." + epic) : key;
+    }
+
     @Override
     public List<String> parents(String key) {
+        return parents(issue(key, parentFields));
+    }
+
+    private List<String> parents(Map<String, Object> row) {
         List<String> out = new ArrayList<>();
-        String epicField = cfg.str("jira.epicLinkField");
-        String cur = key;
-        for (int depth = 0; depth < 4; depth++) {
-            Map<String, Object> i = issue(cur, "parent" + (epicField.isBlank() ? "" : "," + epicField));
-            String p = Json.str(i, "fields.parent.key");
-            if (p.isBlank() && !epicField.isBlank()) p = Json.str(i, "fields." + epicField);
-            if (p.isBlank() || out.contains(p)) break;
-            out.add(p);
-            cur = p;
+        while (true) {
+            String key = parent(row, epic);
+            if (key.isBlank() || out.contains(key)) break;
+            out.add(key);
+            if (out.size() == 4) break;
+            row = issue(key, parentFields);
         }
         return out;
     }
@@ -119,10 +119,6 @@ public final class Jira implements IssueTracker {
     @Override
     public String type(String key) {
         return Json.str(issue(key, "issuetype"), "fields.issuetype.name");
-    }
-
-    private String status(String key) {
-        return Json.str(issue(key, "status"), "fields.status.name");
     }
 
     @Override
@@ -134,7 +130,7 @@ public final class Jira implements IssueTracker {
             List<Object> cs = Json.list(page.get("comments"));
             for (Object o : cs) {
                 Map<String, Object> c = Json.obj(o);
-                Map<String, Object> author = c.get("author") instanceof Map<?, ?> ? Json.obj(c.get("author")) : Map.of();
+                Map<String, Object> author = c.get("author") instanceof Map<?, ?> a ? Json.obj(a) : Map.of();
                 out.add(new Comment(String.valueOf(c.get("body")), accountId(author), display(author), String.valueOf(c.get("created")), String.valueOf(c.get("updated"))));
             }
             startAt += cs.size();
@@ -171,11 +167,10 @@ public final class Jira implements IssueTracker {
             }
         }
         for (Transition t : transitions(key)) {
-            if (status.equalsIgnoreCase(t.name()) || status.equalsIgnoreCase(t.to())) {
-                call("POST", "/rest/api/2/issue/" + Http.enc(key) + "/transitions", Store.map("transition", Store.map("id", t.id())));
-                Store.log("atlassian", Store.map("action", "jira-transition", "key", key, "to", status));
-                return true;
-            }
+            if (!status.equalsIgnoreCase(t.name()) && !status.equalsIgnoreCase(t.to())) continue;
+            call("POST", "/rest/api/2/issue/" + Http.enc(key) + "/transitions", Store.map("transition", Store.map("id", t.id())));
+            Store.log("atlassian", Store.map("action", "jira-transition", "key", key, "to", status));
+            return true;
         }
         return false;
     }
@@ -183,11 +178,8 @@ public final class Jira implements IssueTracker {
     @Override
     public boolean forward(String key, String target) {
         List<String> order = List.of(cfg.str("jira.statuses.inProgress"), cfg.str("jira.statuses.inReview"), cfg.str("jira.statuses.done"));
-        String current = status(key);
-        int cur = indexOf(order, current);
-        int want = indexOf(order, target);
-        if (want <= cur) return false;
-        return transition(key, target, false);
+        String current = Json.str(issue(key, "status"), "fields.status.name");
+        return indexOf(order, target) > indexOf(order, current) && transition(key, target, false);
     }
 
     private static int indexOf(List<String> order, String s) {
@@ -197,30 +189,26 @@ public final class Jira implements IssueTracker {
 
     @Override
     public String createSubtask(String parent, String summary, String description) {
-        Map<String, Object> fields = new LinkedHashMap<>();
-        fields.put("project", Store.map("key", parent.substring(0, parent.indexOf('-'))));
-        fields.put("parent", Store.map("key", parent));
-        fields.put("summary", summary);
-        fields.put("issuetype", Store.map("name", cfg.str("jira.issueTypes.task", "Sub-task")));
-        fields.put("description", description);
-        Map<String, Object> r = Json.obj(call("POST", "/rest/api/2/issue", Store.map("fields", fields)));
-        Store.log("atlassian", Store.map("action", "jira-create", "parent", parent, "key", r.get("key"), "summary", summary));
-        return String.valueOf(r.get("key"));
+        return create(parent, cfg.str("jira.issueTypes.task", "Sub-task"), summary, description, true);
     }
 
     @Override
     public String createChild(String parent, String type, String summary, String description) {
-        Map<String, Object> fields = new LinkedHashMap<>();
-        fields.put("project", Store.map("key", parent.substring(0, parent.indexOf('-'))));
-        String epicField = cfg.str("jira.epicLinkField");
-        if (epicField.isBlank()) fields.put("parent", Store.map("key", parent));
-        else fields.put(epicField, parent);
+        return create(parent, type, summary, description, false);
+    }
+
+    private String create(String parent, String type, String summary, String description, boolean subtask) {
+        Map<String, Object> fields = Store.map("project", Store.map("key", parent.substring(0, parent.indexOf('-'))));
+        if (subtask || epic.isBlank()) fields.put("parent", Store.map("key", parent));
+        else fields.put(epic, parent);
         fields.put("summary", summary);
         fields.put("issuetype", Store.map("name", type));
         fields.put("description", description);
-        Map<String, Object> r = Json.obj(call("POST", "/rest/api/2/issue", Store.map("fields", fields)));
-        Store.log("atlassian", Store.map("action", "jira-create", "parent", parent, "key", r.get("key"), "summary", summary, "type", type));
-        return String.valueOf(r.get("key"));
+        Object key = Json.obj(call("POST", "/rest/api/2/issue", Store.map("fields", fields))).get("key");
+        Map<String, Object> event = Store.map("action", "jira-create", "parent", parent, "key", key, "summary", summary);
+        if (!subtask) event.put("type", type);
+        Store.log("atlassian", event);
+        return String.valueOf(key);
     }
 
     @Override
@@ -232,22 +220,20 @@ public final class Jira implements IssueTracker {
     // since a part read as the whole makes a second child of what is on a page not read.
     private List<Issue> search(String jql, int max, boolean whole) {
         Map<String, Issue> out = new LinkedHashMap<>();
+        boolean cloud = cfg.cloud();
         String token = "";
         int read = 0;
-        for (int pages = 0; pages < MOST_PAGES && out.size() < max; pages++) {
+        boolean last = false;
+        for (int pages = 0; !last && pages < MOST_PAGES && out.size() < max; pages++) {
             int asked = Math.min(PAGE, max - out.size());
             Map<String, Object> body = Store.map("jql", jql, "maxResults", asked, "fields", List.of("summary", "status", "issuetype", "assignee", "parent"));
-            if (cfg.cloud() && !token.isEmpty()) body.put("nextPageToken", token);
-            if (!cfg.cloud()) body.put("startAt", read);
-            Object r = cfg.cloud() ? call("POST", "/rest/api/3/search/jql", body) : call("POST", "/rest/api/2/search", body);
+            if (cloud && !token.isEmpty()) body.put("nextPageToken", token);
+            if (!cloud) body.put("startAt", read);
+            Object r = call("POST", cloud ? "/rest/api/3/search/jql" : "/rest/api/2/search", body);
             List<Object> issues = Json.list(Json.at(r, "issues"));
             read += issues.size();
-            for (Object o : issues) {
-                out.putIfAbsent(Json.str(o, "key"), new Issue(Json.str(o, "key"), Json.str(o, "fields.summary"), Json.str(o, "fields.status.name"),
-                        Json.str(o, "fields.issuetype.name"), Json.str(o, "fields.parent.key")));
-            }
-            boolean last;
-            if (cfg.cloud()) {
+            for (Object o : issues) out.computeIfAbsent(Json.str(o, "key"), key -> readIssue(o, key, ""));
+            if (cloud) {
                 token = Json.str(r, "nextPageToken");
                 Object isLast = Json.at(r, "isLast");
                 if (token.isEmpty() && Boolean.FALSE.equals(isLast)) break;
@@ -257,9 +243,8 @@ public final class Jira implements IssueTracker {
                 // Without total only an empty page is the last: a server may cap a page below what was asked.
                 last = issues.isEmpty() || total instanceof Number n && read >= n.intValue();
             }
-            if (last) return new ArrayList<>(out.values());
         }
-        if (whole) {
+        if (whole && !last) {
             throw new Http.ApiException(0, "Jira gave " + out.size() + " issues for '" + jql + "' and did not say it gave them all (the tool reads at most "
                     + Math.min(max, PAGE * MOST_PAGES) + "). Nothing is decided on a part of them.");
         }
@@ -268,30 +253,31 @@ public final class Jira implements IssueTracker {
 
     @Override
     public List<Issue> children(String parent) {
-        java.util.regex.Matcher cf = java.util.regex.Pattern.compile("customfield_(\\d+)").matcher(cfg.str("jira.epicLinkField"));
+        java.util.regex.Matcher cf = java.util.regex.Pattern.compile("customfield_(\\d+)").matcher(epic);
         return search("parent = " + parent + (cf.matches() ? " OR cf[" + cf.group(1) + "] = " + parent : ""), MOST_CHILDREN, true);
+    }
+
+    private static Issue readIssue(Object row, String key, String epic) {
+        Object f = Json.at(row, "fields");
+        return new Issue(key, Json.str(f, "summary"), Json.str(f, "status.name"), Json.str(f, "issuetype.name"), parent(row, epic));
     }
 
     @Override
     public Issue find(String key) {
-        String epicField = cfg.str("jira.epicLinkField");
-        Map<String, Object> i;
         try {
-            i = issue(key, "summary,status,issuetype,parent" + (epicField.isBlank() ? "" : "," + epicField));
+            var row = issue(key, "summary,status,issuetype," + parentFields);
+            String found = Json.str(row, "key");
+            return readIssue(row, found.isBlank() ? key : found, epic);
         } catch (Http.ApiException e) {
             if (e.status == 404) return null;
             throw e;
         }
-        String parent = Json.str(i, "fields.parent.key");
-        if (parent.isBlank() && !epicField.isBlank()) parent = Json.str(i, "fields." + epicField);
-        return new Issue(Json.str(i, "key").isBlank() ? key : Json.str(i, "key"), Json.str(i, "fields.summary"), Json.str(i, "fields.status.name"),
-                Json.str(i, "fields.issuetype.name"), parent);
     }
 
     @Override
     public String login() {
         try {
-            Map<String, Object> me = myself();
+            Map<String, Object> me = Json.obj(call("GET", "/rest/api/2/myself", null));
             return "as " + me.get("displayName") + " (" + accountId(me) + ")";
         } catch (Http.ApiException e) {
             if (e.status != 401 || cfg.projectKeys().isEmpty()) throw e;

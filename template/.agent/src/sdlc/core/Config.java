@@ -7,13 +7,16 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 import sdlc.util.Glob;
 import sdlc.util.Json;
 import sdlc.util.Yaml;
 
 public final class Config {
-    final Map<String, Object> root;
+    private final Map<String, Object> root;
+    private final Map<String, Pattern> patterns = new ConcurrentHashMap<>();
 
     private Config(Map<String, Object> root) {
         this.root = root;
@@ -41,18 +44,11 @@ public final class Config {
         }
     }
 
-    private static final java.util.regex.Pattern YAML_LINE = java.util.regex.Pattern.compile("^YAML line (\\d{1,9}): ");
+    private static final Pattern YAML_LINE = Pattern.compile("^YAML line (\\d{1,9}): ");
 
     static Config load(Path file) throws IOException {
         Map<String, Object> user = layer(file);
-        Map<String, Object> org = layer(file.resolveSibling("org.yml"));
-        try {
-            return fromLayers(org, user);
-        } catch (Invalid e) {
-            throw e;
-        } catch (IllegalArgumentException e) {
-            throw new Invalid(stackFile(user), 0, e.getMessage(), e.getMessage());
-        }
+        return checked(layer(file.resolveSibling("org.yml")), user);
     }
 
     // The rules file that names the stack: sdlc.yml when it does, else org.yml.
@@ -61,11 +57,11 @@ public final class Config {
     }
 
     private static Map<String, Object> layer(Path file) throws IOException {
-        if (!Files.exists(file)) return new LinkedHashMap<>();
+        if (!Files.exists(file)) return Map.of();
+        String name = ".agent/" + file.getFileName();
         try {
-            return layer(Files.readString(file), ".agent/" + file.getFileName());
+            return layer(Files.readString(file), name);
         } catch (java.nio.charset.CharacterCodingException e) {
-            String name = ".agent/" + file.getFileName();
             throw new Invalid(name, 0, name + " is not valid: it is not UTF-8 text", "it is not UTF-8 text");
         }
     }
@@ -73,24 +69,29 @@ public final class Config {
     // The text of a rules file; name: its path, as .agent/sdlc.yml.
     private static Map<String, Object> layer(String text, String name) {
         try {
-            return asMap(Yaml.parse(text), name.substring(name.lastIndexOf('/') + 1));
+            return asMap(Yaml.parse(text), sdlc.util.Fs.fileName(name));
         } catch (IllegalArgumentException e) {
             java.util.regex.Matcher at = YAML_LINE.matcher(String.valueOf(e.getMessage()));
             throw new Invalid(name, at.find() ? Integer.parseInt(at.group(1)) : 0, name + " is not valid: " + e.getMessage(), e.getMessage());
         }
     }
 
-    static Config fromUser(Map<String, Object> user) {
-        return fromLayers(new LinkedHashMap<>(), user);
-    }
+    // Presets contain only mappings and scalar lists. Keep them private and copy each mapping a layer changes.
+    private static final Map<String, Map<String, Object>> PRESETS = new ConcurrentHashMap<>();
 
-    static Config fromLayers(Map<String, Object> org, Map<String, Object> user) {
-        Map<String, Object> merged = asMap(Yaml.parse(Defaults.COMMON), "defaults");
+    private static Config fromLayers(Map<String, Object> org, Map<String, Object> user) {
         oneStack(user, ".agent/sdlc.yml");
         oneStack(org, ".agent/org.yml");
         Object st = named(user.get("stack")) ? user.get("stack") : org.get("stack");
         String stack = named(st) ? (String) st : "java-maven";
-        merge(merged, asMap(Yaml.parse(Defaults.preset(stack, stackFile(user))), "preset"));
+        String preset = Defaults.preset(stack, stackFile(user));
+        Map<String, Object> defaults = PRESETS.computeIfAbsent(preset, yaml -> {
+            Map<String, Object> base = asMap(Yaml.parse(Defaults.COMMON), "defaults");
+            merge(base, asMap(Yaml.parse(yaml), "preset"));
+            return base;
+        });
+        if (org.isEmpty() && user.isEmpty()) return new Config(defaults);
+        Map<String, Object> merged = new LinkedHashMap<>(defaults);
         merge(merged, org);
         merge(merged, user);
         // the stack shown and used is the one whose preset applies, not an empty stack: of sdlc.yml that left org.yml's
@@ -100,7 +101,7 @@ public final class Config {
 
     // A stack that is named: empty or only blanks (the reader's: space and tab, not U+3000) is no stack.
     private static boolean named(Object st) {
-        return st instanceof String s && !s.replace(" ", "").replace("\t", "").isEmpty();
+        return st instanceof String s && !Yaml.isBlank(s);
     }
 
     // stack names the one preset a rules file takes: a list, a map or stack+ (which adds to a list) is refused in either file, even where the other file names the stack.
@@ -118,7 +119,11 @@ public final class Config {
     // The rules as text, as at the tip of a branch: what is not valid is a Config.Invalid that names its file, sdlc.yml first, as load does.
     public static Config fromText(String orgYaml, String repoYaml) {
         Map<String, Object> user = layer(repoYaml, ".agent/sdlc.yml");
-        Map<String, Object> org = orgYaml == null ? new LinkedHashMap<>() : layer(orgYaml, ".agent/org.yml");
+        Map<String, Object> org = orgYaml == null ? Map.of() : layer(orgYaml, ".agent/org.yml");
+        return checked(org, user);
+    }
+
+    private static Config checked(Map<String, Object> org, Map<String, Object> user) {
         try {
             return fromLayers(org, user);
         } catch (Invalid e) {
@@ -129,42 +134,37 @@ public final class Config {
     }
 
     public static Config parse(String yaml) {
-        return fromUser(asMap(Yaml.parse(yaml), "sdlc.yml"));
+        return fromLayers(Map.of(), asMap(Yaml.parse(yaml), "sdlc.yml"));
     }
 
-    @SuppressWarnings("unchecked")
     private static Map<String, Object> asMap(Object o, String what) {
-        if (o instanceof Map<?, ?> m) return (Map<String, Object>) m;
+        if (o instanceof Map<?, ?> m) return Json.obj(m);
         if (o == null) return new LinkedHashMap<>();
         throw new IllegalArgumentException(what + " must be a mapping (key: value) at the top level");
     }
 
-    @SuppressWarnings("unchecked")
-    static void merge(Map<String, Object> base, Map<String, Object> over) {
+    private static void merge(Map<String, Object> base, Map<String, Object> over) {
         for (Map.Entry<String, Object> e : over.entrySet()) {
             String k = e.getKey();
             Object v = e.getValue();
             if (k.endsWith("+")) {
                 String key = k.substring(0, k.length() - 1);
-                List<Object> list = new ArrayList<>(base.get(key) instanceof List<?> l ? (List<Object>) l : List.of());
+                List<Object> list = new ArrayList<>(base.get(key) instanceof List<?> old ? old : List.of());
                 if (v instanceof List<?> add) list.addAll(add);
                 else if (v != null) list.add(v);
                 base.put(key, list);
             } else if (v instanceof Map<?, ?> vm && base.get(k) instanceof Map<?, ?> bm) {
-                merge((Map<String, Object>) bm, (Map<String, Object>) vm);
+                Map<String, Object> nested = new LinkedHashMap<>(Json.obj(bm));
+                merge(nested, Json.obj(vm));
+                base.put(k, nested);
             } else {
                 base.put(k, v);
             }
         }
     }
 
-    Object get(String path) {
-        Object cur = root;
-        for (String part : path.split("\\.")) {
-            if (!(cur instanceof Map<?, ?> m)) return null;
-            cur = m.get(part);
-        }
-        return cur;
+    private Object get(String path) {
+        return Json.at(root, path);
     }
 
     public String str(String path) {
@@ -172,8 +172,8 @@ public final class Config {
     }
 
     public String str(String path, String fallback) {
-        Object v = get(path);
-        return v == null || v.toString().isBlank() ? fallback : v.toString().trim();
+        String value = java.util.Objects.toString(get(path), "");
+        return value.isBlank() ? fallback : value.trim();
     }
 
     public boolean bool(String path, boolean fallback) {
@@ -185,7 +185,8 @@ public final class Config {
 
     public int num(String path, int fallback) {
         try {
-            return Integer.parseInt(str(path, String.valueOf(fallback)));
+            String value = str(path);
+            return value.isEmpty() ? fallback : Integer.parseInt(value);
         } catch (NumberFormatException e) {
             return fallback;
         }
@@ -193,25 +194,25 @@ public final class Config {
 
     public List<String> list(String path) {
         Object v = get(path);
+        if (v instanceof List<?>) return Work.strings(v);
         List<String> out = new ArrayList<>();
-        if (v instanceof List<?> l) {
-            for (Object o : l) if (o != null && !o.toString().isBlank()) out.add(o.toString().trim());
-        } else if (v != null && !v.toString().isBlank()) {
+        if (v != null && !v.toString().isBlank()) {
             for (String s : v.toString().split(",")) if (!s.isBlank()) out.add(s.trim());
         }
         return out;
     }
 
-    @SuppressWarnings("unchecked")
     public List<Map<String, Object>> maps(String path) {
         List<Map<String, Object>> out = new ArrayList<>();
-        if (get(path) instanceof List<?> l) for (Object o : l) if (o instanceof Map<?, ?> m) out.add((Map<String, Object>) m);
+        if (get(path) instanceof List<?> l) for (Object o : l) if (o instanceof Map<?, ?> m) out.add(Json.obj(m));
         return out;
     }
 
-    @SuppressWarnings("unchecked")
-    Map<String, Object> map(String path) {
-        return get(path) instanceof Map<?, ?> m ? (Map<String, Object>) m : new LinkedHashMap<>();
+    public String serviceUrl(String service) {
+        String key = service + ".url";
+        String url = Ctx.secret(service.toUpperCase(java.util.Locale.ROOT) + "_BASE_URL", str(key));
+        if (url.isBlank()) throw new UsageException(key + " is not set in .agent/sdlc.yml");
+        return sdlc.util.Fs.stripTrailingSlashes(url);
     }
 
     public String stack() { return str("stack", "java-maven"); }
@@ -228,18 +229,35 @@ public final class Config {
     static String nodeVerify(Path root, String npmDefault) {
         if (Files.exists(root.resolve("pnpm-lock.yaml"))) return "pnpm run --if-present lint && pnpm test && pnpm run --if-present build";
         if (!Files.exists(root.resolve("yarn.lock"))) return npmDefault;
-        Map<String, Object> scripts = new LinkedHashMap<>();
+        Map<String, Object> scripts = Map.of();
         try {
-            if (Json.at(Json.parse(Files.readString(root.resolve("package.json"))), "scripts") instanceof Map<?, ?> m) scripts = Json.obj(m);
+            scripts = Json.map(Json.at(Json.parse(Files.readString(root.resolve("package.json"))), "scripts"));
         } catch (IOException | RuntimeException e) {
         }
         return (scripts.containsKey("lint") ? "yarn run lint && " : "") + "yarn test" + (scripts.containsKey("build") ? " && yarn run build" : "");
     }
 
-    public java.util.regex.Pattern keyPattern() {
+    // Compile only rules we actually reach. An earlier match must still win over a later invalid pattern.
+    public String firstBuildMatch(String key, java.util.stream.Stream<String> words) {
+        var rules = list("build." + key);
+        if (rules.isEmpty()) return null;
+        var matchers = new java.util.regex.Matcher[rules.size()];
+        boolean alsoLiteral = key.equals("askArgs");
+        return words.sequential().filter(word -> {
+            for (int i = 0; i < matchers.length; i++) {
+                String rule = rules.get(i);
+                if (alsoLiteral && word.equals(rule)) return true;
+                if (matchers[i] == null) matchers[i] = patterns.computeIfAbsent(rule, Pattern::compile).matcher("");
+                if (matchers[i].reset(word).matches()) return true;
+            }
+            return false;
+        }).findFirst().orElse(null);
+    }
+
+    public Pattern keyPattern() {
         List<String> keys = projectKeys();
         String prefix = keys.isEmpty() ? "[A-Z][A-Z0-9]+" : "(?:" + String.join("|", keys) + ")";
-        return java.util.regex.Pattern.compile("\\b" + prefix + "-[0-9]+\\b");
+        return patterns.computeIfAbsent("\\b" + prefix + "-[0-9]+\\b", Pattern::compile);
     }
 
     public boolean isProtectedBranch(String branch) {

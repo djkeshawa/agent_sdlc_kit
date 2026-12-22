@@ -20,6 +20,22 @@ final class Scratch implements AutoCloseable {
         this.dir = dir;
     }
 
+    // Short-lived tool directories. Record each one before resolving links or creating the next,
+    // so a later setup failure still cleans up everything already created.
+    static final class Temps implements AutoCloseable {
+        private final List<Path> made = new ArrayList<>();
+
+        Path dir(String label) throws IOException {
+            Path path = Files.createTempDirectory("sdlc-" + label);
+            made.add(path);
+            return path;
+        }
+
+        @Override public void close() {
+            made.forEach(sdlc.util.Fs::removeTree);
+        }
+    }
+
     static Scratch of(String tree, String label) {
         long start = System.nanoTime();
         try {
@@ -49,22 +65,30 @@ final class Scratch implements AutoCloseable {
 
     void write(String tree, List<String> paths) throws IOException {
         if (paths.isEmpty()) return;
-        for (String path : paths) makeRoom(path);
+        for (String path : paths) prepare(path, false);
         checkout(tree, paths);
     }
 
-    private void makeRoom(String path) throws IOException {
+    // A deletion must not follow a link left by a build in the temporary tree either.
+    void remove(String path) throws IOException {
+        prepare(path, true);
+    }
+
+    private void prepare(String path, boolean remove) throws IOException {
         Path target = dir.resolve(path).normalize();
-        if (!target.startsWith(dir)) throw new UsageException("a path that leaves the checkout: " + path);
+        if (target.equals(dir) || !target.startsWith(dir)) throw new UsageException("a path that leaves the checkout: " + path);
         // Never through a link: a link on the way may lead out of the checkout.
         Path at = dir;
         Path rest = dir.relativize(target);
         for (int i = 0; i < rest.getNameCount() - 1; i++) {
             at = at.resolve(rest.getName(i));
-            if (Files.isSymbolicLink(at) || Files.isRegularFile(at, java.nio.file.LinkOption.NOFOLLOW_LINKS)) Files.delete(at);
+            if (Files.isSymbolicLink(at) || Files.isRegularFile(at, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                if (remove) throw new IOException("cannot remove " + path + " through " + at);
+                Files.delete(at);
+            }
             if (!Files.exists(at, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
         }
-        if (Files.isSymbolicLink(target)) Files.delete(target);
+        if (remove || Files.isSymbolicLink(target)) Files.deleteIfExists(target);
         else if (Files.isDirectory(target, java.nio.file.LinkOption.NOFOLLOW_LINKS) && !sdlc.util.Fs.removeTree(target)) throw new IOException("cannot remove " + path);
     }
 
@@ -75,14 +99,10 @@ final class Scratch implements AutoCloseable {
             Map<String, String> env = Map.of("GIT_INDEX_FILE", index.toString());
             Proc read = Proc.runWithEnv(Ctx.root, env, null, 300, "git", "read-tree", tree);
             if (!read.ok()) throw new UsageException("git read-tree " + tree + ": " + read.err().strip());
-            List<String> cmd = new ArrayList<>(List.of("git", "checkout-index", "-f", "--prefix=" + dir.toString().replace('\\', '/') + "/"));
-            if (paths.isEmpty()) {
-                cmd.add("-a");
-            } else {
-                cmd.add("--");
-                cmd.addAll(paths);
-            }
-            Proc out = Proc.runWithEnv(Ctx.root, env, null, 600, cmd.toArray(new String[0]));
+            String prefix = "--prefix=" + dir.toString().replace('\\', '/') + "/";
+            Proc out = paths.isEmpty()
+                    ? Proc.runWithEnv(Ctx.root, env, null, 600, "git", "checkout-index", "-f", prefix, "-a")
+                    : Proc.runWithEnv(Ctx.root, env, String.join("\0", paths) + "\0", 600, "git", "checkout-index", "-f", prefix, "-z", "--stdin");
             if (!out.ok()) throw new UsageException("git checkout-index: " + out.err().strip());
         } finally {
             Files.deleteIfExists(index);

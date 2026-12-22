@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import sdlc.core.Git;
 import sdlc.core.UsageException;
 import sdlc.util.Json;
 import sdlc.util.Proc;
@@ -21,7 +22,7 @@ final class MandateDraft {
 
     static int draft(Path root, String id, PrintStream to) throws IOException {
         PrintStream out = sdlc.util.SafeOut.stream(to);
-        String rel = Mandate.DIR + "/" + id + ".json";
+        String rel = Mandate.relativePath(id);
         Path file = Mandate.file(root, id);
         if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
             out.println(rel + " does not exist.");
@@ -115,8 +116,8 @@ final class MandateDraft {
             Object was = locked.get(path);
             if (now.equals(was)) continue;
             locked.put(path, now);
-            if (was == null) done.add("locked " + path + " at blob " + short12(now));
-            else done.add("oracle.locked[\"" + path + "\"] said " + (was instanceof String s ? short12(s) : "no blob id") + "; the file has blob " + short12(now) + ": replaced");
+            if (was == null) done.add("locked " + path + " at blob " + Git.shortId(now));
+            else done.add("oracle.locked[\"" + path + "\"] said " + (was instanceof String s ? Git.shortId(s) : "no blob id") + "; the file has blob " + Git.shortId(now) + ": replaced");
         }
     }
 
@@ -143,9 +144,5 @@ final class MandateDraft {
         for (String p : problems) out.println("  " + p);
         out.println("Nothing was written.");
         return 1;
-    }
-
-    private static String short12(String blob) {
-        return blob.length() > 12 ? blob.substring(0, 12) : blob;
     }
 }

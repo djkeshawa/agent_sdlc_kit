@@ -1,13 +1,12 @@
 package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.delete;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
 import java.util.List;
-import java.util.stream.Stream;
 
 import sdlc.check.Runners;
 import sdlc.util.Proc;
@@ -64,13 +63,6 @@ final class GradleTests {
         } finally {
             Runners.gradleOnPath("gradle");
             delete(t);
-        }
-    }
-
-    private static void delete(Path dir) throws IOException {
-        if (!Files.exists(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(p); // a link is removed, never followed
         }
     }
 
@@ -371,6 +363,15 @@ final class GradleTests {
         List<String> both = Runners.gradleRun(repo, List.of(FILE, "core/src/test/java/demo/BTest.java"), 60);
         check("gradle: two files of one module are one run, each class by its own --tests",
                 after(args(g), 9).equals(List.of("test", "--tests", "demo.ATest", "--tests", "demo.BTest")) && both.get(1).equals("ran, no tests"));
+
+        String dollar = "core/src/test/java/demo/A$Test.java";
+        write(repo.resolve(dollar), "package demo;\nclass A$Test {}\n");
+        given(g, 0, null, suite(passed("one()"), passed("two()").replace("ATest", "A$Test$Inner"),
+                passed("other()").replace("ATest", "A$TestExtra"), passed("three()").replace("ATest", "A$Test"), passed("four()")),
+                ran("demo.ATest", "one()", "one()", "SUCCESS") + ran("demo.A$Test$Inner", "two()", "two()", "SUCCESS")
+                + ran("demo.A$Test", "three()", "three()", "SUCCESS") + ran("demo.ATest", "four()", "four()", "SUCCESS"));
+        check("gradle: interleaved suites keep report order and a literal dollar in a class name still needs a complete match",
+                Runners.gradleRun(repo, List.of(FILE, dollar), 60).equals(List.of("PASSED one; PASSED four", "PASSED two; PASSED three")));
 
         write(repo.resolve("my core/build.gradle"), "");
         write(repo.resolve("x/-core/build.gradle"), "");

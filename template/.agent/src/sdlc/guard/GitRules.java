@@ -7,13 +7,7 @@ import java.util.Set;
 
 import sdlc.util.ShellWords;
 
-final class GitRules {
-    private final Guard g;
-
-    GitRules(Guard g) {
-        this.g = g;
-    }
-
+record GitRules(Guard g) {
     Decision check(List<String> args) {
         return check(args, 0);
     }
@@ -22,18 +16,14 @@ final class GitRules {
         int i = 0;
         while (i < args.size() && args.get(i).startsWith("-")) {
             String a = args.get(i);
-            if (a.equals("-c") && i + 1 < args.size()) {
-                Decision d = configKey(args.get(i + 1));
-                if (d != null) return d;
-            }
-            if (a.startsWith("--config-env")) {
+            if (a.equals("-c") || a.startsWith("--config-env")) {
                 Decision d = configKey(a.contains("=") ? a.substring(a.indexOf('=') + 1) : i + 1 < args.size() ? args.get(i + 1) : "");
                 if (d != null) return d;
             }
             if (noVerify(a)) return Decision.deny("skips the git hooks.");
             if (a.startsWith("--git-dir") || a.startsWith("--work-tree")) return Decision.deny("points git at another repository or working tree; the guard checks this one.");
             if (a.startsWith("--exec-path=")) return Decision.deny("makes git run its commands from another folder.");
-            i += (a.equals("-C") || a.equals("-c") || a.equals("--git-dir") || a.equals("--work-tree") || a.equals("--config-env") || a.equals("--namespace")) ? 2 : 1;
+            i += (a.equals("-C") || a.equals("-c") || a.equals("--config-env") || a.equals("--namespace")) ? 2 : 1;
         }
         if (i >= args.size()) return Decision.allow();
         String sub = args.get(i);
@@ -49,10 +39,10 @@ final class GitRules {
             case "push" -> push(rest, branch);
             case "fetch", "pull" -> remoteCopy(rest);
             case "symbolic-ref" -> symbolicRef(rest);
-            case "commit" -> rest.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*n[a-zA-Z]*$")) ? Decision.deny("`-n` skips the git hooks.")
+            case "commit" -> rest.stream().anyMatch(a -> ShellCommand.shortFlag(a, "n")) ? Decision.deny("`-n` skips the git hooks.")
                     : onProtected ? Decision.deny("commits go on a feature branch, never on `" + branch + "`.") : Decision.allow();
             case "merge", "rebase", "cherry-pick", "revert", "am" -> onProtected ? Decision.deny("changes protected branch `" + branch + "`. Work on a feature branch.")
-                    : sub.equals("rebase") && rest.stream().anyMatch(a -> a.equals("-x") || a.startsWith("-x") && !a.startsWith("--") || abbrev(a, "--exec", 4))
+                    : sub.equals("rebase") && rest.stream().anyMatch(a -> a.startsWith("-x") || abbrev(a, "--exec", 4))
                             ? Decision.ask("`git rebase --exec` runs a command at every commit, which the guard cannot check.") : Decision.allow();
             case "remote" -> switch (first) {
                 case "set-url" -> Decision.deny("changes where git pushes to and fetches from.");
@@ -73,9 +63,9 @@ final class GitRules {
             case "tag" -> rest.isEmpty() || rest.contains("-l") || rest.contains("--list") ? Decision.allow() : Decision.deny("tags are made by the release process.");
             case "config" -> config(rest);
             case "reset" -> rest.contains("--hard") ? Decision.ask("`git reset --hard` throws away uncommitted work.") : Decision.allow();
-            case "clean" -> rest.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*[xX][a-zA-Z]*$")) ? Decision.deny("`git clean -x` deletes ignored files such as local settings and state.")
-                    : rest.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*f[a-zA-Z]*$")) ? Decision.ask("`git clean -f` deletes untracked files.") : Decision.allow();
-            case "branch" -> rest.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*[dDmMfF][a-zA-Z]*$") || a.equals("--delete") || a.equals("--force") || a.equals("--move"))
+            case "clean" -> rest.stream().anyMatch(a -> ShellCommand.shortFlag(a, "xX")) ? Decision.deny("`git clean -x` deletes ignored files such as local settings and state.")
+                    : rest.stream().anyMatch(a -> ShellCommand.shortFlag(a, "f")) ? Decision.ask("`git clean -f` deletes untracked files.") : Decision.allow();
+            case "branch" -> rest.stream().anyMatch(a -> ShellCommand.shortFlag(a, "dDmMfF") || a.equals("--delete") || a.equals("--force") || a.equals("--move"))
                     ? Decision.ask("deletes, renames or resets a branch.") : Decision.allow();
             case "update-ref", "filter-branch", "filter-repo", "replace" -> Decision.deny("rewrites git history or refs.");
             case "send-pack", "receive-pack" -> Decision.deny("`git " + sub + "` is the plumbing of git push and writes refs of the command's choosing. Use git push.");
@@ -139,9 +129,11 @@ final class GitRules {
 
     private static final java.util.regex.Pattern REDIRECT = java.util.regex.Pattern.compile("^[0-9]*(>>?|&>>?|<<?<?)$");
 
+    // Git accepts unambiguous prefixes of long options, with or without an attached value.
     static boolean abbrev(String arg, String full, int min) {
-        String flag = arg.split("=", 2)[0];
-        return flag.length() >= min && full.startsWith(flag);
+        int equals = arg.indexOf('=');
+        int length = equals < 0 ? arg.length() : equals;
+        return length >= min && full.regionMatches(0, arg, 0, length);
     }
 
     private static boolean noVerify(String a) {
@@ -158,7 +150,7 @@ final class GitRules {
         // reading options. Only a ref or path literally named like one of these options would be a false alarm.
         for (String a : rest) {
             for (String option : List.of("--upload-pack", "--receive-pack", "--exec")) {
-                if (longOption(a, option)) return Decision.deny("`git " + sub + " " + option + "` runs a program of the command's choosing at the other end, "
+                if (abbrev(a, option, 3)) return Decision.deny("`git " + sub + " " + option + "` runs a program of the command's choosing at the other end, "
                         + "on this machine for a local path or an ssh remote. Run the transfer plainly.");
             }
             if (sub.equals("clone") && a.length() > 1 && a.startsWith("-") && !a.startsWith("--")) {
@@ -173,9 +165,10 @@ final class GitRules {
     }
 
     private static Decision configKey(String spec) {
-        String key = spec.split("=", 2)[0].toLowerCase(Locale.ROOT);
+        int equals = spec.indexOf('=');
+        String key = (equals < 0 ? spec : spec.substring(0, equals)).toLowerCase(Locale.ROOT);
         if (key.startsWith("core.hookspath")) return Decision.deny("changes where git hooks run from.");
-        if (runsProgram(key) && !harmlessProgram(spec.contains("=") ? spec.substring(spec.indexOf('=') + 1) : "true")) {
+        if (runsProgram(key) && !harmlessProgram(equals < 0 ? "true" : spec.substring(equals + 1))) {
             return Decision.deny("`" + sdlc.util.SafeOut.oneLine(key) + "` makes git run a program the guard cannot check.");
         }
         // git -c remote.x.fetch=+HEAD:refs/remotes/origin/develop fetch x: the same keys git config refuses to change
@@ -210,12 +203,6 @@ final class GitRules {
 
     static boolean harmlessProgram(String value) {
         return value.strip().matches("(?i)|cat|more|less( -[A-Za-z]+)*|true|false|:");
-    }
-
-    // git takes any start of a long option's name that fits no other option (--no-veri is --no-verify).
-    static boolean longOption(String arg, String option) {
-        String name = arg.contains("=") ? arg.substring(0, arg.indexOf('=')) : arg;
-        return name.length() > 2 && name.startsWith("--") && option.startsWith(name);
     }
 
     // git config takes options shortened, negated, grouped and with operands that look like options: only known options are allowed.

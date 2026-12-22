@@ -10,13 +10,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Stream;
 
 import sdlc.core.Ctx;
 import sdlc.core.Store;
 import sdlc.core.UsageException;
 import sdlc.core.Work;
 import sdlc.integrations.GitHub;
+import sdlc.util.Fs;
 import sdlc.util.Json;
 import sdlc.util.Yaml;
 
@@ -45,8 +45,8 @@ public final class Catalog {
         if (Files.isRegularFile(file())) c.add(read(file()), "", true, Ctx.root);
         Path repos = dir().resolve("repos");
         if (Files.isDirectory(repos)) {
-            try (Stream<Path> s = Files.list(repos)) {
-                for (Path f : s.filter(p -> p.toString().endsWith(".yaml")).sorted().toList()) {
+            try {
+                for (Path f : Fs.sortedChildren(repos, p -> p.toString().endsWith(".yaml"))) {
                     String repo = Work.str(Store.read(f.resolveSibling(f.getFileName() + ".json")).get("repo"));
                     c.add(read(f), repo, false, dir().resolve("apis"));
                 }
@@ -73,7 +73,6 @@ public final class Catalog {
         }
     }
 
-    @SuppressWarnings("unchecked")
     void add(String text, String repo, boolean self, Path apiBase) {
         for (Yaml.Document doc : Yaml.documents(text)) {
             Object root;
@@ -83,21 +82,23 @@ public final class Catalog {
                 problems.add((repo.isBlank() ? Ctx.rel(file()) : repo + "/" + Ctx.cfg.str("catalog.file", "catalog-info.yaml")) + ": " + e.getMessage());
                 continue;
             }
-            if (!(root instanceof Map<?, ?> m) || m.isEmpty()) continue;
-            Map<String, Object> d = (Map<String, Object>) m;
+            if (!(root instanceof Map<?, ?> d) || d.isEmpty()) continue;
             String kind = Work.str(d.get("kind"));
-            String name = Work.str(Json.at(d, "metadata.name")).strip().toLowerCase(Locale.ROOT);
+            var metadata = Json.map(d.get("metadata"));
+            String name = Work.str(metadata.get("name")).strip().toLowerCase(Locale.ROOT);
             if (name.isBlank()) continue;
-            Map<String, Object> ann = Json.map(Json.at(d, "metadata.annotations"));
+            var spec = Json.map(d.get("spec"));
             if (kind.equals("Component")) {
+                var ann = Json.map(metadata.get("annotations"));
                 String r = repo.isBlank() ? Work.str(ann.getOrDefault("github.com/project-slug", "")) : repo;
-                components.put(name, new Component(name, r, entity(Work.str(Json.at(d, "spec.owner"))), entity(Work.str(Json.at(d, "spec.system"))),
-                        csv(ann.get("sdlc/owns")), semis(ann.get("sdlc/invariants")), names(Json.at(d, "spec.providesApis")),
-                        names(Json.at(d, "spec.consumesApis")), names(Json.at(d, "spec.dependsOn")), self));
+                components.put(name, new Component(name, r, entity(Work.str(spec.get("owner"))), entity(Work.str(spec.get("system"))),
+                        annotations(ann.get("sdlc/owns"), ",", true), annotations(ann.get("sdlc/invariants"), ";", false), names(spec.get("providesApis")),
+                        names(spec.get("consumesApis")), names(spec.get("dependsOn")), self));
             } else if (kind.equals("API")) {
-                String def = definition(Json.at(d, "spec.definition"));
-                Path copy = def.isBlank() ? null : self ? apiBase.resolve(def) : apiBase.resolve(name + ext(def));
-                apis.put(name, new Api(name, Work.str(Json.at(d, "spec.type")).toLowerCase(Locale.ROOT), "", def, copy));
+                String def = definition(spec.get("definition"));
+                int dot = def.lastIndexOf('.');
+                Path copy = def.isBlank() ? null : apiBase.resolve(self ? def : name + (dot < 0 ? ".yaml" : def.substring(dot)));
+                apis.put(name, new Api(name, Work.str(spec.get("type")).toLowerCase(Locale.ROOT), "", def, copy));
             }
         }
         for (Component comp : components.values()) {
@@ -109,40 +110,27 @@ public final class Catalog {
     }
 
     private static String definition(Object def) {
-        String s = def instanceof Map<?, ?> m ? Work.str(m.get("$text")) : Work.str(def);
-        s = s.strip();
+        String s = Work.str(def instanceof Map<?, ?> m ? m.get("$text") : def).strip();
         if (s.startsWith("http") || s.contains("\n")) return "";
-        while (s.startsWith("./")) s = s.substring(2);
-        return s;
-    }
-
-    private static String ext(String def) {
-        int dot = def.lastIndexOf('.');
-        return dot < 0 ? ".yaml" : def.substring(dot);
+        int start = 0;
+        while (s.startsWith("./", start)) start += 2;
+        return s.substring(start);
     }
 
     private static String entity(String ref) {
         String s = ref.strip();
-        if (s.contains(":")) s = s.substring(s.indexOf(':') + 1);
-        if (s.contains("/")) s = s.substring(s.lastIndexOf('/') + 1);
-        return s.toLowerCase(Locale.ROOT);
+        return Fs.fileName(s.substring(s.indexOf(':') + 1)).toLowerCase(Locale.ROOT);
     }
 
     private static List<String> names(Object o) {
-        List<String> out = new ArrayList<>();
-        for (String s : Work.strings(o)) out.add(entity(s));
-        return out;
+        List<String> names = Work.strings(o);
+        names.replaceAll(Catalog::entity);
+        return names;
     }
 
-    private static List<String> csv(Object o) {
+    private static List<String> annotations(Object value, String separator, boolean lower) {
         List<String> out = new ArrayList<>();
-        for (String s : Work.str(o).split(",")) if (!s.isBlank()) out.add(s.strip().toLowerCase(Locale.ROOT));
-        return out;
-    }
-
-    private static List<String> semis(Object o) {
-        List<String> out = new ArrayList<>();
-        for (String s : Work.str(o).split(";")) if (!s.isBlank()) out.add(s.strip());
+        for (String item : Work.str(value).split(separator)) if (!item.isBlank()) out.add(lower ? item.strip().toLowerCase(Locale.ROOT) : item.strip());
         return out;
     }
 
@@ -155,28 +143,39 @@ public final class Catalog {
     }
 
     public static String selfName() {
-        Component s = load().self();
+        return load().name();
+    }
+
+    String name() {
+        Component s = self();
         return s != null ? s.name() : Ctx.cfg.str("project.name").toLowerCase(Locale.ROOT);
     }
 
     public List<String> contractFiles() {
         List<String> out = new ArrayList<>();
-        Component s = self();
-        if (s == null) return out;
-        for (String api : s.providesApis()) {
-            Api a = apis.get(api);
-            if (a != null && !a.definition().isBlank()) out.add(a.definition());
-        }
+        contracts((file, api) -> out.add(file));
         return out;
     }
 
+    void contracts(java.util.function.BiConsumer<String, String> add) {
+        Component s = self();
+        if (s != null) for (String api : s.providesApis()) {
+            Api a = apis.get(api);
+            if (a != null && !a.definition().isBlank()) add.accept(a.definition(), api);
+        }
+    }
+
     public static String componentOfRepo(String repo) {
+        return load().componentFor(repo);
+    }
+
+    String componentFor(String repo) {
         String r = repo.strip();
-        for (Component c : load().components.values()) if (r.equalsIgnoreCase(c.repo())) return c.name();
+        for (Component c : components.values()) if (r.equalsIgnoreCase(c.repo())) return c.name();
         for (Map<String, Object> rel : Ctx.cfg.maps("github.relatedRepos")) {
             if (r.equalsIgnoreCase(Work.str(rel.get("repo"))) && !Work.str(rel.get("name")).isBlank()) return Work.str(rel.get("name")).strip().toLowerCase(Locale.ROOT);
         }
-        return r.substring(r.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+        return Fs.fileName(r).toLowerCase(Locale.ROOT);
     }
 
     public static List<String> knownRepos() {
@@ -253,7 +252,7 @@ public final class Catalog {
             Catalog one = new Catalog();
             one.add(text, repo, false, dir().resolve("apis"));
             Component comp = one.components.values().stream().findFirst().orElse(null);
-            String file = comp != null ? comp.name() : repo.substring(repo.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+            String file = comp != null ? comp.name() : Fs.fileName(repo).toLowerCase(Locale.ROOT);
             Store.writeText(dir().resolve("repos").resolve(file + ".yaml"), text);
             Store.write(dir().resolve("repos").resolve(file + ".yaml.json"), Store.map("repo", repo, "syncedFrom", clone != null && Files.isDirectory(clone) ? "local copy" : "gh"));
             int defs = 0;
@@ -322,18 +321,18 @@ public final class Catalog {
                     .append(" | ").append(String.join("; ", c.invariants())).append(" |\n");
         }
         sb.append("\n## APIs and their operations\n\n");
+        CatalogScan scan = new CatalogScan(this);
         for (Api a : apis.values()) {
             sb.append("- **").append(a.name()).append("** (").append(a.type()).append(") by ").append(a.component().isBlank() ? "?" : a.component())
                     .append(a.definition().isBlank() ? "" : ", `" + a.definition() + "`").append('\n');
-            Contracts.Spec spec = Contracts.read(a);
-            if (spec != null) for (String op : spec.operations().keySet()) sb.append("  - ").append(op).append('\n');
+            for (String op : scan.operations(a)) sb.append("  - ").append(op).append('\n');
         }
         List<CatalogScan.Edge> edges = CatalogScan.allEdges();
         if (!edges.isEmpty()) {
             sb.append("\n## Dependencies found in code (scans)\n\n| From | Uses | Provided by | Evidence |\n| --- | --- | --- | --- |\n");
             for (CatalogScan.Edge e : edges) {
                 if (e.kind().equals("provides")) continue;
-                String by = CatalogScan.provider(this, e.target());
+                String by = scan.provider(e.target());
                 sb.append("| ").append(e.component()).append(" | ").append(e.kind()).append(' ').append(e.target()).append(" | ").append(by == null ? "?" : by)
                         .append(" | ").append(e.file()).append(':').append(e.line()).append(" |\n");
             }

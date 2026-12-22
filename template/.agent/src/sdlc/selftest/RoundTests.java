@@ -1,18 +1,15 @@
 package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.commitStaged;
+import static sdlc.selftest.TestRepo.git;
+import static sdlc.selftest.TestRepo.write;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.PrintStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Callable;
-import java.util.stream.Stream;
 
 import sdlc.core.Config;
 import sdlc.core.Ctx;
@@ -33,10 +30,8 @@ final class RoundTests {
     private static int reports;
 
     static void run() throws IOException {
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path repo = Files.createTempDirectory("sdlc-rounds").toRealPath();
-        try {
+        TestRepo.run(repos -> {
+            Path repo = repos.temp("sdlc-rounds");
             write(repo, ".agent/sdlc.yml", "stack: java-maven\njira:\n  projectKeys: [PROJ]\nloops:\n  review: {min: 2}\n");
             write(repo, "src/A.java", "class A {}\n");
             git(repo, "init", "-q", "-b", "develop");
@@ -52,16 +47,7 @@ final class RoundTests {
             qa(repo);
             ci(repo);
             storyReviews(repo);
-        } finally {
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            try (Stream<Path> s = Files.walk(repo)) {
-                for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                    p.toFile().setWritable(true);
-                    Files.deleteIfExists(p);
-                }
-            }
-        }
+        });
     }
 
     private static void reviews(Path repo) throws IOException {
@@ -177,13 +163,38 @@ final class RoundTests {
                 sdlc.workflow.Gates.summary(story).stream().anyMatch(l -> l.contains("later round") && l.endsWith("No review yet of PROJ-23: review that task whole.")));
         Work.taskState(st23, "PROJ-23").put("status", "new");
         Work.save(story, st23);
-        out = review(story, story, "APPROVE", head(repo), "- [ADVISORY] F2 src/A.java:1 - the name could be clearer");
+        for (String task : List.of("PROJ-22", "PROJ-23", "PROJ-21", story)) {
+            Store.log("mistakes", Store.map("event", "found", "id", task, "story", story, "task", task, "source", "qa"));
+        }
+        String reviewed = head(repo);
+        List<List<String>> commands = new java.util.ArrayList<>();
+        Proc.watch(commands::add);
+        try {
+            out = review(story, story, "APPROVE", reviewed, "- [ADVISORY] F2 src/A.java:1 - the name could be clearer");
+        } finally {
+            Proc.watch(null);
+        }
+        var fixed = Store.readLog("mistakes").stream().filter(e -> story.equals(e.get("story")) && "fixed".equals(e.get("event"))).toList();
+        check("story review: fix in task order, skip the new task, close only review findings on the story itself",
+                fixed.stream().map(e -> e.get("task")).toList().equals(List.of("PROJ-21", "PROJ-22", story)) && "review".equals(fixed.get(2).get("source")));
+        check("story review: the whole round uses one HEAD for all its tasks and fixes",
+                commands.stream().filter(c -> c.equals(List.of("git", "rev-parse", "HEAD"))).count() == 1
+                && fixed.stream().allMatch(e -> reviewed.substring(0, 7).equals(e.get("fixedIn"))));
         check("later round: once the new commit is reviewed, status names no later round", sdlc.workflow.Gates.summary(story).stream().noneMatch(l -> l.contains("later round")));
         check("story review: an approval of the fix, with an ADVISORY finding and no repro:, is recorded for every covered task", code == 0
                 && reviewCount(story, "PROJ-21") == 2 && reviewCount(story, "PROJ-22") == 3 && "approved".equals(status(story, "PROJ-21")) && "approved".equals(status(story, "PROJ-22")));
         List<String> gate = sdlc.workflow.Gates.prProblems(story, null);
         check("story review: the PR gate takes it as the review of each task it covered", gate.stream().noneMatch(p -> p.startsWith("PROJ-21") || p.startsWith("PROJ-22"))
                 && gate.stream().noneMatch(p -> p.contains("after the last review")) && gate.contains("PROJ-23: 0 review round(s), at least 1 needed"));
+
+        String shortId = reviewed.substring(0, 7);
+        var oldReview = Store.map("commit", shortId, "commitId", c1, "verdict", "APPROVE", "at", "2026-01-01T00:00:00Z");
+        var oldQa = Store.map("commit", shortId, "commitId", c1, "verdict", "PASS");
+        Work.save("PROJ-24", Store.map("tasks", Store.map("PROJ-25", Store.map("reviews", List.of(oldReview))),
+                "qaScenarios", List.of("TS-01"), "qa", List.of(oldQa)));
+        List<String> stale = sdlc.workflow.Gates.prProblems("PROJ-24", null);
+        check("PR gate: a matching short label cannot override a different full id for review or QA",
+                stale.stream().anyMatch(p -> p.contains("after the last review")) && stale.stream().anyMatch(p -> p.startsWith("QA has not passed")));
 
         state = Work.state(story);
         Map<String, Object> spent = Work.taskState(state, "PROJ-21");
@@ -246,6 +257,28 @@ final class RoundTests {
         check("qa record: a report with no scenario line is still recorded", code == 0 && qaRounds().size() == 4);
         check("qa record: a report with no scenario line says no count was read, and the line it reads", !out.contains("0 pass, 0 fail")
                 && out.contains("no scenario line was read") && out.contains("- TS-05 PASS - <command> - <key output>"));
+        Map<String, Object> state = Work.state(STORY);
+        state.put("qaScenarios", List.of("TS-01", "TS-02"));
+        Work.save(STORY, state);
+        Store.log("mistakes", Store.map("event", "found", "id", "qa-open", "story", STORY, "task", "", "source", "qa"));
+        int before = Store.readLog("mistakes").size();
+        out = qaRecord(repo, "PASS", "- TS-01 PASS\n- TS-02 FAIL - wrong total");
+        check("qa record: a missing detail cannot hide the next failure or leave a rejected round in retro",
+                code == 1 && out.contains("contradictory") && qaRounds().size() == 4 && Store.readLog("mistakes").size() == before);
+        out = qaRecord(repo, "PASS", "- TS-01 PASS - ok\n- TS-03 PASS - ok");
+        check("qa record: an unrelated PASS cannot make up a missing id", code == 0 && out.contains("WARNING: QA") && out.contains("[TS-02]"));
+        out = qaRecord(repo, "PASS", "- TS-01 PASS - ok\n- TS-01 PASS - again\n- TS-02 SKIPPED - offline");
+        check("qa record: duplicate and skipped cases are unconfirmed", code == 0 && out.contains("[TS-01, TS-02]"));
+        out = qaRecord(repo, "PASS", "- TS-02 PASS -\r\n- TS-01 PASS - run - ok");
+        check("qa record: a blank result stays unconfirmed in status", code == 0 && out.contains("[TS-02]")
+                && sdlc.workflow.Gates.summary(STORY).stream().anyMatch(s -> s.contains("WARNING: QA") && s.contains("[TS-02]")));
+        out = qaRecord(repo, "PASS", "- TS-01 PASS - ok\n- TS-02 PASS - ok\nVERDICT: FAIL");
+        check("qa record: multiple verdicts leave the results unconfirmed", code == 0 && out.contains("WARNING: QA") && out.contains("[TS-01, TS-02]"));
+        check("qa record: an incomplete PASS cannot claim to have fixed an open QA finding", Store.readLog("mistakes").size() == before);
+        out = qaRecord(repo, "PASS", "- TS-02 PASS - run - ok\n- TS-01 PASS - run - ok");
+        check("qa record: a complete report clears the warning regardless of order", code == 0 && !out.contains("WARNING: QA")
+                && sdlc.workflow.Gates.summary(STORY).stream().noneMatch(s -> s.contains("WARNING: QA"))
+                && Store.readLog("mistakes").size() == before + 1);
     }
 
     private static void ci(Path repo) throws IOException {
@@ -317,45 +350,18 @@ final class RoundTests {
         return rounds.stream().filter(r -> value.equals(Json.obj(r).get(field))).count();
     }
 
-    private static String capture(Callable<Integer> call) throws IOException {
-        PrintStream out = System.out, err = System.err;
-        ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        PrintStream both = new PrintStream(sink, true, StandardCharsets.UTF_8);
-        System.setOut(both);
-        System.setErr(both);
-        try {
-            code = call.call();
-        } catch (IOException | RuntimeException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        } finally {
-            System.setOut(out);
-            System.setErr(err);
-        }
-        return sink.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
+    private static String capture(TestOutput.Command call) {
+        TestOutput result = TestOutput.merged(call);
+        code = result.code();
+        return result.out();
     }
 
     private static String head(Path repo) {
         return Proc.run(repo, "git", "rev-parse", "HEAD").out().strip();
     }
 
-    private static void write(Path repo, String rel, String text) throws IOException {
-        Path f = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(f);
-        Files.writeString(f, text);
-    }
-
     private static void commit(Path repo, String subject) {
         git(repo, "add", "-A", "--", ".", ":!.sdlc");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", subject);
-    }
-
-    private static void git(Path repo, String... args) {
-        String[] cmd = new String[args.length + 1];
-        cmd[0] = "git";
-        System.arraycopy(args, 0, cmd, 1, args.length);
-        Proc p = Proc.run(repo, cmd);
-        if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
+        commitStaged(repo, subject);
     }
 }

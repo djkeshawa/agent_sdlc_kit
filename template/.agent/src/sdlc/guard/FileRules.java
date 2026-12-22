@@ -3,16 +3,20 @@ package sdlc.guard;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.PathMatcher;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import sdlc.core.Locks;
 import sdlc.core.UsageException;
 import sdlc.core.Work;
+import sdlc.util.Fs;
 import sdlc.util.GitQuote;
 import sdlc.util.Glob;
 import sdlc.util.SafeOut;
@@ -24,9 +28,12 @@ public final class FileRules {
     private static final Pattern MOVE_FILE = Pattern.compile("^\\*\\*\\* Move to: (.+)$", Pattern.MULTILINE | Pattern.UNIX_LINES);
 
     private final Guard g;
+    private final Predicate<String> credential, secret;
 
     FileRules(Guard g) {
         this.g = g;
+        credential = Glob.matching(g.cfg.list("paths.secret"));
+        secret = credential.or(Glob.matching(g.cfg.list("paths.hidden")));
     }
 
     List<String> otherReadings(String path) {
@@ -34,16 +41,18 @@ public final class FileRules {
         try {
             String clean = path.replace('\\', '/');
             if (clean.isBlank() || clean.startsWith("~") || clean.startsWith("-") || Path.of(clean).isAbsolute()) return out;
+            List<Path> bases = g.folders.bases();
+            if (bases.size() == 1 && !clean.startsWith("../")) return out;
             String primary = relative(path);
             List<Path> candidates = new ArrayList<>();
-            for (Path dir : g.folders.bases()) candidates.add(dir.resolve(clean).normalize());
+            for (Path dir : bases) candidates.add(dir.resolve(clean).normalize());
             for (String s = clean; s.startsWith("../"); ) {
                 s = s.substring(3);
                 if (!s.isEmpty() && !s.equals("..")) candidates.add(g.root.resolve(s).normalize());
             }
             for (Path abs : candidates) {
                 if (!abs.startsWith(g.root)) continue;
-                String rel = g.root.relativize(abs).toString().replace('\\', '/');
+                String rel = Fs.relative(g.root, abs);
                 if (!rel.isEmpty() && !rel.equals(primary) && !out.contains(rel)) out.add(rel);
             }
         } catch (RuntimeException e) {
@@ -79,25 +88,19 @@ public final class FileRules {
 
     public String relative(String path) {
         try {
-            Path p = Path.of(path.replace('\\', '/'));
-            Path abs = p.isAbsolute() ? p.normalize() : g.folders.base().resolve(p).normalize();
+            Path abs = g.folders.resolve(path).normalize();
             if (!abs.startsWith(g.root)) {
-                Path real = realish(abs);
+                Path real = realish(abs, 0);
                 if (real.startsWith(g.root)) abs = real;
             }
-            return g.root.relativize(abs).toString().replace('\\', '/');
+            return Fs.relative(g.root, abs);
         } catch (RuntimeException e) {
             return path.replace('\\', '/');
         }
     }
 
-    private static Path realish(Path abs) {
-        return realish(abs, 0);
-    }
-
     private static Path realish(Path abs, int depth) {
-        Path existing = abs;
-        while (existing != null && !Files.exists(existing, java.nio.file.LinkOption.NOFOLLOW_LINKS)) existing = existing.getParent();
+        Path existing = Folders.existing(abs);
         if (existing == null) return abs;
         try {
             Path rest = existing.relativize(abs);
@@ -116,11 +119,10 @@ public final class FileRules {
         String rel = relative(path);
         List<String> out = new ArrayList<>(List.of(rel));
         try {
-            Path p = Path.of(path.replace('\\', '/'));
-            Path abs = p.isAbsolute() ? p.normalize() : g.folders.base().resolve(p).normalize();
-            Path real = realish(abs);
+            Path abs = g.folders.resolve(path).normalize();
+            Path real = realish(abs, 0);
             Path realRoot = g.root.toRealPath();
-            String realRel = (real.startsWith(realRoot) ? realRoot.relativize(real) : g.root.relativize(real)).toString().replace('\\', '/');
+            String realRel = Fs.relative(real.startsWith(realRoot) ? realRoot : g.root, real);
             if (!realRel.equals(rel)) out.add(realRel);
         } catch (IOException | RuntimeException e) {
         }
@@ -227,19 +229,18 @@ public final class FileRules {
         return line.substring(0, end);
     }
 
-    public boolean isCredential(String path) {
-        String clean = path.replace('\\', '/');
-        String name = clean.substring(clean.lastIndexOf('/') + 1);
-        List<String> globs = g.cfg.list("paths.secret");
-        return Glob.any(globs, relative(path)) || Glob.any(globs, clean) || Glob.any(globs, "x/" + name);
+    public synchronized boolean isCredential(String path) {
+        return matches(credential, path);
     }
 
-    public boolean isSecret(String path) {
-        String clean = path.replace('\\', '/');
-        String name = clean.substring(clean.lastIndexOf('/') + 1);
-        List<String> globs = new java.util.ArrayList<>(g.cfg.list("paths.secret"));
-        globs.addAll(g.cfg.list("paths.hidden"));
-        return Glob.any(globs, relative(path)) || Glob.any(globs, clean) || Glob.any(globs, "x/" + name) || otherReadings(path).stream().anyMatch(r -> Glob.any(globs, r));
+    public synchronized boolean isSecret(String path) {
+        return matches(secret, path) || otherReadings(path).stream().anyMatch(secret);
+    }
+
+    // Each guard owns its matchers. Check other possible working directories only for the full secret policy.
+    private boolean matches(Predicate<String> test, String path) {
+        String clean = path.replace('\\', '/'), rel = relative(path);
+        return test.test(rel) || !clean.equals(rel) && test.test(clean) || test.test("x/" + Fs.fileName(clean));
     }
 
     boolean isSecretWord(String word) {
@@ -257,71 +258,71 @@ public final class FileRules {
         return isSecret(path);
     }
 
-    private static final Pattern GLOB_CHARS = Pattern.compile("[*?\\[]");
+    private static final Pattern WILDCARDS = Pattern.compile("[*?\\[\\]]");
     private static final Set<String> WALK_SKIP = Set.of(".git", "node_modules", "target", "build", "dist", "coverage", ".next");
     private static final int WALK_LIMIT = 50_000;
 
     public static boolean isGlob(String word) {
-        return GLOB_CHARS.matcher(word).find();
+        return firstGlob(word) >= 0;
     }
 
-    // As sh/bash: *, ? and [..] do not match a leading dot unless the pattern does. Too many matches: null (fail closed).
-    List<Path> expandGlob(String pattern) {
-        String p = pattern.replace('\\', '/');
-        boolean absolute;
+    static int firstGlob(String word) {
+        for (int i = 0; i < word.length(); i++) if ("*?[".indexOf(word.charAt(i)) >= 0) return i;
+        return -1;
+    }
+
+    // Literal paths and shell globs use the same possible working folders. Only a
+    // glob treats backslashes as separators and skips hidden files unless the pattern starts with a dot.
+    List<Path> expandGlob(String word) {
+        int wildcard = firstGlob(word);
+        boolean glob = wildcard >= 0;
+        String path = glob ? word.replace('\\', '/') : word;
+        int slash = glob ? path.lastIndexOf('/', wildcard) : -1;
+        String fixed = glob ? path.substring(0, Math.max(0, slash)) : path;
+        List<Path> roots;
         try {
-            absolute = p.startsWith("/") || Path.of(p.replaceAll("[*?\\[\\]]", "x")).isAbsolute();
+            boolean absolute = path.startsWith("/") || Path.of(glob ? WILDCARDS.matcher(path).replaceAll("x") : path).isAbsolute();
+            if (absolute) roots = List.of(Path.of(fixed.isEmpty() ? "/" : fixed));
+            else roots = g.folders.bases().stream().map(dir -> dir.resolve(fixed).normalize()).toList();
         } catch (RuntimeException e) {
             return List.of();
         }
-        if (absolute) return expandFrom(g.root, p);
+        if (!glob) return roots;
+        String rest = path.substring(slash + 1);
+        String[] parts = (rest.contains("**") ? rest.replaceAll("\\*+", "*") : rest).split("/");
+        // Compile lazily: an invalid later segment must not hide an earlier overflow.
+        PathMatcher[] matchers = new PathMatcher[parts.length];
         Set<Path> out = new LinkedHashSet<>();
-        for (Path dir : g.folders.bases()) {
-            List<Path> hits = expandFrom(dir, p);
-            if (hits == null) return null;
-            out.addAll(hits);
+        folders: for (Path base : roots) {
+            List<Path> current = List.of(base);
+            for (int i = 0; i < parts.length && !current.isEmpty(); i++) {
+                String part = parts[i];
+                if (part.isEmpty()) continue;
+                try {
+                    if (matchers[i] == null) matchers[i] = base.getFileSystem().getPathMatcher("glob:" + part);
+                } catch (RuntimeException e) {
+                    continue folders;
+                }
+                PathMatcher matcher = matchers[i];
+                boolean dot = part.startsWith(".");
+                List<Path> next = new ArrayList<>();
+                for (Path dir : current) {
+                    if (!Files.isDirectory(dir)) continue;
+                    try (var files = Files.list(dir)) {
+                        files.filter(f -> {
+                            Path name = f.getFileName();
+                            return name != null && (dot || !name.toString().startsWith(".")) && matcher.matches(name);
+                        }).limit(WALK_LIMIT + 1L - next.size()).forEach(next::add);
+                    } catch (IOException ignored) {
+                    }
+                    if (next.size() > WALK_LIMIT) return null;
+                }
+                current = next;
+            }
+            if (roots.size() == 1) return current;
+            out.addAll(current);
         }
         return new ArrayList<>(out);
-    }
-
-    private static List<Path> expandFrom(Path from, String p) {
-        String[] segs = p.split("/", -1);
-        int first = 0;
-        while (first < segs.length && !isGlob(segs[first])) first++;
-        String fixed = String.join("/", java.util.Arrays.copyOfRange(segs, 0, first));
-        List<Path> current = new ArrayList<>();
-        try {
-            current.add(p.startsWith("/") || Path.of(p.replaceAll("[*?\\[\\]]", "x")).isAbsolute()
-                    ? Path.of(fixed.isEmpty() ? "/" : fixed) : from.resolve(fixed.isEmpty() ? "." : fixed).normalize());
-        } catch (RuntimeException e) {
-            return List.of();
-        }
-        for (int i = first; i < segs.length; i++) {
-            String seg = segs[i].replaceAll("\\*\\*+", "*");
-            if (seg.isEmpty()) continue;
-            java.nio.file.PathMatcher m;
-            try {
-                m = current.get(0).getFileSystem().getPathMatcher("glob:" + seg);
-            } catch (RuntimeException e) {
-                return List.of();
-            }
-            boolean dotOk = seg.startsWith(".");
-            List<Path> next = new ArrayList<>();
-            for (Path dir : current) {
-                if (!Files.isDirectory(dir)) continue;
-                try (java.util.stream.Stream<Path> s = Files.list(dir)) {
-                    s.filter(x -> {
-                        String n = String.valueOf(x.getFileName());
-                        return (dotOk || !n.startsWith(".")) && m.matches(x.getFileName());
-                    }).forEach(next::add);
-                } catch (IOException e) {
-                }
-                if (next.size() > WALK_LIMIT) return null;
-            }
-            current = next;
-            if (current.isEmpty()) return List.of();
-        }
-        return current;
     }
 
     boolean dirHoldsSecret(Path dir) {
@@ -371,8 +372,8 @@ public final class FileRules {
         return p;
     }
 
-    boolean isProtected(String rel) {
-        if (Glob.any(g.cfg.list("paths.protected"), rel) && !Glob.any(g.cfg.list("paths.agentWritable"), rel) || sdlc.core.Locks.isLocked(g.root, rel)) return true;
+    boolean isProtected(String rel, Locks.Snapshot locks) {
+        if (locks.isLocked(rel) || Glob.any(g.cfg.list("paths.protected"), rel) && !Glob.any(g.cfg.list("paths.agentWritable"), rel)) return true;
         String inGit = inGitFolder(rel);
         return inGit != null && Glob.any(g.cfg.list("paths.protected"), inGit);
     }
@@ -382,7 +383,7 @@ public final class FileRules {
             Path abs = g.root.resolve(rel).normalize();
             for (Path git : gitFolders()) {
                 if (abs.equals(git) || git.startsWith(abs)) return ".git";
-                if (abs.startsWith(git)) return ".git/" + git.relativize(abs).toString().replace('\\', '/');
+                if (abs.startsWith(git)) return ".git/" + Fs.relative(git, abs);
             }
         } catch (RuntimeException e) {
         }
@@ -406,7 +407,7 @@ public final class FileRules {
                     for (Path p : List.of(shared, own)) {
                         if (out.stream().anyMatch(p::startsWith)) continue;
                         out.add(p);
-                        Path real = realish(p);
+                        Path real = realish(p, 0);
                         if (!real.equals(p)) out.add(real);
                     }
                 }
@@ -419,18 +420,21 @@ public final class FileRules {
 
     // A name with a line break or a control character is refused before any rule reads it: git output read by lines, a message and
     // a list of names cut it in two, so no rule could be sure which file it names.
-    Decision oddName(String path) {
+    Decision oddName(List<String> paths) {
         String root = g.root.toString();
-        String own = path.startsWith(root) ? path.substring(root.length()) : path;
         String rule = "has a line break or a control character in its name (shown as ?). Agents never write, move or delete such a file: give it a name of printable characters.";
-        if (SafeOut.breaksLine(own)) return Decision.deny("`" + SafeOut.oneLine(path) + "` " + rule);
-        String target = writeTargets(path).stream().filter(SafeOut::breaksLine).findFirst().orElse(null);
-        return target == null ? null : Decision.deny("`" + SafeOut.oneLine(path) + "` is a link to `" + SafeOut.oneLine(target) + "`, which " + rule);
+        for (String path : paths) {
+            if (SafeOut.breaksLine(path.startsWith(root) ? path.substring(root.length()) : path)) return Decision.deny("`" + SafeOut.oneLine(path) + "` " + rule);
+            for (String target : writeTargets(path)) {
+                if (SafeOut.breaksLine(target)) return Decision.deny("`" + SafeOut.oneLine(path) + "` is a link to `" + SafeOut.oneLine(target) + "`, which " + rule);
+            }
+        }
+        return null;
     }
 
     public Decision checkRead(List<String> paths) {
         for (String path : paths) {
-            if (isSecret(path) || writeTargets(path).stream().anyMatch(this::isSecret)) return Decision.deny("`" + SafeOut.oneLine(path) + "` holds credentials or hidden test data. Agents never read it.");
+            if (isSecret(path) || writeTargets(path).stream().anyMatch(rel -> !path.equals(rel) && isSecret(rel))) return Decision.deny("`" + SafeOut.oneLine(path) + "` holds credentials or hidden test data. Agents never read it.");
         }
         return Decision.allow();
     }
@@ -438,52 +442,44 @@ public final class FileRules {
     public Decision checkEdit(List<String> paths) {
         Decision result = Decision.allow();
         String branch = g.branch();
-        for (String path : paths) {
-            Decision odd = oddName(path);
-            if (odd != null) return odd;
-        }
-        for (String path : paths) {
-            for (String alt : otherReadings(path)) {
-                if (isProtected(alt)) return Decision.deny("`" + path + "` may name `" + alt + "`, a guardrail or state file. Use a path from the repository root.");
-            }
+        if (paths.isEmpty()) return result;
+        Decision odd = oddName(paths);
+        if (odd != null) return odd;
+        Locks.Snapshot locks = Locks.current(g.root);
+        for (String path : paths) for (String alt : otherReadings(path)) {
+            if (isProtected(alt, locks)) return Decision.deny("`" + path + "` may name `" + alt + "`, a guardrail or state file. Use a path from the repository root.");
         }
         for (String path : paths) for (String rel : writeTargets(path)) {
             if (rel.startsWith("..") && g.scratch.below(path) != null) continue; // the agent's own scratch folder
             if (rel.startsWith("..")) return Decision.deny("`" + path + "` is outside the repository.");
-            if (isSecret(path) || isSecret(rel)) return Decision.deny("`" + rel + "` holds credentials or hidden test data. Agents never touch it.");
-            if (sdlc.core.Locks.isLocked(g.root, rel)) return Decision.deny("`" + rel + "` is an acceptance test locked by QE (" + sdlc.core.Locks.DIR + "). Make the code pass it; if the test is wrong, ask QE to change and lock it again.");
-            if (isProtected(rel)) return Decision.deny("`" + rel + "` is a guardrail or state file. Only a human changes it (CODEOWNERS review), or the sdlc tool itself.");
-            boolean scratch = Glob.any(g.cfg.list("paths.agentWritable"), rel);
-            if (!scratch && g.cfg.isProtectedBranch(branch)) {
+            if (isSecret(path) || !path.equals(rel) && isSecret(rel)) return Decision.deny("`" + rel + "` holds credentials or hidden test data. Agents never touch it.");
+            if (locks.isLocked(rel)) return Decision.deny("`" + rel + "` is an acceptance test locked by QE (" + Locks.DIR + "). Make the code pass it; if the test is wrong, ask QE to change and lock it again.");
+            if (isProtected(rel, locks)) return Decision.deny("`" + rel + "` is a guardrail or state file. Only a human changes it (CODEOWNERS review), or the sdlc tool itself.");
+            if (Glob.any(g.cfg.list("paths.agentWritable"), rel)) continue;
+            if (g.cfg.isProtectedBranch(branch)) {
                 return Decision.deny("you are on protected branch `" + branch + "`. Create a feature branch first: git switch -c feature/<KEY>-short-name origin/" + g.cfg.baseBranch());
             }
-            if (scratch) continue;
-            Decision d = scope(rel);
-            if (d.denied()) return d;
-            result = result.strictest(d);
-            // the approved design gave this very file to the task, by name: that is the approval the question would ask for
-            boolean named = g.task() != null && g.task().scope().contains(rel);
-            if (!named && Glob.any(g.cfg.list("paths.ask"), rel)) {
-                result = result.strictest(Decision.ask("`" + rel + "` changes the build, dependencies, lint/test configuration or the database. Approve only if the task needs it."));
-            }
+            result = result.strictest(scope(rel));
+            if (result.denied()) return result;
         }
         return result;
     }
 
     Decision scope(String rel) {
         Work.Task task = g.task();
-        if (Glob.any(g.cfg.list("paths.doc"), rel)) return Decision.allow();
-        boolean code = Glob.any(g.cfg.list("paths.code"), rel);
-        if (task == null) {
-            if (code && g.cfg.bool("guard.requireTaskForCodeEdits", true)) {
+        boolean ask = Glob.any(g.cfg.list("paths.ask"), rel);
+        if (!Glob.any(g.cfg.list("paths.doc"), rel)) {
+            if (task == null && Glob.any(g.cfg.list("paths.code"), rel) && g.cfg.bool("guard.requireTaskForCodeEdits", true)) {
                 return Decision.deny("no active task on branch `" + (g.branch().isEmpty() ? "(detached)" : g.branch()) + "`. Run java .agent/Sdlc.java tasks list <KEY>, then java .agent/Sdlc.java task start <TASK-KEY>."
                         + " With no tasks, tasks list names the next step. A yes in the chat does not open an edit.");
             }
-            return Decision.allow();
+            if (task != null && !ask && !Glob.any(task.scope(), rel)) {
+                return Decision.deny("`" + rel + "` is outside the scope of task " + task.key() + " of story " + task.story() + " (" + String.join(", ", task.scope())
+                        + "). If the work truly needs it, stop this edit and report BLOCKED: the orchestrator has a new LLD version published that names it, and a person approves it.");
+            }
         }
-        if (Glob.any(task.scope(), rel)) return Decision.allow();
-        if (Glob.any(g.cfg.list("paths.ask"), rel)) return Decision.allow();
-        return Decision.deny("`" + rel + "` is outside the scope of task " + task.key() + " of story " + task.story() + " (" + String.join(", ", task.scope())
-                + "). If the work truly needs it, stop this edit and report BLOCKED: the orchestrator has a new LLD version published that names it, and a person approves it.");
+        // The approved design can give this very file to the task by name.
+        if (ask && (task == null || !task.scope().contains(rel))) return Decision.ask("`" + rel + "` changes the build, dependencies, lint/test configuration or the database. Approve only if the task needs it.");
+        return Decision.allow();
     }
 }

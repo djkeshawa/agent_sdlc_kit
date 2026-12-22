@@ -38,12 +38,9 @@ public final class Setup {
         if (!Proc.run(Ctx.root, "git", "rev-parse", "--git-dir").ok()) throw new UsageException(Ctx.root + " is not a git repository");
         // setup writes these and makes the hooks runnable: not through a link
         for (String f : List.of(".gitignore", ".gitattributes", ".agent/local.env", ".agent/local.env.example", ".agent/bin/sdlc")) Links.target(Ctx.root.resolve(f));
-        Links.none(Ctx.root.resolve(".githooks"));
-        if (Files.isDirectory(Ctx.root.resolve(".githooks"))) {
-            try (Stream<Path> hooks = Files.list(Ctx.root.resolve(".githooks"))) {
-                for (Path h : hooks.toList()) Links.none(h);
-            }
-        }
+        Path hooks = Ctx.root.resolve(".githooks");
+        Links.none(hooks);
+        if (Files.isDirectory(hooks)) for (Path h : sdlc.util.Fs.children(hooks)) Links.none(h);
         Proc.run(Ctx.root, "git", "config", "core.hooksPath", ".githooks");
         System.out.println("- git hooks: core.hooksPath = .githooks");
         addLines(Ctx.root.resolve(".gitignore"), List.of("# agent SDLC kit (local only)", ".sdlc/", ".agent/local.env", ".agent/.build/"));
@@ -56,9 +53,7 @@ public final class Setup {
         }
         ownerOnly(env);
         if (!Ctx.WINDOWS) {
-            try (Stream<Path> hooks = Files.list(Ctx.root.resolve(".githooks"))) {
-                for (Path h : hooks.toList()) h.toFile().setExecutable(true);
-            }
+            for (Path h : sdlc.util.Fs.children(hooks)) h.toFile().setExecutable(true);
             Ctx.root.resolve(".agent/bin/sdlc").toFile().setExecutable(true);
         }
         Files.createDirectories(Ctx.work());
@@ -108,8 +103,8 @@ public final class Setup {
         Path at = Ctx.root;
         for (String part : List.of("docs", "agent")) {
             at = at.resolve(part);
-            if (Files.isSymbolicLink(at)) return skipped(Links.rel(at) + " is a link, and the kit writes no file through a link");
-            if (Files.exists(at, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(at, LinkOption.NOFOLLOW_LINKS)) return skipped(Links.rel(at) + " is not a folder");
+            if (Files.isSymbolicLink(at)) return skipped(Ctx.rel(at) + " is a link, and the kit writes no file through a link");
+            if (Files.exists(at, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(at, LinkOption.NOFOLLOW_LINKS)) return skipped(Ctx.rel(at) + " is not a folder");
         }
         try {
             sdlc.util.Fs.makeParent(file);
@@ -296,14 +291,14 @@ public final class Setup {
         if (!Ctx.cfg.str("ci.jenkins.url").isBlank()) {
             if (Ctx.secret("JENKINS_TOKEN", "").isBlank()) line("Jenkins API token", false, "set JENKINS_USER and JENKINS_TOKEN in .agent/local.env to read failed builds");
             else bad += check("Jenkins", () -> {
-                Http.json("GET", Ctx.cfg.str("ci.jenkins.url").replaceAll("/+$", "") + "/api/json?tree=mode", Http.basic(Ctx.secret("JENKINS_USER", ""), Ctx.secret("JENKINS_TOKEN", "")), null);
+                Http.json("GET", sdlc.util.Fs.stripTrailingSlashes(Ctx.cfg.str("ci.jenkins.url")) + "/api/json?tree=mode", Http.basic(Ctx.secret("JENKINS_USER", ""), Ctx.secret("JENKINS_TOKEN", "")), null);
                 return "reachable";
             });
         }
         if (!Ctx.cfg.str("ci.sonar.url").isBlank()) {
             if (Ctx.secret("SONAR_TOKEN", "").isBlank()) line("SonarQube token (none: only public projects can be read)", true, "");
             else bad += check("SonarQube", () -> {
-                Object r = Http.json("GET", Ctx.cfg.str("ci.sonar.url").replaceAll("/+$", "") + "/api/authentication/validate", Http.basic(Ctx.secret("SONAR_TOKEN", ""), ""), null);
+                Object r = Http.json("GET", sdlc.util.Fs.stripTrailingSlashes(Ctx.cfg.str("ci.sonar.url")) + "/api/authentication/validate", Http.basic(Ctx.secret("SONAR_TOKEN", ""), ""), null);
                 if (!"true".equals(Json.str(r, "valid"))) throw new IllegalStateException("token not valid");
                 return "token valid";
             });
@@ -313,13 +308,9 @@ public final class Setup {
         return bad == 0 ? 0 : 1;
     }
 
-    private interface Probe {
-        String run() throws Exception;
-    }
-
-    private static int check(String what, Probe p) {
+    private static int check(String what, java.util.concurrent.Callable<String> p) {
         try {
-            return line(what + ": " + p.run(), true, "");
+            return line(what + ": " + p.call(), true, "");
         } catch (Exception e) {
             return line(what, false, e.getMessage());
         }

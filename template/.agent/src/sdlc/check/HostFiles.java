@@ -1,11 +1,7 @@
 package sdlc.check;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
-import java.nio.charset.CodingErrorAction;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -17,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import sdlc.util.Fs;
 import sdlc.util.Json;
 
 // The files the CI fetched from the code host and passes as paths, read as data: a regular file of at most 5 MB, not reached through a link
@@ -32,7 +29,7 @@ import sdlc.util.Json;
 final class HostFiles {
     private HostFiles() {}
 
-    static final long MAX_BYTES = 5L << 20;
+    static final int MAX_BYTES = 5 << 20;
     static final int PAGE = 100, MAX_REVIEWS = 1_000;
     private static final Pattern SHA = Pattern.compile("[0-9a-f]{40}|[0-9a-f]{64}");
     private static final Set<String> STATES = Set.of("APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING");
@@ -47,11 +44,6 @@ final class HostFiles {
 
     // state: what the review was, as the event says it in lower case; commit: the push that dismissed it, or null; actor: null where the host names none.
     record Dismissal(long review, String state, String commit, String actor) {}
-
-    // account: the host's account id, or null where the host attributes the identity to no account.
-    record Identity(String email, Long account, String login) {}
-
-    record Commit(String oid, List<Identity> identities) {}
 
     // A file's value, or why it cannot be read, said for the report.
     record Read<T>(T value, String problem) {}
@@ -120,10 +112,10 @@ final class HostFiles {
         });
     }
 
-    static Read<Map<String, Commit>> commits(Path file) {
+    static Read<Map<String, List<Long>>> commits(Path file) {
         return read(file, "the commits file", root -> {
             if (!(root instanceof List<?> list)) throw new IllegalArgumentException("the file is not an array of commits");
-            Map<String, Commit> out = new LinkedHashMap<>();
+            Map<String, List<Long>> out = new LinkedHashMap<>();
             for (int i = 0; i < list.size(); i++) {
                 String at = "commit " + (i + 1);
                 Map<String, Object> o = object(list.get(i), at);
@@ -133,23 +125,19 @@ final class HostFiles {
                 if (!(authors.get("nodes") instanceof List<?> nodes)) throw new IllegalArgumentException(at + ": authors.nodes is not an array");
                 long count = whole0(authors.get("totalCount"), at + ": authors.totalCount");
                 if (count != nodes.size()) throw new IllegalArgumentException(at + ": the file lists " + nodes.size() + " of its " + count + " authors");
-                List<Identity> who = new ArrayList<>();
+                List<Long> who = new ArrayList<>(nodes.size() + 1);
                 for (Object n : nodes) who.add(actor(n, at + ": an author"));
                 who.add(actor(o.get("committer"), at + ": committer"));
-                if (out.put(oid, new Commit(oid, who)) != null) throw new IllegalArgumentException("the commit " + oid + " appears twice");
+                if (out.put(oid, who) != null) throw new IllegalArgumentException("the commit " + oid + " appears twice");
             }
             return out;
         });
     }
 
-    private interface Parse<T> {
-        T of(Object root);
-    }
-
-    private static <T> Read<T> read(Path file, String what, Parse<T> parse) {
-        String why = "";
+    private static <T> Read<T> read(Path file, String what, java.util.function.Function<Object, T> parse) {
+        String why;
         try {
-            return new Read<>(parse.of(json(file)), null);
+            return new Read<>(parse.apply(json(file)), null);
         } catch (java.nio.file.AccessDeniedException e) {
             why = "this run may not open it";
         } catch (IOException e) {
@@ -166,18 +154,13 @@ final class HostFiles {
         if (link != null) throw new IllegalArgumentException("it " + link);
         if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) throw new IllegalArgumentException("there is no such file");
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IllegalArgumentException("it is not a regular file");
-        byte[] bytes;
-        try (InputStream in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
-            bytes = in.readNBytes((int) MAX_BYTES + 1);
-        }
-        if (bytes.length > MAX_BYTES) throw new IllegalArgumentException("it is larger than " + (MAX_BYTES >> 20) + " MB");
         String text;
         try {
-            text = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(bytes)).toString();
+            text = Fs.utf8(file, MAX_BYTES);
         } catch (CharacterCodingException e) {
             throw new IllegalArgumentException("it is not UTF-8 text");
         }
+        if (text == null) throw new IllegalArgumentException("it is larger than " + (MAX_BYTES >> 20) + " MB");
         try {
             return Json.parseStrict(text);
         } catch (IllegalArgumentException e) {
@@ -209,13 +192,16 @@ final class HostFiles {
         return new Account(whole(o.get("id"), what + ".id"), text(o.get("login"), what + ".login"), text(o.get("type"), what + ".type"));
     }
 
-    private static Identity actor(Object v, String what) {
+    // Validate the entire identity, but keep only the host account id used for attribution. Null means no account.
+    private static Long actor(Object v, String what) {
         Map<String, Object> o = object(v, what);
         if (!o.containsKey("user")) throw new IllegalArgumentException(what + ": user is missing");
-        String email = o.get("email") == null ? null : text(o.get("email"), what + ".email");
-        if (o.get("user") == null) return new Identity(email, null, null);
+        if (o.get("email") != null) text(o.get("email"), what + ".email");
+        if (o.get("user") == null) return null;
         Map<String, Object> user = object(o.get("user"), what + ".user");
-        return new Identity(email, whole(user.get("databaseId"), what + ".user.databaseId"), text(user.get("login"), what + ".user.login"));
+        long id = whole(user.get("databaseId"), what + ".user.databaseId");
+        text(user.get("login"), what + ".user.login");
+        return id;
     }
 
     private static Map<String, Object> object(Object v, String what) {

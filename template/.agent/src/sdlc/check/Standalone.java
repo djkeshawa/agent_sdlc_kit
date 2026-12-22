@@ -38,18 +38,30 @@ final class Standalone implements Runner {
         return JAVA.matcher(path).matches() || NODE.matcher(path).matches();
     }
 
-    @Override public boolean runs(Path checkout, String path) {
-        if (!support(path)) return false;
-        Path file = checkout.resolve(path);
-        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return false;
-        try (var paths = Files.walk(checkout)) {
-            if (paths.skip(1).anyMatch(p -> {
-                Path name = p.getFileName();
-                return name == null || Files.isSymbolicLink(p) || BUILD.matcher(name.toString()).matches();
-            })) return false;
-            String text = Files.readString(file);
-            return JAVA.matcher(path).matches() ? MAIN.matcher(text).find() && !PACKAGE.matcher(text).find()
-                    : ASSERT.matcher(text).find();
+    @Override public java.util.function.Predicate<String> tests(Path checkout) {
+        // Only root files qualify. Check for build tools and symlinks once for the whole selection.
+        var plain = Runners.byFolder(checkout, f -> standalone(checkout));
+        return path -> {
+            if (!support(path)) return false;
+            Path file = checkout.resolve(path);
+            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || !plain.apply(path)) return false;
+            try {
+                String text = Files.readString(file);
+                return JAVA.matcher(path).matches() ? MAIN.matcher(text).find() && !PACKAGE.matcher(text).find()
+                        : ASSERT.matcher(text).find();
+            } catch (IOException | java.io.UncheckedIOException e) {
+                return false;
+            }
+        };
+    }
+
+    private static boolean standalone(Path checkout) {
+        try (var blocked = Files.find(checkout, Integer.MAX_VALUE, (p, attrs) -> {
+            if (p.equals(checkout)) return false;
+            Path name = p.getFileName();
+            return name == null || attrs.isSymbolicLink() || BUILD.matcher(name.toString()).matches();
+        })) {
+            return blocked.findFirst().isEmpty();
         } catch (IOException | java.io.UncheckedIOException e) {
             return false;
         }
@@ -58,7 +70,7 @@ final class Standalone implements Runner {
     @Override public Map<String, FileRun> run(Path checkout, List<String> files, int timeoutSeconds) {
         Map<String, FileRun> results = new LinkedHashMap<>();
         for (String file : files) {
-            // Recheck the baseline too: it can have a different layout from the candidate.
+            // A previous run can change this checkout. Recheck the layout for every file before running it.
             if (!runs(checkout, file)) results.put(file, FileRun.failed("missing test source or unsupported standalone layout"));
             else if (JAVA.matcher(file).matches()) results.put(file, javaFile(checkout, file, timeoutSeconds));
             else results.put(file, result(file, timeoutSeconds, Proc.runBuild(checkout, CLEAN, timeoutSeconds, null, null,
@@ -79,10 +91,8 @@ final class Standalone implements Runner {
     }
 
     private static FileRun javaFile(Path root, String file, int seconds) {
-        Path classes = null;
-        try {
-            classes = Files.createTempDirectory("sdlc-standalone-");
-            String dir = classes.toString();
+        try (var temps = new Scratch.Temps()) {
+            String dir = temps.dir("standalone-").toString();
             Proc build = Proc.runBuild(root, CLEAN, seconds, null, null, tool("javac"), "-proc:none", "-encoding", "UTF-8",
                     "-classpath", dir, "-sourcepath", ".", "-d", dir, file);
             if (build.code() == 124) return FileRun.timedOut(seconds);
@@ -92,8 +102,6 @@ final class Standalone implements Runner {
                     file.substring(0, file.length() - 5)));
         } catch (IOException e) {
             return FileRun.failed("cannot create temporary class directory, check permissions");
-        } finally {
-            if (classes != null) Runners.deleteTree(classes);
         }
     }
 
@@ -118,7 +126,7 @@ final class Standalone implements Runner {
     }
 
     private static FileRun observation(String file, JUnitXml.Status status) {
-        return new FileRun(List.of(new JUnitXml.Case(file, "whole file", status,
+        return FileRun.reported(List.of(new JUnitXml.Case(file, "whole file", status,
                 status == JUnitXml.Status.FAILED ? "AssertionError" : "", "")), null);
     }
 }

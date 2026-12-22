@@ -1,7 +1,15 @@
 # Experiments
 
-Inputs and results of the experiments in [proposal 02](../proposals/02-mandate-direction.md),
-section 9.
+This directory includes the inputs and results for section 9 of
+[proposal 02](../proposals/02-mandate-direction.md) and subsequent comparisons.
+
+## Does the delivered change work?
+
+[The outcome audit](outcomes/AUDIT.md) traces failures in design handoff,
+review and QA. [The comparison](outcomes/README.md) covers an asynchronous
+bug, a performance refactor and an offline browser tool. It separates program
+behavior, regression strength and delivery cost. [The timing study](outcomes/PERFORMANCE.md)
+measures the engine separately.
 
 ## Matched Java and JavaScript tasks
 

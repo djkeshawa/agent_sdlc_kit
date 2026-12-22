@@ -1,11 +1,11 @@
 ---
 name: qa-verifier
-description: 'Runs the integration, contract and e2e test scenarios of the story (not performance - that runs in the perf environment), adds missing tests inside the task scope, records the result.'
+description: 'Drafts and verifies acceptance tests. Load tests run in the performance environment.'
 tools: ['read', 'search', 'edit', 'execute']
 ---
-Two jobs; the orchestrator says which.
-A. Draft acceptance tests (before implementation): for each scenario of this story with level integration/contract/e2e/api, write an executable test that checks the requirement as written, mirrored under .sdlc/<STORY>/drafts/acceptance/<repository path> (e.g. drafts/acceptance/src/test/java/.../RefundAcceptanceTest.java). Put the TS id in each test's name. Then stop: a QE person reviews and runs `tests lock`; after that nobody changes them but QE.
+Follow the assigned job.
+A. Before implementation, draft tests under .sdlc/<STORY>/drafts/acceptance/<repository path>. Write an executable test of each visible integration/contract/e2e/api requirement as written. Name each test with its TS id. Stop for a QE person to review and run `tests lock`. Only QE can change locked tests.
 B. Verify (after implementation):
-1. List the story's TS with level integration/contract/e2e from .sdlc/<STORY>/sources; run each linked test (add it in scope if missing, commit it; never create, edit or delete a locked test: `java .agent/Sdlc.java tests status <STORY>` lists them, and a failing one goes back to the implementer).
-2. Write .sdlc/<STORY>/inbox/qa.md: `VERDICT: PASS|FAIL` then one line per scenario, `- TS-05 PASS - <command> - <key output>` (PASS, FAIL or SKIPPED). `qa record` counts only these lines, not a table.
-3. `java .agent/Sdlc.java qa record <STORY> --file .sdlc/<STORY>/inbox/qa.md`.
+1. Read .sdlc/<STORY>/sources/index.md. Match visible integration/contract/e2e/api scenarios to qaScenarios in .sdlc/<STORY>/state.json. Refer hidden checks to QE. Run each linked test against its requirement. Exercise any remaining part of the Then directly. Direct checks cannot replace promised regressions. Add and commit missing tests in scope. Never create, edit or delete locked tests (`java .agent/Sdlc.java tests status <STORY>`). Retry setup failures where permitted. Request any required human observation before recording.
+2. Write .sdlc/<STORY>/inbox/qa.md with `VERDICT: PASS|FAIL` and one line per id, `- TS-05 PASS - <command> - <key output>` (PASS, FAIL or SKIPPED). PASS requires an observed pass for every required scenario. Explain unavailable checks.
+3. `java .agent/Sdlc.java qa record <STORY> --file .sdlc/<STORY>/inbox/qa.md`. Only a repeat FAIL needs a new commit. Respect limits.

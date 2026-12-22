@@ -1,0 +1,6 @@
+set -eu
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+javac --release 21 -d "$out" ./*.java
+java -ea -cp "$out" Smoke
+if test -f Regression.java; then java -ea -cp "$out" Regression; fi

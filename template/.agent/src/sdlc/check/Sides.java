@@ -1,12 +1,16 @@
 package sdlc.check;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
+import sdlc.core.Git;
+import sdlc.core.Trusted;
 import sdlc.core.UsageException;
 
 final class Sides implements AutoCloseable {
@@ -16,7 +20,7 @@ final class Sides implements AutoCloseable {
     private Scratch base;
     private Scratch old;
     private Scratch truths;
-    private final Map<Runner, Scratch> oldTests = new IdentityHashMap<>();
+    private final Map<TestBatch, Scratch> oldTests = new IdentityHashMap<>();
 
     private final boolean parallel;
     private final boolean isolate;
@@ -47,7 +51,7 @@ final class Sides implements AutoCloseable {
 
     // Standalone drivers have separate class directories. Overlap them only when the
     // caller opted into both isolation and parallel builds, never in an existing mode.
-    boolean canOverlap(Runner runner) {
+    boolean canOverlap(TestBatch runner) {
         return parallel && (runner instanceof Runners.Maven || runner instanceof Jest || isolate && runner instanceof Standalone);
     }
 
@@ -62,7 +66,7 @@ final class Sides implements AutoCloseable {
         try {
             List<String> support = new ArrayList<>();
             for (String path : change.paths("AM")) if (runners.stream().anyMatch(r -> r.support(path))) support.add(path);
-            for (String gone : change.paths("D")) if (runners.stream().anyMatch(r -> r.support(gone))) Files.deleteIfExists(base.dir.resolve(gone));
+            for (String gone : change.paths("D")) if (runners.stream().anyMatch(r -> r.support(gone))) base.remove(gone);
             base.write(change.head, support);
         } catch (IOException e) {
             throw new UsageException("cannot prepare the checkout of the base: " + e.getMessage());
@@ -76,37 +80,58 @@ final class Sides implements AutoCloseable {
     }
 
     // The side before the change of what must stay true: the base with only those test files over it, as they are after the change.
-    Scratch truths(List<String> files) {
+    Scratch truths(Collection<String> files) {
         if (truths != null) return truths;
         truths = Scratch.of(change.base, "truths");
         try {
-            put(truths, files);
+            put(truths, change.head, files);
         } catch (IOException e) {
             throw new UsageException("cannot prepare the checkout of the base for what must stay true: " + e.getMessage());
         }
         return truths;
     }
 
-    // Writes these test files over the scratch as they are after the change; one the change deleted is taken away.
-    void put(Scratch s, List<String> files) throws IOException {
-        List<String> now = new ArrayList<>();
+    // Both trees are immutable in a check. Remember presence only, never a file's contents or a scratch path.
+    private final Map<String, Boolean> present = new HashMap<>();
+
+    private void put(Scratch s, String tree, Collection<String> files) throws IOException {
+        List<String> unseen = files.stream().filter(change::batchable).map(f -> tree + ":" + f).filter(k -> !present.containsKey(k)).toList();
+        Git.prefetch(unseen).keySet().forEach(k -> present.put(k, true));
+        List<String> written = new ArrayList<>();
         for (String f : files) {
-            if (change.after(f) != null) now.add(f);
-            else Files.deleteIfExists(s.dir.resolve(f));
+            if (present.computeIfAbsent(tree + ":" + f, k -> Trusted.read(tree, f) != null)) written.add(f);
+            else s.remove(f);
         }
-        s.write(change.head, now);
+        s.write(tree, written);
     }
 
-    Scratch oldTests(Runner runner) {
-        return oldTests.computeIfAbsent(runner, r -> Scratch.of(change.head, "old-tests"));
+    // Restore the other files in one checkout, then discard compiled tests even for files just removed.
+    void isolate(Scratch s, TestBatch batch, List<String> files, String file) throws IOException {
+        List<String> others = files.stream().filter(f -> !f.equals(file)).toList();
+        if (s == oldTests.get(batch)) s.write(change.head, others);
+        else {
+            put(s, change.base, others);
+            if (s == truths) put(s, change.head, List.of(file));
+            else s.write(change.head, List.of(file));
+        }
+        batch.owner().forgetBuilt(s.dir, files);
+    }
+
+    void restoreTruths(Runner runner, List<String> files) throws IOException {
+        put(truths, change.head, files);
+        runner.forgetBuilt(truths.dir, files);
+    }
+
+    Scratch oldTests(TestBatch batch) {
+        return oldTests.computeIfAbsent(batch, r -> Scratch.of(change.head, "old-tests"));
     }
 
     boolean madeOldTests() {
         return !oldTests.isEmpty();
     }
 
-    boolean madeOldTests(Runner runner) {
-        return oldTests.containsKey(runner);
+    boolean madeOldTests(TestBatch batch) {
+        return oldTests.containsKey(batch);
     }
 
     private List<Scratch> made() {
@@ -145,34 +170,22 @@ final class Sides implements AutoCloseable {
     @Override
     public void close() {
         java.util.Queue<Throwable> failed = new java.util.concurrent.ConcurrentLinkedQueue<>();
-        List<Thread> removing = new ArrayList<>();
+        List<CompletableFuture<Void>> removing = new ArrayList<>();
         for (Scratch s : made()) {
             try {
                 closing.get().accept(s.dir);
-                Thread t = new Thread(() -> {
+                removing.add(CompletableFuture.runAsync(() -> {
                     try {
                         s.close(removeBy, clock);
                     } catch (RuntimeException | Error e) {
                         failed.add(e);
                     }
-                });
-                t.start();
-                removing.add(t);
+                }, job -> new Thread(job).start()));
             } catch (RuntimeException | Error e) {
                 failed.add(e);
             }
         }
-        boolean interrupted = false;
-        for (Thread t : removing) {
-            while (t.isAlive()) {
-                try {
-                    t.join();
-                } catch (InterruptedException e) {
-                    interrupted = true;
-                }
-            }
-        }
-        if (interrupted) Thread.currentThread().interrupt();
+        removing.forEach(CompletableFuture::join);
         Throwable first = failed.poll();
         for (Throwable e; (e = failed.poll()) != null; ) first.addSuppressed(e);
         if (first instanceof RuntimeException r) throw r;

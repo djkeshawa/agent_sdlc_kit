@@ -10,9 +10,8 @@ unit and integration tests, Playwright or Cypress for end-to-end tests.
 
 ## Rules
 
-- **JST-01 Test first.** For a bug: write the test that reproduces it and watch it fail before
-  the fix. For a feature: write the test for each acceptance criterion first and watch it fail
-  for the right reason (an assertion, not a type error or a missing module).
+- **JST-01 Test first.** Reproduce the bug or exercise each new criterion before the change.
+  Confirm the intended assertion fails. Correct any setup or build failure and rerun.
 - **JST-02 Every branch.** Each `if`/`else`, `switch` case, early return, `catch` and loop edge
   (zero, one, many) of code you change has a test that takes it. Rejected promises count.
 - **JST-03 Right level.**
@@ -27,9 +26,9 @@ unit and integration tests, Playwright or Cypress for end-to-end tests.
 - **JST-05 Assert outcomes, not internals.** Return values, rendered output, HTTP status and
   body, stored rows, published messages. Spy on a call only when the call is the point (an e-mail
   sent). No snapshot tests for logic; snapshots only for stable rendered output, reviewed.
-- **JST-06 Every async test awaits.** `await expect(promise).rejects.toThrow(...)`; no tests that
-  pass because the promise was never awaited. Use fake timers (`vi.useFakeTimers()` /
-  `jest.useFakeTimers()`) instead of real waits.
+- **JST-06 Every async test awaits.** Use `await expect(promise).rejects.toThrow(...)` for rejection.
+  Control time with `vi.useFakeTimers()` or `jest.useFakeTimers()`. In a browser assert the
+  visible result. Bound waits and report the last observed state. Preserve setup errors.
 - **JST-07 Isolated and repeatable.** No dependence on test order, the wall clock (inject or fake
   it), random values without a seed, the network (mock `fetch` with MSW or the project's
   helper), or shared files. Reset mocks between tests.
@@ -37,11 +36,19 @@ unit and integration tests, Playwright or Cypress for end-to-end tests.
   `--passWithNoTests`, or a deleted assertion. The hook refuses `--passWithNoTests`; the git hook
   and the PR policy look for the usual forms of the others on the lines you add, and
   `java .agent/Sdlc.java check` shows a test that no longer runs. Fix the flake: usually time, order, unawaited promises or shared state.
-- **JST-09 Test data** through small builders in the test file, not giant shared fixtures. Fake
-  secrets in tests carry `// guard:allow-secret` on that line.
-- **JST-10 Coverage is a floor, not a goal.** The runner writes `coverage/lcov.info` for
-  SonarQube, which checks coverage on new code; a test that runs code without asserting its result
-  does not count in review.
+- **JST-09 Test data.** Build small inputs locally. Make mistakes observable. To detect mutation,
+  pass writable data that would change and compare it with a snapshot straight after the call.
+  Mark fake secrets with `// guard:allow-secret` on the same line.
+- **JST-10 Coverage is a minimum.** Write `coverage/lcov.info` for SonarQube. Assert each outcome.
+  For a Node Buffer use `assert.ok(Buffer.isBuffer(actual) && actual.equals(expected))` to avoid a
+  huge diff. For dense arrays of primitives, report the first mismatch with `node:assert/strict`.
+
+```js
+assert.ok(Array.isArray(actual));
+assert.equal(actual.length, expected.length);
+const mismatch = expected.findIndex((value, i) => !Object.hasOwn(actual, i) || !Object.is(actual[i], value));
+assert.equal(mismatch, -1, `mismatch at [${mismatch}]`);
+```
 
 ## Running tests (fast loop)
 

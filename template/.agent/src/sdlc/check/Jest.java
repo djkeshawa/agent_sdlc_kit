@@ -15,65 +15,54 @@ import sdlc.util.Json;
 import sdlc.util.Proc;
 
 /** Use the project's Jest configuration and its own installed CLI. */
-final class Jest implements Runner {
+final class Jest extends NodePackages {
     private static final Pattern DIRECTORY = Pattern.compile("(?:.*/)?__tests__/.*\\.[cm]?[jt]sx?");
 
     @Override public String name() { return "Jest"; }
 
-    @Override public boolean support(String path) { return Runners.Vitest.testSide(path); }
-
-    private static String project(Path checkout, String path) {
-        return Runners.nearest(checkout, path, dir -> {
-            Path manifest = dir.resolve("package.json");
-            if (!Files.isRegularFile(manifest)) return false;
-            try {
-                Object pkg = Json.parseStrict(Files.readString(manifest));
-                for (String section : List.of("devDependencies", "dependencies", "peerDependencies", "optionalDependencies")) {
-                    if (Json.map(Json.at(pkg, section)).containsKey("jest")) return true;
-                }
-            } catch (IOException | IllegalArgumentException ignored) {
-                // An unreadable manifest cannot establish ownership.
-            }
-            return false;
-        });
-    }
-
-    // A workspace may be migrating between runners. Respect a simple test script
-    // in a dual-runner package, but never execute it or guess at a composite script.
-    private static String preferred(Path checkout, String dir) {
+    private static Object manifest(Path dir) {
         try {
-            Object pkg = Json.parseStrict(Files.readString(checkout.resolve(dir).resolve("package.json")));
-            String script = Json.str(pkg, "scripts.test").strip();
-            if (script.matches("(?:jest|vitest)(?: +[a-zA-Z0-9_./=-]+)*")) return script.split(" ")[0];
-        } catch (IOException | IllegalArgumentException ignored) {
-            // Report the ambiguity below.
+            Path file = dir.resolve("package.json");
+            return Files.isRegularFile(file) ? Json.parseStrict(Files.readString(file)) : null;
+        } catch (IOException | IllegalArgumentException e) {
+            return null; // An unreadable manifest cannot establish ownership or a preference.
         }
-        return "";
     }
 
     @Override
-    public boolean runs(Path checkout, String path) {
-        if (!Runners.Vitest.testFile(path) && !DIRECTORY.matcher(path).matches()) return false;
-        String jest = project(checkout, path);
-        if (jest == null) return false;
-        String vitest = Runners.Vitest.project(checkout, path);
-        return vitest == null || jest.length() > vitest.length()
-                || jest.equals(vitest) && !preferred(checkout, jest).equals("vitest");
+    boolean declares(Path dir) {
+        Object pkg = manifest(dir);
+        return pkg != null && DEPENDENCIES.stream().anyMatch(section -> Json.map(Json.at(pkg, section)).containsKey("jest"));
     }
 
-    @Override
-    public String sharedBySides(Change change, Path checkout, String file) {
-        return NodePackages.shared(change, checkout, project(checkout, file));
+    // Use a simple script as a preference, without executing it or guessing at a composite script.
+    private static String preferred(Path checkout, String dir) {
+        String script = Json.str(manifest(checkout.resolve(dir)), "scripts.test").strip();
+        return script.matches("(?:jest|vitest)(?: +[a-zA-Z0-9_./=-]+)*") ? script.split(" ")[0] : "";
+    }
+
+    @Override public java.util.function.Predicate<String> tests(Path checkout) {
+        var owned = Runners.byFolder(checkout, file -> {
+            String jest = project(checkout, file);
+            if (jest == null) return false;
+            String vitest = Runners.VITEST.project(checkout, file);
+            return vitest == null || jest.length() > vitest.length()
+                    || jest.equals(vitest) && !preferred(checkout, jest).equals("vitest");
+        });
+        return file -> (testFile(file) || DIRECTORY.matcher(file).matches()) && owned.apply(file);
     }
 
     @Override
     public Map<String, FileRun> run(Path checkout, List<String> files, int timeoutSeconds) {
         Map<String, FileRun> out = new LinkedHashMap<>();
         Map<String, List<String>> projects = new LinkedHashMap<>();
+        var jest = projects(checkout);
+        var vitest = Runners.VITEST.projects(checkout);
+        Map<String, String> preferences = new LinkedHashMap<>();
         for (String file : files) {
-            String dir = project(checkout, file);
+            String dir = jest.apply(file);
             if (dir == null) out.put(file, FileRun.failed("No package declares Jest on this version"));
-            else if (dir.equals(Runners.Vitest.project(checkout, file)) && !preferred(checkout, dir).equals("jest")) {
+            else if (dir.equals(vitest.apply(file)) && !preferences.computeIfAbsent(dir, d -> preferred(checkout, d)).equals("jest")) {
                 out.put(file, FileRun.failed("This package names both Jest and Vitest. Run the intended suite manually."));
             } else projects.computeIfAbsent(dir, k -> new ArrayList<>()).add(file);
         }
@@ -83,9 +72,8 @@ final class Jest implements Runner {
                 group.forEach(f -> out.put(f, FileRun.failed("Cannot link local Jest. Check installed node_modules and symlink permissions.")));
                 return;
             }
-            Path tmp = null;
-            try {
-                tmp = Files.createTempDirectory("sdlc-jest");
+            try (var temps = new Scratch.Temps()) {
+                Path tmp = temps.dir("jest");
                 Path report = tmp.resolve("results.json");
                 List<String> cmd = new ArrayList<>(List.of("node", entry.toString(), "--ci", "--runInBand", "--json",
                         "--outputFile=" + report, "--runTestsByPath"));
@@ -95,8 +83,6 @@ final class Jest implements Runner {
                 else out.putAll(read(report, checkout, group, p.code()));
             } catch (IOException | IllegalArgumentException e) {
                 group.forEach(f -> out.put(f, FileRun.failed("Could not verify Jest results. " + e.getMessage())));
-            } finally {
-                if (tmp != null) Runners.deleteTree(tmp);
             }
         });
         return out;
@@ -121,14 +107,14 @@ final class Jest implements Runner {
             for (Object test : Json.list(Json.at(suite, "assertionResults"))) {
                 Case c = result(file, test);
                 cases.add(c);
-                if (c.status() == Status.FAILED || c.status() == Status.ERRORED) failed++;
+                if (c.failed()) failed++;
             }
             if (cases.isEmpty() || !(failed > 0 ? "failed" : "passed").equals(Json.str(suite, "status"))) {
                 throw new IOException("Check loading and suite hooks for " + file);
             }
             total += cases.size();
             failures += failed;
-            results.put(file, new FileRun(cases, null));
+            results.put(file, FileRun.reported(cases, null));
         }
         if (!requested.isEmpty() || !String.valueOf(total).equals(Json.str(root, "numTotalTests"))
                 || !String.valueOf(failures).equals(Json.str(root, "numFailedTests"))

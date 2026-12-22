@@ -134,7 +134,8 @@ pinned() {
 # Reuse only a successful compile in this invocation, with the same paths and contents.
 compiled=
 build_classes() {
-  find "$repo/template/.agent/src" -name '*.java' > "$work/java.list" || return 1
+  # The packaged entry points call package-private engine code and must compile with it.
+  find "$repo/template/.agent/src" "$repo/packaging/init" "$repo/packaging/pilot" -name '*.java' > "$work/java.list" || return 1
   printf '%s\n' "$repo/template/.agent/Sdlc.java" >> "$work/java.list"
   key=
   if git hash-object --no-filters --stdin-paths < "$work/java.list" > "$work/java.hashes"; then
@@ -407,7 +408,7 @@ maven_path() {
 n=0
 run() {
   n=\$((n + 1))
-  docker run --rm --name "sdlc-verify-\$\$-\$n" --label "sdlc-verify=$work" -u "\$(id -u):\$(id -g)" -e HOME=/tmp/home \${SDLC_E2E_DOCKER_ENV:-} -v "$cache/m2/repository:/m2" -v "$work/bin/settings.xml:/settings.xml:ro" -v "\$PWD:\$PWD" -w "\$PWD" \\
+  docker run --rm --name "sdlc-verify-\$\$-\$n" --label "sdlc-verify=$work" -u "\$(id -u):\$(id -g)" -e HOME=/tmp/home \${SDLC_E2E_DOCKER_ENV:-} -v "$cache/m2/repository:/m2" -v "$work/bin/settings.xml:/settings.xml:ro" -v "$work:$work" -v "\$PWD:\$PWD" -w "\$PWD" \\
     --entrypoint mvn $maven_image -Dmaven.repo.local=/m2 -s /settings.xml "\$@"
 }
 out=\$(mktemp)

@@ -7,16 +7,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Stream;
 
 import sdlc.check.Approval;
 import sdlc.check.Approval.Ground;
 import sdlc.check.Approval.Outcome;
-import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.UsageException;
 import sdlc.util.Proc;
@@ -45,11 +42,9 @@ final class ApprovalTests {
     private static Ground ground;
 
     static void run() throws IOException {
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        repo = Files.createTempDirectory("sdlc-approval").toRealPath();
-        files = Files.createTempDirectory("sdlc-approval-files").toRealPath();
-        try {
+        TestRepo.run(repos -> {
+            repo = repos.temp("sdlc-approval");
+            files = repos.temp("sdlc-approval-files");
             build();
             Ctx.root = repo;
             notGiven();
@@ -67,11 +62,7 @@ final class ApprovalTests {
             riding();
             names();
             cap();
-        } finally {
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            for (Path p : List.of(repo, files)) delete(p);
-        }
+        });
     }
 
     private static void build() throws IOException {
@@ -461,6 +452,10 @@ final class ApprovalTests {
         String two = "[" + commit(f, LEAD, LEAD) + "]";
         check("approval: H6, when more commits are missing it says how many", unknown(judge(pull(w), ok, null, two), "(and 1 more)"));
         String onlyMandate = commit(base, files(M, V2));
+        String empty = commit(onlyMandate, Map.of());
+        Outcome missing = Approval.of(put("pull.json", pull(empty)), put("reviews.json", pages(approved(101, onlyMandate, "lead", LEAD))),
+                null, put("commits.json", "[]"), at(empty, ground.baseRef(), Map.of()));
+        check("approval: an empty commit alongside a mandate-only commit still needs attribution", unknown(missing, empty.substring(0, 12)));
         Outcome alone = Approval.of(put("pull.json", pull(onlyMandate)), put("reviews.json", pages(approved(101, onlyMandate, "lead", LEAD))), null, null,
                 at(onlyMandate, ground.baseRef(), ground.locked()));
         check("approval: a pull request whose only commit changes the mandate alone has no work to attribute, so no commits file is needed",
@@ -469,6 +464,11 @@ final class ApprovalTests {
 
     private static void authors() {
         String ok = pages(approved(101, f, "lead", LEAD));
+        Outcome same = judge(pull(w), pages(approved(101, f, "lead", LEAD), review(102, "DISMISSED", f, "other", OTHER)),
+                events(dismissal("102", "approved", w, "github")), "[" + commit(a, AUTHOR, AUTHOR) + "," + commit(w, AUTHOR, LEAD) + "]");
+        check("approval: reviews of the same commit keep separate authorship and dismissal decisions",
+                same.reviews().size() == 2 && same.reviews().get(0).word().equals("violated") && same.reviews().get(0).reason().contains("author or the committer")
+                        && same.reviews().get(1).word().equals("satisfied") && same.reviews().get(1).reason().contains("dismissed by the host"));
         Outcome author = judge(pull(w), ok, null, "[" + commit(a, AUTHOR, AUTHOR) + "," + commit(f, LEAD, LEAD) + "," + commit(w, AUTHOR, LEAD) + "]");
         check("approval: row 15, a reviewer the host names as the author of a commit of the work does not count", violated(author, "`lead` is an author or the committer of commit "
                 + w.substring(0, 12)));
@@ -961,16 +961,6 @@ final class ApprovalTests {
         Proc p = Proc.runWithEnv(repo, env, stdin, 60, cmd);
         if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
         return p.out().strip();
-    }
-
-    private static void delete(Path dir) throws IOException {
-        if (!Files.exists(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                p.toFile().setWritable(true);
-                Files.deleteIfExists(p);
-            }
-        }
     }
 
     // The encoding in which Java hands a name to git on the command line. Where it is ASCII (a locale of C, as where the bundle is run with

@@ -44,6 +44,9 @@ final class WorkflowTests {
             check("paths: a path of one name has a parent, a root has an empty name, and a file has its own",
                     sdlc.util.Fs.parent(Path.of("picture.png")).equals(Path.of("").toAbsolutePath()) && sdlc.util.Fs.name(top).isEmpty()
                     && sdlc.util.Fs.name(Path.of("a").resolve("b.txt")).equals("b.txt") && sdlc.util.Fs.parent(top).equals(top));
+            check("trailing slashes: preserve internal separators and the final line break",
+                    java.util.List.of("", "/", "///a", "a//b///", "////\r\n", "a/\n\n", "a//\u2028", "a/\u0085", "a\\b\\").stream()
+                            .allMatch(path -> sdlc.util.Fs.stripTrailingSlashes(path).equals(path.replaceAll("/+$", ""))));
             Files.writeString(draft, "# PROJ-7 - LLD - pay\n\n## Work breakdown\n\n```yaml\n# sdlc-tasks\ntasks:\n  - id: T1\n    title: Refund policy\n"
                     + "    scope: [src/main/java/com/acme/refund/**, src/test/java/com/acme/refund/**]\n    acceptance:\n      - Given day 31, then refused\n"
                     + "      - Given the policy source, then it has no node: import (TS-25)\n"
@@ -145,6 +148,14 @@ final class WorkflowTests {
             check("offline: an edited comment does not count", String.join(" ", w.approvals.check("PROJ-7", "lld").reasons()).contains("edited"));
             tracker.say("PROJ-7", "{noformat}" + line + "{noformat}", "lead", false);
             check("offline: the tech lead's approval counts", w.approvals.check("PROJ-7", "lld").approved());
+            wiki.indexing = true;
+            check("offline: pull includes the published LLD before it appears in search", w.docs.pull("PROJ-7") == 0
+                    && Files.readString(tmp.resolve(".sdlc/PROJ-7/sources/index.md")).contains("lld-" + page + ".md"));
+            wiki.indexing = false;
+            wiki.read = p -> new Wiki.Page(p.id(), p.title(), "OTHER", p.version(), p.storage(), p.url(), p.author());
+            check("offline: moving a page out of its configured space between lookup and read invalidates approval",
+                    !w.approvals.check("PROJ-7", "lld").approved());
+            wiki.read = p -> p;
             wiki.edit(page, "<p>late edit</p>", "lead");
             check("offline: an edit voids the approval", !w.approvals.check("PROJ-7", "lld").approved());
             tracker.say("PROJ-7", Approvals.line("PROJ-7", "lld", wiki.page(page)), "lead", false);
@@ -152,17 +163,44 @@ final class WorkflowTests {
             wiki.edit(page, "<p>edit by someone else</p>", "dev");
             tracker.say("PROJ-7", Approvals.line("PROJ-7", "lld", wiki.page(page)), "lead", false);
             check("offline: approval of someone else's version counts", w.approvals.check("PROJ-7", "lld").approved());
-            sdlc.workflow.Wiki.Page testDesign = wiki.testDesign("PROJ-7");
+            Wiki.Page testDesign = wiki.publish("QE", "", "PROJ-7 - Test scenarios", sdlc.util.Markdown.toStorage(
+                    "### TS-01 Internal\n\n- Level: unit\n\n### TS-02 Response\n\n- Level: API\n").storage());
             said.err.clear();
             check("offline: with an approved LLD, tasks refused while the test design is not approved, with the line its approver posts",
                     w.tasks.create("PROJ-7") == 1 && tracker.created.isEmpty() && String.join("\n", said.err).contains("Test design of PROJ-7 is NOT approved")
                     && String.join("\n", said.err).contains(Approvals.line("PROJ-7", "testDesign", testDesign)));
             tracker.say("PROJ-7", Approvals.line("PROJ-7", "testDesign", testDesign), "qe", false);
+            // The wiki can change between checking an approval and consuming the document.
+            var reads = new java.util.HashMap<String, Integer>();
+            wiki.read = p -> reads.merge(p.id(), 1, Integer::sum) == 1 ? p
+                    : new Wiki.Page(p.id(), p.title(), p.space(), p.version() + 1, p.storage().replace("Refund policy", "Unapproved").replace("API", "unit"), p.url(), "dev");
             check("offline: sub-tasks created from the approved LLD", w.tasks.create("PROJ-7") == 0 && tracker.created.size() == 2
                     && tracker.created.get(0).summary().equals("[T1] Refund policy"));
+            check("offline: tasks and QA use the same snapshots as their approvals", reads.get(page) == 1 && reads.get(testDesign.id()) == 1
+                    && java.util.List.of("TS-02").equals(sdlc.core.Work.state("PROJ-7").get("qaScenarios")));
+            reads.clear();
+            check("offline: docs pull labels the exact page it saved without a second lookup", w.docs.pull("PROJ-7") == 0
+                    && reads.get(testDesign.id()) == 1 && reads.get(page) == 1
+                    && Files.readString(tmp.resolve(".sdlc/PROJ-7/sources/index.md")).contains("APPROVED by qe"));
+            wiki.read = p -> p;
             check("offline: creating tasks again adds nothing", w.tasks.create("PROJ-7") == 0 && tracker.created.size() == 2);
             String t1 = tracker.created.get(0).key(), t2 = tracker.created.get(1).key();
             check("offline: a task waits for the one it depends on", w.tasks.start(t2) == 1);
+            var pending = sdlc.core.Work.state("PROJ-7");
+            var ordered = sdlc.core.Work.state("PROJ-7");
+            var second = sdlc.core.Work.taskState(ordered, t2);
+            sdlc.core.Work.taskState(ordered, "PROJ-901").put("id", "T3");
+            second.put("dependsOn", java.util.List.of("T3", "T1"));
+            sdlc.core.Work.save("PROJ-7", ordered);
+            said.err.clear();
+            check("offline: the first unmet dependency follows the plan, even if stored last",
+                    w.tasks.start(t2) == 1 && said.err.get(0).contains("depends on T3 (PROJ-901)"));
+            sdlc.core.Work.taskState(ordered, "PROJ-901").put("status", "approved");
+            sdlc.core.Work.save("PROJ-7", ordered);
+            said.err.clear();
+            check("offline: a later dependency can still block a task when stored first",
+                    w.tasks.start(t2) == 1 && said.err.get(0).contains("depends on T1 (" + t1 + ")"));
+            sdlc.core.Work.save("PROJ-7", pending);
             check("offline: task start moves the task and the story", w.tasks.start(t1) == 0
                     && "In Progress".equals(tracker.status.get(t1)) && "In Progress".equals(tracker.status.get("PROJ-7")));
             check("offline: task start prints an acceptance line with a colon in its text as written (T12)",
@@ -210,6 +248,11 @@ final class WorkflowTests {
                     + "### TS-01 Refund on day 30\n\n- Hold-out: yes\n- Level: e2e\n- Given an order paid 30 days ago\n- Then the refund is 201\n\n"
                     + "### TS-02 Refund on day 31 is refused\n\n- Hold-out: no\n- Level: unit\n- Given an order paid 31 days ago\n- Then 422\n").storage());
             check("offline: docs pull copies the test design", w.docs.pull("PROJ-7") == 0 && Files.exists(tmp.resolve(".sdlc/PROJ-7/sources/testDesign-" + td.id() + ".md")));
+            wiki.indexing = true;
+            Store.write(tmp.resolve(".sdlc/PROJ-7/published-testDesign.json"), Store.map("id", td.id()));
+            check("offline: the published test design also goes through the hold-out filter while search catches up",
+                    w.docs.pull("PROJ-7") == 0 && Files.readString(tmp.resolve(".sdlc/PROJ-7/sources/index.md")).contains("testDesign-" + td.id() + ".md"));
+            wiki.indexing = false;
             String copy = Files.readString(tmp.resolve(".sdlc/PROJ-7/sources/testDesign-" + td.id() + ".md"));
             check("offline: the copy keeps a hold-out scenario's id and title, not its text (T17)", copy.contains("### TS-01 Refund on day 30\n\n- Hold-out: text kept from the implementer")
                     && !copy.contains("30 days ago") && copy.contains("### TS-02 Refund on day 31 is refused") && copy.contains("Given an order paid 31 days ago"));

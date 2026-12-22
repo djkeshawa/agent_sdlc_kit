@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dispatch queue</title>
+<h1>Dispatch queue</h1>
+<ul id="queue"></ul>
+<script>
+const items = window.items ?? [
+  {id:'R-18', title:'Book receiving bay', status:'open'},
+  {id:'B-92', title:'Order packing supplies', status:'done'},
+  {id:'S-46', title:'Confirm shift cover', status:'open'}
+];
+for (const item of items) {
+  const row = document.createElement('li');
+  row.textContent = item.id + ' ' + item.title + ' ' + item.status;
+  document.getElementById('queue').append(row);
+}
+</script>
+</html>

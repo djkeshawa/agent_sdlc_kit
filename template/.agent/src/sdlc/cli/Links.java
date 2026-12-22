@@ -18,7 +18,7 @@ final class Links {
         Path at = Ctx.root;
         for (Path part : Ctx.root.relativize(p)) {
             at = at.resolve(part);
-            if (Files.isSymbolicLink(at)) throw new UsageException(AgentTools.shown(rel(at)) + " is a link: the kit reads its sources and writes its copies only as"
+            if (Files.isSymbolicLink(at)) throw new UsageException(AgentTools.shown(Ctx.rel(at)) + " is a link: the kit reads its sources and writes its copies only as"
                     + " files of the repository itself, not through a link. Nothing was written.");
         }
         return p;
@@ -34,13 +34,9 @@ final class Links {
             if (!Files.exists(at, LinkOption.NOFOLLOW_LINKS)) break;
             boolean last = i == rel.getNameCount() - 1;
             if (last ? !Files.isRegularFile(at, LinkOption.NOFOLLOW_LINKS) : !Files.isDirectory(at, LinkOption.NOFOLLOW_LINKS))
-                throw new UsageException(AgentTools.shown(rel(at)) + (last ? " is not a file (a folder?), where the kit writes one" : " is not a folder, where the kit writes into one")
+                throw new UsageException(AgentTools.shown(Ctx.rel(at)) + (last ? " is not a file (a folder?), where the kit writes one" : " is not a folder, where the kit writes into one")
                         + ": move it away. Nothing was written.");
         }
         return p;
-    }
-
-    static String rel(Path p) {
-        return Ctx.root.relativize(p).toString().replace('\\', '/');
     }
 }

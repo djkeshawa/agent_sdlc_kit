@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
-import java.util.Locale;
 import java.util.Map;
 
 import sdlc.util.Http;
@@ -86,6 +85,6 @@ public final class Ctx {
     }
 
     public static String rel(Path p) {
-        return root.relativize(p.toAbsolutePath().normalize()).toString().replace('\\', '/');
+        return sdlc.util.Fs.relative(root, p.toAbsolutePath().normalize());
     }
 }

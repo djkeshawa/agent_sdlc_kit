@@ -1,25 +1,21 @@
 package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.delete;
+import static sdlc.selftest.TestRepo.write;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.PrintStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
-import java.util.stream.Stream;
 
 import sdlc.Main;
 import sdlc.check.Check;
-import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.Trusted;
 import sdlc.core.UsageException;
@@ -41,31 +37,27 @@ final class LandedTests {
     private static final Map<String, String> at = new LinkedHashMap<>();
 
     static void run() throws IOException {
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path repo = Files.createTempDirectory("sdlc-landed").toRealPath();
-        Path records = Files.createTempDirectory("sdlc-landed-records").toRealPath();
-        Path away = Files.createTempDirectory("sdlc-landed-away").toRealPath();
         try {
-            Trusted.env = name -> null;
-            build(repo, away);
-            format();
-            options(repo, records, away);
-            landings(repo, records);
-            forged(repo, records, away);
-            escaped(repo, records);
-            runsNothing(records, away);
-            replaced(repo, records);
-            settings(repo, records);
-            brokenBase(repo, records);
-            max(records);
-            moved(repo, records);
+            TestRepo.run(repos -> {
+                Path repo = repos.temp("sdlc-landed");
+                Path records = repos.temp("sdlc-landed-records");
+                Path away = repos.temp("sdlc-landed-away");
+                Trusted.env = name -> null;
+                build(repo, away);
+                format();
+                options(repo, records, away);
+                landings(repo, records);
+                forged(repo, records, away);
+                escaped(repo, records);
+                runsNothing(records, away);
+                replaced(repo, records);
+                settings(repo, records);
+                brokenBase(repo, records);
+                max(records);
+                moved(repo, records);
+            });
         } finally {
-            Trusted.env = System::getenv;
             Proc.watch(null);
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            for (Path p : List.of(repo, records, away)) delete(p);
         }
     }
 
@@ -397,7 +389,9 @@ final class LandedTests {
             Proc.watch(null);
         }
         Set<String> reads = Set.of("rev-parse", "rev-list", "merge-base", "ls-tree", "show", "cat-file", "diff", "grep", "hash-object");
-        List<List<String>> others = started.stream().filter(c -> c.size() < 2 || !c.get(0).equals("git") || !reads.contains(c.get(1))).toList();
+        List<String> batch = List.of("git", "diff-tree", "--stdin", "-r", "--root", "--always", "--raw", "--no-abbrev", "-z", "--format=tformat:%x00%H",
+                "--no-renames", "--ignore-submodules=none", "--no-ext-diff", "--no-textconv");
+        List<List<String>> others = started.stream().filter(c -> !c.equals(batch) && (c.size() < 2 || !c.get(0).equals("git") || !reads.contains(c.get(1)))).toList();
         check("landed: it starts no program but git, and git only to read", code == 0 && r.contains("### Covered") && !started.isEmpty() && others.isEmpty());
         if (!others.isEmpty()) System.out.println("    started: " + others);
         check("landed: no script of the checkout ran", !Files.exists(away.resolve("mvnw-ran")));
@@ -422,18 +416,13 @@ final class LandedTests {
         String kept = Files.readString(rules);
         Files.writeString(rules, "stack: [\n");
         Trusted.env = ENV::get;
-        PrintStream so = System.out, se = System.err;
-        ByteArrayOutputStream o = new ByteArrayOutputStream(), e = new ByteArrayOutputStream();
-        System.setOut(new PrintStream(o, true, StandardCharsets.UTF_8));
-        System.setErr(new PrintStream(e, true, StandardCharsets.UTF_8));
+        TestOutput result;
         try {
-            code = Main.run(new String[] {"check", "--landed", "--records", records.toString(), "--max", "1"}, "", repo);
+            result = TestOutput.both(() -> Main.run(new String[] {"check", "--landed", "--records", records.toString(), "--max", "1"}, "", repo));
         } finally {
-            System.setOut(so);
-            System.setErr(se);
             Files.writeString(rules, kept);
         }
-        check("landed: run as a command, it does not read the checkout's sdlc.yml", code == 0 && o.toString(StandardCharsets.UTF_8).contains("- walked: 1 commit of `origin/main`"));
+        check("landed: run as a command, it does not read the checkout's sdlc.yml", result.code() == 0 && result.out().contains("- walked: 1 commit of `origin/main`"));
         Ctx.root = repo;
     }
 
@@ -605,15 +594,7 @@ final class LandedTests {
         opt.put("landed", "true");
         opt.putAll(options);
         code = -1;
-        PrintStream out = System.out;
-        ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        System.setOut(new PrintStream(sink, true, StandardCharsets.UTF_8));
-        try {
-            code = Check.run(opt);
-        } finally {
-            System.setOut(out);
-        }
-        return sink.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
+        return TestOutput.stdout(() -> code = Check.run(opt));
     }
 
     private static boolean usage(Map<String, String> env, Map<String, String> options) {
@@ -661,12 +642,6 @@ final class LandedTests {
         git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", subject);
     }
 
-    private static void write(Path repo, String rel, String text) throws IOException {
-        Path f = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(f);
-        Files.writeString(f, text);
-    }
-
     private static void writeText(Path f, String text) {
         try {
             Files.writeString(f, text);
@@ -684,15 +659,5 @@ final class LandedTests {
         System.arraycopy(args, 0, cmd, 1 + who.length, args.length);
         Proc p = Proc.run(repo, cmd);
         if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
-    }
-
-    private static void delete(Path dir) throws IOException {
-        if (!Files.exists(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                p.toFile().setWritable(true);
-                Files.deleteIfExists(p);
-            }
-        }
     }
 }

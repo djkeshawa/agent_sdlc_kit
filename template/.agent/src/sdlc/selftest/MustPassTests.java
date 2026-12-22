@@ -1,12 +1,14 @@
 package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.commit;
+import static sdlc.selftest.TestRepo.git;
+import static sdlc.selftest.TestRepo.write;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -14,11 +16,9 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 import sdlc.cli.Hooks;
-import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.Work;
 import sdlc.guard.Decision;
-import sdlc.util.Proc;
 
 // Ordinary developer commands that the guard must let through (must-pass.txt). Each goes through the guard as a Claude Code
 // tool call in a Node project with a task started. An entry marked known is a false alarm of today's guard: it must still get
@@ -45,13 +45,11 @@ final class MustPassTests {
         Parsed parsed = parse(Files.readString(list));
         check("must-pass list: every line is read" + (parsed.problems().isEmpty() ? "" : ": " + parsed.problems()), parsed.problems().isEmpty());
         check("must-pass list: it holds at least 30 ordinary commands (" + parsed.entries().size() + ")", parsed.entries().size() >= 30);
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path repo = Files.createTempDirectory("sdlc-mustpass").toRealPath();
-        // the agent's scratch folder as Claude Code makes it: <temp>/claude-.../<session>/scratchpad; {scratch} in an entry names it
-        Path session = Files.createTempDirectory("claude-selftest").toRealPath();
-        Path pad = session.resolve("s/scratchpad");
-        try {
+        TestRepo.run(repos -> {
+            Path repo = repos.temp("sdlc-mustpass");
+            // the agent's scratch folder as Claude Code makes it: <temp>/claude-.../<session>/scratchpad; {scratch} in an entry names it
+            Path session = repos.temp("claude-selftest");
+            Path pad = session.resolve("s/scratchpad");
             project(repo);
             boolean linked = scratch(pad, repo);
             int ask = 0, deny = 0;
@@ -82,12 +80,7 @@ final class MustPassTests {
             System.out.println("must-pass list: " + (parsed.entries().size() - refused) + " ordinary commands, " + refused + " that must not pass, " + (ask + deny) + " known false alarms (" + ask + " ask, " + deny + " deny)");
             if (!threw.isEmpty()) System.out.println("must-pass list: on this platform the guard throws on " + threw.size() + " of them: " + threw);
             scratchRecord(repo, pad, linked);
-        } finally {
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            delete(repo);
-            delete(session);
-        }
+        });
     }
 
     // The scratch folder with a script of each kind, a folder, a file too large to keep, a file beside the scratch folder and
@@ -311,9 +304,7 @@ final class MustPassTests {
         write(repo, "build.gradle", "plugins { id 'java' }\n");
         write(repo, "gradlew", "#!/bin/sh\n");
         git(repo, "init", "-q", "-b", "develop");
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
-                "commit", "-q", "-m", "chore(PAY-200): the starter project");
+        commit(repo, "chore(PAY-200): the starter project");
         git(repo, "switch", "-q", "-c", "feature/PAY-200-pagoda-day");
         // an edit of package.json that is not committed: the package it adds is named by nobody yet
         write(repo, "package.json", Files.readString(repo.resolve("package.json")).replace("\"three\":", "\"left-pad\":\"^1.3.0\",\"three\":"));
@@ -328,28 +319,5 @@ final class MustPassTests {
         t.put("scope", SCOPE);
         Work.save(STORY, state);
         Work.setCurrent(STORY, TASK);
-    }
-
-    private static void write(Path repo, String rel, String text) throws IOException {
-        Path f = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(f);
-        Files.writeString(f, text);
-    }
-
-    private static void git(Path repo, String... args) {
-        String[] cmd = new String[args.length + 1];
-        cmd[0] = "git";
-        System.arraycopy(args, 0, cmd, 1, args.length);
-        Proc p = Proc.run(repo, cmd);
-        if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
-    }
-
-    private static void delete(Path dir) throws IOException {
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                p.toFile().setWritable(true);
-                Files.deleteIfExists(p);
-            }
-        }
     }
 }

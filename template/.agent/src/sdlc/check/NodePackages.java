@@ -4,69 +4,128 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 import sdlc.core.Ctx;
+import sdlc.util.Json;
 
-/** Link the project's installed dependencies in a scratch checkout and account for changes to them. */
-final class NodePackages {
-    private NodePackages() {}
+/** Run tests in their owning package with the installed dependencies linked into the scratch checkout. */
+abstract sealed class NodePackages implements Runner permits Jest, Runners.Vitest {
+    private static final Pattern TEST_FILE = Pattern.compile(".*\\.(test|spec)\\.[cm]?[jt]sx?");
+    private static final Pattern SUPPORT_DIR = Pattern.compile("(^|.*/)(__tests__|__mocks__|__fixtures__|__snapshots__|fixtures|tests?)/.*");
+
+    static boolean testFile(String path) {
+        return TEST_FILE.matcher(path).matches();
+    }
+
+    static boolean testSide(String path) {
+        return testFile(path) || SUPPORT_DIR.matcher(path).matches();
+    }
+
+    @Override public final boolean support(String path) {
+        return testSide(path);
+    }
+
+    abstract boolean declares(Path dir);
+
+    final String project(Path checkout, String path) {
+        return Runners.nearest(checkout, path, this::declares);
+    }
+
+    final Function<String, String> projects(Path checkout) {
+        return Runners.byFolder(checkout, f -> project(checkout, f));
+    }
 
     private static final Pattern PACKAGES = Pattern.compile("(^|.*/)(package\\.json|package-lock\\.json|npm-shrinkwrap\\.json|yarn\\.lock|pnpm-lock\\.yaml|pnpm-workspace\\.yaml|bun\\.lockb?|\\.npmrc|\\.yarnrc(\\.yml)?|\\.pnpmfile\\.cjs)$");
 
-    private static final List<String> INSTALLS = List.of("dependencies", "devDependencies", "peerDependencies", "optionalDependencies", "bundledDependencies",
+    static final List<String> DEPENDENCIES = List.of("dependencies", "devDependencies", "peerDependencies", "optionalDependencies");
+    private static final List<String> OTHER_INSTALLS = List.of("bundledDependencies",
             "bundleDependencies", "overrides", "resolutions", "workspaces", "pnpm", "packageManager");
 
-    static String shared(Change change, Path checkout, String project) {
-        if (project == null) return null;
-        List<String> packages = new ArrayList<>();
+    static boolean isManifest(String path) {
+        return path.equals("package.json") || path.endsWith("/package.json");
+    }
+
+    // A build can change its checkout. Read each changed manifest once per side and share the warning
+    // among tests in the same project for this comparison only.
+    @Override public final Function<String, String> sharedBySides(Change change, Path checkout) {
+        var manifests = change.prefetch(NodePackages::isManifest);
+        Map<String, String> changes = new LinkedHashMap<>();
         for (Change.File f : change.files) {
             String path = f.path();
             if (!PACKAGES.matcher(path).matches()) continue;
-            String dir = path.contains("/") ? path.substring(0, path.lastIndexOf('/')) : "";
+            if (!isManifest(path)) {
+                changes.put(path, "");
+                continue;
+            }
+            Manifest before = read(change, manifests, change.base, path), after = read(change, manifests, change.head, path);
+            if (before.installs != null && before.installs.equals(after.installs)) continue;
+            changes.put(path, (after == Manifest.MISSING ? before : after).name);
+        }
+        if (changes.isEmpty()) return file -> null;
+        var project = projects(checkout);
+        Map<String, String> warnings = new LinkedHashMap<>();
+        return file -> {
+            String dir = project.apply(file);
+            if (dir == null) return null;
+            if (!warnings.containsKey(dir)) warnings.put(dir, warning(checkout, dir, changes));
+            return warnings.get(dir);
+        };
+    }
+
+    private record Manifest(String name, Map<String, Object> installs) {
+        static final Manifest MISSING = new Manifest("", Map.of());
+    }
+
+    private static Manifest read(Change change, Map<String, String> manifests, String tree, String path) {
+        try {
+            String text = change.read(manifests, tree, path);
+            if (text == null) return Manifest.MISSING;
+            Map<String, Object> json = Json.map(Json.parse(text));
+            String name = Json.str(json, "name");
+            json.keySet().removeIf(key -> !DEPENDENCIES.contains(key) && !OTHER_INSTALLS.contains(key));
+            return new Manifest(name, json);
+        } catch (RuntimeException e) {
+            return new Manifest(null, null); // An unreadable manifest cannot rule out a shared install.
+        }
+    }
+
+    private static String warning(Path checkout, String project, Map<String, String> changes) {
+        List<String> packages = new ArrayList<>();
+        Predicate<String> uses = null;
+        for (Map.Entry<String, String> e : changes.entrySet()) {
+            String dir = BuildTrees.folder(e.getKey()), name = e.getValue();
             boolean above = dir.isEmpty() || project.equals(dir) || project.startsWith(dir + "/");
-            boolean manifest = path.equals("package.json") || path.endsWith("/package.json");
-            if (above ? !manifest || installsDiffer(change, path) : manifest && namedBy(checkout, project, change, path) && installsDiffer(change, path)) packages.add(path);
+            if (!above && name != null) {
+                if (name.isBlank()) continue;
+                if (uses == null) uses = dependencies(checkout.resolve(project));
+                if (!uses.test(name)) continue;
+            }
+            packages.add(e.getKey());
         }
         if (packages.isEmpty()) return null;
         return "the change touches what is installed (" + packages.get(0) + (packages.size() > 1 ? " and " + (packages.size() - 1) + " more" : "")
                 + ") and both sides ran with the packages installed now, so the side before the change was not without all of it";
     }
 
-    private static boolean installsDiffer(Change change, String path) {
+    private static Predicate<String> dependencies(Path project) {
         try {
-            return !installs(change.before(path)).equals(installs(change.after(path)));
-        } catch (RuntimeException e) {
-            return true;
-        }
-    }
-
-    private static Map<String, Object> installs(String text) {
-        Map<String, Object> out = new LinkedHashMap<>();
-        if (text == null) return out;
-        Map<String, Object> json = sdlc.util.Json.map(sdlc.util.Json.parse(text));
-        for (String key : INSTALLS) if (json.containsKey(key)) out.put(key, json.get(key));
-        return out;
-    }
-
-    private static boolean namedBy(Path checkout, String project, Change change, String path) {
-        try {
-            String text = change.after(path) != null ? change.after(path) : change.before(path);
-            String name = text == null ? "" : sdlc.util.Json.str(sdlc.util.Json.parse(text), "name");
-            if (name == null || name.isBlank()) return false;
-            Map<String, Object> mine = sdlc.util.Json.map(sdlc.util.Json.parse(Files.readString(checkout.resolve(project).resolve("package.json"))));
-            for (String list : List.of("dependencies", "devDependencies", "peerDependencies", "optionalDependencies")) {
-                if (mine.get(list) instanceof Map<?, ?> packages && packages.containsKey(name)) return true;
+            Map<String, Object> mine = Json.map(Json.parse(Files.readString(project.resolve("package.json"))));
+            Set<String> names = new HashSet<>();
+            for (String section : DEPENDENCIES) names.addAll(Json.map(mine.get(section)).keySet());
+            for (String section : List.of("bundledDependencies", "bundleDependencies")) {
+                for (Object name : Json.list(mine.get(section))) if (name instanceof String n) names.add(n);
             }
-            for (String list : List.of("bundledDependencies", "bundleDependencies")) {
-                if (mine.get(list) instanceof List<?> packages && packages.contains(name)) return true;
-            }
-            return false;
+            return names::contains;
         } catch (IOException | RuntimeException e) {
-            return true;
+            return name -> true;
         }
     }
 
@@ -91,7 +150,7 @@ final class NodePackages {
     // The folders whose node_modules a test run of the project links, and only these: the project's folder and each folder above it.
     static List<String> folders(String project) {
         List<String> out = new ArrayList<>();
-        for (String dir = project; ; dir = dir.contains("/") ? dir.substring(0, dir.lastIndexOf('/')) : "") {
+        for (String dir = project; ; dir = BuildTrees.folder(dir)) {
             out.add(dir);
             if (dir.isEmpty()) return out;
         }

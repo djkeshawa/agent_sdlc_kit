@@ -12,11 +12,14 @@ import java.util.regex.Pattern;
 
 import sdlc.core.UsageException;
 import sdlc.core.Work;
+import sdlc.util.Digests;
 import sdlc.util.Json;
 import sdlc.util.Markdown;
 import sdlc.util.Yaml;
 
 public final class Solution {
+    private static final List<String> ROLES = List.of("provider", "consumer", "both", "internal");
+
     public record Component(String name, String role, String change, List<String> requirements, List<String> evidence) {}
 
     public record Contract(String provider, String api, List<String> add, List<String> remove, String compatibility) {
@@ -55,9 +58,8 @@ public final class Solution {
             contracts.add(new Contract(Work.str(c.get("provider")).strip().toLowerCase(Locale.ROOT), Work.str(c.get("api")).strip().toLowerCase(Locale.ROOT),
                     Work.exact(c.get("add")), Work.exact(c.get("remove")), Work.str(c.getOrDefault("compatibility", "additive")).strip().toLowerCase(Locale.ROOT)));
         }
-        List<String> ord = new ArrayList<>();
-        for (String s : Work.strings(root.get("order"))) ord.add(s.toLowerCase(Locale.ROOT));
-        this.order = ord;
+        this.order = Work.strings(root.get("order"));
+        order.replaceAll(name -> name.toLowerCase(Locale.ROOT));
         this.requirementText = requirementText;
     }
 
@@ -100,35 +102,39 @@ public final class Solution {
         List<String> p = new ArrayList<>();
         if (components.isEmpty()) p.add("no components");
         if (requirements.isEmpty()) p.add("no requirements (list the R-.. ids the solution covers)");
-        Set<String> covered = new LinkedHashSet<>();
+        Map<String, Boolean> covered = new LinkedHashMap<>();
+        for (String id : requirements) covered.put(id, false);
         for (Component c : components.values()) {
             if (!catalog.isEmpty() && !catalog.components.containsKey(c.name())) p.add(c.name() + " is not in the catalog (catalog sync, or fix the name)");
-            if (!c.role().matches("provider|consumer|both|internal")) p.add(c.name() + ": role must be provider, consumer, both or internal");
+            if (!ROLES.contains(c.role())) p.add(c.name() + ": role must be provider, consumer, both or internal");
             if (c.change().isBlank()) p.add(c.name() + ": change is empty");
             if (c.requirements().isEmpty()) p.add(c.name() + ": no requirements");
             for (String r : c.requirements()) {
-                if (!requirements.contains(r)) p.add(c.name() + ": " + r + " is not in requirements");
-                covered.add(r);
+                if (covered.replace(r, true) == null) p.add(c.name() + ": " + r + " is not in requirements");
             }
         }
-        for (String r : requirements) if (!covered.contains(r)) p.add(r + " is covered by no component");
+        for (String r : requirements) if (!covered.get(r)) p.add(r + " is covered by no component");
         if (!disputed.isEmpty()) p.add("disputed components " + disputed + ": the architect decides each one (move it to components or ruledOut) before publishing");
         for (Map<String, Object> r : ruledOut) if (Work.str(r.get("reason")).isBlank()) p.add("ruled out " + r.get("name") + " without a reason");
         for (Contract c : contracts) {
             if (!components.containsKey(c.provider())) p.add("contract " + c.api() + ": provider " + c.provider() + " is not a listed component");
             if (c.api().isBlank()) p.add("a contract of " + c.provider() + " names no api");
-            if (!c.compatibility().matches("additive|breaking")) p.add("contract " + c.api() + ": compatibility must be additive or breaking");
+            if (!c.breaking() && !c.compatibility().equals("additive")) p.add("contract " + c.api() + ": compatibility must be additive or breaking");
             if (c.add().isEmpty() && c.remove().isEmpty()) p.add("contract " + c.api() + ": lists no operation or message to add or remove");
             if (!c.remove().isEmpty() && !c.breaking()) p.add("contract " + c.api() + ": removing " + c.remove() + " is a breaking change (compatibility: breaking, with an expand -> migrate -> contract plan)");
             if (!catalog.isEmpty()) {
                 Catalog.Api a = catalog.apis.get(c.api());
-                Catalog.Component prov = catalog.components.get(c.provider());
-                boolean newApi = a == null && prov != null;
-                if (!newApi && (a == null || !c.provider().equals(a.component()))) p.add("contract " + c.api() + ": the catalog says " + (a == null ? "no such API" : "it belongs to " + a.component()));
+                if (a == null ? catalog.components.get(c.provider()) == null : !c.provider().equals(a.component())) p.add("contract " + c.api() + ": the catalog says " + (a == null ? "no such API" : "it belongs to " + a.component()));
             }
         }
         for (String o : order) if (!components.containsKey(o)) p.add("order names " + o + ", which is not a listed component");
         return p;
+    }
+
+    Set<String> componentNames() {
+        Set<String> names = new LinkedHashSet<>(order);
+        names.addAll(components.keySet());
+        return names;
     }
 
     public String slice(String component) {
@@ -154,7 +160,11 @@ public final class Solution {
     }
 
     public String sliceHash(String component) {
-        return Verify.sha256(slice(component)).substring(0, 12);
+        return hashSlice(slice(component));
+    }
+
+    static String hashSlice(String slice) {
+        return Digests.sha256(slice).substring(0, 12);
     }
 
     public Set<String> allowedAdds(String api) {

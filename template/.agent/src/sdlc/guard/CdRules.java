@@ -5,22 +5,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
+import sdlc.core.Locks;
 import sdlc.util.Glob;
 
-final class CdRules {
+record CdRules(Guard g) {
     private static final Set<String> CD = Set.of("cd", "pushd", "chdir", "set-location", "sl");
     private static final Set<String> BEFORE_COMMAND = Set.of("{", "then", "do", "else", "elif", "if", "while", "until", "!", "builtin", "command", "time");
 
     // What only shows a file or a list of files: after a cd into a story's state folder these change nothing there.
     private static final Set<String> READERS = Set.of("cat", "head", "tail", "ls", "wc");
-
-    private final Guard g;
-    // Set by ShellRules for the command it checks: every command after it on the line only reads (see readsOnly).
-    boolean onlyReadsFollow;
-
-    CdRules(Guard g) {
-        this.g = g;
-    }
 
     void follow(List<String> words, Path lineStart) {
         if (back(words)) {
@@ -71,8 +64,7 @@ final class CdRules {
         String arg = arg(words);
         if (arg == null) return null;
         try {
-            Path p = Path.of(ShellRules.expandHome(arg).replace('\\', '/'));
-            return (p.isAbsolute() ? p : g.folders.base().resolve(p)).normalize();
+            return g.folders.resolve(ShellRules.expandHome(arg)).normalize();
         } catch (RuntimeException e) {
             return null;
         }
@@ -91,7 +83,7 @@ final class CdRules {
         return true;
     }
 
-    Decision check(ShellCommand c) {
+    Decision check(ShellCommand c, boolean onlyReadsFollow) {
         if (!CD.contains(c.name())) return null;
         Path to = target(c.words());
         String arg = arg(c.words());
@@ -99,19 +91,19 @@ final class CdRules {
         if (to == null && arg != null) return Decision.deny("`" + sdlc.util.SafeOut.oneLine(arg) + "` is no folder name this system takes, so the guard cannot tell"
                 + " whether it holds guardrail or state files. Run commands from the repository root and name the file's full path.");
         List<String> readings = new ArrayList<>();
-        if (to != null && to.startsWith(g.root)) readings.add(g.root.relativize(to).toString().replace('\\', '/'));
+        if (to != null && to.startsWith(g.root)) readings.add(sdlc.util.Fs.relative(g.root, to));
         for (String a : c.args()) if (!a.startsWith("-")) readings.addAll(g.files.otherReadings(a));
+        if (readings.isEmpty()) return Decision.allow();
+        Locks.Snapshot locks = Locks.current(g.root);
         for (String rel : readings) {
+            if (rel.isEmpty() || rel.startsWith("..")) continue;
             // a story's own folder below .sdlc may be entered to read there: the agent reads its sources and tasks this way
             if (onlyReadsFollow && c.name().equals("cd") && rel.matches("\\.sdlc/[A-Za-z0-9._-]+(/sources)?")) continue;
-            if (guardFolder(rel)) return Decision.deny("`" + sdlc.util.SafeOut.oneLine(rel) + "` holds guardrail or state files and is not a working folder. Run commands from the repository root and name the file's full path.");
+            if (rel.equals(".git") || rel.startsWith(".git/") || g.files.isProtected(rel, locks)
+                    || g.cfg.list("paths.protected").stream().anyMatch(glob -> Glob.normalize(glob).startsWith(rel + "/"))) {
+                return Decision.deny("`" + sdlc.util.SafeOut.oneLine(rel) + "` holds guardrail or state files and is not a working folder. Run commands from the repository root and name the file's full path.");
+            }
         }
         return Decision.allow();
-    }
-
-    private boolean guardFolder(String rel) {
-        if (rel.isEmpty() || rel.startsWith("..")) return false;
-        if (rel.equals(".git") || rel.startsWith(".git/") || g.files.isProtected(rel)) return true;
-        return g.cfg.list("paths.protected").stream().anyMatch(glob -> Glob.normalize(glob).startsWith(rel + "/"));
     }
 }

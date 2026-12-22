@@ -6,7 +6,6 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,14 +22,6 @@ final class Acceptance {
     private boolean strict;
 
     private Acceptance() {}
-
-    static Acceptance load(String folder) {
-        return load(folder, null);
-    }
-
-    static Acceptance load(String folder, String reviewPlan) {
-        return load(folder, reviewPlan, false);
-    }
 
     static Acceptance load(String folder, String reviewPlan, boolean strict) {
         if (strict && (folder == null || reviewPlan == null)) {
@@ -55,7 +46,7 @@ final class Acceptance {
                 for (Path p : entries) {
                     String file = root.relativize(p).toString().replace(java.io.File.separatorChar, '/');
                     if (file.isEmpty()) continue;
-                    if (file.substring(file.lastIndexOf('/') + 1).matches("(?i)\\.git|node_modules") || file.contains("\\")) throw invalid(file);
+                    if (sdlc.util.Fs.fileName(file).matches("(?i)\\.git|node_modules") || file.contains("\\")) throw invalid(file);
                     if (Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) continue;
                     if (!Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS) || !Integrity.isTestFile(file)) throw invalid(file);
                     try (var in = Files.newInputStream(p, LinkOption.NOFOLLOW_LINKS)) {
@@ -81,7 +72,9 @@ final class Acceptance {
     }
 
     void requireNoFault() {
-        if (plan.hasFault()) throw ReviewPlan.invalid("known faults are unavailable with an active mandate");
+        if (plan.requirements().stream().anyMatch(r -> r.fault() != null)) {
+            throw ReviewPlan.invalid("known faults are unavailable with an active mandate");
+        }
     }
 
     void preflight(Change change, List<Runner> runners) {
@@ -111,13 +104,9 @@ final class Acceptance {
 
     private Map<Runner, List<String>> prepare(Scratch copy, List<Runner> runners) throws IOException {
         overlay(copy);
-        Map<Runner, List<String>> groups = new LinkedHashMap<>();
-        for (String file : tests.keySet()) {
-            Runner owner = runners.stream().filter(r -> r.runs(copy.dir, file)).findFirst()
-                    .orElseThrow(() -> new UsageException("No supported runner for acceptance test: " + file));
-            groups.computeIfAbsent(owner, key -> new ArrayList<>()).add(file);
-        }
-        return groups;
+        return Runners.group(tests.keySet(), Runners.owner(runners, copy.dir), f -> {
+            throw new UsageException("No supported runner for acceptance test: " + f);
+        });
     }
 
     private ReviewPlan.Sample replay(Change change, List<Runner> runners, ReviewPlan.Requirement requirement,
@@ -155,7 +144,7 @@ final class Acceptance {
                 if (timed) initialTiming.put(only, System.nanoTime() - start);
                 for (String file : group.getValue()) {
                     Runner.FileRun run = results.get(file);
-                    var state = MandateVerdict.outcome(run, file, "");
+                    var state = new MandateVerdict.TestRun(file, run).test("").state();
                     if (strict && state == MandateVerdict.State.SATISFIED && !ReviewPlan.strictClean(run)) {
                         state = MandateVerdict.State.UNKNOWN;
                     }

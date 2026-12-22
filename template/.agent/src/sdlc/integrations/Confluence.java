@@ -19,12 +19,6 @@ public final class Confluence implements Wiki {
         this.cfg = cfg;
     }
 
-    private String base() {
-        String b = Ctx.secret("CONFLUENCE_BASE_URL", cfg.str("confluence.url"));
-        if (b.isBlank()) throw new UsageException("confluence.url is not set in .agent/sdlc.yml");
-        return b.replaceAll("/+$", "");
-    }
-
     private String auth() {
         String token = Ctx.secret("CONFLUENCE_TOKEN", Ctx.secret("JIRA_TOKEN", ""));
         if (token.isBlank()) throw new UsageException("CONFLUENCE_TOKEN (or JIRA_TOKEN on Cloud) is not set in .agent/local.env");
@@ -33,7 +27,7 @@ public final class Confluence implements Wiki {
     }
 
     private Object call(String method, String path, Object body) {
-        return Http.json(method, base() + path, auth(), body);
+        return Http.json(method, cfg.serviceUrl("confluence") + path, auth(), body);
     }
 
     @Override
@@ -42,11 +36,11 @@ public final class Confluence implements Wiki {
             Object p = call("GET", "/api/v2/pages/" + Http.enc(id) + "?body-format=storage", null);
             String spaceId = Json.str(p, "spaceId");
             String spaceKey = spaceId.isBlank() ? "" : Json.str(call("GET", "/api/v2/spaces/" + Http.enc(spaceId), null), "key");
-            return new Page(id, Json.str(p, "title"), spaceKey, (int) Double.parseDouble(Json.str(p, "version.number")), Json.str(p, "body.storage.value"), base() + Json.str(p, "_links.webui"), Json.str(p, "version.authorId"));
+            return new Page(id, Json.str(p, "title"), spaceKey, version(p), Json.str(p, "body.storage.value"), cfg.serviceUrl("confluence") + Json.str(p, "_links.webui"), Json.str(p, "version.authorId"));
         }
         Object p = call("GET", "/rest/api/content/" + Http.enc(id) + "?expand=body.storage,version,space", null);
         String by = Json.str(p, "version.by.username").isBlank() ? Json.str(p, "version.by.accountId") : Json.str(p, "version.by.username");
-        return new Page(id, Json.str(p, "title"), Json.str(p, "space.key"), (int) Double.parseDouble(Json.str(p, "version.number")), Json.str(p, "body.storage.value"), base() + Json.str(p, "_links.webui"), by);
+        return new Page(id, Json.str(p, "title"), Json.str(p, "space.key"), version(p), Json.str(p, "body.storage.value"), cfg.serviceUrl("confluence") + Json.str(p, "_links.webui"), by);
     }
 
     @Override
@@ -60,98 +54,89 @@ public final class Confluence implements Wiki {
         search("type = space", 1);
     }
 
+    private List<Object> results(String path) {
+        return Json.list(Json.at(call("GET", path, null), "results"));
+    }
+
+    private Ref ref(Object page, String spaceKey) {
+        return new Ref(Json.str(page, "id"), Json.str(page, "title"), spaceKey, Json.str(page, "version.number"), cfg.serviceUrl("confluence") + Json.str(page, "_links.webui"));
+    }
+
     private List<Ref> search(String cql, int limit) {
+        boolean cloud = cfg.cloud();
+        String path = cloud ? "/rest/api/search" : "/rest/api/content/search";
+        String query = Http.query(Map.of("cql", cql, "limit", String.valueOf(limit), "expand", cloud ? "content.space,content.version" : "space,version"));
         List<Ref> out = new ArrayList<>();
-        if (cfg.cloud()) {
-            Object r = call("GET", "/rest/api/search" + Http.query(Map.of("cql", cql, "limit", String.valueOf(limit), "expand", "content.space,content.version")), null);
-            for (Object o : Json.list(Json.at(r, "results"))) {
-                Object c = Json.at(o, "content");
-                if (c == null) continue;
-                out.add(new Ref(Json.str(c, "id"), Json.str(c, "title"), Json.str(c, "space.key"), Json.str(c, "version.number"), base() + Json.str(c, "_links.webui")));
-            }
-        } else {
-            Object r = call("GET", "/rest/api/content/search" + Http.query(Map.of("cql", cql, "limit", String.valueOf(limit), "expand", "space,version")), null);
-            for (Object c : Json.list(Json.at(r, "results"))) {
-                out.add(new Ref(Json.str(c, "id"), Json.str(c, "title"), Json.str(c, "space.key"), Json.str(c, "version.number"), base() + Json.str(c, "_links.webui")));
-            }
+        for (Object item : results(path + query)) {
+            Object page = cloud ? Json.at(item, "content") : item;
+            if (!cloud || page != null) out.add(ref(page, Json.str(page, "space.key")));
         }
         return out;
     }
 
+    // Cloud addresses a space by id, Data Center by key. A missing Cloud space differs from a missing page.
+    private record Lookup(String space, List<Object> pages) {}
+
+    private Lookup lookup(String key, String title) {
+        if (!cfg.cloud()) return new Lookup(key, results("/rest/api/content?spaceKey=" + Http.enc(key) + "&title=" + Http.enc(title) + "&expand=version"));
+        List<Object> spaces = results("/api/v2/spaces?keys=" + Http.enc(key));
+        if (spaces.isEmpty()) return null;
+        String id = Json.str(spaces.get(0), "id");
+        return new Lookup(id, results("/api/v2/pages?space-id=" + Http.enc(id) + "&title=" + Http.enc(title)));
+    }
+
     @Override
     public Ref byTitle(String spaceKey, String title) {
-        if (cfg.cloud()) {
-            List<Object> spaces = Json.list(Json.at(call("GET", "/api/v2/spaces?keys=" + Http.enc(spaceKey), null), "results"));
-            if (spaces.isEmpty()) return null;
-            List<Object> found = Json.list(Json.at(call("GET", "/api/v2/pages?space-id=" + Http.enc(Json.str(spaces.get(0), "id")) + "&title=" + Http.enc(title), null), "results"));
-            if (found.isEmpty()) return null;
-            Object p = found.get(0);
-            return new Ref(Json.str(p, "id"), Json.str(p, "title"), spaceKey, Json.str(p, "version.number"), base() + Json.str(p, "_links.webui"));
-        }
-        List<Object> found = Json.list(Json.at(call("GET", "/rest/api/content?spaceKey=" + Http.enc(spaceKey) + "&title=" + Http.enc(title) + "&expand=version", null), "results"));
-        if (found.isEmpty()) return null;
-        Object p = found.get(0);
-        return new Ref(Json.str(p, "id"), Json.str(p, "title"), spaceKey, Json.str(p, "version.number"), base() + Json.str(p, "_links.webui"));
+        Lookup found = lookup(spaceKey, title);
+        return found == null || found.pages().isEmpty() ? null : ref(found.pages().get(0), spaceKey);
     }
 
     @Override
     public Page publish(String spaceKey, String parentId, String title, String storage) {
-        Page result = cfg.cloud() ? publishCloud(spaceKey, parentId, title, storage) : publishDc(spaceKey, parentId, title, storage);
+        Lookup found = lookup(spaceKey, title);
+        if (found == null) throw new UsageException("Confluence space " + spaceKey + " not found or not visible to this account.");
+        boolean cloud = cfg.cloud(), create = found.pages().isEmpty();
+        String path = cloud ? "/api/v2/pages" : "/rest/api/content";
+        String id = create ? "" : Json.str(found.pages().get(0), "id");
+        Map<String, Object> page;
+        if (cloud) {
+            page = Store.map(create ? "spaceId" : "id", create ? found.space() : id, "status", "current", "title", title,
+                    "body", Store.map("representation", "storage", "value", storage));
+            if (create && !parentId.isBlank()) page.put("parentId", parentId);
+        } else {
+            page = Store.map("type", "page", "title", title, "space", Store.map("key", spaceKey),
+                    "body", Store.map("storage", Store.map("value", storage, "representation", "storage")));
+            if (create && !parentId.isBlank()) page.put("ancestors", List.of(Store.map("id", parentId)));
+        }
+        if (!create) {
+            Map<String, Object> version = Store.map("number", version(found.pages().get(0)) + 1);
+            if (cloud) version.put("message", "updated by sdlc from git");
+            page.put("version", version);
+        }
+        Object r = create ? call("POST", path, page) : call("PUT", path + "/" + id, page);
+        Page result = new Page(Json.str(r, "id"), title, spaceKey, version(r), storage, cfg.serviceUrl("confluence") + Json.str(r, "_links.webui"), "");
         Store.log("atlassian", Store.map("action", "confluence-publish", "title", title, "id", result.id(), "version", result.version()));
         return result;
     }
 
-    private Page publishCloud(String spaceKey, String parentId, String title, String storage) {
-        List<Object> spaces = Json.list(Json.at(call("GET", "/api/v2/spaces?keys=" + Http.enc(spaceKey), null), "results"));
-        if (spaces.isEmpty()) throw new UsageException("Confluence space " + spaceKey + " not found or not visible to this account.");
-        String spaceId = Json.str(spaces.get(0), "id");
-        List<Object> found = Json.list(Json.at(call("GET", "/api/v2/pages?space-id=" + Http.enc(spaceId) + "&title=" + Http.enc(title), null), "results"));
-        Map<String, Object> body = Store.map("representation", "storage", "value", storage);
-        Object r;
-        if (found.isEmpty()) {
-            Map<String, Object> b = Store.map("spaceId", spaceId, "status", "current", "title", title, "body", body);
-            if (!parentId.isBlank()) b.put("parentId", parentId);
-            r = call("POST", "/api/v2/pages", b);
-        } else {
-            String id = Json.str(found.get(0), "id");
-            int version = (int) Double.parseDouble(Json.str(found.get(0), "version.number"));
-            r = call("PUT", "/api/v2/pages/" + id, Store.map("id", id, "status", "current", "title", title, "body", body,
-                    "version", Store.map("number", version + 1, "message", "updated by sdlc from git")));
-        }
-        return new Page(Json.str(r, "id"), title, spaceKey, (int) Double.parseDouble(Json.str(r, "version.number")), storage, base() + Json.str(r, "_links.webui"), "");
-    }
-
-    private Page publishDc(String spaceKey, String parentId, String title, String storage) {
-        List<Object> found = Json.list(Json.at(call("GET", "/rest/api/content?spaceKey=" + Http.enc(spaceKey) + "&title=" + Http.enc(title) + "&expand=version", null), "results"));
-        Map<String, Object> b = Store.map("type", "page", "title", title, "space", Store.map("key", spaceKey),
-                "body", Store.map("storage", Store.map("value", storage, "representation", "storage")));
-        Object r;
-        if (found.isEmpty()) {
-            if (!parentId.isBlank()) b.put("ancestors", List.of(Store.map("id", parentId)));
-            r = call("POST", "/rest/api/content", b);
-        } else {
-            String id = Json.str(found.get(0), "id");
-            b.put("version", Store.map("number", (int) Double.parseDouble(Json.str(found.get(0), "version.number")) + 1));
-            r = call("PUT", "/rest/api/content/" + id, b);
-        }
-        return new Page(Json.str(r, "id"), title, spaceKey, (int) Double.parseDouble(Json.str(r, "version.number")), storage, base() + Json.str(r, "_links.webui"), "");
+    private static int version(Object page) {
+        return (int) Double.parseDouble(Json.str(page, "version.number"));
     }
 
     @Override
     public void attach(String pageId, String fileName, byte[] data, String mime) {
         String path = "/rest/api/content/" + Http.enc(pageId) + "/child/attachment";
-        if (cfg.cloud()) {
-            Http.upload("PUT", base() + path, auth(), fileName, data, mime);
-        } else {
-            List<Object> existing = Json.list(Json.at(call("GET", path + "?filename=" + Http.enc(fileName), null), "results"));
-            String url = existing.isEmpty() ? base() + path : base() + path + "/" + Json.str(existing.get(0), "id") + "/data";
-            Http.upload("POST", url, auth(), fileName, data, mime);
+        boolean cloud = cfg.cloud();
+        if (!cloud) {
+            List<Object> existing = results(path + "?filename=" + Http.enc(fileName));
+            if (!existing.isEmpty()) path += "/" + Json.str(existing.get(0), "id") + "/data";
         }
+        Http.upload(cloud ? "PUT" : "POST", cfg.serviceUrl("confluence") + path, auth(), fileName, data, mime);
         Store.log("atlassian", Store.map("action", "confluence-attach", "page", pageId, "file", fileName));
     }
 
     @Override
     public String compare(Page page, int from) {
-        return base() + "/pages/diffpagesbyversion.action?pageId=" + page.id() + "&selectedPageVersions=" + from + "&selectedPageVersions=" + page.version();
+        return cfg.serviceUrl("confluence") + "/pages/diffpagesbyversion.action?pageId=" + page.id() + "&selectedPageVersions=" + from + "&selectedPageVersions=" + page.version();
     }
 }

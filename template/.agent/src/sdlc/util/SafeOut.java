@@ -16,9 +16,19 @@ public final class SafeOut extends PrintStream {
     }
 
     public static boolean unprintable(int codePoint) {
+        if (codePoint >= ' ' && codePoint <= '~') return false;
         int type = Character.getType(codePoint);
         return type == Character.CONTROL || type == Character.FORMAT || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR
                 || type == Character.SURROGATE || type == Character.UNASSIGNED || type == Character.PRIVATE_USE;
+    }
+
+    public static boolean hasUnprintable(String text) {
+        for (int i = 0; i < text.length();) {
+            int c = text.codePointAt(i);
+            if (unprintable(c)) return true;
+            i += Character.charCount(c);
+        }
+        return false;
     }
 
     // A file name a reader of lines may cut in two: git output without -z, a message, a list of names. U+FFFD counts too: Java
@@ -29,20 +39,28 @@ public final class SafeOut extends PrintStream {
 
     // One line of printable signs: a line break, a tab or a character that is not printed shows as ?, and so does U+FFFD.
     public static String oneLine(String text) {
-        StringBuilder out = new StringBuilder(text.length());
-        text.codePoints().forEach(c -> out.appendCodePoint(unprintable(c) || c == 0xFFFD ? '?' : c));
-        return out.toString();
+        return printable(text, "").replace('\uFFFD', '?');
+    }
+
+    public static String abbreviate(String s, int max) {
+        return s == null ? "" : s.length() <= max ? s : s.substring(0, max) + "...";
     }
 
     public static String clean(String text) {
-        if (text == null) return "null";
-        if (text.codePoints().noneMatch(c -> c != '\n' && c != '\t' && unprintable(c))) return text;
-        StringBuilder out = new StringBuilder(text.length());
-        text.codePoints().forEach(c -> {
-            if (c != '\n' && c != '\t' && unprintable(c)) out.append('?');
-            else out.appendCodePoint(c);
-        });
-        return out.toString();
+        return text == null ? "null" : printable(text, "\n\t");
+    }
+
+    public static String printable(String text, String keep) {
+        StringBuilder out = null;
+        for (int i = 0; i < text.length();) {
+            int c = text.codePointAt(i);
+            if (unprintable(c) && keep.indexOf(c) < 0) {
+                if (out == null) out = new StringBuilder(text.length()).append(text, 0, i);
+                out.append('?');
+            } else if (out != null) out.appendCodePoint(c);
+            i += Character.charCount(c);
+        }
+        return out == null ? text : out.toString();
     }
 
     @Override

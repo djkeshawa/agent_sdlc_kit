@@ -4,12 +4,17 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Predicate;
 
 import sdlc.core.BranchRule;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
+import sdlc.core.Locks;
 import sdlc.guard.FileRules;
 import sdlc.util.Glob;
 import sdlc.util.Proc;
@@ -34,16 +39,12 @@ public final class GitHooks {
     static boolean active() {
         String value = Proc.run(Ctx.root, "git", "config", "--path", "core.hooksPath").out().strip();
         if (value.isEmpty()) return false;
-        Path want = Ctx.root.resolve(".githooks");
+        Path got = file(value), want = Ctx.root.resolve(".githooks");
+        if (got == null) return false;
         try {
-            Path got = Ctx.root.resolve(value);
-            try {
-                return Files.isSameFile(want, got);
-            } catch (IOException e) {
-                return want.normalize().equals(got.normalize());
-            }
-        } catch (java.nio.file.InvalidPathException e) {
-            return false;
+            return Files.isSameFile(want, got);
+        } catch (IOException e) {
+            return want.normalize().equals(got.normalize());
         }
     }
 
@@ -57,10 +58,12 @@ public final class GitHooks {
         Map<String, List<String>> added = Git.addedLines(Git.patch("--cached"));
         for (String s : Checks.secrets(added)) errors.add("Possible secret: " + s + "  (false positive? add the comment guard:allow-secret on that line)");
         for (String s : Checks.disabledTests(added)) errors.add("Disabled or focused test: " + s + "  (fix the test; do not switch it off)");
-        List<String> staged = staged("ACMR");
+        Git.Changes index = Git.stagedChanges();
+        List<String> staged = index == null ? staged("ACMR") : index.edited();
         int maxKb = Ctx.cfg.num("guard.maxFileKb", 1024);
-        List<String> guardrails = new ArrayList<>();
+        int guardrails = 0;
         FileRules files = Gates.guard(null).files;
+        Predicate<String> protectedPath = Glob.matching(Ctx.cfg.list("paths.protected"));
         for (String f : staged) {
             String shown = SafeOut.oneLine(f);
             if (SafeOut.breaksLine(f)) errors.add("File name with a line break or a control character (shown as ?): " + shown + " (give it a name of printable characters)");
@@ -68,11 +71,10 @@ public final class GitHooks {
             if (p != null && Files.isRegularFile(p) && Files.size(p) > maxKb * 1024L) errors.add("File too large (> " + maxKb + " KB): " + shown);
             if (files.isCredential(f)) errors.add("Credential file staged: " + shown);
             if (f.startsWith(".sdlc/")) errors.add("Local state staged: " + shown + " (add .sdlc/ to .gitignore)");
-            if (Glob.any(Ctx.cfg.list("paths.protected"), f)) guardrails.add(f);
+            if (protectedPath.test(f)) guardrails++;
         }
-        if (!guardrails.isEmpty()) warnings.add(guardrails.size() + " guardrail file(s) changed; a tech lead reviews them (CODEOWNERS)");
-        List<String> deleted = staged("D");
-        for (String b : stagedLockProblems(staged, deleted)) {
+        if (guardrails > 0) warnings.add(guardrails + " guardrail file(s) changed; a tech lead reviews them (CODEOWNERS)");
+        for (String b : stagedLockProblems(staged, index == null ? staged("D") : index.deleted())) {
             errors.add("Locked acceptance test " + SafeOut.oneLine(b) + ". The code must pass it as QE locked it; if the test is wrong, QE changes it and runs tests lock again.");
         }
         if (Checks.testsMissing(staged)) warnings.add("Main code changed without a test change in this commit.");
@@ -99,16 +101,17 @@ public final class GitHooks {
     }
 
     public static List<String> stagedLockProblems(List<String> staged, List<String> deleted) {
-        List<String> out = new ArrayList<>(sdlc.core.Locks.damaged(Ctx.root));
-        for (sdlc.core.Locks.Entry e : sdlc.core.Locks.locked(Ctx.root).values()) {
-            String what = e.path() + " (" + e.story() + ")";
-            if (deleted.contains(e.path())) {
-                out.add(what + ": deleted");
-            } else if (staged.contains(e.path())) {
-                Proc blob = Proc.run(Ctx.root, "git", "show", ":" + e.path());
-                if (blob.code() != 0) out.add(what + ": unreadable");
-                else if (!sdlc.core.Locks.hash(blob.out().getBytes(java.nio.charset.StandardCharsets.UTF_8)).equals(e.hash())) out.add(what + ": changed");
-            }
+        Locks.Snapshot locks = Locks.current(Ctx.root);
+        List<String> out = new ArrayList<>(locks.damaged());
+        if (locks.entries().isEmpty()) return out;
+        Set<String> added = new HashSet<>(staged), gone = new HashSet<>(deleted);
+        // Read the index, never the working tree. Keep diagnostics in lock order.
+        List<String> tests = locks.entries().keySet().stream().filter(p -> added.contains(p) && !gone.contains(p)).toList();
+        Map<String, String> hashes = new HashMap<>();
+        Git.readFiles(Ctx.root, "", tests, (path, text) -> hashes.put(path, text == null ? null : Locks.hashText(text)));
+        for (Locks.Entry e : locks.entries().values()) {
+            if (gone.contains(e.path())) e.check("", out);
+            else if (added.contains(e.path())) e.check(hashes.get(e.path()), out);
         }
         return out;
     }
@@ -117,13 +120,12 @@ public final class GitHooks {
         String first = Files.readString(file).lines().filter(l -> !l.startsWith("#")).findFirst().orElse("").trim();
         if (first.startsWith("Merge ") || first.startsWith("Revert \"") || first.startsWith("fixup! ") || first.startsWith("squash! ")) return 0;
         List<String> errors = new ArrayList<>();
-        String key = Ctx.cfg.projectKeys().isEmpty() ? "PROJ" : Ctx.cfg.projectKeys().get(0);
         String pattern = Ctx.cfg.str("git.commitPattern", ".*");
-        String example = "feat(" + key + "-123): add refund endpoint";
         String broken = Checks.commitRuleBroken();
-        if (broken != null) {
-            errors.add(broken);
-        } else if (!first.matches(pattern)) {
+        if (broken != null) errors.add(broken);
+        else if (!first.matches(pattern)) {
+            List<String> keys = Ctx.cfg.projectKeys();
+            String example = "feat(" + (keys.isEmpty() ? "PROJ" : keys.get(0)) + "-123): add refund endpoint";
             errors.add("Commit subject '" + first + "' " + (example.matches(pattern) ? "must look like:  " + example : "must match git.commitPattern " + pattern));
         } else if (!Ctx.cfg.keyPattern().matcher(first).find()) {
             errors.add("Commit subject must name an issue of project(s) " + Ctx.cfg.projectKeys());
@@ -142,15 +144,14 @@ public final class GitHooks {
                 errors.add("Pushing tags is the release manager's job: " + remoteRef);
                 continue;
             }
-            String branch = remoteRef.replaceFirst("^refs/heads/", "");
+            String branch = remoteRef.startsWith("refs/heads/") ? remoteRef.substring("refs/heads/".length()) : remoteRef;
             if (f[1].matches("0+")) errors.add("Deleting remote branch '" + branch + "' is not allowed from here.");
             else if (Ctx.cfg.isProtectedBranch(branch)) errors.add("Direct push to protected branch '" + branch + "'. Open a pull request.");
             else if (!BranchRule.ok(branch)) errors.add(BranchRule.problem(branch));
             else pushesBranch = true;
         }
         if (errors.isEmpty() && pushesBranch) {
-            Checks.Result r = Checks.prPolicy(null, false);
-            errors.addAll(r.fails());
+            errors.addAll(Checks.prFailures(null, false));
             if (errors.isEmpty() && !Verify.current()) {
                 System.out.println("[sdlc] the build was not verified for these files; running it now");
                 if (Verify.run() != 0) errors.add("The build failed. Fix it before pushing.");

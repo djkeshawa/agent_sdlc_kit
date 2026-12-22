@@ -1,22 +1,21 @@
 package sdlc.selftest;
 
-import java.io.ByteArrayOutputStream;
+import static sdlc.selftest.TestRepo.commit;
+import static sdlc.selftest.TestRepo.delete;
+import static sdlc.selftest.TestRepo.git;
+import static sdlc.selftest.TestRepo.write;
+
 import java.io.IOException;
-import java.io.PrintStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
-import java.util.stream.Stream;
 
 import sdlc.check.Check;
 import sdlc.check.VitestStart;
-import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.Trusted;
 import sdlc.util.Json;
@@ -40,31 +39,27 @@ final class VitestStartTests {
     private static int code;
 
     static void run() throws IOException {
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path repo = Files.createTempDirectory("sdlc-vitest-start").toRealPath();
         try {
-            windowsPaths();
-            Trusted.env = name -> null;
-            VitestStart.inherited = name -> null;
-            base(repo);
-            raises(repo);
-            doubts(repo);
-            hook(repo);
-            view(repo);
-            wholeAccount(repo);
-            onlyRaises(repo);
-            notStarted(repo);
-            noProcess(repo);
+            TestRepo.run(repos -> {
+                Path repo = repos.temp("sdlc-vitest-start");
+                windowsPaths();
+                Trusted.env = name -> null;
+                VitestStart.inherited = name -> null;
+                base(repo);
+                raises(repo);
+                doubts(repo);
+                hook(repo);
+                view(repo);
+                wholeAccount(repo);
+                onlyRaises(repo);
+                notStarted(repo);
+                noProcess(repo);
+            });
         } finally {
             VitestStart.starter = defaultStarter;
             VitestStart.inherited = System::getenv;
             VitestStart.workingFolder = () -> Ctx.root;
-            Trusted.env = System::getenv;
             Proc.watch(null);
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            delete(repo);
         }
     }
 
@@ -147,17 +142,12 @@ final class VitestStartTests {
         write(repo, "src/calc.js", "export const half = (n) => Math.floor(n / 2);\n");
         write(repo, "src/half.test.js", "import { test } from 'vitest';\ntest('halves', () => {});\n");
         step.on(repo);
-        PrintStream out = System.out;
-        ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        System.setOut(new PrintStream(sink, true, StandardCharsets.UTF_8));
+        String all;
         try {
-            code = Check.run(opt);
+            all = TestOutput.stdout(() -> code = Check.run(opt));
         } finally {
-            System.setOut(out);
-            git(repo, "reset", "-q", "--hard");
-            git(repo, "clean", "-fdq");
+            TestRepo.reset(repo);
         }
-        String all = sink.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
         heard(all);
         return all;
     }
@@ -300,6 +290,17 @@ final class VitestStartTests {
         Start s = starts.isEmpty() ? null : starts.get(0);
         check("vitest start: the script gets every environment that a test file it runs names in a comment, read from git, each once",
                 s != null && s.script().contains("const DOCBLOCKS = {\"src/half.test.js\":[\"repo\",\"other-env\"]};"));
+        starts.clear();
+        List<List<String>> reads = new ArrayList<>();
+        Proc.watch(reads::add);
+        try {
+            ran(repo, r -> write(r, "src/keep.test.js", "// @vitest-environment other-env\n"));
+        } finally {
+            Proc.watch(null);
+        }
+        check("vitest start: the changed tests' environments are read together from both versions",
+                starts.size() == 1 && starts.get(0).script().contains("\"src/keep.test.js\":[\"other-env\"]")
+                        && reads.stream().noneMatch(cmd -> cmd.contains("show") && cmd.stream().anyMatch(arg -> arg.endsWith(":src/keep.test.js"))));
         check("vitest start: names in comments are found as Vitest finds them, also the jest form, and each name once",
                 VitestStart.docblocks("/* @vitest-environment a-b */ // @jest-environment c\n@vitest-environment-options {}\n@vitest-environment\ta-b @vitest-environment  e_f!")
                         .equals(List.of("a-b", "c", "e_f")) && VitestStart.docblocks(null).isEmpty());
@@ -1042,6 +1043,12 @@ final class VitestStartTests {
         vitestSays(c -> setup(c), c -> HEADER + "S \"ts\"\nR " + env.apply(c) + "\nE \"ts\"\n");
         check("vitest start: and so is one that Node resolved for it (a package a tsconfig.json extends)", line(ran(repo, touch)).equals("violated  " + LINE + FROM_BOTH
                 + "\nsrc/env.js (" + late + ")\n"));
+        vitestSays(c -> setup(c), c -> {
+            String load = "F " + env.apply(c) + "\n";
+            return HEADER + "S \"css\"\n" + load + "E \"css\"\nS \"ts\"\n" + load.repeat(2) + "E \"ts\"\n" + load;
+        });
+        check("vitest start: one file read for CSS, TypeScript and at startup keeps both relevant reasons in order",
+                line(ran(repo, touch)).equals("violated  " + LINE + FROM_BOTH + "\nsrc/env.js (" + late + ")\nsrc/env.js (the configuration read it while Vitest started, " + BY + ")\n"));
         vitestSays(c -> setup(c), c -> HEADER + "S \"other\"\nE \"other\"\n");
         check("vitest start: a stand-in of a kind the check does not know makes the list no list",
                 line(ran(repo, r -> {})).contains("gave no account of the files it reads: a line of its list of the files Node loaded cannot be read)"));
@@ -1553,34 +1560,6 @@ final class VitestStartTests {
             return Files.readString(p);
         } catch (IOException e) {
             return "";
-        }
-    }
-
-    static void commit(Path repo, String subject) {
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", subject);
-    }
-
-    static void write(Path repo, String rel, String text) throws IOException {
-        Path f = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(f);
-        Files.writeString(f, text);
-    }
-
-    static void git(Path repo, String... args) {
-        String[] cmd = new String[args.length + 1];
-        cmd[0] = "git";
-        System.arraycopy(args, 0, cmd, 1, args.length);
-        Proc p = Proc.run(repo, cmd);
-        if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
-    }
-
-    static void delete(Path dir) throws IOException {
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                p.toFile().setWritable(true);
-                Files.deleteIfExists(p);
-            }
         }
     }
 }

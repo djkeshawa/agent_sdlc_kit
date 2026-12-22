@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -29,17 +28,26 @@ public final class Docs {
         this.w = w;
     }
 
-    List<String> keysFor(String key) {
-        List<String> keys = new ArrayList<>(List.of(key));
+    private List<String> parentsOf(String key) {
         try {
-            keys.addAll(w.issues.parents(key));
+            return w.issues.parents(key);
         } catch (RuntimeException e) {
             w.console.err("[sdlc] could not read Jira parents of " + key + ": " + e.getMessage());
+            return List.of();
         }
+    }
+
+    private List<String> keysFor(String key) {
+        List<String> keys = new ArrayList<>(List.of(key));
+        keys.addAll(parentsOf(key));
         return keys;
     }
 
     List<Doc> find(String key) {
+        return find(keysFor(key));
+    }
+
+    private List<Doc> find(List<String> keys) {
         List<Doc> out = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
         List<String> spaces = Ctx.cfg.list("confluence.searchSpaces");
@@ -47,7 +55,7 @@ public final class Docs {
             String s = Ctx.cfg.str("confluence.publish." + type + ".space");
             if (!s.isBlank() && !spaces.contains(s)) spaces.add(s);
         }
-        for (String k : keysFor(key)) {
+        for (String k : keys) {
             Pattern exact = Pattern.compile("(^|[^A-Z0-9-])" + Pattern.quote(k) + "([^0-9]|$)");
             for (Wiki.Ref r : w.wiki.titled(k, spaces)) {
                 if (!exact.matcher(r.title()).find() || !seen.add(r.id())) continue;
@@ -84,7 +92,12 @@ public final class Docs {
     Doc own(String key, String type, boolean parents) {
         String space = Ctx.cfg.str("confluence.publish." + type + ".space");
         if (space.isBlank()) return null;
-        for (String k : parents ? keysFor(key) : List.of(key)) {
+        Doc direct = own(List.of(key), type, space);
+        return direct == null && parents ? own(parentsOf(key), type, space) : direct;
+    }
+
+    private Doc own(List<String> keys, String type, String space) {
+        for (String k : keys) {
             Wiki.Ref r = w.wiki.byTitle(space, title(type, k));
             if (r != null) return new Doc(type, k, r.id(), r.title(), space, r.version(), r.url(), true);
         }
@@ -101,11 +114,27 @@ public final class Docs {
         return 0;
     }
 
+    String testDesign(String story, String purpose) {
+        try {
+            Doc td = own(story, "testDesign");
+            if (td != null) return Markdown.toMarkdown(w.wiki.page(td.id()).storage());
+        } catch (RuntimeException e) {
+            w.console.err("[sdlc] could not read the test design for " + purpose + ": " + e.getMessage());
+        }
+        return "";
+    }
+
+    // A direct lookup can find newly published pages before the search index does.
+    private static void include(List<Doc> docs, Doc direct) {
+        if (direct != null && docs.stream().noneMatch(d -> d.id().equals(direct.id()))) docs.add(direct);
+    }
+
     public int pull(String key) throws IOException {
         Path dir = Work.storyDir(key).resolve("sources");
         Files.createDirectories(dir);
         StringBuilder index = new StringBuilder("# Sources for " + key + "\n\nPulled by `sdlc docs pull " + key + "`. Read-only copies; the originals are in Confluence and Jira.\n\n");
-        for (String k : keysFor(key)) {
+        List<String> keys = keysFor(key);
+        for (String k : keys) {
             try {
                 Path f = dir.resolve("jira-" + k + ".md");
                 Store.writeText(f, w.issues.text(k, 20));
@@ -114,53 +143,65 @@ public final class Docs {
                 index.append("- Jira ").append(k).append(": could not read (").append(e.getMessage()).append(")\n");
             }
         }
-        Map<String, Integer> counts = new LinkedHashMap<>();
-        for (Doc d : find(key)) {
+        List<Doc> docs = find(keys);
+        for (String type : List.of("testDesign", "lld")) {
+            if (Files.isRegularFile(Work.storyDir(key).resolve("published-" + type + ".json"))
+                    && docs.stream().noneMatch(d -> d.ours() && d.type().equals(type) && d.key().equals(key))) {
+                include(docs, own(key, type, false));
+            }
+        }
+        Doc solution = null;
+        String slice = "";
+        try {
+            solution = solution(keys, docs);
+            include(docs, solution);
+        } catch (RuntimeException e) {
+            slice = "- Solution design: could not look it up (" + e.getMessage() + ")\n";
+        }
+        Set<String> seen = new LinkedHashSet<>();
+        for (Doc d : docs) {
             Wiki.Page p = w.wiki.page(d.id());
             boolean otherTeam = !d.ours() && (d.type().equals("lld") || d.type().equals("testDesign"));
             String name = d.type() + (otherTeam ? "-other" : "") + "-" + d.id() + ".md";
             Path f = dir.resolve(name);
-            String approval = d.ours() ? w.approvals.statusLine(d.key(), d.type()) : "";
-            String md = Markdown.toMarkdown(p.storage());
+            String approval = d.ours() ? w.approvals.statusLine(d, p) : "";
+            if (solution != null && d.id().equals(solution.id())) {
+                slice = solutionSlice(key, dir, p, approval.isEmpty() ? w.approvals.statusLine(solution, p) : approval);
+            }
             // Agents read this copy, the implementer too: the scenarios QE holds out keep their id and title only,
             // on every page, since a test design under another title is pulled as a related page.
-            int held = Holdout.count(md);
-            md = Holdout.withoutHeldOut(md);
-            if (held > 0 && Ctx.cfg.str("holdout.jenkinsJob").isBlank()) index.append("- NOTE: ").append(held).append(" hold-out scenario(s) of ").append(p.title())
+            var visible = Holdout.visible(Markdown.toMarkdown(p.storage()));
+            if (visible.hidden() > 0 && Ctx.cfg.str("holdout.jenkinsJob").isBlank()) index.append("- NOTE: ").append(visible.hidden()).append(" hold-out scenario(s) of ").append(p.title())
                     .append(" are hidden here, and holdout.jenkinsJob is not set, so no job runs them: ask QE who does.\n");
             Store.writeText(f, "<!-- " + d.type() + " | " + p.title() + " | space " + p.space() + " | version " + p.version() + " | " + p.url() + " -->\n"
-                    + (approval.isEmpty() ? "" : "<!-- " + approval + " -->\n") + "# " + p.title() + "\n\n" + md);
-            counts.merge(d.type(), 1, Integer::sum);
+                    + (approval.isEmpty() ? "" : "<!-- " + approval + " -->\n") + "# " + p.title() + "\n\n" + visible.text());
+            seen.add(d.type());
             index.append("- ").append(label(d.type())).append(d.ours() ? " (ours)" : "").append(": ").append(p.title()).append(" v").append(p.version())
                     .append(approval.isEmpty() ? "" : " - " + approval).append(" -> `").append(Ctx.rel(f)).append("`\n");
         }
-        for (String type : List.of("onePager", "hld")) if (!counts.containsKey(type)) index.append("- ").append(label(type)).append(": NOT FOUND\n");
-        index.append(solutionSlice(key, dir));
+        for (String type : List.of("onePager", "hld")) if (!seen.contains(type)) index.append("- ").append(label(type)).append(": NOT FOUND\n");
+        index.append(slice);
         if (!Ctx.cfg.maps("github.relatedRepos").isEmpty()) {
             index.append("\nRelated repositories (read with the GitHub MCP tools, or `sdlc repos sync` for local copies in .sdlc/repos/):\n");
             for (Map<String, Object> r : Ctx.cfg.maps("github.relatedRepos")) index.append("- ").append(r.get("name")).append(" (").append(r.getOrDefault("repo", r.get("url"))).append(") team ").append(r.getOrDefault("team", "?")).append(": ").append(r.getOrDefault("purpose", "")).append('\n');
         }
         Store.writeText(dir.resolve("index.md"), index.toString());
-        w.console.out(index.toString());
-        return 0;
+        return w.console.done(index.toString());
     }
 
     Doc solution(String key) {
-        Doc own = own(key, "solution");
-        if (own != null) return own;
-        for (Doc d : find(key)) if (d.type().equals("solution")) return d;
+        return solution(keysFor(key), null);
+    }
+
+    private Doc solution(List<String> keys, List<Doc> found) {
+        String space = Ctx.cfg.str("confluence.publish.solution.space");
+        Doc direct = space.isBlank() ? null : own(keys, "solution", space);
+        if (direct != null) return direct;
+        for (Doc d : found == null ? find(keys) : found) if (d.type().equals("solution")) return d;
         return null;
     }
 
-    private String solutionSlice(String key, Path dir) {
-        Doc d;
-        try {
-            d = solution(key);
-        } catch (RuntimeException e) {
-            return "- Solution design: could not look it up (" + e.getMessage() + ")\n";
-        }
-        if (d == null) return "";
-        Wiki.Page p = w.wiki.page(d.id());
+    private String solutionSlice(String key, Path dir, Wiki.Page p, String approval) {
         Solution s;
         try {
             s = Solution.parseStorage(p.storage());
@@ -168,18 +209,17 @@ public final class Docs {
             return "- Solution design " + p.title() + ": " + e.getMessage() + "\n";
         }
         String self = Catalog.selfName();
-        String approval = w.approvals.statusLine(d.key(), "solution");
         if (!s.components.containsKey(self)) {
             return "- Solution design " + p.title() + " v" + p.version() + " (" + approval + "): this repository's component '" + self
                     + "' is NOT in it. Its components: " + s.components.keySet() + ". Ask the architect before designing anything here.\n";
         }
-        String hash = s.sliceHash(self);
+        String slice = s.slice(self), hash = Solution.hashSlice(slice);
         Path f = dir.resolve("solution-slice.md");
         Store.writeText(f, "<!-- solution-slice " + hash + " | " + p.title() + " v" + p.version() + " | " + p.url() + " | " + approval + " -->\n"
                 + "# Solution slice for " + self + "\n\nYour component's part of the approved solution design. Design only this. "
                 + "Your LLD's `# sdlc-tasks` block must carry:\n\n```yaml\nlane: cross-component\nsolutionSlice: " + hash + "\n```\n\n"
                 + "Contracts: add or remove only what `provides` lists. Anything else needs a solution change request "
-                + "(.sdlc/" + key + "/inbox/scr-1.md) and a new solution version.\n\n```yaml\n" + s.slice(self) + "```\n");
+                + "(.sdlc/" + key + "/inbox/scr-1.md) and a new solution version.\n\n```yaml\n" + slice + "```\n");
         return "- Solution slice for " + self + " (from " + p.title() + " v" + p.version() + ", " + approval + "), hash " + hash + " -> `" + Ctx.rel(f) + "`\n";
     }
 

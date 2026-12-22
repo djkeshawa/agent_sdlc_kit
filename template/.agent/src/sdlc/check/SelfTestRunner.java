@@ -7,10 +7,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import sdlc.check.JUnitXml.Status;
 
-final class SelfTestRunner implements Runner {
+final class SelfTestRunner implements Runner.Inherited, Runner.Coverage {
     private final Map<Path, Integer> calls = new java.util.HashMap<>();
     private final Map<String, Integer> singles = new java.util.HashMap<>();
     private final Map<String, String> suites = new java.util.HashMap<>();
@@ -34,8 +35,8 @@ final class SelfTestRunner implements Runner {
     }
 
     @Override
-    public boolean runs(Path checkout, String path) {
-        return support(path);
+    public java.util.function.Predicate<String> tests(Path checkout) {
+        return this::support;
     }
 
     @Override
@@ -43,7 +44,7 @@ final class SelfTestRunner implements Runner {
         return (path.endsWith(".t") || path.endsWith(".java") && ("/" + path).contains("/jvm/")) && path.startsWith(under);
     }
 
-    private static final java.util.regex.Pattern PACKAGE = java.util.regex.Pattern.compile("package ([\\w.]+);"), IMPORT = java.util.regex.Pattern.compile("import ([\\w.]+);");
+    private static final Pattern PACKAGE = Pattern.compile("package ([\\w.]+);"), IMPORT = Pattern.compile("import ([\\w.]+);");
 
     private static String suite(String f, List<String> lines) {
         if (!f.endsWith(".java")) return f;
@@ -65,19 +66,15 @@ final class SelfTestRunner implements Runner {
     }
 
     @Override
-    public String sharedBySides(Change change, Path checkout, String file) {
-        for (Change.File f : change.files) {
-            String path = f.path();
-            if (!path.equals("shared.lock") && !path.endsWith("/shared.lock")) continue;
-            String dir = path.contains("/") ? path.substring(0, path.lastIndexOf('/') + 1) : "";
-            if (file.startsWith(dir)) return "the change touches shared.lock, which both sides ran with";
-        }
-        return null;
+    public java.util.function.Function<String, String> sharedBySides(Change change, Path checkout) {
+        List<String> dirs = change.files.stream().map(Change.File::path).filter(p -> p.equals("shared.lock") || p.endsWith("/shared.lock"))
+                .map(p -> p.substring(0, p.lastIndexOf('/') + 1)).toList();
+        return file -> dirs.stream().anyMatch(file::startsWith) ? "the change touches shared.lock, which both sides ran with" : null;
     }
 
     @Override
     public void forgetBuilt(Path checkout, List<String> files) {
-        Runners.deleteTree(checkout.resolve(".built"));
+        sdlc.util.Fs.removeTree(checkout.resolve(".built"));
     }
 
     // A file with a line "abstract" runs no test of its own; one with "extends: path" runs the tests of that file too, but those it names itself.
@@ -143,26 +140,17 @@ final class SelfTestRunner implements Runner {
         return null;
     }
 
-    private static boolean isAbstract(Path checkout, String file) {
-        try {
-            return Files.isRegularFile(checkout.resolve(file)) && Files.readAllLines(checkout.resolve(file)).contains("abstract");
-        } catch (IOException e) {
-            return false;
-        }
-    }
-
+    // "forgets" stands for a class file that discovery removed. Its class may be abstract, but we can no longer say it is.
     @Override
-    public boolean mayBeAbstract(Path checkout, String file) {
-        return isAbstract(checkout, file);
-    }
-
-    // A file with a line "forgets" stands for one whose class file the look removed: whether its class is abstract can no longer be told.
-    @Override
-    public boolean knownAbstract(Path checkout, String file) {
+    public ClassHint classHint(Path checkout, String file) {
+        Path source = checkout.resolve(file);
+        if (!Files.isRegularFile(source)) return ClassHint.OTHER;
         try {
-            return isAbstract(checkout, file) && !Files.readAllLines(checkout.resolve(file)).contains("forgets");
+            List<String> lines = Files.readAllLines(source);
+            if (!lines.contains("abstract")) return ClassHint.OTHER;
+            return lines.contains("forgets") ? ClassHint.UNKNOWN : ClassHint.ABSTRACT;
         } catch (IOException e) {
-            return false;
+            return ClassHint.OTHER;
         }
     }
 
@@ -186,13 +174,13 @@ final class SelfTestRunner implements Runner {
                 return out;
             }
             for (String file : files) {
-                if (!isAbstract(checkout, file)) continue;
+                if (classHint(checkout, file) == ClassHint.OTHER) continue;
                 Map<String, Heir> found = new java.util.TreeMap<>();
                 List<String> unjudged = new ArrayList<>();
                 boolean any = false, unread = false;
                 try (java.util.stream.Stream<Path> s = Files.walk(checkout)) {
                     for (Path p : s.filter(Files::isRegularFile).toList()) {
-                        String rel = checkout.relativize(p).toString().replace('\\', '/');
+                        String rel = sdlc.util.Fs.relative(checkout, p);
                         if (rel.startsWith(".built/") || rel.startsWith(".git/") || rel.equals(file) || !support(rel)) continue;
                         List<String> own = Files.readAllLines(p);
                         if (own.contains("abstract")) continue;
@@ -249,11 +237,6 @@ final class SelfTestRunner implements Runner {
     // The runs and the measuring runs of this runner, in their order, each with the files it was given.
     static final java.util.Queue<String> events = new java.util.concurrent.ConcurrentLinkedQueue<>();
 
-    @Override
-    public boolean measuresLines() {
-        return true;
-    }
-
     // A stand-in for the JaCoCo run: the module's lines.xml is the report; lines.how plants what a real run can meet.
     @Override
     public String coverage(Path checkout, String module, List<String> files, int timeoutSeconds, String session) {
@@ -262,27 +245,19 @@ final class SelfTestRunner implements Runner {
         Path dir = checkout.resolve(module);
         try {
             String how = Files.isRegularFile(dir.resolve("lines.how")) ? Files.readString(dir.resolve("lines.how")).strip() : "";
-            switch (how) {
-                case "throw" -> throw new IllegalStateException("planted in the measurement");
-                case "error" -> throw new StackOverflowError();
-                case "timeout" -> {
-                    return "the run timed out after " + timeoutSeconds + " s";
-                }
-                case "lock" -> {
-                    // a run that leaves a folder nobody can walk in the copy
-                    Path locked = dir.resolve("target/locked");
-                    sdlc.util.Fs.makeParent(locked.resolve("inner/x"));
-                    Files.writeString(locked.resolve("inner/x"), "x");
-                    if (!locked.toFile().setExecutable(false) || !locked.toFile().setReadable(false)) return "the stand-in could not lock its folder";
-                }
-                case "rewrite", "crlf" -> {
-                    // a build step that rewrites the changed source in the copy: a formatter's (one line less), or git's line ends (a CR before each LF)
-                    Path src = dir.resolve("src/main/java/demo/Calc.java");
-                    String text = Files.readString(src);
-                    Files.writeString(src, how.equals("crlf") ? text.replaceAll("\r?\n", "\r\n") : text.replaceFirst("\n", ""));
-                }
-                default -> {
-                }
+            if (how.equals("throw")) throw new IllegalStateException("planted in the measurement");
+            if (how.equals("error")) throw new StackOverflowError();
+            if (how.equals("timeout")) return "the run timed out after " + timeoutSeconds + " s";
+            if (how.equals("lock")) {
+                Path locked = dir.resolve("target/locked");
+                sdlc.util.Fs.makeParent(locked.resolve("inner/x"));
+                Files.writeString(locked.resolve("inner/x"), "x");
+                if (!locked.toFile().setExecutable(false) || !locked.toFile().setReadable(false)) return "the stand-in could not lock its folder";
+            } else if (how.equals("rewrite") || how.equals("crlf")) {
+                // Model a formatter dropping a line, or a checkout converting line endings.
+                Path src = dir.resolve("src/main/java/demo/Calc.java");
+                String text = Files.readString(src);
+                Files.writeString(src, how.equals("crlf") ? text.replaceAll("\r?\n", "\r\n") : text.replaceFirst("\n", ""));
             }
             Path folder = dir.resolve("target/site/jacoco"), report = folder.resolve("jacoco.xml");
             if (how.equals("link")) {
@@ -290,7 +265,7 @@ final class SelfTestRunner implements Runner {
                 away.toFile().deleteOnExit();
                 Files.copy(dir.resolve("lines.xml"), away.resolve("jacoco.xml"));
                 away.resolve("jacoco.xml").toFile().deleteOnExit();
-                Runners.deleteTree(folder);
+                sdlc.util.Fs.removeTree(folder);
                 sdlc.util.Fs.makeParent(folder);
                 Files.createSymbolicLink(folder, away);
             } else if (Files.isRegularFile(dir.resolve("lines.xml"))) {
@@ -303,20 +278,15 @@ final class SelfTestRunner implements Runner {
             String exec = dir.resolve("sdlc-lines/jacoco.exec").toString();
             Lines.Log log = new Lines.Log();
             for (String line : Files.readAllLines(dir.resolve("lines.log"))) log.accept(line.replace("@EXEC@", exec).replace("@SESSION@", session), true);
-            return Lines.observed(log, exec, session, !how.equals("no-data"), Files.isRegularFile(report), (module.isEmpty() ? "" : module + "/") + Lines.REPORT, null, null);
+            return log.observed(exec, session, !how.equals("no-data"), Files.isRegularFile(report), (module.isEmpty() ? "" : module + "/") + Lines.REPORT, null, null);
         } catch (IOException e) {
             return "the stand-in could not write its report (" + e.getMessage() + ")";
         }
     }
 
     @Override
-    public boolean runsAlone() {
-        return true;
-    }
-
-    @Override
     public Alone alone(String file, JUnitXml.Case c) {
-        return Runners.javaAlone(suites.getOrDefault(file, file), c);
+        return Runners.javaAlone(suites.getOrDefault(file, file), c, "Maven", "#");
     }
 
     // A single run: only the lines of the file whose class and method the filter names. "alone takes N" in the file: each single run takes N s
@@ -345,25 +315,23 @@ final class SelfTestRunner implements Runner {
     }
 
     private static String method(String shown) {
-        String name = shown.contains("::") ? shown.substring(shown.indexOf("::") + 2) : shown;
-        int cut = name.length();
-        for (char x : new char[] {'(', '['}) if (name.indexOf(x) >= 0) cut = Math.min(cut, name.indexOf(x));
-        return name.substring(0, cut);
+        int prefix = shown.indexOf("::");
+        return Runners.method(prefix < 0 ? shown : shown.substring(prefix + 2));
     }
 
-    @Override
-    public Map<String, FileRun> run(Path checkout, List<String> files, int timeoutSeconds) {
-        return run(checkout, files, List.of(), timeoutSeconds, null);
-    }
+    private static final Pattern ONCE = Pattern.compile(".*: cut-once (\\S+)"), LATER = Pattern.compile(".*: (?:timeout|cut)-later (\\S+)");
+    private static final Pattern UNLESS = Pattern.compile(".*: (?:timeout|unstarted)-unless (\\S+)");
 
-    @Override
-    public Map<String, FileRun> run(Path checkout, List<String> files, List<String> beside, int timeoutSeconds) {
-        return run(checkout, files, beside, timeoutSeconds, null);
+    private record Step(String suite, String name, String[] how, boolean has) {}
+
+    private static String[] instruction(String line) {
+        int at = line.indexOf(": ");
+        return at < 0 ? new String[0] : line.substring(at + 2).trim().split(" ");
     }
 
     private static final java.util.Set<String> HANGS = java.util.Set.of("hang-unless", "hang-once-unless", "hang-later-unless");
 
-    private Map<String, FileRun> run(Path checkout, List<String> files, List<String> beside, int timeoutSeconds, String filter) {
+    @Override public Map<String, FileRun> run(Path checkout, List<String> files, List<String> beside, int timeoutSeconds, String filter) {
         events.add("run " + String.join(" ", files));
         Map<String, FileRun> out = ran(checkout, files, timeoutSeconds, filter);
         Map<String, List<JUnitXml.Case>> given = new LinkedHashMap<>();
@@ -380,7 +348,7 @@ final class SelfTestRunner implements Runner {
                     if (to == null) own.add(c);
                     else if (files.contains(to) || beside.contains(to)) given.computeIfAbsent(to, k -> new ArrayList<>()).add(c);
                 }
-                out.put(f, new FileRun(own, null, false, r.retriesUnknown()));
+                out.put(f, FileRun.reported(own, r.retriesUnknown()));
             } catch (IOException e) {
                 out.put(f, FileRun.failed("cannot be read"));
             }
@@ -389,7 +357,7 @@ final class SelfTestRunner implements Runner {
             FileRun r = out.get(e.getKey());
             List<JUnitXml.Case> all = new ArrayList<>(r == null ? List.of() : r.cases());
             all.addAll(e.getValue());
-            if (r == null || r.problem() == null) out.put(e.getKey(), new FileRun(all, null, false, r == null ? null : r.retriesUnknown()));
+            if (r == null || r.problem() == null) out.put(e.getKey(), FileRun.reported(all, r == null ? null : r.retriesUnknown()));
         }
         return out;
     }
@@ -415,7 +383,7 @@ final class SelfTestRunner implements Runner {
         for (String f : files) {
             try {
                 for (String line : lines(checkout, f)) {
-                    String[] how = line.contains(": ") ? line.substring(line.indexOf(": ") + 2).trim().split(" ") : new String[0];
+                    String[] how = instruction(line);
                     boolean later = how.length > 1 && how[0].equals("compile-later") && prod.contains(how[1]) && call > 1;
                     if (later || how.length > 1 && how[0].equals("compile-needs") && !prod.contains(how[1])) {
                         for (String all : files) out.put(all, FileRun.broken(Witness.DOES_NOT_COMPILE));
@@ -434,38 +402,41 @@ final class SelfTestRunner implements Runner {
                 final String words = prod;
                 List<String> all = lines(checkout, f);
                 if (all.contains("locks")) locked(checkout);
-                boolean late = call > 1 && all.stream().anyMatch(line -> line.matches(".*: (timeout|cut)-later \\S+") && words.contains(line.substring(line.lastIndexOf(' ') + 1)));
-                boolean once = call == 1 && all.stream().anyMatch(line -> line.matches(".*: cut-once \\S+") && words.contains(line.substring(line.lastIndexOf(' ') + 1)));
-                int time = given.get(top(f));
-                if (late || once || all.stream().anyMatch(line -> line.endsWith(": timeout"))) {
-                    sdlc.util.Proc.ranOut(time, timeoutSeconds);
-                    out.put(f, FileRun.failed("timed out after " + time + " s"));
+                var cut = call == 1 ? ONCE : LATER;
+                boolean timeout = all.stream().anyMatch(line -> {
+                    var m = cut.matcher(line);
+                    return line.endsWith(": timeout") || m.matches() && words.contains(m.group(1));
+                });
+                String absent = timeout ? null : all.stream().filter(line -> {
+                    var m = UNLESS.matcher(line);
+                    return m.matches() && !words.contains(m.group(1));
+                }).findFirst().orElse(null);
+                if (timeout || absent != null) {
+                    int time = given.get(top(f));
+                    boolean ranOut = timeout || absent.contains(": timeout-");
+                    if (ranOut) sdlc.util.Proc.ranOut(time, timeoutSeconds);
+                    out.put(f, FileRun.failed(ranOut ? "timed out after " + time + " s" : "Maven could not be started (mvn: not found)"));
                     continue;
                 }
-                String absent = all.stream().filter(line -> line.matches(".*: (timeout|unstarted)-unless \\S+")
-                        && !words.contains(line.substring(line.lastIndexOf(' ') + 1))).findFirst().orElse(null);
-                if (absent != null) {
-                    if (absent.contains(": timeout-")) sdlc.util.Proc.ranOut(time, timeoutSeconds);
-                    out.put(f, FileRun.failed(absent.contains(": timeout-") ? "timed out after " + time + " s" : "Maven could not be started (mvn: not found)"));
-                    continue;
-                }
-                if (Files.readAllLines(checkout.resolve(f)).contains("abstract")) {
-                    out.put(f, new FileRun(List.of(), null));
+                List<String> own = Files.readAllLines(checkout.resolve(f));
+                if (own.contains("abstract")) {
+                    out.put(f, FileRun.reported(List.of(), null));
                     continue;
                 }
                 String sees = words(prod, all), fileSuite = suite(f, all);
                 suites.put(f, fileSuite);
-                java.util.function.Predicate<String> picked = line -> {
-                    if (filter == null) return true;
-                    String n = line.substring(0, line.indexOf(": ")).replace("\\'", "'");
-                    String s = n.contains("::") ? n.substring(0, n.indexOf("::")) : fileSuite;
-                    return filter.equals(s + "#" + method(n));
-                };
+                List<Step> picked = new ArrayList<>();
                 boolean hung = false, broke = false;
                 for (String line : all) {
-                    if (!line.contains(": ") || !picked.test(line)) continue;
-                    String[] how = line.substring(line.indexOf(": ") + 2).trim().split(" ");
+                    int at = line.indexOf(": ");
+                    if (at < 0) continue;
+                    String name = line.substring(0, at).replace("\\'", "'");
+                    int split = name.indexOf("::");
+                    String suite = split < 0 ? fileSuite : name.substring(0, split);
+                    if (filter != null && !filter.equals(suite + "#" + method(name))) continue;
+                    String[] how = instruction(line);
                     boolean has = how.length > 1 && sees.contains(how[1]);
+                    picked.add(new Step(suite, split < 0 ? name : name.substring(split + 2), how, has));
                     if (how[0].equals("hang-with") && has) hung = true;
                     if (how[0].equals("hang-together-unless") && !has && filter == null) hung = true;
                     if (HANGS.contains(how[0]) && !has) hung |= filter == null || how[0].equals("hang-unless") || how[0].equals("hang-once-unless") && single == 1
@@ -473,41 +444,36 @@ final class SelfTestRunner implements Runner {
                     if (filter != null && (how[0].equals("alone-broken") || how[0].equals("alone-broken-unless") && !has)) broke = true;
                     if (filter != null && how[0].equals("alone-hangs")) hung = true;
                 }
-                if (hung) {
-                    out.put(f, FileRun.timedOut(timeoutSeconds));
+                if (hung || broke) {
+                    out.put(f, hung ? FileRun.timedOut(timeoutSeconds) : FileRun.failed("did not run (Maven exit 1: a stand-in failure)"));
                     continue;
                 }
-                if (broke) {
-                    out.put(f, FileRun.failed("did not run (Maven exit 1: a stand-in failure)"));
-                    continue;
-                }
-                for (String line : all) {
-                    if (!line.contains(": ") || !picked.test(line)) continue;
-                    String name = line.substring(0, line.indexOf(": "));
-                    String[] how = line.substring(line.indexOf(": ") + 2).trim().split(" ");
-                    boolean has = how.length > 1 && sees.contains(how[1]);
-                    if (filter != null && (how[0].equals("alone-gone") || how[0].equals("alone-gone-unless") && !has)) continue;
-                    if (how[0].equals("skip-without") && has) continue;
-                    if (how[0].equals("skip-later") && call == 1) continue;
-                    if (how[0].equals("pass-later") && call == 1) continue;
-                    if (how[0].equals("pass-with") && !has) continue;
-                    if (how[0].equals("needs-with") && !(how.length > 2 && sees.contains(how[2]))) continue;
-                    if (how[0].equals("pass-without") && has) continue;
-                    if (how[0].equals("gone-later") && has && call > 1) continue;
-                    if (how[0].equals("tears-down-with") && !has) continue;
-                    if (how[0].equals("error-without") && has) continue;
+                for (Step step : picked) {
+                    String[] how = step.how;
+                    boolean has = step.has;
+                    // A missing case is different from a reported skip.
                     Status s = switch (how[0]) {
-                        case "pass", "pass-with", "pass-later", "pass-without", "gone-later", "pass-retried", "retried-with", "retried-without", "cut-later", "cut-once",
-                                "timeout-unless", "unstarted-unless", "alone-gone", "alone-gone-unless", "alone-broken", "alone-broken-unless", "alone-throws", "alone-hangs", "hang-with", "hang-together-unless" -> Status.PASSED;
-                        case "hang-unless", "hang-once-unless", "hang-later-unless" -> has ? Status.PASSED : Status.FAILED;
+                        case "pass", "pass-retried", "retried-with", "retried-without", "cut-later", "cut-once", "timeout-unless", "unstarted-unless",
+                                "alone-broken", "alone-broken-unless", "alone-throws", "alone-hangs", "hang-with", "hang-together-unless",
+                                "module-needs", "compile-needs", "folder-needs" -> Status.PASSED;
+                        case "pass-with" -> has ? Status.PASSED : null;
+                        case "pass-without" -> has ? null : Status.PASSED;
+                        case "pass-later" -> call == 1 ? null : Status.PASSED;
+                        case "gone-later" -> has && call > 1 ? null : Status.PASSED;
+                        case "hang-unless", "hang-once-unless", "hang-later-unless", "needs", "compile-later", "timeout-later" -> has ? Status.PASSED : Status.FAILED;
+                        case "needs-with" -> how.length <= 2 || !sees.contains(how[2]) ? null : has ? Status.PASSED : Status.FAILED;
+                        case "alone-gone" -> filter == null ? Status.PASSED : null;
+                        case "alone-gone-unless" -> filter == null || has ? Status.PASSED : null;
                         case "alone-fails" -> filter == null ? Status.PASSED : Status.FAILED;
-                        case "module-needs" -> Status.PASSED;
                         case "alone-once-fails-unless" -> filter == null || has || single > 1 ? Status.PASSED : Status.FAILED;
                         case "alone-once-throws-unless", "alone-twins-unless" -> filter == null || has || how[0].equals("alone-once-throws-unless") && single > 1 ? Status.PASSED : Status.ERRORED;
-                        case "fail", "fail-retried", "tears-down-with" -> Status.FAILED;
+                        case "fail", "fail-retried" -> Status.FAILED;
+                        case "tears-down-with" -> has ? Status.FAILED : null;
                         case "error-retried" -> Status.ERRORED;
                         case "fails-later" -> has && call > 1 ? Status.FAILED : Status.PASSED;
-                        case "skip", "skip-without", "skip-later" -> Status.SKIPPED;
+                        case "skip" -> Status.SKIPPED;
+                        case "skip-without" -> has ? null : Status.SKIPPED;
+                        case "skip-later" -> call == 1 ? null : Status.SKIPPED;
                         case "skip-unless" -> has ? Status.PASSED : Status.SKIPPED;
                         case "skip-once" -> has && call == 1 ? Status.SKIPPED : Status.PASSED;
                         case "skip-odd" -> has && call % 2 != 0 ? Status.SKIPPED : Status.PASSED;
@@ -517,27 +483,19 @@ final class SelfTestRunner implements Runner {
                         // "fails-call N X": fails without X, and in the N-th run of its checkout
                         case "fails-call" -> how.length > 2 && sees.contains(how[2]) && call != Integer.parseInt(how[1]) ? Status.PASSED : Status.FAILED;
                         case "flaky" -> has || call > 1 ? Status.PASSED : Status.FAILED;
-                        case "needs", "needs-with", "compile-later", "timeout-later" -> has ? Status.PASSED : Status.FAILED;
-                        case "error-unless", "throws-unless" -> has ? Status.PASSED : Status.ERRORED;
+                        case "error-unless", "throws-unless", "jsthrows-unless", "error-varies", "error-twins" -> has ? Status.PASSED : Status.ERRORED;
                         case "error-odd" -> has ? Status.PASSED : call % 2 != 0 ? Status.ERRORED : Status.FAILED;
                         case "error-even" -> has ? Status.PASSED : call % 2 == 0 ? Status.ERRORED : Status.FAILED;
-                        case "error-once" -> has ? Status.PASSED : call == 1 ? Status.ERRORED : Status.PASSED;
-                        case "error-without" -> Status.ERRORED;
-                        case "error-varies", "error-twins" -> has ? Status.PASSED : Status.ERRORED;
-                        case "compile-needs", "folder-needs" -> Status.PASSED;
-                        case "jsthrows-unless" -> has ? Status.PASSED : Status.ERRORED;
+                        case "error-once" -> !has && call == 1 ? Status.ERRORED : Status.PASSED;
+                        case "error-without" -> has ? null : Status.ERRORED;
                         case "agrees" -> how.length > 2 && prod.contains(how[2]) == (Files.isRegularFile(checkout.resolve(how[1])) && Files.readString(checkout.resolve(how[1])).contains(how[2]))
                                 ? Status.PASSED : Status.FAILED;
                         case "leans-on" -> how.length > 1 && (Files.isRegularFile(checkout.resolve(how[1])) || Files.isRegularFile(checkout.resolve(".built").resolve(how[1])))
                                 ? Status.PASSED : Status.FAILED;
                         default -> Status.ERRORED;
                     };
-                    String shown = name.replace("\\'", "'");
-                    String suite = fileSuite;
-                    if (shown.contains("::")) {
-                        suite = shown.substring(0, shown.indexOf("::"));
-                        shown = shown.substring(shown.indexOf("::") + 2);
-                    }
+                    if (s == null) continue;
+                    String suite = step.suite, shown = step.name;
                     boolean retried = how[0].endsWith("-retried") || how[0].equals("retried-with") && has || how[0].equals("retried-without") && !has;
                     // "jsthrows-unless X TYPE FRAME MESSAGE...": what Vitest reports of a thrown error, its frame "-" for none and "~" for a space
                     if (how[0].equals("jsthrows-unless") && s == Status.ERRORED && how.length > 3) {
@@ -555,12 +513,12 @@ final class SelfTestRunner implements Runner {
                     }
                 }
                 if (order == 1 && call % 2 == 0 || order == 2 && call % 2 != 0) java.util.Collections.reverse(cases);
-                boolean untold = Files.readAllLines(checkout.resolve(f)).contains("retries not said");
-                FileRun ran = new FileRun(cases, null, false, untold ? "the stand-in runner does not say whether a test passed only when it ran it again" : null);
+                boolean untold = own.contains("retries not said");
+                FileRun ran = FileRun.reported(cases, untold ? "the stand-in runner does not say whether a test passed only when it ran it again" : null);
                 // as Vitest's: one failed case named after its file is a file that did not load, unless the file says it is a test of that title
                 JUnitXml.Case only = cases.size() == 1 ? cases.get(0) : null;
-                boolean entry = only != null && only.name().equals(only.suite()) && (only.status() == Status.FAILED || only.status() == Status.ERRORED)
-                        && !only.message().startsWith("No test suite found") && !Files.readAllLines(checkout.resolve(f)).contains("a test titled like its file");
+                boolean entry = only != null && only.name().equals(only.suite()) && only.failed()
+                        && !only.message().startsWith("No test suite found") && !own.contains("a test titled like its file");
                 out.put(f, entry && !untold ? ran.unloaded(only.message()) : ran);
             } catch (IOException e) {
                 out.put(f, FileRun.failed("cannot be read"));
@@ -569,39 +527,39 @@ final class SelfTestRunner implements Runner {
         // A folder stands for a Maven module: when one file of a run reaches the time bound, the run of its folder ends there for all its files;
         // a file with "module-needs X" and no X in the code makes its folder not compile, and so does any file of the folder with "folder-needs X",
         // run or not, as Maven compiles every test source of a module.
-        java.util.Set<String> hung = new java.util.HashSet<>(), broken = new java.util.HashSet<>();
-        for (String f : files) {
-            if (out.get(f) != null && out.get(f).timedOut() > 0) hung.add(folder(f));
-            try {
-                for (String line : Files.readAllLines(checkout.resolve(f))) {
-                    String[] how = line.contains(": ") ? line.substring(line.indexOf(": ") + 2).trim().split(" ") : new String[0];
-                    if (how.length > 1 && how[0].equals("module-needs") && !prod.contains(how[1])) broken.add(folder(f));
-                }
-            } catch (IOException e) {
-            }
-            if (needs(checkout.resolve(folder(f)), prod)) broken.add(folder(f));
-        }
-        for (String f : files) {
-            if (broken.contains(folder(f))) out.put(f, FileRun.broken(Witness.DOES_NOT_COMPILE));
-            else if (filter == null && hung.contains(folder(f))) out.put(f, FileRun.timedOut(timeoutSeconds));
+        var modules = files.stream().collect(java.util.stream.Collectors.groupingBy(BuildTrees::folder));
+        for (var group : modules.entrySet()) {
+            List<String> tests = group.getValue();
+            FileRun failure = null;
+            if (broken(checkout, group.getKey(), tests, prod)) failure = FileRun.broken(Witness.DOES_NOT_COMPILE);
+            else if (filter == null && tests.stream().anyMatch(f -> out.get(f).timedOut() > 0)) failure = FileRun.timedOut(timeoutSeconds);
+            if (failure != null) for (String f : tests) out.put(f, failure);
         }
         return out;
     }
 
-    private static boolean needs(Path folder, String prod) {
-        try (java.util.stream.Stream<Path> s = Files.list(folder)) {
-            for (Path p : s.filter(x -> x.toString().endsWith(".t") && Files.isRegularFile(x)).toList()) {
-                for (String line : Files.readAllLines(p)) {
-                    String[] how = line.contains(": ") ? line.substring(line.indexOf(": ") + 2).trim().split(" ") : new String[0];
-                    if (how.length > 1 && how[0].equals("folder-needs") && !prod.contains(how[1])) return true;
-                }
+    private static boolean broken(Path checkout, String folder, List<String> tests, String prod) {
+        for (String f : tests) {
+            try {
+                if (missing(checkout.resolve(f), "module-needs", prod)) return true;
+            } catch (IOException e) {
+                // The run already reports unreadable test files.
+            }
+        }
+        try (var paths = Files.list(checkout.resolve(folder))) {
+            for (Path file : paths.filter(p -> p.toString().endsWith(".t") && Files.isRegularFile(p)).toList()) {
+                if (missing(file, "folder-needs", prod)) return true;
             }
         } catch (IOException e) {
         }
         return false;
     }
 
-    private static String folder(String f) {
-        return f.contains("/") ? f.substring(0, f.lastIndexOf('/')) : "";
+    private static boolean missing(Path file, String rule, String prod) throws IOException {
+        for (String line : Files.readAllLines(file)) {
+            String[] how = instruction(line);
+            if (how.length > 1 && how[0].equals(rule) && !prod.contains(how[1])) return true;
+        }
+        return false;
     }
 }

@@ -9,6 +9,7 @@ import static sdlc.selftest.Asserts.tool;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -47,6 +48,7 @@ final class MultiRepoTests {
             scan(tmp);
             solution();
             epicFlow(tmp);
+            lockFiles(tmp);
             locks(tmp);
             contractPolicy(tmp);
             phase3(tmp);
@@ -242,6 +244,13 @@ final class MultiRepoTests {
         String graph = c.graphText();
         check("catalog: graph lists components, owns and operations", graph.contains("| orders-service | acme/orders-service |") && graph.contains("POST /orders/{orderId}/refunds")
                 && graph.contains("message RefundRequested on refund-events") && graph.contains("GET /orders/{id}"));
+        Path orders = c.apis.get("orders-api").localCopy();
+        String original = Files.readString(orders);
+        Store.writeText(orders, "openapi: 3.0.3\npaths:\n  /status:\n    get: {}\n");
+        String updated = c.graphText();
+        Store.writeText(orders, original);
+        check("catalog: a new graph rereads changed API files even when the catalog instance is reused",
+                updated.contains("GET /status") && !updated.contains("GET /orders/{id}") && c.graphText().equals(graph));
     }
 
     private static byte[] latin1(String a, byte[] mid, String b) {
@@ -366,6 +375,8 @@ final class MultiRepoTests {
         List<CatalogScan.Edge> out = new java.util.ArrayList<>();
         CatalogScan.scanCode("web", "src/api.ts", "await fetch(`${BASE}/orders/${id}`, { method: 'POST' });\nconst r = await axios.get('/refunds');\n"
                 + "await consumer.subscribe({ topics: ['order-events'] });\nawait producer.send({ topic: 'refund-events', messages });\n", Map.of(), out);
+        check("scan: evidence stays on its original line when later matchers return to the start of the file",
+                out.stream().map(CatalogScan.Edge::line).toList().equals(List.of(3, 4, 2, 1)));
         return out.stream().map(e -> e.kind() + " " + e.target()).toList();
     }
 
@@ -461,7 +472,16 @@ final class MultiRepoTests {
         tracker.parent.remove("PROJ-49");
         tracker.created.remove(2);
 
+        List<String> reads = new ArrayList<>();
+        wiki.read = p -> { reads.add(p.id()); return p; };
         check("epic: docs pull writes this repo's slice", w.docs.pull(payStory) == 0 && Files.readString(tmp.resolve(".sdlc/" + payStory + "/sources/solution-slice.md")).contains("solutionSlice: " + s.sliceHash("payments-service")));
+        check("epic: the solution slice and the local page come from a single read", java.util.Collections.frequency(reads, page) == 1);
+        wiki.indexing = true;
+        reads.clear();
+        check("epic: the solution is pulled once even before search returns it", w.docs.pull(payStory) == 0
+                && java.util.Collections.frequency(reads, page) == 1
+                && Files.readString(tmp.resolve(".sdlc/" + payStory + "/sources/index.md")).contains("solution-" + page + ".md"));
+        wiki.indexing = false;
         Proc.run(tmp, "git", "switch", "-q", "-c", "feature/" + payStory + "-refunds");
         Path lld = tmp.resolve(".sdlc/" + payStory + "/drafts/lld.md");
         Store.writeText(lld, lldText("cross-component", "000000000000"));
@@ -477,7 +497,10 @@ final class MultiRepoTests {
         Store.writeText(lld, lldText("cross-component", s.sliceHash("payments-service")));
         w.docs.publish(payStory, "lld", lld);
         tracker.say(payStory, Approvals.line(payStory, "lld", wiki.page(lldPage)), "lead", false);
+        reads.clear();
         check("lanes: the right lane and slice create tasks", w.tasks.create(payStory) == 0 && "cross-component".equals(Work.state(payStory).get("lane")));
+        check("lanes: the approval, slice and allowance share one solution page", java.util.Collections.frequency(reads, page) == 1);
+        wiki.read = p -> p;
         said.out.clear();
         check("feature: status is not ready while a component has no approved LLD", w.feature.status("PROJ-50") == 1
                 && String.join("\n", said.out).contains("v3 approved") && String.join("\n", said.out).contains("no LLD yet") && String.join("\n", said.out).contains("1 of 2"));
@@ -503,6 +526,34 @@ final class MultiRepoTests {
         check("lanes: a patch whose task edits a contract file is refused", w.tasks.create("PROJ-60") == 1 && String.join("\n", said.err).contains("may edit contract file api/openapi.yaml"));
         said.out.clear();
         check("lanes: classify names the floor and why", Lanes.classify(w, "PROJ-60") == 0 && String.join("\n", said.out).contains("Lowest lane for PROJ-60: component"));
+    }
+
+    private static void lockFiles(Path tmp) throws IOException {
+        Path repo = Files.createTempDirectory(tmp, "locks");
+        int limit = Proc.maxOutput;
+        try {
+            TestRepo.git(repo, "init", "-q", "-b", "main");
+            for (int i = 0; i < 10; i++) TestRepo.write(repo, Locks.DIR + "/T-" + i + ".json",
+                    "{\"story\":\"T-" + i + "\",\"files\":{\"test/" + i + "\":\"" + "0".repeat(64) + "\"}}");
+            TestRepo.write(repo, Locks.DIR + "/broken.json", "{");
+            TestRepo.commit(repo, "locks");
+            List<String> damaged = new ArrayList<>();
+            List<List<String>> commands = new ArrayList<>();
+            Proc.watch(commands::add);
+            Map<String, Locks.Entry> locks = Locks.lockedAt(repo, "HEAD", damaged);
+            Proc.watch(null);
+            check("locks: the given repository's locks are read together, reporting the damaged one",
+                    locks.size() == 10 && locks.get("test/8").story().equals("T-8") && damaged.size() == 1 && damaged.get(0).contains("broken.json")
+                    && commands.stream().filter(c -> c.contains("show") || c.contains("cat-file")).count() == 1);
+            Proc.maxOutput = 512;
+            List<String> retry = new ArrayList<>();
+            check("locks: when the batch is too large, reading each file preserves all locks and errors",
+                    Locks.lockedAt(repo, "HEAD", retry).equals(locks) && retry.equals(damaged));
+        } finally {
+            Proc.watch(null);
+            Proc.maxOutput = limit;
+            TestRepo.delete(repo);
+        }
     }
 
     private static void locks(Path tmp) throws IOException {
@@ -564,6 +615,18 @@ final class MultiRepoTests {
         check("locks: a CRLF checkout hashes the same", Locks.hash("a\r\nb\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)).equals(Locks.hash("a\nb\n".getBytes(java.nio.charset.StandardCharsets.UTF_8))));
         Store.write(tmp.resolve(".sdlc/PROJ-70/state.json"), Store.map("story", "PROJ-70", "tasks", Map.of("PROJ-71", Store.map("scope", List.of("src/main/java/com/acme/refund/**")))));
         check("locks: a locked acceptance test is not 'code outside the tasks' scope'", Checks.outsideScope("PROJ-70", List.of(test, "src/main/java/demo/A.java")).equals(List.of("src/main/java/demo/A.java")));
+        var guard = sdlc.workflow.Gates.guard(null);
+        String doc = "docs/temporary-note.md";
+        List<String> batch = List.of("docs/readme.md", doc);
+        Path temporary = tmp.resolve(Locks.DIR + "/PROJ-72.json");
+        check("locks: an edit and a shell command start without a lock on either document",
+                !guard.files.checkEdit(batch).denied() && !guard.shell.check("touch docs/readme.md " + doc, false).denied());
+        Store.write(temporary, Store.map("story", "PROJ-72", "files", Map.of(doc, "0".repeat(64))));
+        check("locks: the same guard sees the next lock even on a later path in a batch",
+                guard.files.checkEdit(batch).reason().contains("locked by QE") && guard.shell.check("touch docs/readme.md " + doc, false).denied());
+        Files.delete(temporary);
+        check("locks: the same guard sees the removal on the next check",
+                !guard.files.checkEdit(batch).denied() && !guard.shell.check("touch docs/readme.md " + doc, false).denied());
         expect("locks: agent edit tool refused on a locked test", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/" + test + "\"}"), Decision.Kind.DENY);
         expect("locks: shell write refused on a locked test", shell("echo '' > " + test), Decision.Kind.DENY);
         expect("locks: sed -i refused on a locked test", shell("sed -i s/TS/XX/ " + test), Decision.Kind.DENY);

@@ -1,6 +1,11 @@
 package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.commit;
+import static sdlc.selftest.TestRepo.commitStaged;
+import static sdlc.selftest.TestRepo.delete;
+import static sdlc.selftest.TestRepo.git;
+import static sdlc.selftest.TestRepo.write;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -16,6 +21,7 @@ import java.util.stream.Stream;
 import sdlc.check.Check;
 import sdlc.core.Config;
 import sdlc.core.Ctx;
+import sdlc.core.Git;
 import sdlc.core.Trusted;
 import sdlc.util.Proc;
 
@@ -36,6 +42,7 @@ final class CheckTests {
             adapters(repo);
             reactor(repo);
             scenarios(repo);
+            history(repo.resolve("history"));
             alone(repo.resolveSibling(repo.getFileName() + "-alone"));
             classFiles();
             removal(repo.resolve("removal"));
@@ -62,12 +69,7 @@ final class CheckTests {
             Ctx.root = savedRoot;
             Ctx.cfg = savedCfg;
             Check.removeLeft();
-            try (Stream<Path> s = Files.walk(repo)) {
-                for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                    p.toFile().setWritable(true);
-                    Files.deleteIfExists(p);
-                }
-            }
+            delete(repo);
         }
     }
 
@@ -83,12 +85,16 @@ final class CheckTests {
                 listened.out().equals(ends.out()) && String.join("\n", heard).strip().equals(whole.out().strip()) && heard.size() > 10);
         java.util.List<String> pieces = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
         java.util.List<Boolean> lineEnds = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        String payload = "0123456789".repeat(1700);
         Proc.exec(repo, Map.of(), null, 60, 40, 40, (line, end) -> {
             pieces.add(line);
             lineEnds.add(end);
-        }, null, "git", "rev-parse", "--sq-quote", "a".repeat(17000), "COMPILATION ERROR");
+        }, null, "git", "rev-parse", "--sq-quote", payload, "COMPILATION ERROR");
         check("output: a listener is given the end of a very long line too, and is told which piece ends the line",
                 pieces.stream().anyMatch(l -> l.contains("COMPILATION ERROR")) && lineEnds.size() >= 2 && !lineEnds.get(0) && lineEnds.get(lineEnds.size() - 1));
+        check("output: the listener sees 512 bytes of overlap across a 16 KiB boundary",
+                pieces.size() == 2 && pieces.get(0).length() == 16384 && pieces.get(1).startsWith(pieces.get(0).substring(16384 - 512))
+                && (pieces.get(0) + pieces.get(1).substring(512)).contains(payload));
         Proc strict = Proc.exec(repo, Map.of(), null, 60, 40, 0, null, null, "git", "help", "-a");
         check("output: an answer that is read as a whole is an error when it is too large, not a shortened answer",
                 strict.code() == Proc.TOO_MUCH_OUTPUT && strict.out().isEmpty() && strict.err().contains("larger than"));
@@ -385,6 +391,8 @@ final class CheckTests {
                 {"tab a\tb", "tab a b"},
                 {"cr a\rb", "cr a b"},
                 {"crlf a\r\nb", "crlf a b"},
+                {"filtered\r\u0000\n\t<&>", "filtered  <&>"},
+                {"p16 \uDBFF\uDFFE&amp;", "p16 amp;amp;"},
                 {"spaces a   b", "spaces a   b"},
                 {"  lead and trail  ", "  lead and trail  "},
                 {"lt <x>", "lt <x>"},
@@ -445,6 +453,13 @@ final class CheckTests {
         check("vitest names: two titles the report writes alike are both of the name, and a retry of either marks both",
                 said.apply(dup, "{\"tests\":[" + row.formatted("dup x\\ny", "0") + "," + row.formatted("dup x y", "0") + "]}").equals("PASSED dup x y; PASSED dup x y")
                 && said.apply(dup, "{\"tests\":[" + row.formatted("dup x\\ny", "1") + "," + row.formatted("dup x y", "0") + "]}").equals("PASSED dup x y (run again); PASSED dup x y (run again)"));
+        String skipped = row.formatted("dup x\\ty", "0").replace("\"pass\"", "\"skip\"");
+        String otherFile = row.formatted("dup x y", "1").replace("app.test.js", "other.test.js");
+        check("vitest names: identical titles share pass and retry evidence only inside the same file",
+                said.apply(dup + dup.replace("app.test.js", "other.test.js"), "{\"tests\":[" + skipped + "," + otherFile + "," + row.formatted("dup x y", "0") + "]}")
+                        .equals("PASSED dup x y; PASSED dup x y"));
+        check("vitest names: two reported passes with only skipped or pending entries were skipped",
+                said.apply(dup, "{\"tests\":[" + skipped + "," + skipped.replace("\"skip\"", "\"todo\"") + "]}").equals("SKIPPED dup x y; SKIPPED dup x y"));
         String one = "<testcase classname=\"app.test.js\" name=\"dup x y\"></testcase>\n";
         check("vitest names: an account with more tests of a name than the report has cases of it does not say which it is",
                 said.apply(one, "{\"tests\":[" + row.formatted("dup x\\ny", "0") + "," + row.formatted("dup x y", "0") + "]}")
@@ -609,8 +624,17 @@ final class CheckTests {
         commit(repo, "base");
         Ctx.init(repo);
 
-        String nothing = report(Map.of("selftest-runner", "true"));
+        List<List<String>> commands = new java.util.ArrayList<>();
+        String nothing;
+        Proc.watch(commands::add);
+        try {
+            nothing = report(Map.of("selftest-runner", "true"));
+        } finally {
+            Proc.watch(null);
+        }
         check("check: nothing changed says so and passes", nothing.contains("nothing has changed against main") && code == 0);
+        check("check: finding local main does not start git for each missing remote branch",
+                commands.stream().noneMatch(cmd -> cmd.contains("rev-parse") && cmd.contains("refs/remotes/origin/master^{commit}")));
 
         write(repo, "prod.txt", "v2\n");
         check("check: an edit of the same size as the committed file is part of the change", report(Map.of("no-run", "true")).contains("1 file changed against main"));
@@ -805,6 +829,17 @@ final class CheckTests {
         Files.delete(repo.resolve("tests/jvm/a/CalcTest.java"));
         write(repo, "tests/jvm/b/CalcTest.java", CALC.replace("package a;", "package b;").replace("import real.Calc;", "import real.Calc;\nimport real.Extra;"));
         commit(repo, "a test class moved, its imports changed");
+        String[] ids = Proc.run(repo, "git", "rev-parse", "HEAD", "HEAD^1", "HEAD^{tree}").out().strip().split("\\R");
+        commands.clear();
+        sdlc.check.Change last;
+        Proc.watch(commands::add);
+        try {
+            last = sdlc.check.Change.ofCommit(ids[0]);
+        } finally {
+            Proc.watch(null);
+        }
+        check("check: a history walk reads the first parent and tree together",
+                last.base.equals(ids[1]) && last.head.equals(ids[2]) && commands.stream().filter(cmd -> cmd.contains("rev-parse")).count() <= 1);
         String history = report(Map.of("selftest-runner", "true", "runs", "1", "since", "1d"));
         check("check: --since says of a commit that moves a test file that it moved, and the text check's note of its imports",
                 history.contains("a test class moved, its imports changed\n    tests: only tests that were already there, passing on both sides\n"
@@ -846,6 +881,37 @@ final class CheckTests {
         write(repo, "prod.txt", "v1\nfixed\nmore\n");
         branch = report(Map.of("selftest-runner", "true", "runs", "1"));
         check("check: commits on the branch and uncommitted edits are one change", branch.contains("2 files changed against main") && branch.contains("1 fails before the change and passes after it"));
+    }
+
+    private static void history(Path repo) throws IOException {
+        write(repo, "settings.gradle", "includeBuild('logic')\n");
+        write(repo, "logic/code", "start\n");
+        git(repo, "init", "-q", "-b", "main");
+        commit(repo, "new project");
+        Ctx.initWithoutSettings(repo);
+        for (int i = 0; i < 3; i++) {
+            write(repo, "logic/code", "old " + i + "\n");
+            commit(repo, "old " + i);
+        }
+        write(repo, "settings.gradle", "includeBuild('other')\n");
+        commit(repo, "redirect");
+        for (int i = 0; i < 3; i++) {
+            write(repo, "logic/code", "new " + i + "\n");
+            commit(repo, "new " + i);
+        }
+        List<List<String>> commands = new java.util.ArrayList<>();
+        String history;
+        Proc.watch(commands::add);
+        try {
+            history = report(Map.of("since", "1d", "no-run", "true", "max", "7"));
+        } finally {
+            Proc.watch(null);
+        }
+        String note = "build configuration changed: logic/code";
+        check("history: a changed settings script invalidates the previous build discovery",
+                history.lines().filter(l -> l.contains(note)).count() == 3 && history.indexOf(note) > history.indexOf("  redirect\n"));
+        check("history: ordinary edits reuse the Gradle scan and the commit walk supplies the trees and parents",
+                commands.stream().filter(c -> c.contains("ls-tree") && c.contains("-r")).count() <= 6 && commands.stream().noneMatch(c -> c.contains("rev-parse")));
     }
 
     private static final String NEW_CODE = "      A test of code that did not exist before the change cannot fail there for the right reason, so it is not counted either way.\n";
@@ -976,6 +1042,14 @@ final class CheckTests {
                 + "before or after it; a class file with none has none", sdlc.check.Runners.sourceFile(classSigned("demo/G", "G.java", "Ljava/lang/Object;", false)).equals("G.java")
                 && sdlc.check.Runners.sourceFile(classSigned("demo/G", "G.java", "Ljava/lang/Object;", true)).equals("G.java")
                 && sdlc.check.Runners.sourceFile(classFrom("demo/A", "demo/B", PLAIN_CLASS, null)).equals("none"));
+        byte[] unicode = classFrom("demo/É", "demo/🌳", PLAIN_CLASS, "É.java", "ø", "ø", "z");
+        check("class files: modified UTF-8 names and duplicate method names survive the pool lookup",
+                sdlc.check.Runners.classFile(unicode).equals("demo/É < demo/🌳 [z, ø]") && sdlc.check.Runners.sourceFile(unicode).equals("É.java"));
+        byte[] unused = classSigned("demo/G", "G.java", "unused", false);
+        int offset = new String(unused, StandardCharsets.ISO_8859_1).indexOf("unused");
+        unused[offset] = (byte) 0xFF;
+        check("class files: reject invalid modified UTF-8 even in a constant that no lookup needs",
+                sdlc.check.Runners.classFile(unused).equals("refused: it holds a text that is not modified UTF-8"));
         check("class files: the head the self tests write is read as javac's", sdlc.check.Runners.classFile(classBytes("demo/A", "demo/B", ABSTRACT_CLASS)).equals("demo/A < demo/B abstract"));
         check("class files: the names of the methods a class declares are read, not its constructor", sdlc.check.Runners.classFile(classBytes("demo/A", "demo/B", PLAIN_CLASS,
                 "<init>", "check", "zero")).equals("demo/A < demo/B [check, zero]") && sdlc.check.Runners.classFile(whole).contains(" [") && sdlc.check.Runners.classFile(whole).contains(" run,"));
@@ -1401,6 +1475,11 @@ final class CheckTests {
         classes(m);
         check("abstract heirs: a file whose class is abstract but extended by none of them is not a file they run", heirsOf(m, HEIRS + "MidCalcTest.java")
                 .equals(HEIRS + "BCalcTest.java demo.BCalcTest [" + HEIRS + "MidCalcTest.java, " + HEIRS + "AbstractCalcTest.java]"));
+        Files.write(t.resolve("AbstractCalcTest.class"), classBytes("demo/AbstractCalcTest", "demo/MissingSource", ABSTRACT_CLASS));
+        Files.write(t.resolve("MissingSource.class"), classBytes("demo/MissingSource", "demo/AbstractCalcTest", ABSTRACT_CLASS));
+        check("abstract heirs: a missing source above the chosen parent stops the chain there, and a compiled cycle ends",
+                heirsOf(m, file).equals(every));
+        Files.delete(t.resolve("MissingSource.class"));
         Files.write(t.resolve("AbstractCalcTest.class"), classBytes("demo/AbstractCalcTest", "java/lang/Object", PLAIN_CLASS));
         boolean concrete = heirsOf(m, file).equals("concrete");
         Files.write(t.resolve("AbstractCalcTest.class"), classBytes("demo/AbstractCalcTest", "java/lang/Object", INTERFACE));
@@ -1693,6 +1772,7 @@ final class CheckTests {
               if [ -f profiled ] && [ -n "$tests" ]; then props='<properties><x>1</x></properties>'; fi
               here=$(pwd)
               printf '<project>%%s<build><testSourceDirectory>%%s/src/test/java</testSourceDirectory><directory>%%s/target</directory><testOutputDirectory>%%s/target/test-classes</testOutputDirectory><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><version>3.5.2</version>%%s<executions><execution><id>default-test</id><phase>test</phase><goals><goal>test</goal></goals></execution></executions></plugin></plugins></build></project>\n' "$props" "$here" "$here" "$here" "$inc" > "$out"
+              if [ -f rewrite-output ]; then : > target/test-classes/demo/MidCalcTest.class; fi
               echo effective-pom >> "$fix/effective.log"
               exit 0
             fi
@@ -1711,6 +1791,9 @@ final class CheckTests {
             if [ -f relocated ]; then to=out; fi
             git --git-dir="$fix/.git" --work-tree=. checkout -q -f main -- target/surefire-reports || exit 1
             git --git-dir="$fix/.git" --work-tree="$to" checkout -q -f "$ref" -- target/test-classes || exit 1
+            if [ -f rewrite-output ]; then
+              git --git-dir="$fix/.git" --work-tree=. checkout -q -f forged -- target/test-classes/demo/MidCalcTest.class || exit 1
+            fi
             [ "$goal" = test ] || exit 0
             status=0
             IFS=,
@@ -2010,6 +2093,14 @@ final class CheckTests {
                 + "learn that its class is abstract on both sides; then the classes that extend it run in calls that name only them, on each side and in the fourth run, "
                 + "and a class file in the tree without a source, or that is not a class file, is not run",
                 Files.readString(log).equals("test demo.AbstractCalcTest\n".repeat(3) + "process-test-resources \ntest-compile \n".repeat(2) + "test demo.ACalcTest,demo.BCalcTest\n".repeat(4)));
+        Files.delete(log);
+        write(g, "rewrite-output", "");
+        write(g, "src/test/java/demo/MidCalcTest.java", "package demo;\n\nabstract class MidCalcTest {}\n");
+        String rewritten = report(Map.of("runs", "1"));
+        Files.delete(g.resolve("rewrite-output"));
+        Files.delete(g.resolve("src/test/java/demo/MidCalcTest.java"));
+        check("abstract, Maven: a second file sees class bytes rewritten during the settings probe",
+                rewritten.contains("its class file cannot be read (demo/MidCalcTest.class: it ends early)"));
         Files.delete(log);
         write(g, "src/test/java/demo/CCalcTest.java", "package demo;\n\nclass CCalcTest extends AbstractCalcTest {}\n");
         git(g, "add", "src/test/java/demo/CCalcTest.java");
@@ -2343,6 +2434,8 @@ final class CheckTests {
         } finally {
             git(h, "reset", "-q", "--hard", "HEAD~1");
         }
+        check("abstract: the commit itself lists the inherited test once, apart from its own tests",
+                history.contains("a test added to an abstract file, with the fix\n    tests: 1 fail before and pass after in files that extend an abstract test file of the commit"));
         check("abstract: --since counts a test of a file that extends an abstract file of a commit apart, not as a new or edited test of the commit",
                 history.contains("\n  0 new or edited tests fail before their commit and pass after it\n")
                 && history.contains("\n  1 test of a file that extends an abstract test file of its commit fails before it and passes after it\n"));
@@ -3317,7 +3410,7 @@ final class CheckTests {
         write(repo, "tests/jvm/a/CalcTest.java", CALC);
         write(repo, "tests/jvm/c/CalcTest.java", CALC.replace("package a;", "package c;").replace("import real.Calc;", "import lite.Calc;"));
         git(repo, "add", "tests/jvm/c/CalcTest.java");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "a twin");
+        commitStaged(repo, "a twin");
         Files.delete(repo.resolve("tests/jvm/a/CalcTest.java"));
         Files.delete(repo.resolve("tests/jvm/c/CalcTest.java"));
         write(repo, "tests/jvm/b/CalcTest.java", CALC.replace("package a;", "package b;"));
@@ -3379,7 +3472,7 @@ final class CheckTests {
         write(repo, "tests/jvm/u/UntoldTest.java", "package u;\n\nkept: pass\nretries not said\n");
         write(repo, "tests/jvm/u/AgainTest.java", "package u;\n\nkept: pass\nagain: pass-retried\n");
         git(repo, "add", "tests/jvm/u");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "two to move away");
+        commitStaged(repo, "two to move away");
         Files.delete(repo.resolve("tests/jvm/u/UntoldTest.java"));
         write(repo, "attic/UntoldTest.java", "package u;\n\nkept: pass\nretries not said\n");
         String untold = report(Map.of("selftest-runner", "true", "runs", "1"));
@@ -3431,7 +3524,7 @@ final class CheckTests {
         write(repo, "tests/jvm/h/FlopTest.java", FLOP);
         write(repo, "tests/jvm/k/DropTest.java", DROP);
         git(repo, "add", "tests/jvm/g", "tests/jvm/h", "tests/jvm/k");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "rows to move");
+        commitStaged(repo, "rows to move");
         Files.delete(repo.resolve("tests/jvm/g/RowsTest.java"));
         write(repo, "tests/jvm/g2/RowsTest.java", IMPORTED_ROWS.replace("package g;", "package g2;").replace("import real.Calc;", "import real.Rows;"));
         for (String runs : new String[] {"1", "3"}) {
@@ -4487,6 +4580,17 @@ final class CheckTests {
             write(repo, path, was);
         }
 
+        write(repo, "checks/judged.t", JUDGED + "Same::extra: pass\n");
+        write(repo, "checks/kept.t", KEPT + "Same::extra: needs fixed\n");
+        Check.mute(java.util.Set.of("new tests"));
+        String twins = report(Map.of("selftest-runner", "true", "runs", "2"));
+        Check.mute(java.util.Set.of());
+        check("every difference: judging a test in one file leaves its namesake in another file to be explained",
+                of(twins, "checks/judged.t").contains(NO_RULE + ": extra (as it was: not reported; after the change: passed)")
+                && of(twins, "checks/kept.t").contains("extra") && !of(twins, "checks/kept.t").contains(NO_RULE));
+        write(repo, "checks/judged.t", JUDGED);
+        write(repo, "checks/kept.t", KEPT);
+
         Map<String, String> quiet = new java.util.LinkedHashMap<>();
         quiet.put("checks/broken.t", MENDED);
         quiet.put("checks/named.t", NAMED.replace("refund: pass\ngoes: pass\n", "goes: pass\nrefund: pass\n"));
@@ -4609,6 +4713,10 @@ final class CheckTests {
         check("retries: a new test that passes before the change only when run again is not said to pass before and after",
                 honest.contains("      tests/honest.t  [self test]\n        fix: before the change the build ran it again and got another result\n")
                 && !honest.contains("so it does not test the change") && code == 0);
+        write(repo, "tests/honest.t", "same: skip\nsame: pass-retried\nsame: fail\n");
+        String duplicate = report(Map.of("selftest-runner", "true", "runs", "1"));
+        check("retries: a failure takes precedence even when another case with the same name passed on retry or was skipped",
+                duplicate.contains("1 fails after the change\n      tests/honest.t  [self test]\n        same: fails: expected something else\n") && code == 1);
         Files.delete(repo.resolve("tests/honest.t"));
         write(repo, "tests/blind.t", "idle: pass\nalso idle: pass\nretries not said\n");
         String blind = report(Map.of("selftest-runner", "true", "runs", "1"));
@@ -4780,6 +4888,12 @@ final class CheckTests {
                 sdlc.check.Lines.packageOf("package demo.\u20acuro.caf\u00e9.$x_1;\nclass X {}\n").equals("demo.\u20acuro.caf\u00e9.$x_1"));
 
         String head = "diff --git a/f.java b/f.java\n--- a/f.java\n+++ b/f.java\n";
+        String noLf = head + "@@ -1,2 +1,2 @@\n\n--- a/deleted\r\n+++ b/added";
+        Git.Patch both = Git.changedLines(noLf);
+        check("patches preserve CR, header-like content and a final line without LF in either view",
+                both.removed().equals(Map.of("f.java", List.of("-- a/deleted\r"))) && both.added().equals(Map.of("f.java", List.of("++ b/added")))
+                        && Git.addedLines(noLf).equals(both.added()) && Git.removedLines(noLf).equals(both.removed()));
+        check("an empty context line counts before the last added line without LF", hunksSaid(noLf).equals("f.java: 2-2"));
         String zero = head + "@@ -5 +5 @@\n-five\n+FIVE\n@@ -7,0 +8 @@\n+new\n";
         String three = head + "@@ -2,9 +2,10 @@\n two\n three\n four\n-five\n+FIVE\n six\n seven\n+new\n eight\n\n ten\n";
         check("lines: a diff with three lines of context gives the same changed lines as the same diff with none, a context line is never a changed one",
@@ -4941,6 +5055,35 @@ final class CheckTests {
         }
     }
 
+    // If reporting fails, that failure must survive even when one of the copies cannot close.
+    private static void reportAndCloseFail() {
+        PrintStream out = System.out;
+        IllegalStateException report = new IllegalStateException("report");
+        IllegalStateException close = new IllegalStateException("close");
+        java.util.List<Path> dirs = new java.util.ArrayList<>();
+        boolean kept = false;
+        try (PrintStream failing = new PrintStream(java.io.OutputStream.nullOutputStream(), true, StandardCharsets.UTF_8) {
+            @Override public void print(String s) {
+                if ("Tests this change adds or edits".equals(s)) throw report;
+            }
+        }) {
+            System.setOut(failing);
+            Check.onClose(dir -> {
+                dirs.add(dir);
+                if (dirs.size() == 1) throw close;
+            });
+            Check.run(Map.of("selftest-runner", "true", "runs", "1", "no-lines", "true"));
+        } catch (IllegalStateException e) {
+            kept = e == report && e.getSuppressed().length == 1 && e.getSuppressed()[0] == close;
+        } finally {
+            System.setOut(out);
+            Check.onClose(null);
+            if (!dirs.isEmpty()) sdlc.util.Fs.removeTree(dirs.get(0));
+        }
+        check("check: a cleanup failure is suppressed under the original reporting failure, and every other copy is removed",
+                kept && dirs.size() > 1 && dirs.stream().noneMatch(p -> Files.exists(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)));
+    }
+
     // A check that stops on an exception after the verdicts is a failure of a named test here, not the end of the self tests.
     private static String guarded(Map<String, String> options) {
         try {
@@ -5034,6 +5177,15 @@ final class CheckTests {
                         exec, SESSION, true, true, mine).equals("Surefire also ran test classes in other modules of the run (model: demo.CalcTest), where the check's agent writes to the same "
                                 + "data file, and JaCoCo's data does not tell which test ran a line"));
         String ranIn = "[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.068 s -- in demo.CalcTest";
+        check("lines: the summary replaces display names only in its own module, keeping the order and count of distinct names elsewhere",
+                sdlc.check.Lines.logSaid(java.util.List.of(modelTests, "Running Old", "Running Old", core.replace("core", "api"), "Running Display",
+                        ranIn, ranIn + "$A", ranIn + "$B", tests, agent, ranIn, loaded), exec, SESSION, true, true, mine)
+                        .startsWith("Surefire also ran test classes in other modules of the run (api: demo.CalcTest, api: demo.CalcTest$A, api: demo.CalcTest$B and 1 more)"));
+        java.util.Set<String> dollars = java.util.Set.of("demo.CalcTest$A");
+        check("lines: a selected name with a dollar includes deeper classes and excludes its siblings",
+                sdlc.check.Lines.logSaid(java.util.List.of(agent, ranIn + "$A$B", loaded), exec, SESSION, true, true, dollars).equals("measured")
+                && sdlc.check.Lines.logSaid(java.util.List.of(agent, ranIn + "$AB", loaded), exec, SESSION, true, true, dollars)
+                        .startsWith("Surefire also ran test classes that are not the change's (demo.CalcTest$AB)"));
         check("lines: Surefire's line \"Tests run: ... -- in\" names the class run, where \"Running\" names a display name (usePhrasedClassNameInRunning): measured",
                 sdlc.check.Lines.logSaid(java.util.List.of(core, agent, tests, "[INFO] Running Calculator", ranIn, loaded), exec, SESSION, true, true, mine).equals("measured")
                 && sdlc.check.Lines.logSaid(java.util.List.of(core, agent, tests, "[INFO] Running Calculator", ranIn.replace("demo.CalcTest", "x.demo.CalcTest"), loaded),
@@ -5057,6 +5209,12 @@ final class CheckTests {
         check("lines: the report's lines of another module are not the measured module's",
                 sdlc.check.Lines.logSaid(java.util.List.of(model, agent, "[INFO] Loading execution data file /copy/model/target/jacoco.exec", core, agent, tests, "[INFO] Running demo.CalcTest", loaded),
                         exec, SESSION, true, true, mine).equals("measured"));
+        java.util.List<String> repeated = new java.util.ArrayList<>(java.util.List.of(agent, loaded));
+        repeated.addAll(java.util.Collections.nCopies(1000, ranIn));
+        check("lines: summaries right up to the limit are read", sdlc.check.Lines.logSaid(repeated, exec, SESSION, true, true, mine).equals("measured"));
+        repeated.add(ranIn);
+        check("lines: one summary past the limit is rejected", sdlc.check.Lines.logSaid(repeated, exec, SESSION, true, true, mine)
+                .equals("Maven's log of the run has more lines on JaCoCo than this version reads"));
         java.util.List<String> many = new java.util.ArrayList<>(java.util.Collections.nCopies(1000, agent));
         many.add(agent + ",excludes=demo/*");
         many.add(loaded);
@@ -5194,6 +5352,12 @@ final class CheckTests {
                 sdlc.check.Lines.readOf(xml, "other/Calc.java", "4-6").equals("code 2, ran 2, missed "));
         check("lines: a line is found among many changed ranges (a binary search over them)",
                 sdlc.check.Lines.readOf(xml, "demo/Calc.java", "1,3,5,7,9").equals("code 3, ran 2, missed 9") && sdlc.check.Lines.readOf(xml, "demo/Calc.java", "2,4,6,8").equals("code 4, ran 0, missed 2 4 6 8"));
+        check("lines: the first Maven error must start a line and only its immediate detail can replace a heading",
+                sdlc.check.Runners.reasonOf("prefix [ERROR] ignored\r\n[ERROR]\u2028  [ERROR] failed:\r[ERROR]  detail\n[ERROR] other").equals("detail")
+                && sdlc.check.Runners.reasonOf("[ERROR] failed:\n[ERROR] -> [Help 1]\n[ERROR] other").equals("failed:"));
+        check("lines: without a Maven error the last two lines survive CRLF and Unicode separators",
+                sdlc.check.Runners.reasonOf("ignored\u0085first\r\nlast\u2029").equals("first last")
+                && sdlc.check.Runners.reasonOf("ignored\nfirst\u000Bsecond\u0085").equals("first second"));
         check("lines: a Maven run that fails without a word is never given an empty reason", sdlc.check.Runners.reasonOf("").equals("it said nothing")
                 && sdlc.check.Runners.reasonOf("[ERROR] Plugin x could not be resolved:\n[ERROR] \tx was not found in central\n[ERROR] -> [Help 1]\n").equals("x was not found in central"));
         check("lines: a file the report does not list is told apart from one it lists, so it is never said to hold no code",
@@ -5223,6 +5387,7 @@ final class CheckTests {
         wrong.put("<report>" + jacocoLine(3, 1) + "</report>", "a line outside a source file");
         wrong.put("<report><package name=\"demo\"><sourcefile name=\"Calc.java\"><line nr=\"x\" ci=\"1\"/></sourcefile></package></report>", "a line without its number");
         wrong.put("<report><package name=\"demo\"><sourcefile name=\"Calc.java\"><line nr=\"3\" ci=\"99999999999\"/></sourcefile></package></report>", "a line without its number");
+        wrong.put("<report><package name=\"demo\"><sourcefile name=\"Other.java\"><line nr=\"３\" ci=\"1\"/></sourcefile></package></report>", "a line without its number");
         wrong.put("<report>" + "<group name=\"g\">".repeat(70) + "</group>".repeat(70) + "</report>", "nested deeper than 64");
         wrong.put("<report><sourcefile name=\"Calc.java\"/></report>", "a source file outside a package");
         wrong.put("not xml at all", "JaCoCo's report cannot be read");
@@ -5350,7 +5515,15 @@ final class CheckTests {
             }
 
             write(r, "lib/tests/util.t", "uses: needs fixed\n");
-            String across = both("a test of the change in another module")[0];
+            List<List<String>> diffs = new java.util.ArrayList<>();
+            Proc.watch(cmd -> { if (cmd.contains("diff") && cmd.contains("--raw")) diffs.add(cmd); });
+            String across;
+            try {
+                across = both("a test of the change in another module")[0];
+            } finally {
+                Proc.watch(null);
+            }
+            check("lines reuses each check's snapshot for file modes and blob ids", diffs.size() == 2);
             check("lines: a test file of the change in another module than the changed lines: the module is measured with its own tests, and Not checked says the other's are not",
                     across.contains(LINES_SAID + "  JaCoCo recorded a run of 2 of the 3 changed lines it lists, in 2 files\n")
                     && notChecked(across).contains("  - " + sdlc.check.Check.LINES_NOT_CHECKED + "\n") && notChecked(across).contains("  - the changed lines of Java files in the Maven module svc: "
@@ -5419,6 +5592,7 @@ final class CheckTests {
             }
 
             closes(r);
+            reportAndCloseFail();
 
             write(r, "svc/lines.log", "[INFO] argLine set to -javaagent:/m2/org.jacoco.agent-0.8.16-runtime.jar=destfile=@EXEC@,append=true,sessionid=@SESSION@\n"
                     + "[INFO] argLine set to -javaagent:/m2/org.jacoco.agent-0.8.16-runtime.jar=destfile=@EXEC@,append=true,sessionid=@SESSION@,excludes=demo/Calc*\n"
@@ -5888,15 +6062,7 @@ final class CheckTests {
     }
 
     private static String report(Map<String, String> options) {
-        PrintStream out = System.out;
-        ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        System.setOut(new PrintStream(sink, true, StandardCharsets.UTF_8));
-        try {
-            code = Check.run(options);
-        } finally {
-            System.setOut(out);
-        }
-        return sink.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
+        return TestOutput.stdout(() -> code = Check.run(options));
     }
 
     // Other files of a changed file's name and package line anywhere in the copy after the run, tracked or not: JaCoCo's report names a source file by package and name only.
@@ -5922,7 +6088,12 @@ final class CheckTests {
             check("lines: a file of the same name and package line that the build wrote, in no source folder of the module's own, makes the changed file not measured, with both named",
                     sdlc.check.Lines.aloneOf(c, changed, 1000, 60).equals("kept ; the changed lines of Java files in the Maven module svc (" + x + "): not measured: the copy holds 2 files named X.java "
                             + "with the package line demo (svc/src/main/java/demo/X.java, svc/target/generated-sources/gen/b/X.java), and JaCoCo's report names a source file by its package and name only"));
-            Files.delete(c.resolve("svc/target/generated-sources/gen/b/X.java"));
+            String other = "svc/src/main/java/other/X.java", generated = "svc/target/generated-sources/gen/b/X.java";
+            check("lines: two changed files with one package and name share one warning, a third with another package is kept",
+                    sdlc.check.Lines.aloneOf(c, java.util.List.of(generated, other, x), 1000, 60).equals("kept " + other
+                            + "; the changed lines of Java files in the Maven module svc (" + x + " and 1 more): not measured: the copy holds 2 files named X.java "
+                            + "with the package line demo (" + x + ", " + generated + "), and JaCoCo's report names a source file by its package and name only"));
+            Files.delete(c.resolve(generated));
             Files.createSymbolicLink(c.resolve("svc/X.java"), outside.resolve("X.java"));
             check("lines: a link of the same name, which the check does not read through, is taken as a namesake", sdlc.check.Lines.aloneOf(c, changed, 1000, 60)
                     .contains("not measured: the copy holds 2 files named X.java with the package line demo, or one the check could not read (svc/X.java, svc/src/main/java/demo/X.java)"));
@@ -5941,24 +6112,5 @@ final class CheckTests {
                 }
             }
         }
-    }
-
-    private static void write(Path repo, String rel, String text) throws IOException {
-        Path f = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(f);
-        Files.writeString(f, text);
-    }
-
-    private static void commit(Path repo, String subject) {
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", subject);
-    }
-
-    private static void git(Path repo, String... args) {
-        String[] cmd = new String[args.length + 1];
-        cmd[0] = "git";
-        System.arraycopy(args, 0, cmd, 1, args.length);
-        Proc p = Proc.run(repo, cmd);
-        if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
     }
 }

@@ -7,13 +7,13 @@
 ## Overview for the approver
 
 - Decided by a person: none <!-- or a line each: D-01 {the decision} - "{their words}" ({who}, {date}) -->
-- Assumed by the agent: A-01 {the choice}, e.g. {one worked example}; not chosen: {the other option}
+- Assumed by the agent: none <!-- or A-01 {choice}, {worked example}, {alternative and why} -->
 - Still open: none <!-- only a question a person said to leave open, with its default -->
 
 ## Scope
 
-What this test design covers and what it does not (performance is tested in the performance
-environment; list it under "Out of scope" with a pointer if the one pager states a budget).
+Keep the user's goal and constraints intact. State how to observe success, including deterministic work limits.
+List load and latency budgets under "Out of scope" with the performance test location.
 
 ## Requirements
 
@@ -29,7 +29,7 @@ environment; list it under "Out of scope" with a pointer if the one pager states
 ### TS-01 Paid order is refunded
 
 - Requirements: R-01
-- Level: integration          <!-- unit | integration | e2e | contract | manual | performance -->
+- Level: integration          <!-- unit | integration | api | e2e | contract | manual | performance -->
 - Components: payments-service <!-- cross-component features: the component(s) whose team owns it -->
 - Hold-out: no                <!-- yes = QE keeps this test in its own repository and runs it in holdout.jenkinsJob; QE marks it on the page, an agent's draft never does -->
 - Priority: P1                <!-- P1 must pass for release, P2 should, P3 nice to have -->
@@ -43,21 +43,25 @@ environment; list it under "Out of scope" with a pointer if the one pager states
 
 - Requirements: R-01
 - Level: unit
+- Hold-out: no
 - Priority: P1
 - Type: boundary
 - Given an order paid 31 days ago
 - When a refund is requested
-- Then 409 with error code REFUND_WINDOW_CLOSED; nothing is stored
+- Then 409 with error code REFUND_WINDOW_CLOSED and nothing is stored
+- Test data: order in state PAID, amount 50.00 EUR
 
 ### TS-04 Refund over 1000 EUR waits for a second approval
 
 - Requirements: R-02
 - Level: integration
+- Hold-out: no
 - Priority: P1
 - Type: boundary
-- Given an order paid 3 days ago, amount 1000.01 EUR
+- Given an order paid 3 days ago
 - When the customer requests a full refund
-- Then the refund is stored with status AWAITING_APPROVAL and no money moves until a second person approves
+- Then 201 with AWAITING_APPROVAL above the threshold and PENDING at it. No money moves on a held refund before a second approval.
+- Test data: 1000.00 and 1000.01 EUR
 
 ## Security
 
@@ -65,11 +69,13 @@ environment; list it under "Out of scope" with a pointer if the one pager states
 
 - Requirements: R-01
 - Level: integration
+- Hold-out: no
 - Priority: P1
 - Type: security
 - Given order O1 belongs to customer A
 - When customer B requests a refund of O1
-- Then 404 (not 403, to avoid leaking existence); nothing is stored
+- Then 404 to avoid revealing the order and nothing is stored
+- Test data: O1 paid 3 days ago, amount 50.00 EUR
 
 ## Traceability
 
@@ -80,4 +86,4 @@ environment; list it under "Out of scope" with a pointer if the one pager states
 
 ## Out of scope
 
-- Performance (perf environment)
+- Load and latency tests (performance environment)

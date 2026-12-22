@@ -1,18 +1,26 @@
 package sdlc.workflow;
 
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
+import sdlc.core.Console;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.core.Store;
 import sdlc.core.UsageException;
 import sdlc.core.Work;
 import sdlc.guard.EnvRules;
+import sdlc.util.Digests;
 import sdlc.util.GitQuote;
 import sdlc.util.Glob;
 import sdlc.util.Proc;
@@ -28,24 +36,16 @@ public final class Verify {
         if (cmd.isBlank()) throw new UsageException("build.verify is not set in .agent/sdlc.yml");
         for (Map.Entry<String, String> e : System.getenv().entrySet()) {
             String problem = EnvRules.buildEnvProblem(Ctx.cfg, e.getKey(), e.getValue());
-            if (problem != null) {
-                System.err.println("[sdlc] VERIFY REFUSED: " + problem + " Unset " + e.getKey() + " and run verify again.");
-                return 1;
-            }
+            if (problem != null) return Console.TERMINAL.fail("[sdlc] VERIFY REFUSED: " + problem + " Unset " + e.getKey() + " and run verify again.");
         }
         List<String> broken = sdlc.core.Locks.broken(Ctx.root);
-        if (!broken.isEmpty()) {
-            System.err.println("[sdlc] VERIFY REFUSED: locked acceptance tests changed: " + broken + ". Restore them (git checkout -- <file>); QE changes and re-locks a wrong test.");
-            return 1;
-        }
+        if (!broken.isEmpty())
+            return Console.TERMINAL.fail("[sdlc] VERIFY REFUSED: locked acceptance tests changed: " + broken + ". Restore them (git checkout -- <file>); QE changes and re-locks a wrong test.");
         String before = fingerprint();
         System.out.println("[sdlc] running: " + cmd);
         int code = Proc.shell(Ctx.root, cmd);
         if (code == 0) {
-            if (!fingerprint().equals(before)) {
-                System.err.println("[sdlc] files changed while the build ran; run verify again.");
-                return 1;
-            }
+            if (!fingerprint().equals(before)) return Console.TERMINAL.fail(CHANGED);
             String mutation = Ctx.cfg.str("build.mutation");
             if (!mutation.isBlank()) {
                 System.out.println("[sdlc] running mutation tests: " + mutation);
@@ -55,15 +55,14 @@ public final class Verify {
                     Store.log("verify", Store.map("exit", m, "step", "mutation", "commit", Git.shortHead(), "story", Work.currentStory()));
                     return 1;
                 }
+                if (!fingerprint().equals(before)) return Console.TERMINAL.fail("[sdlc] VERIFY REFUSED: files changed while the mutation command (build.mutation) ran. "
+                        + "If it writes a report there, name that path in .gitignore or verify.ignore. Then run verify again.");
             }
             Map<String, Object> record = Store.map("fingerprint", before, "at", Instant.now().toString(), "commit", Git.head(), "command", cmd);
             String story = Work.currentStory();
             if (onePage(story)) {
                 record.put("proof", measure(story));
-                if (!fingerprint().equals(before)) {
-                    System.err.println("[sdlc] files changed while the build ran; run verify again.");
-                    return 1;
-                }
+                if (!fingerprint().equals(before)) return Console.TERMINAL.fail(CHANGED);
             }
             Store.write(Ctx.work("verify.json"), record);
             System.out.println("[sdlc] VERIFY PASSED for the current files.");
@@ -74,6 +73,7 @@ public final class Verify {
         return code;
     }
 
+    private static final String CHANGED = "[sdlc] files changed while the build ran; run verify again.";
     private static final int PROOF_SECONDS = 300;
 
     static boolean onePage(String story) {
@@ -109,15 +109,19 @@ public final class Verify {
         return p;
     }
 
-    /** What verify measured of a one-page story's tests for the current files: a refusal of the PR gate, a warning, or neither (null). */
-    public record Proof(String refusal, String warning) {}
+    /** One view of the build and, for a one-page story, the evidence for its tests. */
+    public record Proof(boolean current, String refusal, String warning) {
+        private Proof(String refusal, String warning) { this(true, refusal, warning); }
+    }
 
     // In this order: a proof measured against another base than the one verify measures against now refuses; a test that fails before the change
     // and passes after it opens the gate while its test file is as verify ran it; a test not judged, a test file no runner here runs or an engine
     // that failed warns; anything else refuses, also a change with no test. A verify.json of a version that kept no base is read without that check.
     public static Proof proof(String story) {
-        if (!onePage(story) || !current()) return new Proof(null, null);
-        if (!(last().get("proof") instanceof Map<?, ?> m)) return new Proof("verify did not run the tests of " + story + " before and after the change: run java .agent/Sdlc.java verify", null);
+        Map<String, Object> build = last();
+        if (!matches(build)) return new Proof(false, null, null);
+        if (!onePage(story)) return new Proof(null, null);
+        if (!(build.get("proof") instanceof Map<?, ?> m)) return new Proof("verify did not run the tests of " + story + " before and after the change: run java .agent/Sdlc.java verify", null);
         String moved = moved(story, m.get("base"));
         if (moved != null) return new Proof(moved, null);
         if (m.get("stopped") != null) return new Proof("verify could not run the tests of " + story + " before and after the change: "
@@ -156,14 +160,31 @@ public final class Verify {
     private static String proofGone(String story, Object kept) {
         String route = story + " takes the one-page route, and ", again = ": run java .agent/Sdlc.java verify again.";
         if (!(kept instanceof Map<?, ?> files) || files.isEmpty()) return route + "verify did not keep which test file failed before the change and passed after it" + again;
+        // Only hash the prefix before a missing file. A change earlier in that prefix still comes first.
+        List<String> paths = files.keySet().stream().map(String::valueOf)
+                .takeWhile(path -> Files.exists(Ctx.root.resolve(path), LinkOption.NOFOLLOW_LINKS)).toList();
+        List<String> ids = proofIds(paths);
+        int index = 0;
         for (Map.Entry<?, ?> e : files.entrySet()) {
             String path = String.valueOf(e.getKey());
             String where = route + path + ", the test file that failed before the change and passed after it, ";
-            if (!java.nio.file.Files.exists(Ctx.root.resolve(path), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return where + "was deleted after verify ran it" + again;
-            Proc now = Proc.run(Ctx.root, "git", "hash-object", "--", path);
-            if (!now.ok() || !now.out().strip().equals(String.valueOf(e.getValue()))) return where + "changed after verify ran it" + again;
+            if (index == paths.size()) return where + "was deleted after verify ran it" + again;
+            String expected = String.valueOf(e.getValue());
+            // An incomplete group (e.g. a command-line limit) still needs a verdict per file.
+            boolean same = ids.size() == paths.size() ? ids.get(index).equals(expected)
+                    : paths.size() > 1 && proofIds(List.of(path)).equals(List.of(expected));
+            if (!same) return where + "changed after verify ran it" + again;
+            index++;
         }
         return null;
+    }
+
+    private static List<String> proofIds(List<String> paths) {
+        if (paths.isEmpty()) return List.of();
+        List<String> cmd = new ArrayList<>(List.of("git", "hash-object", "--"));
+        cmd.addAll(paths);
+        Proc hashes = Proc.run(Ctx.root, cmd.toArray(String[]::new));
+        return hashes.ok() ? hashes.out().lines().toList() : List.of();
     }
 
     // What the tests that ran show, in words: none of it is a test that fails before the change and passes after it.
@@ -181,95 +202,103 @@ public final class Verify {
     }
 
     public static boolean current() {
-        return fingerprint().equals(String.valueOf(Store.read(Ctx.work("verify.json")).get("fingerprint")));
+        return matches(last());
     }
 
-    // Every name is kept as the bytes git holds, never opened by Java: a name that is no UTF-8, or that this locale cannot spell
+    private static boolean matches(Map<String, Object> build) {
+        return build.get("fingerprint") instanceof String saved && saved.equals(fingerprint());
+    }
+
+    // Keep the raw bytes Git holds. A name that is no UTF-8, or that this locale cannot spell
     // (LANG=C), is hashed by git like any other. A name git cannot hash gets a fixed mark, so unchanged files give the same print.
     public static String fingerprint() {
         List<String> ignore = new ArrayList<>(IGNORE);
         ignore.addAll(Ctx.cfg.list("verify.ignore"));
-        java.util.TreeSet<byte[]> names = new java.util.TreeSet<>(java.util.Arrays::compareUnsigned);
-        for (byte[] entry : listed("-s")) {
-            int tab = indexOf(entry, (byte) '\t');
-            if (tab > 0 && !startsWith(entry, "160000 ")) names.add(java.util.Arrays.copyOfRange(entry, tab + 1, entry.length));
+        // Keep Git's skip-worktree flag so one missing path never makes us stat the entire checkout.
+        Map<byte[], Boolean> names = new TreeMap<>(Arrays::compareUnsigned);
+        Proc.Raw files = Proc.raw(Ctx.root, null, 120, "git", "ls-files", "-z", "-t", "-s", "-d", "-o", "--exclude-standard");
+        if (files.code() == 0) {
+            GitQuote.each(files.out(), entry -> listed(names, entry, entry[0], 2));
+        } else {
+            // The combined reply may exceed the output limit even when each individual list fits.
+            // Without tags every tracked path is a possible sparse gap.
+            GitQuote.each(Proc.raw(Ctx.root, null, 120, "git", "ls-files", "-z", "-s").out(), entry -> listed(names, entry, 'S', 0));
+            GitQuote.each(Proc.raw(Ctx.root, null, 120, "git", "ls-files", "-z", "-o", "--exclude-standard").out(), name -> listed(names, name, '?', 0));
+            GitQuote.each(Proc.raw(Ctx.root, null, 120, "git", "ls-files", "-z", "-d").out(), names::remove);
         }
-        for (byte[] name : listed("-o", "--exclude-standard")) {
-            if (name[name.length - 1] != '/') names.add(name);
-        }
-        for (byte[] name : listed("-d")) names.remove(name);
-        names.removeIf(name -> Glob.any(ignore, GitQuote.name(name)));
-        List<byte[]> files = new ArrayList<>(names);
-        java.io.ByteArrayOutputStream text = new java.io.ByteArrayOutputStream();
-        for (byte[] name : files) {
-            if (text.size() > 0) text.write('\n');
-            text.writeBytes(GitQuote.line(name));
-        }
-        text.write('\n');
-        for (String hash : hashes(files)) text.writeBytes((hash + "\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray()));
-        } catch (java.security.NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+        var ignored = Glob.matching(ignore);
+        names.keySet().removeIf(name -> ignored.test(GitQuote.name(name)));
+        return names.isEmpty() ? Digests.sha256("\n") : hashes(names);
     }
 
-    private static List<byte[]> listed(String... args) {
-        List<String> cmd = new ArrayList<>(List.of("git", "ls-files", "-z"));
-        cmd.addAll(List.of(args));
-        byte[] out = Proc.raw(Ctx.root, null, 120, cmd.toArray(new String[0])).out();
-        List<byte[]> names = new ArrayList<>();
-        for (int from = 0, end; from < out.length; from = end + 1) {
-            end = indexOf(out, (byte) 0, from);
-            if (end < 0) end = out.length;
-            if (end > from) names.add(java.util.Arrays.copyOfRange(out, from, end));
+    private static final byte[] SUBMODULE = "160000 ".getBytes(StandardCharsets.US_ASCII);
+
+    // -t adds a two-byte tag. Untracked names have no stage header. A deletion follows its index entry.
+    private static void listed(Map<byte[], Boolean> names, byte[] entry, int tag, int start) {
+        if (tag == '?') {
+            if (entry[entry.length - 1] != '/') names.put(Arrays.copyOfRange(entry, start, entry.length), false);
+            return;
         }
-        return names;
+        int tab = start;
+        while (tab < entry.length && entry[tab] != '\t') tab++;
+        if (tab < start + SUBMODULE.length || tab == entry.length) return;
+        byte[] name = Arrays.copyOfRange(entry, tab + 1, entry.length);
+        if (tag == 'R') names.remove(name);
+        else if (!Arrays.equals(entry, start, start + SUBMODULE.length, SUBMODULE, 0, SUBMODULE.length)) names.put(name, tag == 'S');
     }
 
-    // git hash-object stops at the first name it cannot hash (a folder, a link to nothing, a file that went or cannot be read):
-    // that name gets a fixed mark and git goes on after it. Any other failure marks every name left.
-    private static List<String> hashes(List<byte[]> files) {
-        List<String> out = new ArrayList<>();
-        while (out.size() < files.size()) {
-            java.io.ByteArrayOutputStream in = new java.io.ByteArrayOutputStream();
-            for (byte[] name : files.subList(out.size(), files.size())) {
-                in.writeBytes(GitQuote.line(name));
+    // Hash all quoted names, then one Git id or marker per name in that same order.
+    // A null line is an absent sparse file. Keep its place but never ask Git to open it.
+    private static String hashes(Map<byte[], Boolean> files) {
+        MessageDigest digest = Digests.sha256();
+        List<byte[]> lines = new ArrayList<>(files.size());
+        files.forEach((name, sparse) -> {
+            byte[] line = GitQuote.line(name);
+            digest.update(line);
+            digest.update((byte) '\n');
+            lines.add(sparse && absent(name) ? null : line);
+        });
+        byte[] unreadable = "unreadable\n".getBytes(StandardCharsets.US_ASCII);
+        int done = 0;
+        while (done < lines.size()) {
+            if (lines.get(done) == null) {
+                digest.update(unreadable);
+                done++;
+                continue;
+            }
+            ByteArrayOutputStream in = new ByteArrayOutputStream();
+            for (byte[] line : lines.subList(done, lines.size())) {
+                if (line == null) continue;
+                in.writeBytes(line);
                 in.write('\n');
             }
             Proc.Raw r = Proc.raw(Ctx.root, in.toByteArray(), 120, "git", "hash-object", "--stdin-paths");
-            for (String line : new String(r.out(), java.nio.charset.StandardCharsets.US_ASCII).split("\n")) {
-                if (!line.isEmpty() && out.size() < files.size()) out.add(line);
+            byte[] ids = r.out();
+            int pos = 0;
+            while (done < lines.size()) {
+                if (lines.get(done) == null) digest.update(unreadable);
+                else if (pos < ids.length) {
+                    int start = pos;
+                    while (pos < ids.length && ids[pos++] != '\n') { }
+                    digest.update(ids, start, pos - start);
+                } else break;
+                done++;
             }
-            if (out.size() == files.size()) break;
-            if (r.code() == 128) {
-                out.add("unreadable");
-            } else {
-                while (out.size() < files.size()) out.add("no hash (exit " + r.code() + ")");
-            }
+            if (done == lines.size()) break;
+            int end = r.code() == 128 ? done + 1 : lines.size();
+            byte[] marker = r.code() == 128 ? unreadable : ("no hash (exit " + r.code() + ")\n").getBytes(StandardCharsets.US_ASCII);
+            for (; done < end; done++) digest.update(marker);
         }
-        return out;
+        return HexFormat.of().formatHex(digest.digest());
     }
 
-    private static int indexOf(byte[] bytes, byte b) {
-        return indexOf(bytes, b, 0);
-    }
-
-    private static int indexOf(byte[] bytes, byte b, int from) {
-        for (int i = from; i < bytes.length; i++) if (bytes[i] == b) return i;
-        return -1;
-    }
-
-    private static boolean startsWith(byte[] bytes, String prefix) {
-        byte[] p = prefix.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-        return bytes.length >= p.length && java.util.Arrays.equals(bytes, 0, p.length, p, 0, p.length);
-    }
-
-    static String sha256(String text) {
+    // Leave links, non-ASCII names and any uncertainty to Git.
+    private static boolean absent(byte[] name) {
+        for (byte b : name) if (b < 0) return false;
         try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
+            return Files.notExists(Ctx.root.resolve(new String(name, StandardCharsets.US_ASCII)), LinkOption.NOFOLLOW_LINKS);
+        } catch (java.nio.file.InvalidPathException e) {
+            return false;
         }
     }
 

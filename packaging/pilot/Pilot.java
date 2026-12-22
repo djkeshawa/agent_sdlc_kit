@@ -97,7 +97,7 @@ public final class Pilot {
         System.out.println("Base " + SafeOut.oneLine(args[1]) + " | Merge base " + change.base.substring(0, 10)
                 + " | " + change.files.size() + (change.files.size() == 1 ? " changed file" : " changed files"));
         boolean precheck = plan != null || standalone || strict;
-        if (!strict && precheck) suite = Acceptance.load(directory, plan);
+        if (!strict && precheck) suite = Acceptance.load(directory, plan, false);
         List<Runner> runners = standalone ? Standalone.appendTo(Runners.withJest()) : Runners.withJest();
         if (suite != null) suite.preflight(change, runners);
         if (change.isEmpty()) {
@@ -106,7 +106,7 @@ public final class Pilot {
             return 2;
         }
         List<Finding> findings = Integrity.scan(change);
-        if (!precheck) suite = Acceptance.load(directory);
+        if (!precheck) suite = Acceptance.load(directory, null, false);
         if (runTests) System.err.println("Preparing temporary copies and checking test setup.");
         Witness.Result result;
         Isolation isolation;
@@ -116,7 +116,7 @@ public final class Pilot {
                 System.err.println("Checking changed tests before and after the patch. This may take several minutes.");
             }
             isolation = isolate ? Isolation.prepare(change, runners, sides, linked) : null;
-            result = runTests ? Witness.run(change, runners, 3, 900, sides) : null;
+            result = runTests ? Witness.run(change, runners, 3, 900, sides, Witness.Limits.NONE) : null;
         }
         if (suite != null) System.err.println("Running reviewer tests on a fresh copy of the patch.");
         Acceptance.Result review = suite == null ? null : suite.run(change, runners, 900, System.out);
@@ -128,15 +128,18 @@ public final class Pilot {
     private static void preflight(Change change, List<Runner> runners, Path copy) {
         var names = new LinkedHashSet<String>();
         var notes = new LinkedHashSet<String>();
+        var selected = Runners.owner(runners, copy);
+        var checked = new java.util.HashSet<String>();
         for (String path : change.paths("AM")) {
-            Runner owner = runners.stream().filter(r -> r.runs(copy, path)).findFirst().orElse(null);
+            Runner owner = selected.apply(path);
             if (owner == null) {
                 if (Integrity.testNamed(path)) notes.add("Check the test path and runner declaration for unrecognized tests.");
                 continue;
             }
             names.add(owner.name());
             if (owner instanceof Jest || owner instanceof Runners.Vitest) {
-                String folder = path.contains("/") ? path.substring(0, path.lastIndexOf('/')) : "";
+                String folder = BuildTrees.folder(path);
+                if (!checked.add(folder)) continue;
                 boolean installed = false;
                 for (String dir : NodePackages.folders(folder)) {
                     if (Files.exists(copy.resolve(dir).resolve("node_modules"), LinkOption.NOFOLLOW_LINKS)) {

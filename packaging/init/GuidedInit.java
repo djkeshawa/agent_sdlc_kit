@@ -13,6 +13,7 @@ import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.Trusted;
 import sdlc.core.UsageException;
+import sdlc.util.Fs;
 import sdlc.util.Proc;
 import sdlc.util.SafeOut;
 
@@ -74,7 +75,7 @@ public final class GuidedInit {
             if (!location.ok()) throw new UsageException("Cannot locate Git hooks.");
             Path current = root.resolve(location.out().strip());
             if (Files.isDirectory(current)) try (var files = Files.list(current)) {
-                if (files.anyMatch(p -> !p.getFileName().toString().endsWith(".sample") && Files.isExecutable(p)))
+                if (files.anyMatch(p -> !Fs.name(p).endsWith(".sample") && Files.isExecutable(p)))
                     throw new UsageException("Existing Git hooks detected. Agree how to retain them before enabling .githooks.");
             }
         }

@@ -23,7 +23,7 @@ public final class Lanes {
         return ORDER.indexOf(lane);
     }
 
-    public record Floor(String lane, List<String> reasons, Solution solution, Docs.Doc solutionDoc) {}
+    public record Floor(String lane, List<String> reasons, Solution solution, Docs.Doc solutionDoc, Wiki.Page page) {}
 
     static Floor floor(Workflow w, String story, List<List<String>> scopes) {
         List<String> reasons = new ArrayList<>();
@@ -38,32 +38,28 @@ public final class Lanes {
             }
         }
         Docs.Doc d = null;
-        Solution s = null;
         try {
             d = w.docs.solution(story);
         } catch (RuntimeException e) {
             reasons.add("could not look up a solution design: " + e.getMessage());
         }
-        if (d != null) {
-            s = Solution.parseStorage(w.wiki.page(d.id()).storage());
-            lane = "cross-component";
-            reasons.add("solution design " + d.title() + " governs " + story);
-        }
-        return new Floor(lane, reasons, s, d);
+        if (d == null) return new Floor(lane, reasons, null, null, null);
+        Wiki.Page page = w.wiki.page(d.id());
+        reasons.add("solution design " + d.title() + " governs " + story);
+        return new Floor("cross-component", reasons, Solution.parseStorage(page.storage()), d, page);
     }
 
-    static List<String> problems(Workflow w, String story, Map<String, Object> block, List<List<String>> scopes) {
+    static List<String> problems(Workflow w, String story, Map<String, Object> block, Floor f) {
         List<String> p = new ArrayList<>();
         String declared = Work.str(block.getOrDefault("lane", "patch")).strip();
         if (rank(declared) < 0) {
             p.add("lane '" + declared + "' must be one of " + ORDER);
             return p;
         }
-        Floor f = floor(w, story, scopes);
         if (rank(declared) < rank(f.lane())) p.add("the LLD says lane: " + declared + ", but " + String.join("; ", f.reasons()) + ". Set lane: " + f.lane() + " (the lane can be raised, not lowered)");
         if (f.solution() != null) {
             String self = Catalog.selfName();
-            if (!w.approvals.gate(f.solutionDoc().key(), "solution")) p.add("the solution design " + f.solutionDoc().title() + " is not approved");
+            if (!w.approvals.allowsSolution(f.solutionDoc(), f.page())) p.add("the solution design " + f.solutionDoc().title() + " is not approved");
             if (!f.solution().components.containsKey(self)) {
                 p.add("the solution design does not include this repository's component '" + self + "' (it has " + f.solution().components.keySet() + "). Ask the architect for a solution change.");
             } else {
@@ -94,8 +90,7 @@ public final class Lanes {
             w.console.out(contracts.isEmpty() ? "  (no contract files known: add catalog-info.yaml with your APIs so a contract change is noticed)"
                     : "  - no task touches a contract file " + contracts + (lld == null ? " (no LLD yet: checked again at tasks create)" : ""));
         }
-        w.console.out("A human may raise the lane in the LLD's # sdlc-tasks block (lane: ...). The tool refuses a lower one.");
-        return 0;
+        return w.console.done("A human may raise the lane in the LLD's # sdlc-tasks block (lane: ...). The tool refuses a lower one.");
     }
 
     static String staleSlice(Workflow w, String story) {
@@ -118,19 +113,15 @@ public final class Lanes {
         Catalog c = Catalog.load();
         Map<String, Object> apis = new java.util.LinkedHashMap<>();
         Catalog.Component self = c.self();
-        if (self != null && !lane.equals("patch")) {
-            for (String api : self.providesApis()) {
-                Catalog.Api a = c.apis.get(api);
-                if (a == null || a.definition().isBlank()) continue;
-                if (lane.equals("component")) {
-                    apis.put(api, Store.map("file", a.definition(), "add", List.of("*"), "remove", List.of(), "breaking", false));
-                } else if (f.solution() != null) {
-                    if (f.solution().allowedAdds(api).isEmpty() && f.solution().allowedRemoves(api).isEmpty()) continue;
-                    apis.put(api, Store.map("file", a.definition(), "add", new ArrayList<>(f.solution().allowedAdds(api)),
-                            "remove", new ArrayList<>(f.solution().allowedRemoves(api)), "breaking", f.solution().breakingAllowed(api)));
-                }
+        if (!lane.equals("patch")) c.contracts((file, api) -> {
+            if (lane.equals("component")) apis.put(api, Store.map("file", file, "add", List.of("*"), "remove", List.of(), "breaking", false));
+            else if (f.solution() != null) {
+                var add = f.solution().allowedAdds(api);
+                var remove = f.solution().allowedRemoves(api);
+                if (!add.isEmpty() || !remove.isEmpty()) apis.put(api, Store.map("file", file, "add", new ArrayList<>(add),
+                        "remove", new ArrayList<>(remove), "breaking", f.solution().breakingAllowed(api)));
             }
-        }
+        });
         Map<String, Object> out = Store.map("story", story, "lane", lane, "operations", Contracts.EXACT, "apis", apis);
         if (f.solution() != null && self != null && f.solution().components.containsKey(self.name())) out.put("solutionSlice", f.solution().sliceHash(self.name()));
         return out;

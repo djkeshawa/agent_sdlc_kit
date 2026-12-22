@@ -4,7 +4,6 @@ import java.net.URI;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -16,12 +15,14 @@ import sdlc.core.Git;
 import sdlc.core.Store;
 import sdlc.core.UsageException;
 import sdlc.core.Work;
+import sdlc.util.Fs;
 import sdlc.util.Http;
 import sdlc.util.Json;
 import sdlc.util.Proc;
 
 public final class Ci {
     private static final Pattern ERROR_LINE = Pattern.compile("(?i)(\\[ERROR\\]|BUILD FAILURE|FAILED|Tests run:.*(Failures: [1-9]|Errors: [1-9])|^ERROR:|npm ERR!|error TS\\d+|Error:|✕|● |FAIL |Exception|COMPILATION ERROR|Quality Gate|exit code [1-9])");
+    private static final Pattern FIRST_ERROR = Pattern.compile("(?i).*(\\[ERROR\\]|\\bERROR\\b|\\bFAILED\\b|BUILD FAILURE|COMPILATION ERROR).*");
     private static final Pattern STAGE = Pattern.compile("\\[Pipeline\\] \\{ \\((.+?)\\)");
 
     private Ci() {}
@@ -102,23 +103,23 @@ public final class Ci {
         if (record && !story.isEmpty()) {
             Map<String, Object> state = Work.state(story);
             List<Object> rounds = Work.list(state, "ci");
-            String head = Git.head();
+            Mistakes log = new Mistakes(story);
             // Failed rounds count against loops.ci.max, so a second failed round for the commit of the round before it is a duplicate.
-            if (!green && !rounds.isEmpty() && Loops.sameCommit(Json.obj(rounds.get(rounds.size() - 1)), head)) {
-                sb.append("\n(Not recorded: CI round ").append(rounds.size()).append(" was already recorded for this commit (").append(Git.shortHead())
+            if (!green && Loops.sameCommit(Gates.last(rounds), log.head)) {
+                sb.append("\n(Not recorded: CI round ").append(rounds.size()).append(" was already recorded for this commit (").append(log.commit)
                         .append("). A failed round is for a new commit: fix the causes, get the fix reviewed and pushed, then wait for CI again. This did not use up a round; failed rounds used: ")
-                        .append(rounds.stream().filter(r -> "failed".equals(Json.obj(r).get("result"))).count()).append(" of ").append(Ctx.cfg.num("loops.ci.max", 3)).append(".)\n");
+                        .append(Gates.failedCi(rounds)).append(" of ").append(Ctx.cfg.num("loops.ci.max", 3)).append(".)\n");
                 System.out.println(sb);
                 return 1;
             }
             int round = rounds.size() + 1;
             Path file = Work.storyDir(story).resolve("inbox").resolve("ci-round-" + round + ".md");
             Store.writeText(file, sb.toString());
-            rounds.add(Store.map("round", round, "commit", Git.shortHead(), "commitId", head, "result", green ? "green" : "failed", "pr", pr, "file", Ctx.rel(file), "at", Instant.now().toString()));
+            rounds.add(Store.map("round", round, "commit", log.commit, "commitId", log.head, "result", green ? "green" : "failed", "pr", pr, "file", Ctx.rel(file), "at", Instant.now().toString()));
             Work.save(story, state);
-            for (String[] m : mistakes) Mistakes.found(story, "", m[0].startsWith("sonar") ? "sonar" : "ci", round, m[1], m[2], m[3]);
-            if (green) Mistakes.fixAll(story, null, List.of("ci", "sonar"));
-            sb.append("\n(Saved as ").append(Ctx.rel(file)).append("; CI round ").append(round).append(", failed rounds used: ").append(rounds.stream().filter(r -> "failed".equals(Json.obj(r).get("result"))).count())
+            for (String[] m : mistakes) log.found("", m[0].startsWith("sonar") ? "sonar" : "ci", round, m[1], m[2], m[3]);
+            if (green) log.fixAll(List.of("ci", "sonar"));
+            sb.append("\n(Saved as ").append(Ctx.rel(file)).append("; CI round ").append(round).append(", failed rounds used: ").append(Gates.failedCi(rounds))
                     .append(" of ").append(Ctx.cfg.num("loops.ci.max", 3)).append(".)\n");
             try {
                 issues.comment(story, Approvals.BOT_MARK + " CI round " + round + " for PR #" + pr + ": " + (green ? "GREEN" : "FAILED (" + failed.size() + " check(s), " + mistakes.size() + " finding(s)); the agent is fixing it."), false);
@@ -132,7 +133,7 @@ public final class Ci {
 
     private static boolean isJenkins(String link) {
         String j = Ctx.cfg.str("ci.jenkins.url");
-        return !link.isBlank() && (!j.isBlank() && link.startsWith(j.replaceAll("/+$", "")) || link.contains("/job/"));
+        return !link.isBlank() && (!j.isBlank() && link.startsWith(Fs.stripTrailingSlashes(j)) || link.contains("/job/"));
     }
 
     public static String buildUrl(String link) {
@@ -143,14 +144,14 @@ public final class Ci {
 
     // Check links are set by whoever reports a status: the Jenkins token goes only to the configured Jenkins.
     public static boolean trustedJenkins(String link) {
-        String j = Ctx.cfg.str("ci.jenkins.url").replaceAll("/+$", "");
+        String j = Fs.stripTrailingSlashes(Ctx.cfg.str("ci.jenkins.url"));
         if (j.isBlank() || link.isBlank()) return false;
         try {
             URI a = URI.create(link);
             URI b = URI.create(j);
             if (a.getScheme() == null || b.getScheme() == null || a.getHost() == null || b.getHost() == null || a.getUserInfo() != null) return false;
             String pa = a.getPath() == null ? "" : a.getPath();
-            String pb = b.getPath() == null ? "" : b.getPath().replaceAll("/+$", "");
+            String pb = b.getPath() == null ? "" : Fs.stripTrailingSlashes(b.getPath());
             return a.getScheme().equalsIgnoreCase(b.getScheme()) && a.getHost().equalsIgnoreCase(b.getHost()) && port(a) == port(b)
                     && (pb.isEmpty() || pa.equals(pb) || pa.startsWith(pb + "/"));
         } catch (IllegalArgumentException e) {
@@ -167,13 +168,10 @@ public final class Ci {
         String user = Ctx.secret("JENKINS_USER", "");
         String token = Ctx.secret("JENKINS_TOKEN", "");
         String url = buildUrl(c.link());
-        if (!trustedJenkins(url)) {
-            sb.append("(Not reading this log: ").append(Http.host(url)).append(" is not ci.jenkins.url in .agent/sdlc.yml, so the Jenkins token is not sent there. Open: ").append(url).append("console)\n");
-            mistakes.add(new String[] {"ci", "jenkins", c.name(), c.name() + " failed"});
-            return;
-        }
-        if (token.isBlank()) {
-            sb.append("(Set JENKINS_USER and JENKINS_TOKEN in .agent/local.env to read the log here. Open: ").append(url).append("console)\n");
+        boolean trusted = trustedJenkins(url);
+        if (!trusted || token.isBlank()) {
+            if (!trusted) sb.append("(Not reading this log: ").append(Http.host(url)).append(" is not ci.jenkins.url in .agent/sdlc.yml, so the Jenkins token is not sent there. Open: ").append(url).append("console)\n");
+            else sb.append("(Set JENKINS_USER and JENKINS_TOKEN in .agent/local.env to read the log here. Open: ").append(url).append("console)\n");
             mistakes.add(new String[] {"ci", "jenkins", c.name(), c.name() + " failed"});
             return;
         }
@@ -201,17 +199,20 @@ public final class Ci {
             String stage = "";
             String failingStage = "";
             List<String> errors = new ArrayList<>();
-            for (String line : log.split("\n")) {
-                Matcher st = STAGE.matcher(line);
-                if (st.find()) stage = st.group(1);
-                if (ERROR_LINE.matcher(line).find() && !line.contains("[Pipeline]")) {
+            List<String> lines = java.util.Arrays.asList(log.split("\n"));
+            Matcher st = STAGE.matcher(""), error = ERROR_LINE.matcher("");
+            for (String line : lines) {
+                if (line.contains("[Pipeline]")) {
+                    if (st.reset(line).find()) stage = st.group(1);
+                } else if (error.reset(line).find()) {
                     if (failingStage.isEmpty()) failingStage = stage;
                     if (errors.size() < 60) errors.add(line.length() > 300 ? line.substring(0, 300) : line);
+                    if (errors.size() == 60 && !failingStage.isEmpty()) break;
                 }
             }
             if (!failingStage.isEmpty()) sb.append("\nFirst failing stage: **").append(failingStage).append("**\n");
             if (!errors.isEmpty()) sb.append("\n```text\n").append(String.join("\n", errors)).append("\n```\n");
-            else sb.append("\nLast lines of the log:\n```text\n").append(String.join("\n", tail(log, 40))).append("\n```\n");
+            else sb.append("\nLast lines of the log:\n```text\n").append(String.join("\n", lines.subList(Math.max(0, lines.size() - 40), lines.size()))).append("\n```\n");
             if (!anyTest) mistakes.add(new String[] {"ci", failingStage.isEmpty() ? "jenkins" : "stage:" + failingStage, c.name(), c.name() + " failed" + (errors.isEmpty() ? "" : ": " + Http.abbreviate(firstError(errors).trim(), 200))});
         } catch (Http.ApiException e) {
             sb.append("(console log: ").append(e.getMessage()).append(")\n");
@@ -219,23 +220,18 @@ public final class Ci {
         }
     }
 
-    private static List<String> tail(String text, int n) {
-        String[] lines = text.split("\n");
-        List<String> out = new ArrayList<>();
-        for (int i = Math.max(0, lines.length - n); i < lines.length; i++) out.add(lines[i]);
-        return out;
-    }
-
     public static String firstError(List<String> lines) {
-        for (String l : lines) if (l.matches("(?i).*(\\[ERROR\\]|\\bERROR\\b|\\bFAILED\\b|BUILD FAILURE|COMPILATION ERROR).*")) return l;
+        Matcher error = FIRST_ERROR.matcher("");
+        for (String line : lines) if (error.reset(line).matches()) return line;
         return lines.get(0);
     }
 
     public static String measureValue(Object m) {
-        if (!Json.str(m, "period.value").isBlank()) return Json.str(m, "period.value");
+        String period = Json.str(m, "period.value");
+        if (!period.isBlank()) return period;
         List<Object> periods = Json.list(Json.at(m, "periods"));
-        if (!periods.isEmpty() && !Json.str(periods.get(0), "value").isBlank()) return Json.str(periods.get(0), "value");
-        return Json.str(m, "value");
+        if (!periods.isEmpty()) period = Json.str(periods.get(0), "value");
+        return period.isBlank() ? Json.str(m, "value") : period;
     }
 
     public static String componentPath(String component, String projectKey) {
@@ -245,16 +241,14 @@ public final class Ci {
     }
 
     private static void sonar(String pr, StringBuilder sb, List<String[]> mistakes) {
-        String url = Ctx.cfg.str("ci.sonar.url").replaceAll("/+$", "");
+        String url = Fs.stripTrailingSlashes(Ctx.cfg.str("ci.sonar.url"));
         String key = Ctx.cfg.str("ci.sonar.projectKey");
         String token = Ctx.secret("SONAR_TOKEN", "");
         if (url.isBlank() || key.isBlank()) return;
         String auth = token.isBlank() ? null : Http.basic(token, "");
-        Map<String, String> q = new LinkedHashMap<>();
-        q.put("projectKey", key);
-        q.put("pullRequest", pr);
+        String project = Http.enc(key) + "&pullRequest=" + Http.enc(pr);
         try {
-            Object gate = Http.json("GET", url + "/api/qualitygates/project_status" + Http.query(q), auth, null);
+            Object gate = Http.json("GET", url + "/api/qualitygates/project_status?projectKey=" + project, auth, null);
             String status = Json.str(gate, "projectStatus.status");
             sb.append("\n## SonarQube quality gate: ").append(status).append("\n\n");
             for (Object c : Json.list(Json.at(gate, "projectStatus.conditions"))) {
@@ -263,12 +257,7 @@ public final class Ci {
                 sb.append("- FAILED condition: ").append(line).append('\n');
                 mistakes.add(new String[] {"sonar-gate", Json.str(c, "metricKey"), "", "quality gate condition failed: " + line});
             }
-            Map<String, String> iq = new LinkedHashMap<>();
-            iq.put("componentKeys", key);
-            iq.put("pullRequest", pr);
-            iq.put("resolved", "false");
-            iq.put("ps", "100");
-            Object issues = Http.json("GET", url + "/api/issues/search" + Http.query(iq), auth, null);
+            Object issues = Http.json("GET", url + "/api/issues/search?componentKeys=" + project + "&resolved=false&ps=100", auth, null);
             List<Object> list = Json.list(Json.at(issues, "issues"));
             if (!list.isEmpty()) sb.append("\nNew issues (").append(list.size()).append("):\n");
             for (Object i : list) {
@@ -278,18 +267,10 @@ public final class Ci {
                         .append(loc).append(" - ").append(Json.str(i, "message")).append('\n');
                 mistakes.add(new String[] {"sonar", Json.str(i, "rule"), loc, Json.str(i, "message")});
             }
-            Map<String, String> mq = new LinkedHashMap<>();
-            mq.put("component", key);
-            mq.put("pullRequest", pr);
-            mq.put("metricKeys", "new_coverage,new_uncovered_lines,new_duplicated_lines_density");
-            mq.put("strategy", "leaves");
-            mq.put("s", "metricPeriod"); // new_* metrics sort by their period, or the server returns nothing
-            mq.put("metricSort", "new_uncovered_lines");
-            mq.put("metricPeriodSort", "1");
-            mq.put("metricSortFilter", "withMeasuresOnly");
-            mq.put("asc", "false");
-            mq.put("ps", "15");
-            Object tree = Http.json("GET", url + "/api/measures/component_tree" + Http.query(mq), auth, null);
+            // Sonar sorts new_* metrics by their period, or the server returns nothing.
+            Object tree = Http.json("GET", url + "/api/measures/component_tree?component=" + project
+                    + "&metricKeys=" + Http.enc("new_coverage,new_uncovered_lines,new_duplicated_lines_density")
+                    + "&strategy=leaves&s=metricPeriod&metricSort=new_uncovered_lines&metricPeriodSort=1&metricSortFilter=withMeasuresOnly&asc=false&ps=15", auth, null);
             List<Object> comps = Json.list(Json.at(tree, "components"));
             if (!comps.isEmpty() && status.equals("ERROR")) {
                 sb.append("\nFiles with uncovered new lines:\n");
@@ -297,9 +278,9 @@ public final class Ci {
                     StringBuilder ms = new StringBuilder();
                     String uncovered = "";
                     for (Object m : Json.list(Json.at(c, "measures"))) {
-                        String v = measureValue(m);
-                        if (Json.str(m, "metric").equals("new_uncovered_lines")) uncovered = v;
-                        ms.append(Json.str(m, "metric")).append('=').append(v).append(' ');
+                        String metric = Json.str(m, "metric"), v = measureValue(m);
+                        if (metric.equals("new_uncovered_lines")) uncovered = v;
+                        ms.append(metric).append('=').append(v).append(' ');
                     }
                     if (uncovered.isBlank() || uncovered.matches("0+(\\.0+)?")) continue;
                     sb.append("- ").append(Json.str(c, "path")).append(": ").append(ms.toString().trim()).append('\n');

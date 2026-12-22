@@ -1,0 +1,10 @@
+run,before_normal_requests,before_pull_design_reads,before_task_requests,before_task_design_reads,latest_normal_requests,latest_pull_design_reads,latest_task_requests,latest_task_design_reads
+base-cache,44,4,29,4,23,2,16,2
+base-history,44,4,29,4,23,2,16,2
+base-queue,44,4,29,4,23,2,16,2
+new-cache,44,4,29,4,23,2,16,2
+new-history,44,4,29,4,23,2,16,2
+new-queue,44,4,29,4,23,2,16,2
+final-cache,44,4,29,4,23,2,16,2
+final-history,44,4,29,4,23,2,16,2
+final-queue,44,4,29,4,23,2,16,2

@@ -1,6 +1,7 @@
 package sdlc.workflow;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -13,36 +14,17 @@ import sdlc.guard.GitCli;
 import sdlc.guard.Guard;
 import sdlc.util.Json;
 
-public final class Gates {
+public final class Gates implements Gate {
+    private static final Gate FOR_GUARD = new Gates();
+
     private Gates() {}
-
-    static final Gate FOR_GUARD = new Gate() {
-        @Override
-        public Decision push() {
-            return Gates.push();
-        }
-
-        @Override
-        public Decision openPullRequest() {
-            return prCreate();
-        }
-
-        @Override
-        public Decision anotherFixRound() {
-            return moreFixRounds();
-        }
-
-        @Override
-        public Decision recordReview() {
-            return reviewRecordAllowed();
-        }
-    };
 
     public static Guard guard(java.nio.file.Path shellFolder) {
         return new Guard(Ctx.root, Ctx.cfg, shellFolder, new GitCli(Ctx.root), Work::currentTask, FOR_GUARD);
     }
 
-    static Decision prCreate() {
+    @Override
+    public Decision openPullRequest() {
         String story = Work.currentStory();
         if (story.isEmpty()) return Decision.deny("no story in progress. Pull requests are opened by /feature after the task loops: java .agent/Sdlc.java status");
         List<String> missing = prProblems(story, null);
@@ -50,6 +32,12 @@ public final class Gates {
     }
 
     public static List<String> prProblems(String story, String title) {
+        return readiness(story, title).problems();
+    }
+
+    public record Readiness(Verify.Proof build, List<String> problems) {}
+
+    public static Readiness readiness(String story, String title) {
         List<String> out = new ArrayList<>();
         Map<String, Object> state = Work.state(story);
         Map<String, Object> tasks = Work.tasks(state);
@@ -60,39 +48,48 @@ public final class Gates {
             Map<String, Object> t = Json.obj(e.getValue());
             List<Object> reviews = Work.list(t, "reviews");
             if (reviews.size() < min) out.add(e.getKey() + ": " + reviews.size() + " review round(s), at least " + min + " needed");
-            if (reviews.isEmpty() || !"APPROVE".equals(Json.obj(reviews.get(reviews.size() - 1)).get("verdict"))) out.add(e.getKey() + ": the last review did not approve");
+            if (!lastApproved(reviews)) out.add(e.getKey() + ": the last review did not approve");
         }
         Map<String, Object> lastReview = lastReview(state);
-        if (lastReview != null && !head.startsWith(String.valueOf(lastReview.get("commit")))) {
+        if (lastReview != null && !Loops.sameCommit(lastReview, head)) {
             out.add("commits were added after the last review (" + lastReview.get("commit") + "); review the current HEAD");
         }
         if (qaRequired(state)) {
-            List<Object> qa = Work.list(state, "qa");
-            Map<String, Object> last = qa.isEmpty() ? null : Json.obj(qa.get(qa.size() - 1));
-            if (last == null || !"PASS".equals(last.get("verdict")) || !head.startsWith(String.valueOf(last.get("commit")))) {
+            Map<String, Object> last = last(Work.list(state, "qa"));
+            if (!"PASS".equals(last.get("verdict")) || !Loops.sameCommit(last, head)) {
                 out.add("QA has not passed at the current HEAD (qa-verifier, then java .agent/Sdlc.java qa record " + story + " --file ...)");
             }
         }
         if (!Git.dirtyFiles().isEmpty()) out.add("uncommitted changes: commit or discard them");
-        if (!Verify.current()) out.add("the build was not verified for the current files (java .agent/Sdlc.java verify)");
-        String unproved = Verify.proof(story).refusal();
-        if (unproved != null) out.add(unproved);
-        Checks.Result policy = Checks.prPolicy(title, true);
-        out.addAll(policy.fails());
-        return out;
+        Verify.Proof build = Verify.proof(story);
+        if (!build.current()) out.add("the build was not verified for the current files (java .agent/Sdlc.java verify)");
+        if (build.refusal() != null) out.add(build.refusal());
+        out.addAll(Checks.prFailures(title, true));
+        return new Readiness(build, out);
+    }
+
+    static Map<String, Object> last(List<Object> rounds) {
+        return rounds.isEmpty() ? Map.of() : Json.obj(rounds.get(rounds.size() - 1));
+    }
+
+    static boolean lastApproved(List<Object> reviews) {
+        return "APPROVE".equals(last(reviews).get("verdict"));
+    }
+
+    static long failedCi(List<Object> rounds) {
+        return rounds.stream().filter(r -> "failed".equals(Json.obj(r).get("result"))).count();
     }
 
     static Map<String, Object> lastReview(Map<String, Object> state) {
         Map<String, Object> last = null;
-        String lastTs = "";
-        for (Object t : Work.tasks(state).values()) {
-            for (Object r : Work.list(Json.obj(t), "reviews")) {
-                Map<String, Object> m = Json.obj(r);
-                String ts = String.valueOf(m.get("at"));
-                if (ts.compareTo(lastTs) > 0) {
-                    lastTs = ts;
-                    last = m;
-                }
+        String latest = "";
+        for (Object task : Work.tasks(state).values()) {
+            for (Object r : Work.list(Json.obj(task), "reviews")) {
+                var review = Json.obj(r);
+                String at = String.valueOf(review.get("at"));
+                if (at.compareTo(latest) <= 0) continue;
+                latest = at;
+                last = review;
             }
         }
         return last;
@@ -105,17 +102,24 @@ public final class Gates {
         return !Work.strings(state.get("qaScenarios")).isEmpty();
     }
 
-    static Decision push() {
+    static String qaWarning(Map<String, Object> state, Map<String, Object> round) {
+        if (!"PASS".equals(round.get("verdict")) || !qaRequired(state)) return "";
+        List<String> missing = Work.strings(state.get("qaScenarios"));
+        missing.removeAll(new HashSet<>(Work.strings(round.get("confirmed"))));
+        return missing.isEmpty() ? "" : "WARNING: QA evidence incomplete for " + missing
+                + ". Record one verdict and one result per required id, e.g. - TS-05 PASS - <command> - <key output>.";
+    }
+
+    @Override
+    public Decision push() {
         String story = Work.currentStory();
         if (story.isEmpty()) return Decision.allow();
         Map<String, Object> state = Work.state(story);
-        List<Object> ci = Work.list(state, "ci");
         int max = Ctx.cfg.num("loops.ci.max", 3);
-        long failed = ci.stream().filter(r -> "failed".equals(Json.obj(r).get("result"))).count();
-        if (failed >= max) return Decision.deny("the CI fix loop reached its limit (" + max + " failed rounds). Stop and hand over to the human with: java .agent/Sdlc.java retro " + story);
+        if (failedCi(Work.list(state, "ci")) >= max) return Decision.deny("the CI fix loop reached its limit (" + max + " failed rounds). Stop and hand over to the human with: java .agent/Sdlc.java retro " + story);
         if (state.get("pr") instanceof Map<?, ?>) {
             Map<String, Object> last = lastReview(state);
-            if (last == null || !"APPROVE".equals(last.get("verdict")) || !Git.head().startsWith(String.valueOf(last.get("commit")))) {
+            if (last == null || !"APPROVE".equals(last.get("verdict")) || !Loops.sameCommit(last, Git.head())) {
                 return Decision.deny("this branch has an open pull request: every fix is reviewed before it is pushed. Run the reviewer on the current HEAD first.");
             }
             if (!Verify.current()) return Decision.deny("run java .agent/Sdlc.java verify before pushing a fix.");
@@ -123,7 +127,8 @@ public final class Gates {
         return Decision.allow();
     }
 
-    static Decision moreFixRounds() {
+    @Override
+    public Decision anotherFixRound() {
         String story = Work.currentStory();
         if (story.isEmpty()) return Decision.allow();
         Map<String, Object> state = Work.state(story);
@@ -131,15 +136,14 @@ public final class Gates {
         int max = Ctx.cfg.num("loops.review.max", 5);
         if (!task.isEmpty()) {
             List<Object> reviews = Work.list(Work.taskState(state, task), "reviews");
-            boolean approved = !reviews.isEmpty() && "APPROVE".equals(Json.obj(reviews.get(reviews.size() - 1)).get("verdict"));
-            if (reviews.size() >= max && !approved) return Decision.deny("task " + task + " used all " + max + " review rounds. Stop and hand over to the human.");
+            if (reviews.size() >= max && !lastApproved(reviews)) return Decision.deny("task " + task + " used all " + max + " review rounds. Stop and hand over to the human.");
         }
-        long failed = Work.list(state, "ci").stream().filter(r -> "failed".equals(Json.obj(r).get("result"))).count();
-        if (failed >= Ctx.cfg.num("loops.ci.max", 3) && state.get("pr") instanceof Map<?, ?>) return Decision.deny("the CI fix loop reached its limit. Stop and hand over to the human.");
+        if (failedCi(Work.list(state, "ci")) >= Ctx.cfg.num("loops.ci.max", 3) && state.get("pr") instanceof Map<?, ?>) return Decision.deny("the CI fix loop reached its limit. Stop and hand over to the human.");
         return Decision.allow();
     }
 
-    static Decision reviewRecordAllowed() {
+    @Override
+    public Decision recordReview() {
         return Decision.allow();
     }
 
@@ -148,23 +152,7 @@ public final class Gates {
      * With a review per task that is the active task's own last review. With a review per story it is the oldest of the tasks' last
      * reviews, so that no commit a task's review has not seen is left out.
      */
-    static String laterRound(Map<String, Object> state) {
-        Map<String, Object> seenBy = null;
-        List<String> fresh = new ArrayList<>();
-        boolean perTask = Ctx.cfg.str("loops.review.each", "story").equals("task");
-        Work.Task active = perTask ? Work.currentTask() : null;
-        if (perTask && active == null) return "";
-        for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {
-            if (active != null && !active.key().equals(e.getKey())) continue;
-            Map<String, Object> t = Json.obj(e.getValue());
-            List<Object> reviews = Work.list(t, "reviews");
-            if (reviews.isEmpty()) {
-                if (List.of("started", "approved").contains(Work.str(t.get("status")))) fresh.add(e.getKey());
-                continue;
-            }
-            Map<String, Object> last = Json.obj(reviews.get(reviews.size() - 1));
-            if (seenBy == null || String.valueOf(last.get("at")).compareTo(String.valueOf(seenBy.get("at"))) < 0) seenBy = last;
-        }
+    private static String laterRound(Map<String, Object> seenBy, List<String> fresh) {
         if (seenBy == null || Loops.sameCommit(seenBy, Git.head())) return "";
         String seen = String.valueOf(seenBy.get("commit")), was = "the last one (" + seenBy.get("verdict") + ", " + seenBy.get("file") + ") saw " + seen;
         if (!sdlc.util.Proc.run(Ctx.root, "git", "merge-base", "--is-ancestor", seen, "HEAD").ok())
@@ -174,21 +162,38 @@ public final class Gates {
     }
 
     public static List<String> summary(String story) {
-        List<String> out = new ArrayList<>();
-        Map<String, Object> state = Work.state(story);
+        return summaryOf(Work.state(story));
+    }
+
+    /** Use one story snapshot for the task list and its review, QA and CI summary. */
+    static List<String> summaryOf(Map<String, Object> state) {
+        return summaryOf(state, Ctx.cfg.reviewEachTask() ? Work.currentTask() : null);
+    }
+
+    public static List<String> summaryOf(Map<String, Object> state, Work.Task active) {
+        List<String> out = new ArrayList<>(), fresh = new ArrayList<>();
         int min = Ctx.cfg.num("loops.review.min", 1), max = Ctx.cfg.num("loops.review.max", 5);
+        boolean perTask = Ctx.cfg.reviewEachTask();
+        Map<String, Object> seenBy = null;
         for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {
             Map<String, Object> t = Json.obj(e.getValue());
-            List<Object> reviews = Work.list(t, "reviews");
-            String last = reviews.isEmpty() ? "-" : String.valueOf(Json.obj(reviews.get(reviews.size() - 1)).get("verdict"));
-            out.add(String.format("%-10s %-9s reviews %d (min %d, max %d), last: %s  %s", e.getKey(), t.getOrDefault("status", "new"), reviews.size(), min, max, last, t.getOrDefault("title", "")));
+            List<Object> reviews = Json.list(t.get("reviews"));
+            Map<String, Object> last = last(reviews);
+            out.add(String.format("%-10s %-9s reviews %d (min %d, max %d), last: %s  %s", e.getKey(), t.getOrDefault("status", "new"), reviews.size(), min, max,
+                    reviews.isEmpty() ? "-" : String.valueOf(last.get("verdict")), t.getOrDefault("title", "")));
+            if (perTask && (active == null || !active.key().equals(e.getKey()))) continue;
+            if (reviews.isEmpty()) {
+                if (List.of("started", "approved").contains(Work.str(t.get("status")))) fresh.add(e.getKey());
+            } else if (seenBy == null || String.valueOf(last.get("at")).compareTo(String.valueOf(seenBy.get("at"))) < 0) seenBy = last;
         }
-        String later = laterRound(state);
+        String later = laterRound(seenBy, fresh);
         if (!later.isEmpty()) out.add(later);
-        List<Object> qa = Work.list(state, "qa");
-        out.add("QA: " + (qaRequired(state) ? "required" : "not required") + ", rounds " + qa.size() + (qa.isEmpty() ? "" : ", last " + Json.obj(qa.get(qa.size() - 1)).get("verdict")));
-        List<Object> ci = Work.list(state, "ci");
-        out.add("CI: rounds " + ci.size() + " (max failed " + Ctx.cfg.num("loops.ci.max", 3) + ")" + (ci.isEmpty() ? "" : ", last " + Json.obj(ci.get(ci.size() - 1)).get("result")));
+        List<Object> qa = Json.list(state.get("qa"));
+        out.add("QA: " + (qaRequired(state) ? "required" : "not required") + ", rounds " + qa.size() + (qa.isEmpty() ? "" : ", last " + last(qa).get("verdict")));
+        String warning = qaWarning(state, last(qa));
+        if (!warning.isEmpty()) out.add(warning);
+        List<Object> ci = Json.list(state.get("ci"));
+        out.add("CI: rounds " + ci.size() + " (max failed " + Ctx.cfg.num("loops.ci.max", 3) + ")" + (ci.isEmpty() ? "" : ", last " + last(ci).get("result")));
         if (state.get("pr") instanceof Map<?, ?> pr) out.add("PR: " + pr.get("url"));
         return out;
     }
