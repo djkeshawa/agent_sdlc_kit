@@ -137,4 +137,6 @@
 # A mutation command that changes the files does not certify the build.
 # A mutation command that changes nothing certifies the build. The floor had stayed about 80 below the
 # count since the two branches were joined: 6169 not as root, so the floor is 6166.
-6166
+# A refusal of unreviewed code names the session's scratch folder, and what it says to do works: 10 checks, 6179
+# not as root, so the floor is 6176.
+6176

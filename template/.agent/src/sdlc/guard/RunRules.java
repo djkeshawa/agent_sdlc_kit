@@ -218,9 +218,9 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
         return true;
     }
 
-    private static Decision inline(String name) {
+    private Decision inline(String name) {
         return Decision.ask("`" + name + "` runs inline code the guard cannot check (it could write files outside the task or read secrets). Approve only if you read the code."
-                + " With Claude Code: write the code to a file in the session's scratch folder and run that file; the guard keeps a copy of it.");
+                + (g.scratch.wayOn().isEmpty() ? " With Claude Code: write the code to a file in the session's scratch folder and run that file; the guard keeps a copy of it." : g.scratch.wayOn()));
     }
 
     // One line of JavaScript that can only compute and print: every name in it is on the list below, so it reaches no file, no
@@ -309,7 +309,7 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
             else if (g.repo.changedSinceHead(rel) && (task == null || !Glob.any(task.scope(), rel))) why = "was changed outside the task scope";
             else return Decision.allow();
         }
-        return Decision.ask("`" + SafeOut.oneLine(word) + "` " + why + ", so nobody has reviewed what it runs (it could read secrets or edit files the guard protects). Approve only if you read it.");
+        return Decision.ask("`" + SafeOut.oneLine(word) + "` " + why + ", so nobody has reviewed what it runs (it could read secrets or edit files the guard protects). Approve only if you read it." + g.scratch.wayOn());
     }
 
     Decision packageRunner(ShellCommand c) {

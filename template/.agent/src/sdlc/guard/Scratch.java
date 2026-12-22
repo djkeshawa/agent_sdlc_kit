@@ -34,9 +34,31 @@ final class Scratch {
     private final Guard g;
     private final Map<Path, byte[]> runs = new LinkedHashMap<>();
     String line; // the whole line the agent typed (ShellRules sets it for the outermost check)
+    private String own; // the folder a refusal names, or null
 
     Scratch(Guard g) {
         this.g = g;
+    }
+
+    // A subagent is not told where the session's scratch folder is, so a refusal names one that the rule below takes.
+    // It is made from the session's id. Not on Windows, where a POSIX shell names such a folder in its own way.
+    void session(Object id) {
+        if (!(id instanceof String s) || !s.matches("[A-Za-z0-9][A-Za-z0-9_-]{0,79}") || java.io.File.separatorChar == '\\' || !Files.isDirectory(Path.of("/tmp"))) return;
+        try {
+            own = "/tmp/claude-" + Files.getAttribute(g.root, "unix:uid") + "/" + s + "/scratchpad";
+        } catch (IOException | RuntimeException e) {
+            own = null; // no user number on this file system: the refusal names no folder
+        }
+    }
+
+    String named() {
+        return own == null ? "" : " (`" + own + "`)";
+    }
+
+    // The way on without a question, for a refusal of code that nobody reviewed; empty when no folder can be named.
+    String wayOn() {
+        return own == null ? "" : " To go on without a question: write the code with the Write tool to a file in `" + own
+                + "`, then run that file in a command of its own; the guard keeps a copy of it.";
     }
 
     // The real path of a file or folder below a scratch folder, or null.

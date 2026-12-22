@@ -66,6 +66,7 @@ public final class Hooks {
         String tool = toolName(input);
         Map<String, Object> args = toolArgs(input);
         Guard guard = guard(args, shellFolder(input));
+        guard.session(input.getOrDefault("session_id", input.get("sessionId")));
         Decision d = decide(guard, tool, args);
         // a script of the agent's scratch folder that may run (or that a person may approve): its text is kept, so what ran can be
         // read. A script whose copy cannot be kept does not run unasked.
