@@ -203,16 +203,29 @@ public final class Defaults {
               hidden:
                 - ".sdlc/hidden/**"
               doc: [docs/**, README.md, CHANGELOG.md]
+              # Read in order: "!" takes files out again, and a line below can take them back. A line in small letters takes any letter case.
               fullRoute:
-                - "**/{security,Security,auth,Auth,authentication,authorization}/**"
-                - "**/*{Security,security}*"
-                - "**/*{Authenticat,authenticat,Authoriz,authoriz,Authoris,authoris}*"
-                - "**/*{OAuth,oauth,Jwt,jwt}*"
-                - "**/{Auth,auth}{.,-,_,Config,Controller,Filter,Guard,Handler,Interceptor,Manager,Middleware,Provider,Service,Token}*"
-                - "**/*{openapi,OpenApi,OpenAPI,asyncapi,AsyncApi,AsyncAPI,swagger,Swagger}*"
-                - "**/*.{proto,graphql,graphqls,gql,avsc}"
-                - "**/migrations/**"
+                - "**/{security,auth,authentication,authorization,authn,authz,iam,identity,oauth,sso,saml,rbac,acl}/**"
+                - "**/*{security,authenticat,authoriz,authoris,oauth,nextauth,jwt,saml,passport,password,permission,credential,csrf,encrypt,decrypt,crypto}*"
+                - "**/*{Login,login,LOGIN}*"
+                # Short words, only where a new word or no letter follows: BasicAuthFilter, useAuth.ts and authUtils.ts, never Author or authors.
+                - "**/*{Auth,Authn,Authz,Sso,Acl,Rbac,Iam,Cors}{A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W,X,Y,Z,0,1,2,3,4,5,6,7,8,9,.,-,_}*"
+                - "**/{auth,authn,authz,sso,acl,rbac,iam,cors,SSO,ACL,RBAC,IAM,CORS}{A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W,X,Y,Z,0,1,2,3,4,5,6,7,8,9,.,-,_}*"
+                - "**/*{.,-,_}{auth,authn,authz,sso,acl,rbac,iam,cors}{A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W,X,Y,Z,0,1,2,3,4,5,6,7,8,9,.,-,_}*"
+                - "**/*{a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x,y,z,0,1,2,3,4,5,6,7,8,9}{SSO,ACL,RBAC,IAM,CORS}{A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W,X,Y,Z,0,1,2,3,4,5,6,7,8,9,.,-,_}*"
+                - "**/{*Auth,*.auth,*-auth,*_auth}/**"
+                - "**/middleware.{ts,js,mjs,cjs,tsx,jsx}"
+                - "**/*.{sql,prisma}"
+                - "**/{migration,migrations,drizzle}/**"
                 - "**/db/changelog/**"
+                - "**/{knexfile,drizzle.config}.*"
+                - "**/{gradle.properties,gradle.lockfile,pnpm-workspace.yaml,package-lock.json,npm-shrinkwrap.json,yarn.lock,pnpm-lock.yaml,bun.lock,bun.lockb}"
+                - "**/*.{gradle,gradle.kts,versions.toml}"
+                - "**/{buildSrc,.mvn}/**"
+                - "**/{dockerfile,dockerfile.*,*.dockerfile}"
+                - "!docs/**"
+                - "**/*{openapi,asyncapi,swagger}*"
+                - "**/*.{proto,graphql,graphqls,gql,avsc,wsdl,xsd}"
             build:
               preCommit: ""
               preCommitWindows: ""

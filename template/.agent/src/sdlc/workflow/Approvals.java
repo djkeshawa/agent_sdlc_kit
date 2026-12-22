@@ -103,7 +103,8 @@ public final class Approvals {
                 if (draft != null) big = SmallStory.outgrown(key, draft);
                 else if (page != null) big = SmallStory.outgrown(key, Tasks.parseStorage(w.wiki.page(page.id()).storage()));
                 return big == null ? new Route(true, true, true, type, "")
-                        : new Route(false, false, true, type, key + " is a " + type + ", but " + big + ", so " + key + " also needs an approved test design.");
+                        : new Route(false, false, true, type, key + " is a " + type + ", but " + big + ", so " + key
+                                + (SmallStory.needsTestDesign() ? " also needs an approved test design." : " takes the full route."));
             }
         } catch (RuntimeException e) {
             full = "whether it is small could not be checked (" + e.getMessage() + ")";
@@ -122,7 +123,9 @@ public final class Approvals {
         Docs.Doc design = ownPage || w.docs.own(key, "lld", false) != null ? null : w.docs.first(parents, "lld");
         if (design != null) return "the LLD of a parent issue, '" + design.title() + "', counts for it";
         Docs.Doc solution = w.docs.solution(keys, null);
-        return solution == null ? null : "the solution design '" + solution.title() + "' governs it";
+        if (solution != null) return "the solution design '" + solution.title() + "' governs it";
+        w.docs.needSpaces();
+        return null;
     }
 
     // Only while the LLD's approval is required: the one page is then the ticket's only approval. With no list the tracker is not asked.

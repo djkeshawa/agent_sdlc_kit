@@ -38,7 +38,10 @@ security, build or database file. The tool decides this, not the agent. Start wi
   LLD, or belongs to a solution design.
 
 The tool looks again when the page is published, when `tasks create` runs, and before the pull
-request. That last look reads the real change, so a security file that was moved late is found as well:
+request, and again before each fix that is pushed to an open pull request. Those last looks read the
+real change, so a security file that was moved late is found as well. The tool knows such files by
+their names only ([the list](03-configuration.md)); a security rule in a file with an ordinary name is
+for the approver and the reviewer to see:
 
     PAY-9 took the one-page route as a small story, but its change touches openapi/orders.yaml (paths.fullRoute). ...
 
