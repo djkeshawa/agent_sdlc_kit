@@ -160,7 +160,7 @@ final class PromptTests {
             List.of(".github/agents/qa-verifier.agent.md", "inspect any part of the required outcome the test leaves open",
                     "Exercise any remaining part of the Then directly."),
             List.of(".github/agents/qa-verifier.agent.md", "cross-check required ids with the visible design",
-                    "Check qaScenarios in .sdlc/<STORY>/state.json against the visible integration/contract/e2e/api scenarios in sources."),
+                    "Read .sdlc/<STORY>/sources/index.md. Match visible integration/contract/e2e/api scenarios to qaScenarios in .sdlc/<STORY>/state.json."),
             List.of(".github/agents/qa-verifier.agent.md", "resolve missing observations before recording a round",
                     "Retry setup failures where permitted. Request any required human observation before recording."),
             List.of(".github/agents/orchestrator.agent.md", "recover missing evidence within the QA limit",
