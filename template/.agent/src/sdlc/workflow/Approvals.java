@@ -222,7 +222,7 @@ public final class Approvals {
         }
         Route route = type.equals("solution") ? Route.FULL : route(key);
         if (type.equals("testDesign") && route.onePage()) return w.console.done(notNeeded(key, route));
-        Result r = check(key, type);
+        Result r = inspect(key, type, route);
         if (r.approved()) return w.console.done("APPROVED: " + Docs.label(type) + " v" + r.page().version() + " of " + r.doc().key() + " by " + r.by());
         if (!route.note().isEmpty()) w.console.err(route.note());
         w.console.err("NOT APPROVED: " + String.join("; ", r.reasons()));
@@ -234,6 +234,11 @@ public final class Approvals {
         return 1;
     }
 
+    // Reuse a known type only within this command. Keep the normal lookup after a failed read.
+    private Result inspect(String key, String type, Route route) {
+        return type.equals("lld") && !route.type().isEmpty() ? check(key, type, route) : check(key, type);
+    }
+
     // The steps of the flow still open for a ticket, in order, as the gates are set: test design, LLD (tasks come from it), then /feature.
     private String next(String key, String type, Result known, Route route) {
         List<String> steps = new ArrayList<>();
@@ -241,7 +246,7 @@ public final class Approvals {
             for (String t : List.of("testDesign", "lld")) {
                 String mode = Ctx.cfg.str("gates." + t, "required");
                 if (t.equals("testDesign") && (mode.equals("off") || route.onePage())) continue;
-                Result r = t.equals(type) ? known : check(key, t);
+                Result r = t.equals(type) ? known : inspect(key, t, route);
                 if (r.doc() == null) steps.add(t.equals("testDesign") ? "/test-design " + key : "/design " + key + (route.onePage() ? " (" + key + " is a " + route.type()
                         + ", which takes the one-page route: one page from " + ONE_PAGE + " with exactly one task, and no test design)" : ""));
                 else if (!r.approved() && mode.equals("required")) steps.add("a person approves the " + (t.equals("lld") ? "LLD" : "test design"));

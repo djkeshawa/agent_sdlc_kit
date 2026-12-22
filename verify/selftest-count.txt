@@ -121,4 +121,5 @@
 # Check manual evidence, original work and scenario transitions.
 # Interleaved links preserve error order and reflect edits on the next check.
 # Check direct page lookup, issue text and the bound on parent reads.
-5739
+# Approval output uses one successful issue type read per command.
+5742

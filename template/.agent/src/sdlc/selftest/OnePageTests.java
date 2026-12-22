@@ -66,7 +66,9 @@ final class OnePageTests {
         check("one page: the NOT NEEDED answer names the template, the draft, the publish command and one task", out.contains(Approvals.ONE_PAGE)
                 && out.contains(".sdlc/PROJ-31/drafts/lld.md") && out.contains("java .agent/Sdlc.java docs publish PROJ-31 lld --file .sdlc/PROJ-31/drafts/lld.md")
                 && out.contains("with exactly one task") && out.contains("open questions to a person before the first publish"));
+        int reads = tracker.typeReads;
         code = cli("PROJ-31", "lld");
+        check("one page: the LLD command uses the type it just read", tracker.typeReads == reads + 1);
         check("one page: before the page, the next step is /design with the template, and no test design",
                 code == 1 && err().contains("Next for PROJ-31: /design PROJ-31 (PROJ-31 is a Bug, which takes the one-page route: one page from " + Approvals.ONE_PAGE
                         + " with exactly one task, and no test design), then /feature PROJ-31.") && !err().contains("/test-design"));
@@ -104,8 +106,10 @@ final class OnePageTests {
         said.err.clear();
         check("two tasks: tasks create asks for the test design, and says why in one sentence",
                 w.tasks.create("PROJ-32") == 1 && err().contains(note) && err().contains("Test design of PROJ-32 is NOT approved"));
+        int reads = tracker.typeReads;
         check("two tasks: approval check test-design is the normal check, with the reason first", cli("PROJ-32", "test-design") == 1 && !out().contains("NOT NEEDED")
                 && err().startsWith(note + "\nNOT APPROVED:"));
+        check("two tasks: listing the next steps needs only one type lookup", tracker.typeReads == reads + 1);
         wiki.approvedTestDesign(tracker, "PROJ-32");
         check("two tasks: with the test design approved the tasks are made, on the full route",
                 w.tasks.create("PROJ-32") == 0 && "full".equals(Work.state("PROJ-32").get("route")) && Work.tasks(Work.state("PROJ-32")).size() == 2);
@@ -147,9 +151,10 @@ final class OnePageTests {
     }
 
     private static void otherTypes() {
-        int parentReads = tracker.parentReads;
+        int parentReads = tracker.parentReads, initialTypes = tracker.typeReads;
         check("direct pages: checking a story's own approved pages does not need its Jira ancestors",
                 cli("PROJ-30", "lld") == 0 && cli("PROJ-30", "test-design") == 0 && tracker.parentReads == parentReads);
+        check("direct pages: each command gets its own type exactly once", tracker.typeReads == initialTypes + 2);
         tracker.types.put("PROJ-34", "Story");
         tracker.parent.put("PROJ-34", "PROJ-30");
         said.out.clear();
