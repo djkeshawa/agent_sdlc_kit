@@ -55,6 +55,7 @@ public final class Verify {
                     Store.log("verify", Store.map("exit", m, "step", "mutation", "commit", Git.shortHead(), "story", Work.currentStory()));
                     return 1;
                 }
+                if (!fingerprint().equals(before)) return Console.TERMINAL.fail(CHANGED);
             }
             Map<String, Object> record = Store.map("fingerprint", before, "at", Instant.now().toString(), "commit", Git.head(), "command", cmd);
             String story = Work.currentStory();

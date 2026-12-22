@@ -134,4 +134,5 @@
 # Required QA evidence, unavailable checks and a corrected report on the same commit.
 # Distinguish observed behavior from committed regression coverage in three roles.
 # First-hand inspection by author and reviewer.
-6086
+# A mutation command that changes the files does not certify the build.
+6087

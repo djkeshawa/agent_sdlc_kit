@@ -552,6 +552,14 @@ final class OnePageTests {
             write(r, "src/bill.test.js", "test('rollover', () => {})\n");
             check("proof: a story on the full route is not measured", !verify().contains("one-page route") && !Verify.last().containsKey("proof")
                     && Verify.proof("PROJ-41").refusal() == null);
+            Map<String, Object> saved = Verify.last();
+            Ctx.cfg = Config.parse(Files.readString(r.resolve(".agent/sdlc.yml")) + "  mutation: \"echo altered > prod.txt\"\n");
+            said = verify();
+            check("verify: a mutation command that leaves source changes does not certify the build", said.contains("files changed while the build ran")
+                    && !said.contains("VERIFY PASSED") && saved.equals(Verify.last()) && !Verify.current());
+            Ctx.init(r);
+            write(r, "prod.txt", "FIX\n");
+            verify();
             Work.save("PROJ-41", new java.util.LinkedHashMap<>(Map.of("route", "one-page")));
             check("proof: a verify that measured nothing for a one-page story does not open the gate",
                     gate().contains("verify did not run the tests of PROJ-41 before and after the change: run java .agent/Sdlc.java verify"));
