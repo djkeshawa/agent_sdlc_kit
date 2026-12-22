@@ -26,9 +26,9 @@ unit and integration tests, Playwright or Cypress for end-to-end tests.
 - **JST-05 Assert outcomes, not internals.** Return values, rendered output, HTTP status and
   body, stored rows, published messages. Spy on a call only when the call is the point (an e-mail
   sent). No snapshot tests for logic; snapshots only for stable rendered output, reviewed.
-- **JST-06 Every async test awaits.** `await expect(promise).rejects.toThrow(...)`; no tests that
-  pass because the promise was never awaited. Use fake timers (`vi.useFakeTimers()` /
-  `jest.useFakeTimers()`) instead of real waits.
+- **JST-06 Every async test awaits.** Use `await expect(promise).rejects.toThrow(...)` for rejection.
+  Control time with `vi.useFakeTimers()` or `jest.useFakeTimers()`. In a browser assert the
+  visible result. Bound waits and report the last observed state. Preserve setup errors.
 - **JST-07 Isolated and repeatable.** No dependence on test order, the wall clock (inject or fake
   it), random values without a seed, the network (mock `fetch` with MSW or the project's
   helper), or shared files. Reset mocks between tests.

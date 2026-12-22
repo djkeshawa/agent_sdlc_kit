@@ -117,4 +117,5 @@
 # Creative handoff, direct checks and credit for observed manual results.
 # Revisit partial results, observable data, session scratch and both designers' checks.
 # The paired examples assign all test scenarios exactly once and leave every one visible.
-5727
+# The author owns the creative idea and checks that the chosen data exposes a mistake.
+5729
