@@ -7,8 +7,9 @@ import sdlc.core.Store;
 public enum HookFormat {
     COPILOT, STRICT, CODEX;
 
+    // No name: the hooks file of Copilot has none. An unknown name gets no question, as nobody knows what its program does with one.
     public static HookFormat of(String tool) {
-        return "claude".equals(tool) ? STRICT : "codex".equals(tool) ? CODEX : COPILOT;
+        return tool == null || tool.equals("copilot") ? COPILOT : tool.equals("claude") ? STRICT : CODEX;
     }
 
     /** Whether the tool puts a hook's question to a person. Codex does not: it reports the "ask" as unsupported and runs the call (its test unsupported_permission_decision_fails_open). */

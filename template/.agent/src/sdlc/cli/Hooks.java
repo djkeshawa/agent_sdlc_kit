@@ -95,8 +95,8 @@ public final class Hooks {
     // The question itself while a person can answer it. guard.unattended: never does not change what Codex can do.
     private static Decision unanswered(Decision question, String nobody, HookFormat format) {
         if (nobody == null && format.asks()) return question;
-        String why = nobody != null ? "nobody is there to give it (" + nobody + ")" : "Codex cannot ask for it (it runs a call that a hook asks about)";
-        String open = nobody != null ? "go on without it and report it to the person as an open point." : "ask the person to do this step themselves, outside Codex, or go on without it and report it as an open point.";
+        String why = nobody != null ? "nobody is there to give it (" + nobody + ")" : "the agent's program cannot ask for it (Codex runs a call that a hook asks about)";
+        String open = nobody != null ? "go on without it and report it to the person as an open point." : "ask the person to do this step themselves, outside the agent, or go on without it and report it as an open point.";
         return Decision.deny("this needs a person's approval, and " + why + ". The question was: " + question.reason()
                 + " Agent: if the question names a way that needs no approval, take that way. Else do not try this again: " + open);
     }
@@ -122,6 +122,11 @@ public final class Hooks {
         Object command = args.get("command");
         if (command instanceof List<?> argv) command = ShellWords.join(argv.stream().map(String::valueOf).toList());
         if (command instanceof String cmd) {
+            // Codex sends a file edit as {"command": "*** Begin Patch..."}: only its file names count, as for any edit. Its lines are text, not commands.
+            if (tool.equals("apply_patch") && FileRules.isPatch(cmd)) {
+                List<String> patched = FileRules.paths(Map.of("input", cmd));
+                return patched.isEmpty() ? new Decision(Decision.Kind.ASK, "this patch names no file the guard can read. Approve only if every file it changes is inside the task scope.") : guard.files.checkEdit(patched);
+            }
             Decision d = guard.shell.check(cmd, tool.equals("Bash"));
             if (d.denied() || !cmd.contains("*** ")) return d;
             List<String> patched = FileRules.paths(Map.of("input", cmd));

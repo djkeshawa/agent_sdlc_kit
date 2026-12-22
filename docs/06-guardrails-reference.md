@@ -112,7 +112,10 @@ without the step and report it as an open point.
   values and the signs that `auto` uses.
 - **Codex cannot ask.** It reports a hook's "ask" as unsupported and then runs the call (seen in the
   source and in version 0.179.0). So for Codex every **ask** is a refusal, also with you there and with
-  `guard.unattended: never`. Do such a step yourself, outside Codex.
+  `guard.unattended: never`, and so it is for a hook whose `--for` names a program the kit does not
+  know. Do such a step yourself, outside Codex. Codex also runs the call when a hook fails or takes
+  too long; the generated `.codex/hooks.json` says `onFailure: block` against that (Codex 0.179 reads
+  it; an older version may not).
 - An **ask** can become a **deny**. An **allow** and a **deny** never change.
 - The log calls such a question `UNANSWERED` (a normal refusal is `DENY`, a question to a person `ASK`).
 - `sdlc retro` lists these questions apart from the refusals, grouped by reason, so you see what the

@@ -116,7 +116,10 @@ public final class AgentTools {
             String[] p = e.split(":");
             Map<String, Object> entry = new LinkedHashMap<>();
             if (p[0].endsWith("ToolUse")) entry.put("matcher", p[0].equals("PostToolUse") ? CHANGING_TOOLS : "*");
-            entry.put("hooks", List.of(Store.map("type", "command", "command", hookCommand(p[1], tool), "timeout", p[0].equals("Stop") ? 120 : 30)));
+            Map<String, Object> run = Store.map("type", "command", "command", hookCommand(p[1], tool), "timeout", p[0].equals("Stop") ? 120 : 30);
+            // Codex runs the call when a hook fails or runs out of time, unless the hook says otherwise.
+            if (tool.equals("codex") && p[0].equals("PreToolUse")) run.put("onFailure", "block");
+            entry.put("hooks", List.of(run));
             hooks.put(p[0], List.of(entry));
         }
         return hooks;

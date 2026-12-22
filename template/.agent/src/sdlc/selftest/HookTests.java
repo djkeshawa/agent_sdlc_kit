@@ -118,9 +118,11 @@ final class HookTests {
             String pre = String.valueOf(Json.obj(((List<?>) hooks.get("PreToolUse")).get(0)).get("matcher"));
             String post = String.valueOf(Json.obj(((List<?>) hooks.get("PostToolUse")).get(0)).get("matcher"));
             shaped &= pre.equals("*") && Stream.of("Bash", "PowerShell", "Edit", "MultiEdit", "Write", "NotebookEdit", "apply_patch").allMatch(t -> runs(post, t))
+                    && Files.readString(repo.resolve(file)).contains(" hook pre-tool-use --for " + (file.startsWith(".codex") ? "codex;" : "claude;"))
+                    && file.startsWith(".codex") == "block".equals(Json.obj(((List<?>) Json.obj(((List<?>) hooks.get("PreToolUse")).get(0)).get("hooks")).get(0)).get("onFailure"))
                     && Stream.of("Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "Task", "TodoWrite", "mcp__atlassian__getJiraIssue").noneMatch(t -> runs(post, t));
         }
-        check("hooks: Claude Code and Codex run the guard before every tool, and the hook after a tool use only after tools that change files or run commands"
+        check("hooks: Claude Code and Codex run the guard before every tool, and the hook after a tool use only after tools that change files or run commands; each names its program, and in Codex a guard that fails blocks the call"
                 + (shaped ? "" : " (said " + out.strip() + ")"), shaped);
         Files.writeString(repo.resolve(".agent/sdlc.yml"), "stack: java-maven\n");
     }
@@ -139,24 +141,30 @@ final class HookTests {
                 for (String[] c : List.of(new String[] {"", "", "default", ""}, new String[] {"auto", "", "", ""}, new String[] {"auto", "false", "acceptEdits", ""},
                         new String[] {"auto", "", "bypassPermissions", ""}, new String[] {"", "true", "default", "CI=true"}, new String[] {"auto", "true", "", "CI=true"},
                         new String[] {"auto", "", "dontAsk", "permission mode dontAsk"}, new String[] {"always", "", "default", "guard.unattended: always"},
-                        new String[] {"never", "true", "dontAsk", ""})) {
+                        new String[] {"never", "true", "dontAsk", ""},
+                        new String[] {"auto", "TRUE", "", "CI=true"}, new String[] {"yes", "", "", "guard.unattended: yes"})) {
                     Files.writeString(rules, "stack: java-maven\n" + (c[0].isEmpty() ? "" : "guard:\n  unattended: " + c[0] + "\n"));
                     AgentRun.useEnv(c[1].isEmpty() ? Map.of() : Map.of("CI", c[1]));
                     String shown = "questions, " + format + ", guard.unattended '" + c[0] + "', CI '" + c[1] + "', permission_mode '" + c[2] + "': ";
                     pre(repo, format, c[2], QUESTION);
                     if (c[3].isEmpty() && format.equals("codex")) check(shown + "Codex would run what a hook asks about, so the question is a refusal, with a person there too", code == 2 && word("deny")
-                            && out.contains(asked) && out.contains("Codex cannot ask for it") && !out.contains("nobody is there") && out.contains("take that way") && out.contains("ask the person to do this step themselves, outside Codex"));
+                            && out.contains(asked) && out.contains("program cannot ask for it") && !out.contains("nobody is there") && out.contains("take that way") && out.contains("ask the person to do this step themselves, outside the agent"));
                     else if (c[3].isEmpty()) check(shown + "a question stays a question", code == 0 && word("ask") && out.contains("Needs human approval: ") && out.contains(asked));
                     else check(shown + "a question is a refusal with its reason, why, and what to do", code == 2 && word("deny") && out.contains(asked)
                             && out.contains("nobody is there to give it (" + c[3] + ")") && out.contains("take that way") && out.contains("report it to the person as an open point"));
                     pre(repo, format, c[2], FREE);
                     boolean free = code == 0 && out.isEmpty();
                     pre(repo, format, c[2], REFUSED);
-                    check(shown + "what is allowed and what is refused do not change", free && code == 2 && word("deny") && !out.contains("nobody is there") && !out.contains("Codex cannot ask"));
+                    check(shown + "what is allowed and what is refused do not change", free && code == 2 && word("deny") && !out.contains("nobody is there") && !out.contains("cannot ask for it"));
                 }
             }
-            AgentRun.useEnv(Map.of("CI", "true"));
+            AgentRun.useEnv(Map.of());
             Files.writeString(rules, "stack: java-maven\n");
+            for (String name : List.of("cursor", "Codex", "true")) {
+                pre(repo, name, "default", QUESTION);
+                check("questions: a hook for the unknown program '" + name + "' gets a refusal, not a question", code == 2 && word("deny") && out.contains("cannot ask for it"));
+            }
+            AgentRun.useEnv(Map.of("CI", "true"));
             pre(repo, "claude", "default", "CI=false " + QUESTION);
             boolean kept = code == 2 && out.contains("nobody is there");
             pre(repo, "claude", "default", "echo 'guard: {unattended: never}' >> .agent/sdlc.yml");

@@ -244,8 +244,9 @@ string: `| TS-01 | src/refund/policy.test.ts#refuses a refund after day 30 |`.
 
 With no sign, a question stays a question. **A plain `claude -p`, `codex exec` or `copilot -p` gives
 no documented sign.** Start it with `CI=true`, or set `guard.unattended: always`. The setting can only
-make an answer stricter: it never allows anything. Agents cannot change it: `.agent/sdlc.yml` is a
-guardrail file, and a variable the agent sets in its own command does not reach the hook.
+make an answer stricter: it never allows anything. A wrong word
+counts as `always`. Agents cannot edit it: `.agent/sdlc.yml` is a guardrail file (commit your change,
+as git can put back the committed file), and a variable the agent sets in its own command does not reach the hook.
 
 ## Environment variables (`.agent/local.env` or the environment)
 

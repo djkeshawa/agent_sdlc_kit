@@ -45,7 +45,7 @@ public final class AgentRun {
     public static String nobodyThere(Object permissionMode) {
         String setting = Ctx.cfg.str("guard.unattended", "auto");
         if (setting.equals("never")) return null;
-        if (setting.equals("always")) return "guard.unattended: always";
+        if (!setting.isBlank() && !setting.equals("auto")) return "guard.unattended: " + setting; // always, or a wrong word: the stricter reading
         if ("true".equalsIgnoreCase(env.get("CI"))) return "CI=true";
         return "dontAsk".equals(permissionMode) ? "permission mode dontAsk" : null;
     }
