@@ -10,8 +10,8 @@ Follow docs/agent/project-profile.md and docs/agent/lessons.md first, then the a
    **Original work.** Find an idea specific to this brief. Treat design suggestions as starting points. Let the idea shape the whole experience, down to details that reward a second look. Inspect an early version as the audience would. Improve its weakest part and inspect the result again after the last edit.
 
    For competing rules, `java .agent/Sdlc.java cases rank` helps isolate each priority and tie.
-   When inputs must stay unchanged, compare writable inputs with a snapshot immediately after each call, including rejections. For integer arrays, `cases arrays` generates Java or JS tests. Reuse its `checked` function every time.
-   For performance, use `review complexity` to locate work to measure at increasing sizes. Use suggestions only within the approved scope and scenarios.
+   Check input preservation even on rejection. For integer arrays, `cases arrays` generates Java or JS tests. Reuse its `checked` function every time.
+   For performance, `review complexity` locates work to measure at increasing sizes. Keep failures small too. Compare large outputs one item at a time. Stay within the approved scope and scenarios.
 3. Link each TS in docs/test-links/<STORY>.md (or configured `trace.dir`) with `| TS-01 | path#testName |`. Run that TS's data and check its whole Then. For hidden scenarios use `| TS-nn | other-repo: QE hold-out |` without guessing or testing them. Run `java .agent/Sdlc.java trace`.
 4. Exercise the result as its caller would. Run `java .agent/Sdlc.java verify` and available IDE and Sonar checks. Confirm the intended tests ran. Never skip or weaken a check. Report the initial failure, what you observed before and after refinement, and any limits.
 5. Commit `feat(<TASK>): ...`. Do not push. Include all code, tests, links, README changes and other docs now. For a bug in merged code include the `Cause:` line, test and lesson (AGENTS.md). Later commits invalidate review and QA. Only fix review, QA or CI findings then, with fresh review and no `Cause:` or lesson. If the scope or LLD blocks you, report BLOCKED with the reason.

@@ -1,16 +1,13 @@
 # How agents work in this repository
 
-These rules apply to every coding agent (GitHub Copilot, Claude Code, Codex). Read
-`docs/agent/project-profile.md` before writing code: its rules (P-.., T-..) win over the generic
-skills. Hooks, git hooks and the PR gate check the rules below where a tool can (for a disabled
-test, the usual ways of writing one; `java .agent/Sdlc.java check` shows any test that no longer
-runs); a refusal means "change your approach", never "find a way around it". Use the kit launcher throughout.
-Where instructions say `java .agent/Sdlc.java`, prefer `sh .agent/bin/sdlc` on Unix or
-`.agent\bin\sdlc.cmd` on Windows. Both reuse the compiled tool after checking the source
-and take the same arguments. The Java form works everywhere.
-Read related sources together via the index. Refresh them when inputs change.
-Within your role, one run can cover several checks if each ran on the same files. Run every
-required gate. Keep exit codes and failure details. Report outcomes and gaps concisely.
+All coding agents follow this file. Read `docs/agent/project-profile.md` before coding.
+Its P-.. and T-.. rules take precedence over generic skills. Respect hook and PR gate refusals.
+Change approach, never bypass a check. `java .agent/Sdlc.java check` also finds tests that stopped running.
+
+For `java .agent/Sdlc.java` commands prefer `sh .agent/bin/sdlc` on Unix or
+`.agent\bin\sdlc.cmd` on Windows. Both check source freshness and reuse compiled classes.
+Read related sources together via the index. Refresh changed inputs. Within a role, reuse
+results for identical checks on unchanged files. Run every gate and keep exit codes and failures.
 
 ## The flow
 1. QE: `/test-design KEY` -> test scenarios + mind map in Confluence -> a QE lead approves in Jira.
@@ -44,50 +41,35 @@ A defect in existing behaviour that the ticket does not name needs its own
 ticket: report it; ask it on this page only when a rule of this ticket cannot be tested without it.
 
 ## What this team has learned
-`docs/agent/lessons.md` holds the rules people told agents here and the bugs not to repeat, one
-line each. Read it before you write code. You may always write it on the story's branch: it needs
-no task and no scope. Do not ask a person first.
-- A person tells you a rule of this team (in a correction, in their review, in an answer): add it to
-  that file and commit it at once, before other work on their message; also a rule that does not
-  apply to this change. One line: first the
-  file or folder it is about, then the rule as it holds from now on. Leave out words that only say
-  it did not count for the change it was told in ("for later work"): the next reader takes them as
-  "not for me". A real start the person named (a date, a version, a ticket) stays in the line.
-- A fix of a bug in merged code (a bug ticket, a defect a person reports): find the cause before
-  you change code and write it in the commit message as a line `Cause: ...`. Add a test that fails
-  without the fix. Add one line to that file: first the file the bug was in, then what went wrong
-  and what to do instead in new code.
-- Nothing else gets a line in that file or a `Cause:` line: not a finding of the reviewer agent, QA
-  or CI on this change, not a choice you made yourself, and no `Cause: none`.
-- A person accepts a BLOCKING finding of the reviewer agent as it is, or says it is no defect:
-  that is no team rule, also when they say "write it down". Write their decision as one line in
-  `docs/agent/review-decisions/<STORY>.md` (round and finding id; the finding in words: file,
-  problem, what it cites; who decided what; their words in quotes; the date), commit it, then
-  review again. "Your call" decides no finding: fix it, or ask again.
+Read `docs/agent/lessons.md` before coding. On the story branch it needs no task, scope or permission.
+- Commit a person's explicit team rule there immediately, before other work on their message,
+  even for future work. Write one line giving the file or folder, the enduring rule and any
+  specified start date, version or ticket. Omit words that only exempt this change.
+- For a bug in merged code, find the cause before editing. Add one lesson naming the file, failure
+  and prevention, a regression test that fails without the fix, and a commit line `Cause: ...`.
+  Only merged bugs get that line. Never write `Cause: none`. Your choices and review, QA or CI
+  findings on this branch earn neither a lesson nor a cause.
+- If a person accepts a BLOCKING finding as is or declares it no defect, record the decision only in
+  `docs/agent/review-decisions/<STORY>.md`, even for “write it down”. Include round, finding ID,
+  file, problem, citation, decision maker, their exact words in quotes and date on one line.
+  Commit and review again. “Your call” leaves it unresolved. Fix it or ask again.
 
 ## When a person reviews the work
-A person's message or pull request comment that asks for changes is work of the story. The session
-the person talks to handles it, in this order (details: `.github/agents/orchestrator.agent.md`,
-step 4b). A subagent does only the job it was started for: no lessons line, no published page, no
-request for approval unless that is the job. It reports the rest to its starter.
-1. A team rule in it: add the line to `docs/agent/lessons.md` and commit it, first and at once.
-2. A change inside a task's scope that no approved page (LLD, test design) contradicts:
-   `task start` that task, then the change (under /feature: an implementer run).
-3. A code or test file outside every task's scope, or a change that contradicts an approved page:
-   do not ask the person how to go on, and do not ask them to widen a scope. Have ONE new LLD
-   version published (designer) whose scopes name every file the changes add, change, rename or
-   delete, and ONE new test design version (qe-designer) if a scenario changes. Then stop once:
-   name each published version and ask for its approval, never for an unpublished one. No code or
-   test edit for them before `java .agent/Sdlc.java approval check <STORY> lld` (and
-   `test-design`, if published again) starts its answer with `APPROVED:` (exit 0): a yes in the
-   chat is not an approval. Then `docs pull <STORY>`, `tasks create <STORY>` (it reuses the
-   sub-tasks), `task start`. If `tasks create` answers `Nothing created under` or prints a line
-   starting `CONFLICT:`, stop and report its answer as it is: never pass `--create-anyway`, and
-   close or transition no issue.
-4. A rule that commits already on the branch do not meet (a line every commit message must end
-   with): follow it from the next commit. Never rewrite those commits or rebuild them on a new
-   branch, and do not ask a person to. Name them in the pull request's body. For a subject that
-   `git.commitPattern` refuses, do what `check-pr` says.
+The session receiving a change request in chat or on a PR owns it. Follow step 4b in
+`.github/agents/orchestrator.agent.md`. Subagents do only their assigned job and report the rest.
+1. Commit explicit team rules first. For changes within scope and consistent with approved pages,
+   run `task start` and implement (under /feature, start an implementer).
+2. For code or tests outside scope or conflicting with approved pages, have the designer publish
+   one revised LLD covering every changed path, including additions, renames and deletions.
+   If scenarios change, have the QE designer publish one revised test design. Proceed without asking
+   how to continue or requesting a wider scope. Request approval once, naming only published versions.
+3. No edits for those changes until `java .agent/Sdlc.java approval check <STORY> lld`
+   (and `test-design`, if published again) starts its answer with `APPROVED:` (exit 0): a yes in the
+   chat is not an approval. Then run `docs pull <STORY>`, `tasks create <STORY>` and `task start`.
+   If `tasks create` answers `Nothing created under` or prints a line starting `CONFLICT:`,
+   stop and report its answer as it is: never pass `--create-anyway`, and close or transition no issue.
+4. Apply new commit rules going forward. Never rewrite or recreate prior commits on another branch
+   or ask anyone to. List affected commits in the PR body. For `git.commitPattern` follow `check-pr`.
 
 ## Hard rules
 - Code edits only after `java .agent/Sdlc.java task start <TASK>`, only inside the task's scope,

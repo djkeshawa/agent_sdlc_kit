@@ -36,11 +36,19 @@ unit and integration tests, Playwright or Cypress for end-to-end tests.
   `--passWithNoTests`, or a deleted assertion. The hook refuses `--passWithNoTests`; the git hook
   and the PR policy look for the usual forms of the others on the lines you add, and
   `java .agent/Sdlc.java check` shows a test that no longer runs. Fix the flake: usually time, order, unawaited promises or shared state.
-- **JST-09 Test data** through small builders in the test file, not giant shared fixtures. Fake
-  secrets in tests carry `// guard:allow-secret` on that line.
-- **JST-10 Coverage is a minimum.** Write `coverage/lcov.info` for SonarQube to check new code.
-  Assert the result of every behavior covered. For large results, check size and every expected
-  value. Report the first mismatch and its location so a failure stays cheap to diagnose.
+- **JST-09 Test data.** Build small inputs locally. Make mistakes observable. To detect mutation,
+  pass writable data that would change and compare it with a snapshot straight after the call.
+  Mark fake secrets with `// guard:allow-secret` on the same line.
+- **JST-10 Coverage is a minimum.** Write `coverage/lcov.info` for SonarQube. Assert each outcome.
+  For large results, check the size and each value separately so a failure reports one item.
+  With `node:assert/strict` and a dense array of primitives, report the first mismatch.
+
+```js
+assert.ok(Array.isArray(actual));
+assert.equal(actual.length, expected.length);
+const mismatch = expected.findIndex((value, i) => !Object.hasOwn(actual, i) || !Object.is(actual[i], value));
+assert.equal(mismatch, -1, `mismatch at [${mismatch}]`);
+```
 
 ## Running tests (fast loop)
 

@@ -31,11 +31,12 @@ description: 'How to write and run tests in this Java repository: test-first, JU
   assertion. The git hook and the PR policy look for the usual forms of these switches on the
   lines you add, and `java .agent/Sdlc.java check` shows a test that no longer runs. Fix the
   flake: usually time, order or shared state.
-- **JT-09 Test data** through small builders or factory methods in the test, not giant shared
-  fixtures. Fake secrets in tests carry `// guard:allow-secret` on that line.
-- **JT-10 Coverage is a minimum.** JaCoCo and SonarQube measure new code. Assert the result of every
-  behavior covered. For large results, check size and every expected value. Report the first
-  mismatch and its location so a failure stays cheap to diagnose.
+- **JT-09 Test data.** Build small inputs locally. To detect mutation, pass writable data that
+  would change and compare it with a snapshot straight after the call. Mark fake secrets with
+  `// guard:allow-secret` on the same line.
+- **JT-10 Coverage is a minimum.** JaCoCo and SonarQube measure new code. Assert each outcome.
+  For large results, check the size and each value separately so a failure reports one item.
+  With AssertJ, label the item by its position, e.g. `assertThat(item).as("item [%d]", i).isEqualTo(expected)`.
 
 ## Running tests (fast loop)
 
