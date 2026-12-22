@@ -34,31 +34,42 @@ final class Scratch {
     private final Guard g;
     private final Map<Path, byte[]> runs = new LinkedHashMap<>();
     String line; // the whole line the agent typed (ShellRules sets it for the outermost check)
-    private String own; // the folder a refusal names, or null
+    private String session; // the id of the agent's session, when it is a plain word
 
     Scratch(Guard g) {
         this.g = g;
     }
 
-    // A subagent is not told where the session's scratch folder is, so a refusal names one that the rule below takes.
-    // It is made from the session's id. Not on Windows, where a POSIX shell names such a folder in its own way.
+    // A subagent is not told where the session's scratch folder is, so a refusal names one, made from the session's id.
     void session(Object id) {
-        if (!(id instanceof String s) || !s.matches("[A-Za-z0-9][A-Za-z0-9_-]{0,79}") || java.io.File.separatorChar == '\\' || !Files.isDirectory(Path.of("/tmp"))) return;
+        if (id instanceof String s && s.matches("[A-Za-z0-9][A-Za-z0-9_-]{0,79}")) session = s;
+    }
+
+    // The folder a refusal names, or null. It is named only when this guard would let a script there run: below temp by its real
+    // path, and written by the user who owns the repository. Not on Windows, where a POSIX shell names such a folder in its own way.
+    private String own() {
+        if (session == null || java.io.File.separatorChar == '\\') return null;
         try {
-            own = "/tmp/claude-" + Files.getAttribute(g.root, "unix:uid") + "/" + s + "/scratchpad";
+            String folder = "/tmp/claude-" + Files.getAttribute(g.root, "unix:uid") + "/" + session + "/scratchpad";
+            Path self = Path.of("/proc/self"); // belongs to the user this program runs as; macOS has none
+            String user = Files.exists(self) ? Files.getOwner(self).getName() : System.getProperty("user.name");
+            return below(folder + "/x") != null && Files.getOwner(g.root).getName().equals(user) ? folder : null;
         } catch (IOException | RuntimeException e) {
-            own = null; // no user number on this file system: the refusal names no folder
+            return null; // no user number on this file system
         }
     }
 
+    // The same for a refused write outside the repository.
     String named() {
+        String own = own();
         return own == null ? "" : " (`" + own + "`)";
     }
 
     // The way on without a question, for a refusal of code that nobody reviewed; empty when no folder can be named.
     String wayOn() {
+        String own = own();
         return own == null ? "" : " To go on without a question: write the code with the Write tool to a file in `" + own
-                + "`, then run that file in a command of its own; the guard keeps a copy of it.";
+                + "`, with full paths to the project's files in it, then run that file in a command of its own; the guard keeps a copy of it.";
     }
 
     // The real path of a file or folder below a scratch folder, or null.

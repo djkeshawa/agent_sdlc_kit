@@ -219,8 +219,9 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
     }
 
     private Decision inline(String name) {
+        String way = g.scratch.wayOn();
         return Decision.ask("`" + name + "` runs inline code the guard cannot check (it could write files outside the task or read secrets). Approve only if you read the code."
-                + (g.scratch.wayOn().isEmpty() ? " With Claude Code: write the code to a file in the session's scratch folder and run that file; the guard keeps a copy of it." : g.scratch.wayOn()));
+                + (way.isEmpty() ? " With Claude Code: write the code to a file in the session's scratch folder and run that file; the guard keeps a copy of it." : way));
     }
 
     // One line of JavaScript that can only compute and print: every name in it is on the list below, so it reaches no file, no

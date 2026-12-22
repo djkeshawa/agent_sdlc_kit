@@ -81,6 +81,7 @@ final class MustPassTests {
             if (!threw.isEmpty()) System.out.println("must-pass list: on this platform the guard throws on " + threw.size() + " of them: " + threw);
             scratchRecord(repo, pad, linked);
             scratchNamed(repo);
+            scratchNotNamed(repos);
         });
     }
 
@@ -167,7 +168,7 @@ final class MustPassTests {
         Path user = Path.of("/tmp/claude-" + Files.getAttribute(repo, "unix:uid")), pad = user.resolve(id).resolve("scratchpad"), probe = pad.resolve("probe.js");
         boolean made = !Files.exists(user);
         write(repo, ".sdlc/PAY-200/inbox/probe.js", "console.log(1)\n");
-        String way = "To go on without a question: write the code with the Write tool to a file in `" + pad + "`, then run that file in a command of its own";
+        String way = "To go on without a question: write the code with the Write tool to a file in `" + pad + "`, with full paths to the project's files in it, then run that file in a command of its own";
         for (String c : List.of("node -e \"require('./src/sim/day.js').run()\"", "node - <<'EOF'\nrequire('./src/sim/day.js')\nEOF", "node /tmp/elsewhere-" + id + ".js", "node .sdlc/PAY-200/inbox/probe.js")) {
             check("scratch folder named: the refusal of `" + c.lines().findFirst().orElse("") + "` says where the code may go", asked(repo, "Bash", Map.of("command", c), id).contains(way));
         }
@@ -182,9 +183,29 @@ final class MustPassTests {
             for (Path p : List.of(probe, pad, pad.getParent())) Files.deleteIfExists(p);
             if (made) Files.deleteIfExists(user);
         }
-        for (String odd : List.of("../../etc", "a b", "`x`", "")) {
+        for (String odd : List.of("../../etc", "a b", "`x`", "", "a\nb", "a".repeat(81))) {
             String said = asked(repo, "Bash", Map.of("command", "python3 -c 'import os'"), odd);
-            check("scratch folder named: none for the odd session id \"" + odd + "\"", said.contains("in the session's scratch folder and run that file") && !said.contains("/scratchpad"));
+            check("scratch folder named: none for the odd session id \"" + odd.replace("\n", "<line break>") + "\"", said.contains("in the session's scratch folder and run that file") && !said.contains("/scratchpad"));
+        }
+    }
+
+    // A folder is named only when a script there would run: not when the repository itself lies there, and not on another user's repository.
+    private static void scratchNotNamed(TestRepo repos) throws IOException {
+        if (java.io.File.separatorChar == '\\') return;
+        Path user = Path.of("/tmp/claude-" + Files.getAttribute(repos.temp("sdlc-owner"), "unix:uid")), session = user.resolve("selftest-" + System.nanoTime()), inside = session.resolve("scratchpad");
+        boolean made = !Files.exists(user);
+        try {
+            Files.createDirectories(inside);
+            for (Path root : List.of(inside, Path.of("/tmp"))) {
+                sdlc.guard.Guard g = new sdlc.guard.Guard(root, sdlc.core.Ctx.cfg, root, new sdlc.guard.GitCli(root), () -> null, null);
+                g.session(session.getFileName().toString());
+                String said = g.shell.check("python3 -c 'import os'").reason();
+                check("scratch folder named: none when the repository is " + (root.equals(inside) ? "that folder" : "/tmp, owned by another user or above it"), said.contains("inline code") && !said.contains(inside.toString()));
+            }
+        } finally {
+            Files.deleteIfExists(inside);
+            Files.deleteIfExists(session);
+            if (made) Files.deleteIfExists(user);
         }
     }
 
