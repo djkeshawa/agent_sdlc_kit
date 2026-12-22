@@ -60,4 +60,5 @@ async function observe(project, output, size) {
 }
 const [source, out, rows = '150000'] = process.argv.slice(2);
 if (!source || !out) throw new Error('Supply the project folder and an output folder');
-observe(source, out, Number(rows)).then(report => console.log(JSON.stringify(report, null, 2)));
+observe(source, out, Number(rows)).then(report => console.log(JSON.stringify(report, null, 2)))
+  .catch(error => { console.error(error); process.exitCode = 1; });
