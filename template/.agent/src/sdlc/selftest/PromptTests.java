@@ -79,7 +79,8 @@ final class PromptTests {
             List.of("AGENTS.md", "a changed page counts as approved only by the check's passing answer",
                     "(and `test-design`, if published again) starts its answer with `APPROVED:` (exit 0): a yes in the chat is not an approval."),
             List.of(".github/agents/qe-designer.agent.md", "every expected value from a calculation is computed with a script, and without a scratch folder a person allows the run",
-                    "compute every expected value that comes from a calculation (an amount, a total, a count, a rounding, a date) with a small script in your scratch folder (the guard keeps a copy of what runs; where you have none, a person allows the run)"),
+                    "compute every calculated expectation (amount, total, count, rounding or date) with a small script and report it. "
+                            + "Use the session's scratch folder so the guard keeps a copy. Without one, use an OS-generated temporary file with a person's permission to run it."),
             List.of(".github/agents/qe-designer.agent.md", "follow the shared draft rules and stop before publishing with open questions", QUESTIONS),
             List.of(".github/agents/qe-designer.agent.md", "a second run goes on from the draft", "from .agent/templates/test-design.md. If the draft file exists, go on from it."),
             List.of(".github/agents/qe-designer.agent.md", "an ambiguity is an open question, asked before the publish",
@@ -149,7 +150,7 @@ final class PromptTests {
             List.of(".github/agents/qe-designer.agent.md", "observable input preservation",
                     "Check preservation with writable inputs a mistake could change."),
             List.of(".github/agents/qe-designer.agent.md", "a scratch folder must belong to the session",
-                    "Never create a scratch folder in the project."),
+                    "Never reuse a ticket-based path. Never create a scratch folder in the project."),
             List.of(".github/agents/designer.agent.md", "finish the design role with verification",
                     "Run `java .agent/Sdlc.java verify` and report its result."),
             List.of(".github/agents/qe-designer.agent.md", "finish test design with verification",
