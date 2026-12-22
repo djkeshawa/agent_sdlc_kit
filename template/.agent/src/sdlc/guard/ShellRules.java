@@ -23,7 +23,7 @@ public final class ShellRules {
             "timeout", "stdbuf", "unbuffer", "faketty", "setsid", "ionice", "chrt", "taskset", "strace", "ltrace");
     // timeout <duration>, taskset <mask>, chrt <priority>: one word of their own stands before the command
     private static final Set<String> WITH_A_VALUE = Set.of("timeout", "taskset", "chrt");
-    private static final Pattern KIT_WORD = Pattern.compile("(?i)((^|.*/)(sdlc\\.java|\\.agent/bin/sdlc|\\.agent/bin/sdlc\\.cmd)|sdlc\\.main|sdlc)$");
+    private static final Pattern KIT_WORD = Pattern.compile("(?i)((^|.*/)(sdlc\\.java|\\.agent/bin/sdlc|\\.agent/bin/sdlc\\.cmd)|sdlc\\.main|sdlc(\\.exe|\\.bat|\\.cmd)?)$");
     private static final Set<String> NETWORK = Set.of("curl", "wget", "invoke-webrequest", "iwr", "invoke-restmethod", "irm", "nc", "ncat", "netcat", "scp", "sftp", "ftp", "ssh", "rsync", "telnet");
     private static final Set<String> SYSTEM = Set.of("sudo", "su", "doas", "runas", "shutdown", "reboot", "mkfs", "dd", "format", "diskpart", "chown", "setx", "reg");
     private static final Set<String> INFRASTRUCTURE = Set.of("docker", "podman", "kubectl", "helm", "terraform");
@@ -137,16 +137,127 @@ public final class ShellRules {
         return check(line, scriptShell);
     }
 
+    // The variables by which the kit's tool knows that a coding agent runs it (AgentRun). Read in the words of each command, as
+    // the shell runs them, so that the names written in a commit message or a search (grep "unset CLAUDECODE") are only text:
+    // a builtin that removes, unexports or sets one (unset, export -n, declare +x, NAME= before a command, fish set -e), env
+    // with -u NAME or NAME=, and PowerShell's Env: drive are refused; a builtin given a name only known at run time (unset $v),
+    // and a command started without any variables (env -i, env -S, exec -c, systemd-run) ask.
+    private static final Pattern MARKER = Pattern.compile(String.join("|", sdlc.core.AgentRun.MARKERS), Pattern.CASE_INSENSITIVE); // cmd and PowerShell: set claudecode=
+    private static final Set<String> VAR_BUILTINS = Set.of("unset", "export", "declare", "typeset", "local", "readonly", "set", "setenv", "unsetenv");
+    private static final Set<String> PS_ITEMS = Set.of("remove-item", "ri", "rm", "del", "erase", "rd", "rmdir", "clear-item", "cli", "set-item", "si", "rename-item",
+            "rni", "ren", "move-item", "mi", "mv", "new-item", "ni", "copy-item", "cpi", "cp", "copy");
+    // programs that start a command with fresh variables (setpriv --reset-env, bwrap --clearenv, a service manager, another
+    // user's login), and the wrappers in front of which they still run
+    private static final Set<String> CLEAN_START = Set.of("systemd-run", "setpriv", "runuser", "pkexec", "bwrap", "envdir", "s6-envdir", "chpst", "machinectl",
+            "flatpak-spawn", "start-stop-daemon", "daemonize", "launchctl");
+    private static final Pattern PS_DRIVE = Pattern.compile("(?i)^(\\$)?env:[\\\\/]?(" + MARKER.pattern() + ")(\\+?=.*)?$");
+    private static final Pattern PS_SET = Pattern.compile("(?i)SetEnvironmentVariable\\s*\\(\\s*['\"](" + MARKER.pattern() + ")['\"]");
+
+    private static Decision markerChanges(List<List<String>> commands) {
+        Decision result = Decision.allow();
+        for (List<String> marked : commands) {
+            List<String> w = marked.stream().map(x -> x.replace(String.valueOf(ShellWords.INPUT_FILE), "").replace(ShellWords.LITERAL_DOLLAR, '$')).toList();
+            int start = 0;
+            while (start < w.size() && (KEYWORDS.contains(w.get(start)) || w.get(start).equals("builtin") || w.get(start).equals("command"))) start++;
+            for (int i = start; i < w.size(); i++) { // the assignments before the program: CLAUDECODE= java ...
+                Matcher m = ASSIGNMENT.matcher(w.get(i).replaceFirst("^([A-Za-z_][A-Za-z0-9_]*)\\+=", "$1="));
+                if (!m.matches()) {
+                    start = i;
+                    break;
+                }
+                if (isMarker(m.group(1))) return markerDeny(m.group(1));
+                start = i + 1;
+            }
+            if (start >= w.size()) continue;
+            String program = baseName(w.get(start)).toLowerCase(Locale.ROOT);
+            if (VAR_BUILTINS.contains(program)) {
+                for (String word : w.subList(start + 1, w.size())) {
+                    String name = word.split("=", 2)[0];
+                    if (isMarker(name)) return markerDeny(name);
+                    if (!program.equals("set") && !word.contains("=") && !word.startsWith("-") && !word.startsWith("+") && unknownName(word)) {
+                        result = result.strictest(Decision.ask("`" + program + " " + brief(word) + "` acts on a variable whose name the guard cannot see; it could take away a variable by which the kit's tool knows that a coding agent runs it. Write the names out."));
+                    }
+                }
+            }
+            if (program.equals("exec") && w.size() > start + 1 && w.get(start + 1).matches("-[a-zA-Z]*c[a-zA-Z]*")) result = result.strictest(noVariables("exec -c"));
+            for (int i = start; i < w.size(); i++) {
+                String word = w.get(i), base = baseName(word).toLowerCase(Locale.ROOT);
+                if (CLEAN_START.contains(base) && (i == start || WRAPPERS.contains(program) || program.equals("sudo") || program.equals("doas"))) result = result.strictest(noVariables(base));
+                if (base.equals("env") && (i == start || !w.get(i - 1).startsWith("-"))) {
+                    Decision d = env(w.subList(i + 1, w.size()));
+                    if (d.denied()) return d;
+                    result = result.strictest(d);
+                }
+                Matcher ps = PS_DRIVE.matcher(word);
+                if (ps.matches()) {
+                    boolean assigned = ps.group(1) != null && i == start && (ps.group(3) != null || i + 1 < w.size() && w.get(i + 1).matches("\\+?=.*"));
+                    if (assigned || ps.group(1) == null && PS_ITEMS.contains(program)) return markerDeny(ps.group(2));
+                }
+            }
+        }
+        return result;
+    }
+
+    // env's options and assignments, up to the program it runs
+    private static Decision env(List<String> args) {
+        for (int i = 0; i < args.size(); i++) {
+            String a = args.get(i);
+            if (a.equals("--")) continue;
+            Matcher m = ASSIGNMENT.matcher(a);
+            if (m.matches()) {
+                if (isMarker(m.group(1))) return markerDeny(m.group(1));
+                continue;
+            }
+            if (!a.startsWith("-")) return Decision.allow();
+            if (a.equals("-") || a.equals("--ignore-environment") || a.matches("-[a-zA-Z0-9]*i[a-zA-Z0-9]*")) return noVariables("env -i");
+            if (a.equals("-S") || a.startsWith("--split-string") || a.matches("-[a-zA-Z0-9]*S.*")) { // env -S'-u CLAUDECODE sdlc setup': the text is more words of env
+                String text = a.equals("-S") || a.equals("--split-string") ? i + 1 < args.size() ? args.get(++i) : "" : a.startsWith("--") ? a.substring(a.indexOf('=') + 1) : a.substring(a.indexOf('S') + 1);
+                List<List<String>> split = ShellWords.commands(text);
+                List<String> more = new ArrayList<>(split.isEmpty() ? List.of() : split.get(0));
+                more.addAll(args.subList(i + 1, args.size()));
+                return env(more);
+            }
+            String unset = a.startsWith("--unset=") ? a.substring(8) : a.matches("-[a-zA-Z0-9]*u.+") ? a.substring(a.indexOf('u') + 1) : null;
+            if (unset == null && (a.equals("--unset") || a.matches("-[a-zA-Z0-9]*u"))) unset = i + 1 < args.size() ? args.get(++i) : "";
+            if (unset != null) {
+                if (isMarker(unset)) return markerDeny(unset);
+                if (unknownName(unset)) return Decision.ask("`env -u " + brief(unset) + "` takes away a variable whose name the guard cannot see; it could be one by which the kit's tool knows that a coding agent runs it. Write the name out.");
+            }
+            if (a.equals("-C") || a.equals("--chdir") || a.equals("-a") || a.equals("--argv0")) i++;
+        }
+        return Decision.allow();
+    }
+
+    private static boolean isMarker(String name) {
+        return MARKER.matcher(name).matches();
+    }
+
+    private static boolean unknownName(String word) {
+        return word.indexOf('$') >= 0 || word.indexOf('`') >= 0 || word.matches(".*[*?\\[].*");
+    }
+
+    private static Decision markerDeny(String name) {
+        return Decision.deny("the line takes away or changes `" + name + "`, by which the kit's tool knows that a coding agent runs it. Leave it as it is.");
+    }
+
+    private static Decision noVariables(String how) {
+        return Decision.ask("`" + how + "` starts a command without the variables of this terminal, so the kit's tool cannot see that a coding agent runs it. Approve only if you know what runs.");
+    }
+
     private Decision line(String line) {
         if (line.toUpperCase(Locale.ROOT).contains(Markers.APPROVAL_WORD)) return Decision.deny("approvals are posted by a human in Jira, never by an agent.");
+        Matcher setVariable = PS_SET.matcher(line);
+        if (setVariable.find()) return markerDeny(setVariable.group(1));
         if (SECRET_VAR.matcher(line).find()) return Decision.deny("the command reads a secret from an environment variable.");
         if (PIPE_TO_SHELL.matcher(line).find()) return Decision.deny("downloaded code is piped straight into an interpreter; it cannot be checked.");
         // the text of a file written with cat > FILE <<WORD is data: its words are no commands (only where a POSIX shell reads the line)
         String run = glued(scriptShell ? ShellWords.withoutFileText(line, false) : line);
         String expanded = scriptShell ? ShellWords.withoutFileText(line, true) : line;
         List<List<String>> commands = ShellWords.commands(run, false, true);
+        Decision markers = markerChanges(commands);
+        if (markers.denied()) return markers;
         lineOutputs = outputs(run);
-        Decision result = commands(commands);
+        Decision result = commands(commands).strictest(markers);
         if (result.denied()) return result;
         if (run.indexOf('\\') >= 0) { // sh/bash read local.e\nv as local.env; cmd and PowerShell keep the backslash: check both
             List<List<String>> posix = ShellWords.commands(run, true, true);
@@ -290,7 +401,8 @@ public final class ShellRules {
                 if (d.denied()) return d;
                 List<String> literal = kept.get(n).equals(commands.get(n)) ? words : kept.get(n).stream().map(w -> expand(w, set, loop)).toList();
                 result = result.strictest(d).strictest(unresolved(opened(literal)))
-                        .strictest(changedValue(opened(kept.get(n)), known)).strictest(program(kept.get(n), known)).strictest(splitting(commands.get(n)));
+                        .strictest(changedValue(opened(kept.get(n)), known)).strictest(program(kept.get(n), known)).strictest(splitting(commands.get(n)))
+                        .strictest(openToPerson(literal));
                 cd.follow(words, lineStart);
             }
         } finally {
@@ -574,15 +686,143 @@ public final class ShellRules {
 
     // What only a person runs of the kit's tool is refused wherever the words stand, so that no program that runs another
     // (a pseudo terminal, a timer, find -exec) carries it past the rule for the tool run plainly.
+    // Braces the shell expands ({approve,x}) are read as the shell reads them, and PowerShell's Start-Process java -ArgumentList
+    // 'a','b' (or "a b") as the words it runs.
     private Decision forAPerson(ShellCommand c) {
-        List<String> words = c.raw();
+        List<String> words = new ArrayList<>();
+        for (String w : started(c.raw())) words.addAll(ShellWords.braces(w));
         for (int i = 0; i < words.size(); i++) {
             String w = words.get(i);
-            if (!KIT_WORD.matcher(w.replace('\\', '/')).matches() || i > 0 && w.equalsIgnoreCase("sdlc")) continue; // the bare word, further on, is a file or a folder
+            if (!kitAt(words, i)) continue;
             Decision d = forAPerson(words.subList(i + 1, words.size()));
             if (d != null && d.denied()) return d;
         }
         return null;
+    }
+
+    // Start-Process java -ArgumentList 'a','b' runs java a b: its words, with the list cut at its commas and blanks and without
+    // the parameter names (-FilePath, -ArgumentList, -NoNewWindow, ...). The tool's own options start with two dashes.
+    private static List<String> started(List<String> words) {
+        if (words.isEmpty() || !Set.of("start-process", "saps", "start").contains(baseName(words.get(0)))) return words;
+        List<String> out = new ArrayList<>(List.of(words.get(0)));
+        for (String w : words.subList(1, words.size())) {
+            for (String part : w.strip().split("[,\\s]+")) if (!part.matches("-[A-Za-z]+(:.*)?")) out.add(part);
+        }
+        return out;
+    }
+
+    // The kit's tool at word i: its path anywhere (a pseudo terminal, a timer or find -exec runs it further on). The bare word
+    // sdlc (the packaged tool on the PATH; sdlc.exe, sdlc.bat on Windows) further on is the tool where a program runs the word
+    // after it (find -exec, gdb --args, pnpm exec, fd -x) or behind a program that runs the command it is given (
+    // screen -dm, unshare -w DIR, whatever its options); elsewhere it is a file, a folder or a package (make -C sdlc setup, pnpm --filter sdlc setup). What this
+    // misses, the tool itself refuses when an agent runs it (AgentRun).
+    private static final Set<String> RUNS_ANOTHER = Set.of("gdb", "valgrind", "screen", "tmux", "parallel", "sem", "strace", "ltrace", "setsid", "ionice", "prlimit",
+            "systemd-run", "faketime", "firejail", "unshare", "xvfb-run", "rlwrap", "chronic", "ifne", "dbus-run-session", "systemd-inhibit", "chrt", "taskset", "flock", "start-process", "saps", "start");
+    private static final Set<String> RUNS_NEXT = Set.of("-exec", "-execdir", "-ok", "-okdir", "--args", "exec", "dlx", "x", "-x", "-X", "--exec", "--exec-batch");
+
+    private static boolean kitAt(List<String> words, int i) {
+        String w = words.get(i);
+        if (!KIT_WORD.matcher(w.replace('\\', '/')).matches()) return false;
+        int first = 0;
+        while (first < i && KEYWORDS.contains(words.get(first))) first++; // do sdlc setup: the command is sdlc
+        if (i == first || !w.matches("(?i)sdlc(\\.exe|\\.bat|\\.cmd)?")) return true;
+        String program = baseName(words.get(first)), previous = words.get(i - 1);
+        if (INFRASTRUCTURE.contains(program)) return false; // docker exec sdlc setup: a container named sdlc (docker asks anyway)
+        return RUNS_NEXT.contains(previous) || RUNS_ANOTHER.contains(program) && !previous.startsWith(":::"); // parallel echo ::: sdlc: a word for echo
+    }
+
+    // What only a person runs of the kit's tool, as the words that follow the tool. openToPerson tries each tail of each.
+    private static final List<List<String>> PERSON_ONLY = List.of(List.of("tasks", "create", "--create-anyway"), List.of("stories", "create", "--create-anyway"),
+            List.of("hook"), List.of("git-hook"), List.of("setup"), List.of("upgrade"), List.of("config", "apply"), List.of("tests", "lock"),
+            List.of("mandate", "approve"), List.of("eval"));
+    private static final Set<String> EXEC_FLAGS = Set.of("-exec", "-execdir", "-ok", "-okdir", "--args");
+    private static final Set<String> FEEDERS = Set.of("xargs", "parallel");
+
+    // Words of the kit's tool that the shell makes only when it runs the line: a variable the guard does not know, a glob, the {}
+    // of find -exec, what xargs or parallel add from their input, also the tool's own path given that way (java $J setup). Where
+    // such a word could make a command that only a person runs, the line asks, so that the person sees what it may become. Only
+    // where the tool runs: behind programs that run another and interpreters, not where grep or ls name its file.
+    private Decision openToPerson(List<String> words) {
+        String token = replaced(words);
+        for (int i = 0; i < words.size(); i++) {
+            String w = words.get(i);
+            List<String> before = words.subList(0, i), rest = words.subList(i + 1, words.size());
+            boolean tool = kitAt(words, i) && runs(before);
+            boolean hidden = i > 0 && (unknownWord(w) || w.equals(token)) && INTERPRETERS.contains(baseName(lastProgram(before)));
+            if (!tool && !hidden) continue;
+            if (hidden) {
+                Decision d = forAPerson(rest);
+                if (d != null && d.denied()) return openAsk("`" + sdlc.util.SafeOut.oneLine(w) + "`", rest);
+            }
+            boolean fed = before.stream().anyMatch(b -> FEEDERS.contains(baseName(b)));
+            int open = -1;
+            for (int k = 0; k < rest.size() && open < 0; k++) if (unknownWord(rest.get(k)) || rest.get(k).equals(token)) open = k;
+            if (open < 0 && fed) open = rest.size(); // the input goes after the words written
+            if (open < 0) continue;
+            String shown = open < rest.size() ? "`" + sdlc.util.SafeOut.oneLine(rest.get(open)) + "`" : "the input of " + (before.stream().anyMatch(b -> baseName(b).equals("xargs")) ? "xargs" : "parallel");
+            for (List<String> person : PERSON_ONLY) {
+                for (int s = person.size() - 1; s >= 0; s--) { // the shortest first: the message shows the least it takes
+                    List<String> probe = new ArrayList<>(rest.subList(0, open));
+                    probe.addAll(person.subList(s, person.size()));
+                    Decision d = forAPerson(probe);
+                    if (d != null && d.denied()) return openAsk(shown, probe);
+                }
+            }
+        }
+        return Decision.allow();
+    }
+
+    private static Decision openAsk(String shown, List<String> becomes) {
+        return Decision.ask(shown + " is filled in only when the line runs, so the guard cannot see the kit's command: it could become `" + sdlc.util.SafeOut.oneLine(String.join(" ", becomes))
+                + "`, which only a person runs. Approve only if you know what it becomes. To go on without a question, write the words out.");
+    }
+
+    // The tool runs at the word after these: nothing, or, read back from it, only programs that run another, interpreters, their
+    // options and the values of those (timeout 60 java, xargs -I K java -Dx=1), up to the start or to find's -exec or gdb's --args.
+    private static boolean runs(List<String> before) {
+        for (int k = before.size() - 1; k >= 0; k--) {
+            String w = before.get(k), name = baseName(w);
+            if (EXEC_FLAGS.contains(w)) return true;
+            if (KEYWORDS.contains(w) || BEFORE_A_COMMAND.contains(name) || FEEDERS.contains(name) || INTERPRETERS.contains(name) || w.startsWith("-") || w.contains("=") || name.matches("\\d+[smhd]?")) continue;
+            if (k > 0 && before.get(k - 1).startsWith("-") && !EXEC_FLAGS.contains(before.get(k - 1))) continue; // find -exec grep: grep is the program
+            return false;
+        }
+        return true;
+    }
+
+    // The last word before the end that is no option: the program the next word is given to (java -cp x $J: java).
+    private static String lastProgram(List<String> before) {
+        for (int k = before.size() - 1; k >= 0; k--) {
+            String w = before.get(k);
+            if (w.startsWith("-") || k > 0 && Set.of("-cp", "-classpath", "--class-path", "-p", "--module-path").contains(before.get(k - 1))) continue;
+            return w;
+        }
+        return "";
+    }
+
+    // The word xargs -I K (or -i, -J, --replace) or parallel replaces with each input: {} unless named.
+    private static String replaced(List<String> words) {
+        if (words.stream().noneMatch(w -> FEEDERS.contains(baseName(w)))) return null;
+        for (int k = 0; k < words.size(); k++) {
+            String w = words.get(k);
+            if ((w.equals("-I") || w.equals("-J")) && k + 1 < words.size()) return words.get(k + 1);
+            if (w.matches("-[IJ].+")) return w.substring(2);
+            if (w.startsWith("--replace=")) return w.substring("--replace=".length());
+        }
+        return "{}";
+    }
+
+    // A word the shell (or cmd, or PowerShell) turns into words the guard does not see: a variable it could not resolve, a
+    // command's output, the {} of find -exec and parallel, a glob, braces too many to read, cmd's %X%, !X! and ^, and a
+    // PowerShell expression in brackets.
+    private static boolean unknownWord(String w) {
+        if (w.isEmpty()) return false;
+        if (w.indexOf('`') >= 0 || w.contains("{}") || w.indexOf('^') >= 0 || w.charAt(0) == '(') return true;
+        int d = w.indexOf('$');
+        if (d >= 0 && d + 1 < w.length() && !Character.isWhitespace(w.charAt(d + 1))) return true;
+        if (w.chars().anyMatch(ch -> ch == '*' || ch == '?' || ch == '[')) return true;
+        if (w.matches("(?s).*%[^%\\s]+%.*|.*![^!\\s]+!.*")) return true;
+        return w.indexOf('{') >= 0 && ShellWords.braces(w).size() > 256;
     }
 
     private Decision forAPerson(List<String> rest) {

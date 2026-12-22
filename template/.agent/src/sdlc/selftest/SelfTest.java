@@ -25,6 +25,8 @@ public final class SelfTest {
     public static int run(boolean quick, boolean kitTexts) throws IOException {
         Asserts.passed = 0;
         Asserts.failed = 0;
+        // the tests run the tool's commands for a person in-process; an agent that runs selftest does not turn them away
+        java.util.Map<String, String> savedEnv = sdlc.core.AgentRun.useEnv(java.util.Map.of());
         Path savedRoot = Ctx.root;
         Config savedCfg = Ctx.cfg;
         Path tmp = Files.createTempDirectory("sdlc-selftest").toRealPath();
@@ -85,12 +87,14 @@ public final class SelfTest {
             GitNameTests.run();
             CliTests.run();
             OptionsTests.run();
+            AgentRunTests.run();
             TimeBudgetTests.run();
             if (kitTexts) PromptTests.run(savedRoot);
             PrWorkflowTests.run(savedRoot);
         } finally {
             Ctx.root = savedRoot;
             Ctx.cfg = savedCfg;
+            sdlc.core.AgentRun.useEnv(savedEnv);
             delete(tmp);
         }
         int failed = Asserts.failed;

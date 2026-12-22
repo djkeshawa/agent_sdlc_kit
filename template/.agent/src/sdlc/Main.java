@@ -227,6 +227,7 @@ public final class Main {
         String c0 = a[0];
         String c1 = a.length > 1 ? a[1] : "";
         Map<String, String> opt = Options.parse(a);
+        sdlc.core.AgentRun.check(a);
         return switch (c0) {
             case "check" -> sdlc.check.Check.run(opt);
             case "mandate" -> sdlc.mandate.MandateCli.run(a, opt);

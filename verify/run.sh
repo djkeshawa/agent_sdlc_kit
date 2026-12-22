@@ -36,6 +36,9 @@
 #                  With either, the layer real ends NOT RUN at best, as it did not run all of itself.
 set -u
 
+# The kit's tool refuses a person's commands (setup, config apply, ...) when a coding agent runs it, known by these variables
+# (AgentRun.MARKERS). The layers run those commands on scratch repositories as a person would, also when an agent started this.
+for v in SDLC_AGENT CLAUDECODE CLAUDE_CODE_ENTRYPOINT CODEX_THREAD_ID CODEX_SANDBOX CODEX_CLI AI_AGENT COPILOT_AGENT COPILOT_CLI GITHUB_COPILOT_CLI_MODE GEMINI_CLI CURSOR_AGENT AGENT_CLI; do unset "$v"; done
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 repo=$(dirname -- "$here")
 cache=${VERIFY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/sdlc-verify}
