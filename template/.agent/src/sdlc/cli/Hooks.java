@@ -79,8 +79,8 @@ public final class Hooks {
         }
         if (d.kind() == Decision.Kind.ALLOW && kept.isEmpty()) return 0;
         // the logs call a question nobody could answer UNANSWERED, with the question as its reason; the agent gets a refusal
-        String nobody = d.kind() == Decision.Kind.ASK ? AgentRun.nobodyThere(input.get("permission_mode")) : null;
-        String decision = nobody == null ? d.kind().name() : "UNANSWERED";
+        Decision answer = d.kind() == Decision.Kind.ASK ? unanswered(d, AgentRun.nobodyThere(input.get("permission_mode")), format) : d;
+        String decision = answer == d ? d.kind().name() : "UNANSWERED";
         String story = Work.currentStory(), branch = Git.branch();
         if (d.kind() != Decision.Kind.ALLOW) {
             Store.log("guard-decisions", Store.map("tool", tool, "decision", decision, "reason", d.reason(), "story", story, "branch", branch));
@@ -89,12 +89,16 @@ public final class Hooks {
             Store.log("scratch-runs", Store.map("file", k.get("file"), "sha256", k.get("sha256"), "copy", k.containsKey("problem") ? "not kept: " + k.get("problem") : k.get("copy"),
                     "decision", decision, "story", story, "branch", branch));
         }
-        return emit(nobody == null ? d : unanswered(d, nobody), format);
+        return emit(answer, format);
     }
 
-    private static Decision unanswered(Decision question, String nobody) {
-        return Decision.deny("this needs a person's approval, and nobody is there to give it (" + nobody + "). The question was: " + question.reason()
-                + " Agent: if the question names a way that needs no approval, take that way. Else do not try this again: go on without it and report it to the person as an open point.");
+    // The question itself while a person can answer it. guard.unattended: never does not change what Codex can do.
+    private static Decision unanswered(Decision question, String nobody, HookFormat format) {
+        if (nobody == null && format.asks()) return question;
+        String why = nobody != null ? "nobody is there to give it (" + nobody + ")" : "Codex cannot ask for it (it runs a call that a hook asks about)";
+        String open = nobody != null ? "go on without it and report it to the person as an open point." : "ask the person to do this step themselves, outside Codex, or go on without it and report it as an open point.";
+        return Decision.deny("this needs a person's approval, and " + why + ". The question was: " + question.reason()
+                + " Agent: if the question names a way that needs no approval, take that way. Else do not try this again: " + open);
     }
 
     public static Decision decide(String tool, Map<String, Object> args) {

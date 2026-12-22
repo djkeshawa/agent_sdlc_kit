@@ -346,7 +346,7 @@ java .agent/Sdlc.java config apply
 | Tool | Generated | Notes |
 | --- | --- | --- |
 | Claude Code | `.claude/settings.json` (hooks; your other settings are kept), `.claude/agents/`, `.claude/commands/` (`/feature`, `/design`, ...), `.claude/skills/`, `CLAUDE.md` (imports `AGENTS.md`) | Start `claude` in the repository root. `/hooks` lists the four hooks. |
-| Codex | `.codex/hooks.json`, `.codex/agents/*.toml`, `.agents/skills/` (the skills, plus `feature`, `design`, ... as skills) | Codex reads `AGENTS.md` itself. On the first start it asks you to **trust the project and its hooks**; say yes. Any change to `hooks.json` (for example after a kit update) asks again. |
+| Codex | `.codex/hooks.json`, `.codex/agents/*.toml`, `.agents/skills/` (the skills, plus `feature`, `design`, ... as skills) | Codex reads `AGENTS.md` itself. On the first start it asks you to **trust the project and its hooks**; say yes. Any change to `hooks.json` (for example after a kit update) asks again. Codex cannot show a question of the guard, so every "ask" is a refusal there: do that step yourself ([docs/06](06-guardrails-reference.md#a-question-when-nobody-is-there)). |
 
 The generated files are guardrail files (agents cannot edit them) and are rebuilt by every
 `config apply`: edit the sources in `.github`, never the copies. Commit them, so every developer

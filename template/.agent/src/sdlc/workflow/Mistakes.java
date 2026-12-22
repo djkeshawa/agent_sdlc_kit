@@ -103,7 +103,7 @@ public final class Mistakes {
                     fix == null ? "OPEN" : "fixed in " + fix));
         }
         grouped(sb, "Hook refusals (what agents tried):", refusals);
-        grouped(sb, "Questions nobody could answer (refused, as no person was there to approve):", unanswered);
+        grouped(sb, "Questions nobody could answer (refused: no person was there, or the agent's program cannot ask):", unanswered);
         System.out.println(sb);
         if (comment && !story.isEmpty()) issues.comment(story, Approvals.BOT_MARK + " Retro\n{noformat}\n" + sb + "{noformat}", false);
         return 0;

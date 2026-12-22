@@ -40,7 +40,7 @@ public final class AgentRun {
      * - CI=true: a build server ("Always set to true", GitHub Actions' variables).
      * - permission_mode dontAsk in the hook's input: Claude Code then denies every call that would prompt (its page on permission modes).
      * A plain `claude -p` or `codex exec` gives no documented sign: set CI=true or guard.unattended for it.
-     * Copilot's cloud agent takes an ask as a deny by itself (GitHub's hooks reference).
+     * Codex never asks, also with a person there (HookFormat.asks). Copilot's cloud agent takes an ask as a deny by itself (GitHub's hooks reference).
      */
     public static String nobodyThere(Object permissionMode) {
         String setting = Ctx.cfg.str("guard.unattended", "auto");

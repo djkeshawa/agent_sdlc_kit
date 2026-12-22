@@ -144,13 +144,15 @@ final class HookTests {
                     AgentRun.useEnv(c[1].isEmpty() ? Map.of() : Map.of("CI", c[1]));
                     String shown = "questions, " + format + ", guard.unattended '" + c[0] + "', CI '" + c[1] + "', permission_mode '" + c[2] + "': ";
                     pre(repo, format, c[2], QUESTION);
-                    if (c[3].isEmpty()) check(shown + "a question stays a question", code == 0 && word("ask") && out.contains("Needs human approval: ") && out.contains(asked));
+                    if (c[3].isEmpty() && format.equals("codex")) check(shown + "Codex would run what a hook asks about, so the question is a refusal, with a person there too", code == 2 && word("deny")
+                            && out.contains(asked) && out.contains("Codex cannot ask for it") && !out.contains("nobody is there") && out.contains("take that way") && out.contains("ask the person to do this step themselves, outside Codex"));
+                    else if (c[3].isEmpty()) check(shown + "a question stays a question", code == 0 && word("ask") && out.contains("Needs human approval: ") && out.contains(asked));
                     else check(shown + "a question is a refusal with its reason, why, and what to do", code == 2 && word("deny") && out.contains(asked)
                             && out.contains("nobody is there to give it (" + c[3] + ")") && out.contains("take that way") && out.contains("report it to the person as an open point"));
                     pre(repo, format, c[2], FREE);
                     boolean free = code == 0 && out.isEmpty();
                     pre(repo, format, c[2], REFUSED);
-                    check(shown + "what is allowed and what is refused do not change", free && code == 2 && word("deny") && !out.contains("nobody is there"));
+                    check(shown + "what is allowed and what is refused do not change", free && code == 2 && word("deny") && !out.contains("nobody is there") && !out.contains("Codex cannot ask"));
                 }
             }
             AgentRun.useEnv(Map.of("CI", "true"));
@@ -169,7 +171,7 @@ final class HookTests {
             check("questions: the log tells a question nobody could answer from a refusal and from a question to a person", logged.lines().filter(l -> l.contains("\"decision\":\"UNANSWERED\"")).count() == 2
                     && logged.lines().filter(l -> l.contains("\"decision\":\"DENY\"")).count() == 1 && logged.lines().filter(l -> l.contains("\"decision\":\"ASK\"")).count() == 1);
             main(repo, "", "retro");
-            int refusals = out.indexOf("Hook refusals (what agents tried):\n- 1x "), open = out.indexOf("Questions nobody could answer (refused, as no person was there to approve):\n- 2x " + asked.substring(0, 40));
+            int refusals = out.indexOf("Hook refusals (what agents tried):\n- 1x "), open = out.indexOf("Questions nobody could answer (refused: no person was there, or the agent's program cannot ask):\n- 2x " + asked.substring(0, 40));
             check("questions: retro counts them and groups them by reason, apart from the refusals" + (open > 0 ? "" : " (said " + out.strip() + ")"),
                     out.contains("hook refusals: 1, questions nobody could answer: 2\n") && refusals > 0 && open > refusals);
             Files.delete(log);

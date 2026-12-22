@@ -2,7 +2,7 @@
 
 **deny** = refused, the agent is told why, the refusal is logged in
 `.sdlc/logs/guard-decisions.jsonl`. **ask** = the IDE asks you to approve;
-when nobody is there, it is a refusal ([below](#a-question-when-nobody-is-there)). Layers: 1 = agent
+when nobody is there, and always in Codex, it is a refusal ([below](#a-question-when-nobody-is-there)). Layers: 1 = agent
 hooks (Copilot, Claude Code, Codex: the same rules; each tool's edit and shell tools are
 understood, including Codex's `apply_patch` and `bash -lc "..."`), 2 = git hooks, 3 = your CI (with the optional `check-pr` stage, [docs/05](05-ci-jenkins-sonar.md)),
 4 = GitHub branch protection and CODEOWNERS. `java .agent/Sdlc.java selftest` checks the
@@ -110,6 +110,9 @@ without the step and report it as an open point.
 
 - `guard.unattended` decides whether a person is there. [docs/03](03-configuration.md#guard) lists its
   values and the signs that `auto` uses.
+- **Codex cannot ask.** It reports a hook's "ask" as unsupported and then runs the call (seen in the
+  source and in version 0.179.0). So for Codex every **ask** is a refusal, also with you there and with
+  `guard.unattended: never`. Do such a step yourself, outside Codex.
 - An **ask** can become a **deny**. An **allow** and a **deny** never change.
 - The log calls such a question `UNANSWERED` (a normal refusal is `DENY`, a question to a person `ASK`).
 - `sdlc retro` lists these questions apart from the refusals, grouped by reason, so you see what the
