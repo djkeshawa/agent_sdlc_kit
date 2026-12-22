@@ -109,4 +109,5 @@
 # The build and one-page evidence agree on current and stale files.
 # The status command scans current files only once.
 # Shared publication rules and the reason for a test failure.
-5699
+# Draft assumptions, delegated choices and early alternatives.
+5702

@@ -46,7 +46,7 @@ final class PromptTests {
 
     // No decision of a person is written as an example: an agent fills in the line and invents one.
     private static final String OVERVIEW = "## Overview for the approver - Decided by a person: none <!-- or a line each: D-01 {the decision} - \"{their words}\" ({who}, {date}) -->"
-            + " - Assumed by the agent: A-01 {the choice}, e.g. {one worked example}; not chosen: {the other option}"
+            + " - Assumed by the agent: none <!-- or A-01 {choice}, {worked example}, {alternative and why} -->"
             + " - Still open: none <!-- only a question a person said to leave open, with its default -->";
 
     // Each sentence is a rule of a kit text agents read (file, rule, sentence); an edit that drops one fails its check.
@@ -111,10 +111,14 @@ final class PromptTests {
                     "0. Run `java .agent/Sdlc.java docs pull <STORY>`."),
             List.of(".github/agents/qe-designer.agent.md", "creative choices stay open in the test design",
                     "Describe what the audience should experience. Leave the means open."),
+            List.of("AGENTS.md", "a delegated choice is left to the author",
+                    "When the user delegates creative direction, leave it to the implementer. Omit suggested treatments, even as examples."),
             List.of(".github/agents/implementer.agent.md", "test failures must exercise the requirement",
                     "A setup error proves nothing. Resolve it and rerun before editing production code."),
+            List.of(".github/agents/implementer.agent.md", "try different ideas when the brief leaves direction open",
+                    "If creative direction is yours, sketch two genuinely different ideas cheaply in the target medium."),
             List.of(".github/agents/implementer.agent.md", "refine the actual result before handing it off",
-                    "Inspect the result in its intended medium. Find the weakest part, improve it within scope and check again."),
+                    "Inspect the work in use, revise its weakest part within scope and compare before and after."),
             List.of(".github/agents/reviewer.agent.md", "the blind check starts from the request",
                     "Before the diff, derive an independent check of the requested outcome."),
             List.of(".github/agents/qa-verifier.agent.md", "a complete pass needs evidence",
@@ -145,6 +149,7 @@ final class PromptTests {
             List.of(".agent/templates/test-design.md", "a published page leaves open only what a person said to leave open",
                     "- Still open: none <!-- only a question a person said to leave open, with its default -->"),
             List.of(".agent/templates/test-design.md", "every requirement of the example has a scenario", "| R-02 | TS-04 |"),
+            List.of(".agent/templates/bugfix.md", "the one-page overview also allows no assumptions", OVERVIEW),
             List.of(".agent/templates/lld.md", "the page opens with the approver's overview", OVERVIEW));
 
     // Only the kit's own runs check these texts (selftest --kit-texts): in a repository they are the team's. The tool on its own

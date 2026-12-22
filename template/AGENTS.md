@@ -30,6 +30,7 @@ no step of this flow and opens no code edit: run it only when a person asks for 
 ## Questions about a draft (test design, LLD)
 Use the ticket, approved pages and current code to resolve questions first. Record those answers
 under Assumed. Defaults follow existing examples and conventions for sign, unit, format and name.
+When the user delegates creative direction, leave it to the implementer. Omit suggested treatments, even as examples.
 Each question to a person names the default the draft already uses, with one worked example of the
 result. Ask all open questions of a draft in one batch, before its first publish. For a draft's
 question, "your call" keeps that default, and any answer, a "your call" too, settles it: never ask
