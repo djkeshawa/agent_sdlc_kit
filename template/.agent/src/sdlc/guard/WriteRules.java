@@ -202,7 +202,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
             if (FileRules.isGlob(to)) to = to.replaceAll("\\[[^\\]/]*\\]|[*?]+", "x");
             if (FileRules.isGlob(to)) continue;
             if (g.files.writeTargets(to).stream().allMatch(rel -> rel.startsWith("..")) && !belowTemp(to)) {
-                return Decision.deny("`" + SafeOut.oneLine(t) + "` is outside the repository. Write files in the project or in the session's scratch folder.");
+                return Decision.deny("`" + SafeOut.oneLine(t) + "` is outside the repository. Write files in the project or in the session's scratch folder" + g.scratch.named() + ".");
             }
         }
         if (name.equals("git") && !args.isEmpty() && Set.of("rm", "mv", "checkout", "restore").contains(args.get(0))) {
