@@ -6,8 +6,8 @@ Change approach, never bypass a check. `java .agent/Sdlc.java check` also finds 
 
 For `java .agent/Sdlc.java` commands prefer `sh .agent/bin/sdlc` on Unix or
 `.agent\bin\sdlc.cmd` on Windows. Both check source freshness and reuse compiled classes.
-Read related sources together via the index. Refresh changed inputs. Within a role, reuse
-results for identical checks on unchanged files. Run every gate and keep exit codes and failures.
+Read related sources together via the index. Within a role reuse unchanged observations.
+Refresh changed inputs, run every gate and keep exit codes and failures.
 
 ## The flow
 1. QE: `/test-design KEY` -> test scenarios + mind map in Confluence -> a QE lead approves in Jira.
@@ -23,6 +23,9 @@ page in place of the two: do what that answer says.
 `java .agent/Sdlc.java docs find KEY` shows which pages the ticket has; with none, start at step 1.
 Publishing a draft needs no go-ahead from a person: their approval is the gate. `/mandate ID` is
 no step of this flow and opens no code edit: run it only when a person asks for one. Never write `failsIf`.
+
+Assign manual checks to the blind reviewer unless the request or policy requires a person.
+Report observations and limits. All approval rules still apply.
 
 ## Questions about a draft (test design, LLD)
 Use the ticket, approved pages and current code to resolve questions first. Record those answers

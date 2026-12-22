@@ -118,4 +118,5 @@
 # Revisit partial results, observable data, session scratch and both designers' checks.
 # The paired examples assign all test scenarios exactly once and leave every one visible.
 # The author owns the creative idea and checks that the chosen data exposes a mistake.
-5729
+# Check manual evidence, original work and scenario transitions.
+5732
