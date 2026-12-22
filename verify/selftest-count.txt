@@ -137,4 +137,6 @@
 # A mutation command that changes the files does not certify the build.
 # A mutation command that changes nothing certifies the build. The floor had stayed about 80 below the
 # count since the two branches were joined: 6169 not as root, so the floor is 6166.
-6166
+# A question of the guard when nobody is there is a refusal with its reason, in each hook format and for each value of
+# guard.unattended, and retro lists it: 59 checks.
+6225

@@ -35,6 +35,22 @@ public final class AgentRun {
     }
 
     /**
+     * The sign that nobody is there to answer a question of the guard, or null: then a person may be there. guard.unattended
+     * settles it, or (auto) one of two documented signs, which the agent's program gives the hook and no command of the agent changes:
+     * - CI=true: a build server ("Always set to true", GitHub Actions' variables).
+     * - permission_mode dontAsk in the hook's input: Claude Code then denies every call that would prompt (its page on permission modes).
+     * A plain `claude -p` or `codex exec` gives no documented sign: set CI=true or guard.unattended for it.
+     * Copilot's cloud agent takes an ask as a deny by itself (GitHub's hooks reference).
+     */
+    public static String nobodyThere(Object permissionMode) {
+        String setting = Ctx.cfg.str("guard.unattended", "auto");
+        if (setting.equals("never")) return null;
+        if (setting.equals("always")) return "guard.unattended: always";
+        if ("true".equalsIgnoreCase(env.get("CI"))) return "CI=true";
+        return "dontAsk".equals(permissionMode) ? "permission mode dontAsk" : null;
+    }
+
+    /**
      * What the command is, when only a person runs it, or null. The hooks are left out: the agent's IDE and git run them, inside
      * the agent's terminal. review record has its own check (Gate).
      */

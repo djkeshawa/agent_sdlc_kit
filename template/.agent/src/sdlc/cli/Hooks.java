@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import sdlc.core.AgentRun;
 import sdlc.core.BranchRule;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
@@ -77,15 +78,23 @@ public final class Hooks {
             }
         }
         if (d.kind() == Decision.Kind.ALLOW && kept.isEmpty()) return 0;
+        // the logs call a question nobody could answer UNANSWERED, with the question as its reason; the agent gets a refusal
+        String nobody = d.kind() == Decision.Kind.ASK ? AgentRun.nobodyThere(input.get("permission_mode")) : null;
+        String decision = nobody == null ? d.kind().name() : "UNANSWERED";
         String story = Work.currentStory(), branch = Git.branch();
         if (d.kind() != Decision.Kind.ALLOW) {
-            Store.log("guard-decisions", Store.map("tool", tool, "decision", d.kind().name(), "reason", d.reason(), "story", story, "branch", branch));
+            Store.log("guard-decisions", Store.map("tool", tool, "decision", decision, "reason", d.reason(), "story", story, "branch", branch));
         }
         for (Map<String, String> k : kept) {
             Store.log("scratch-runs", Store.map("file", k.get("file"), "sha256", k.get("sha256"), "copy", k.containsKey("problem") ? "not kept: " + k.get("problem") : k.get("copy"),
-                    "decision", d.kind().name(), "story", story, "branch", branch));
+                    "decision", decision, "story", story, "branch", branch));
         }
-        return emit(d, format);
+        return emit(nobody == null ? d : unanswered(d, nobody), format);
+    }
+
+    private static Decision unanswered(Decision question, String nobody) {
+        return Decision.deny("this needs a person's approval, and nobody is there to give it (" + nobody + "). The question was: " + question.reason()
+                + " Agent: if the question names a way that needs no approval, take that way. Else do not try this again: go on without it and report it to the person as an open point.");
     }
 
     public static Decision decide(String tool, Map<String, Object> args) {

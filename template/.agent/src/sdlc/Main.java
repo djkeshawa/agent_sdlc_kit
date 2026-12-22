@@ -90,7 +90,7 @@ public final class Main {
             review record <TASK|STORY> --file <report> | qa record [<STORY>] --file <report>
             ci status|failures|wait [--pr N]     read the PR's Jenkins and SonarQube results
             sync [<STORY>]                       move Jira tickets to match the work
-            retro [<STORY>] [--comment]          mistakes found and fixed, loops, hook refusals
+            retro [<STORY>] [--comment]          mistakes found and fixed, loops, hook refusals, questions nobody could answer
 
             Report on pull requests and merges in CI
             check --pr-report [--mandate <ID>] [--reports DIR] [--out FILE]   in CI: an advisory report on a pull request; runs nothing of it

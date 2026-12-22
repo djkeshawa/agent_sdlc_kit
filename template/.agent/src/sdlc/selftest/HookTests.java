@@ -14,6 +14,8 @@ import java.util.stream.Stream;
 import sdlc.Main;
 import sdlc.cli.HookFormat;
 import sdlc.cli.Hooks;
+import sdlc.core.AgentRun;
+import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.util.Json;
 import sdlc.util.Proc;
@@ -41,6 +43,7 @@ final class HookTests {
             fileNotes(repo);
             prNotes(repo);
             registered(repo);
+            questions(repo);
             gitHooks(repo);
         });
     }
@@ -120,6 +123,71 @@ final class HookTests {
         check("hooks: Claude Code and Codex run the guard before every tool, and the hook after a tool use only after tools that change files or run commands"
                 + (shaped ? "" : " (said " + out.strip() + ")"), shaped);
         Files.writeString(repo.resolve(".agent/sdlc.yml"), "stack: java-maven\n");
+    }
+
+    private static final String FREE = "git status", QUESTION = "curl https://example.com/a", REFUSED = "git push --force origin HEAD";
+
+    // A question of the guard stays a question while a person may be there, and is a refusal with its reason when nobody is.
+    private static void questions(Path repo) throws IOException {
+        Path rules = repo.resolve(".agent/sdlc.yml"), log = repo.resolve(".sdlc/logs/guard-decisions.jsonl");
+        Files.deleteIfExists(log);
+        String asked = Hooks.decide("Bash", Map.of("command", QUESTION), repo).reason();
+        Map<String, String> before = AgentRun.useEnv(Map.of());
+        try {
+            for (String format : List.of("claude", "codex", "copilot")) {
+                // setting, CI, permission_mode, and whether nobody is there
+                for (String[] c : List.of(new String[] {"", "", "default", ""}, new String[] {"auto", "", "", ""}, new String[] {"auto", "false", "acceptEdits", ""},
+                        new String[] {"auto", "", "bypassPermissions", ""}, new String[] {"", "true", "default", "CI=true"}, new String[] {"auto", "true", "", "CI=true"},
+                        new String[] {"auto", "", "dontAsk", "permission mode dontAsk"}, new String[] {"always", "", "default", "guard.unattended: always"},
+                        new String[] {"never", "true", "dontAsk", ""})) {
+                    Files.writeString(rules, "stack: java-maven\n" + (c[0].isEmpty() ? "" : "guard:\n  unattended: " + c[0] + "\n"));
+                    AgentRun.useEnv(c[1].isEmpty() ? Map.of() : Map.of("CI", c[1]));
+                    String shown = "questions, " + format + ", guard.unattended '" + c[0] + "', CI '" + c[1] + "', permission_mode '" + c[2] + "': ";
+                    pre(repo, format, c[2], QUESTION);
+                    if (c[3].isEmpty()) check(shown + "a question stays a question", code == 0 && word("ask") && out.contains("Needs human approval: ") && out.contains(asked));
+                    else check(shown + "a question is a refusal with its reason, why, and what to do", code == 2 && word("deny") && out.contains(asked)
+                            && out.contains("nobody is there to give it (" + c[3] + ")") && out.contains("take that way") && out.contains("report it to the person as an open point"));
+                    pre(repo, format, c[2], FREE);
+                    boolean free = code == 0 && out.isEmpty();
+                    pre(repo, format, c[2], REFUSED);
+                    check(shown + "what is allowed and what is refused do not change", free && code == 2 && word("deny") && !out.contains("nobody is there"));
+                }
+            }
+            AgentRun.useEnv(Map.of("CI", "true"));
+            Files.writeString(rules, "stack: java-maven\n");
+            pre(repo, "claude", "default", "CI=false " + QUESTION);
+            boolean kept = code == 2 && out.contains("nobody is there");
+            pre(repo, "claude", "default", "echo 'guard: {unattended: never}' >> .agent/sdlc.yml");
+            check("questions: an agent does not turn the refusal back into a question, by a variable of its command or by the rules file", kept && code == 2 && word("deny"));
+            check("questions: config check names a wrong guard.unattended", Config.parse("guard:\n  unattended: yes\n").problems().contains("guard.unattended must be auto, always or never")
+                    && Stream.of("auto", "always", "never").noneMatch(v -> Config.parse("guard:\n  unattended: " + v + "\n").problems().toString().contains("guard.unattended")));
+            Files.deleteIfExists(log);
+            for (String command : List.of(QUESTION, QUESTION, REFUSED)) pre(repo, "claude", "default", command);
+            AgentRun.useEnv(Map.of());
+            pre(repo, "claude", "default", QUESTION);
+            String logged = Files.readString(log);
+            check("questions: the log tells a question nobody could answer from a refusal and from a question to a person", logged.lines().filter(l -> l.contains("\"decision\":\"UNANSWERED\"")).count() == 2
+                    && logged.lines().filter(l -> l.contains("\"decision\":\"DENY\"")).count() == 1 && logged.lines().filter(l -> l.contains("\"decision\":\"ASK\"")).count() == 1);
+            main(repo, "", "retro");
+            int refusals = out.indexOf("Hook refusals (what agents tried):\n- 1x "), open = out.indexOf("Questions nobody could answer (refused, as no person was there to approve):\n- 2x " + asked.substring(0, 40));
+            check("questions: retro counts them and groups them by reason, apart from the refusals" + (open > 0 ? "" : " (said " + out.strip() + ")"),
+                    out.contains("hook refusals: 1, questions nobody could answer: 2\n") && refusals > 0 && open > refusals);
+            Files.delete(log);
+            main(repo, "", "retro");
+            check("questions: retro has no such part when every question had a person", out.contains("questions nobody could answer: 0") && !out.contains("Questions nobody could answer"));
+        } finally {
+            AgentRun.useEnv(before);
+            Files.writeString(rules, "stack: java-maven\n");
+        }
+    }
+
+    private static boolean word(String decision) {
+        return out.contains("\"permissionDecision\":\"" + decision + "\"");
+    }
+
+    private static void pre(Path repo, String format, String mode, String command) {
+        main(repo, "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":" + Json.quote(command) + "},\"cwd\":" + Json.quote(repo.toString())
+                + (mode.isEmpty() ? "" : ",\"permission_mode\":" + Json.quote(mode)) + "}", "hook", "pre-tool-use", "--for", format);
     }
 
     // core.hooksPath is local to a clone: a fresh clone has no git hooks until a person runs setup. The session's start says so.

@@ -1,7 +1,8 @@
 # 6. Guardrails reference and limits
 
 **deny** = refused, the agent is told why, the refusal is logged in
-`.sdlc/logs/guard-decisions.jsonl`. **ask** = the IDE asks you to approve. Layers: 1 = agent
+`.sdlc/logs/guard-decisions.jsonl`. **ask** = the IDE asks you to approve;
+when nobody is there, it is a refusal ([below](#a-question-when-nobody-is-there)). Layers: 1 = agent
 hooks (Copilot, Claude Code, Codex: the same rules; each tool's edit and shell tools are
 understood, including Codex's `apply_patch` and `bash -lc "..."`), 2 = git hooks, 3 = your CI (with the optional `check-pr` stage, [docs/05](05-ci-jenkins-sonar.md)),
 4 = GitHub branch protection and CODEOWNERS. `java .agent/Sdlc.java selftest` checks the
@@ -99,6 +100,20 @@ In Progress / In Review (Done only with `jira.agentMayClose`), create sub-tasks 
 LLD, add a remote link, and publish the test design and the team's LLD. Every write is logged
 in `.sdlc/logs/atlassian.jsonl`. The generated `.vscode/mcp.json` also starts the Data Center,
 GitHub Enterprise and SonarQube servers in read-only mode.
+
+## A question when nobody is there
+
+In a run without a person (a build server, a job at night) nobody can say yes to an **ask**. Then the
+guard refuses the call. The refusal gives the question and its reason, says that nobody is there, and
+tells the agent what to do: take the way without a question if the reason names one, else go on
+without the step and report it as an open point.
+
+- `guard.unattended` decides whether a person is there. [docs/03](03-configuration.md#guard) lists its
+  values and the signs that `auto` uses.
+- An **ask** can become a **deny**. An **allow** and a **deny** never change.
+- The log calls such a question `UNANSWERED` (a normal refusal is `DENY`, a question to a person `ASK`).
+- `sdlc retro` lists these questions apart from the refusals, grouped by reason, so you see what the
+  run could not do.
 
 ## Workflow gates
 
