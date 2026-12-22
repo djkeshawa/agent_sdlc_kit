@@ -30,9 +30,9 @@ HOME = os.path.realpath(os.path.expanduser("~"))
 def in_home(path):
     """The real path, links followed. This script copies tokens, so it works only inside the home folder of the person who runs it."""
     real = os.path.realpath(path)
-    if not real.startswith(HOME + os.sep):
-        sys.exit(f"{path} is outside your home folder ({HOME}). Use a project and a configuration file inside it.")
-    return real
+    if real.startswith(HOME + os.sep):
+        return real
+    raise SystemExit(f"{path} is outside your home folder ({HOME}). Use a project and a configuration file inside it.")
 
 
 def read_env(path):
