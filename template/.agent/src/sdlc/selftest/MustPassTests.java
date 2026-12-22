@@ -192,15 +192,17 @@ final class MustPassTests {
     // A folder is named only when a script there would run: not when the repository itself lies there, and not on another user's repository.
     private static void scratchNotNamed(TestRepo repos) throws IOException {
         if (java.io.File.separatorChar == '\\') return;
-        Path user = Path.of("/tmp/claude-" + Files.getAttribute(repos.temp("sdlc-owner"), "unix:uid")), session = user.resolve("selftest-" + System.nanoTime()), inside = session.resolve("scratchpad");
+        String id = "selftest-" + System.nanoTime();
+        Path user = Path.of("/tmp/claude-" + Files.getAttribute(repos.temp("sdlc-owner"), "unix:uid")), session = user.resolve(id), inside = session.resolve("scratchpad");
         boolean made = !Files.exists(user);
         try {
             Files.createDirectories(inside);
-            for (Path root : List.of(inside, Path.of("/tmp"))) {
+            Path itself = inside.toRealPath(); // on macOS /tmp is a link, and the tool's root is a real path
+            for (Path root : List.of(itself, Path.of("/tmp").toRealPath())) {
                 sdlc.guard.Guard g = new sdlc.guard.Guard(root, sdlc.core.Ctx.cfg, root, new sdlc.guard.GitCli(root), () -> null, null);
-                g.session(session.getFileName().toString());
+                g.session(id);
                 String said = g.shell.check("python3 -c 'import os'").reason();
-                check("scratch folder named: none when the repository is " + (root.equals(inside) ? "that folder" : "/tmp, owned by another user or above it"), said.contains("inline code") && !said.contains(inside.toString()));
+                check("scratch folder named: none when the repository is " + (root.equals(itself) ? "that folder" : "/tmp, owned by another user or above it"), said.contains("inline code") && !said.contains(inside.toString()));
             }
         } finally {
             Files.deleteIfExists(inside);
