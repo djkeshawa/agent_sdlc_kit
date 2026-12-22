@@ -474,6 +474,7 @@ final class OnePageTests {
                     .equals(Verify.proof("PROJ-41").refusal()));
             write(r, "checks/build/proof.t", "fixed: needs FIX\n");
             check("proof: the proving test as verify ran it opens the gate again", Verify.proof("PROJ-41").refusal() == null);
+            proofGroup(r, again);
             Map<String, Object> unkept = new java.util.LinkedHashMap<>(Verify.last());
             Map<Object, Object> measured = new java.util.LinkedHashMap<>(proofMap());
             measured.remove("proofFiles");
@@ -556,6 +557,35 @@ final class OnePageTests {
                 }
             }
         }
+    }
+
+    private static void proofGroup(Path r, String again) throws IOException {
+        List<List<String>> lookups = new java.util.ArrayList<>();
+        String other = "checks/build/second proof.t";
+        write(r, other, "another: needs FIX\n");
+        verify();
+        Proc.watch(cmd -> { if (cmd.contains("hash-object")) lookups.add(cmd); });
+        try {
+            check("proof: one tree hash and one Git read cover all proving tests, including a space in the path",
+                    proofMap().get("proofFiles") instanceof Map<?, ?> files && files.size() == 2
+                    && Verify.proof("PROJ-41").refusal() == null && lookups.size() == 2);
+        } finally {
+            Proc.watch(null);
+        }
+        write(r, other, "another: pass\n");
+        String changed = "PROJ-41 takes the one-page route, and " + other + ", the test file that failed before the change and passed after it, changed after verify ran it" + again;
+        check("proof: a later file with different contents is still named", Verify.current() && changed.equals(Verify.proof("PROJ-41").refusal()));
+        Files.delete(r.resolve(other));
+        check("proof: a missing test after another is named", Verify.current()
+                && ("PROJ-41 takes the one-page route, and " + other + ", the test file that failed before the change and passed after it, was deleted after verify ran it" + again)
+                .equals(Verify.proof("PROJ-41").refusal()));
+        write(r, "checks/build/proof.t", "fixed: pass\n");
+        check("proof: an earlier change takes precedence over a later deletion",
+                changed.replace(other, "checks/build/proof.t").equals(Verify.proof("PROJ-41").refusal()));
+        write(r, "checks/build/proof.t", "fixed: needs FIX\n");
+        Files.createDirectory(r.resolve(other));
+        check("proof: Git cannot read the group, so the gate reports the unreadable file", changed.equals(Verify.proof("PROJ-41").refusal()));
+        Files.delete(r.resolve(other));
     }
 
     private static Map<?, ?> proofMap() {

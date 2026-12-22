@@ -158,14 +158,31 @@ public final class Verify {
     private static String proofGone(String story, Object kept) {
         String route = story + " takes the one-page route, and ", again = ": run java .agent/Sdlc.java verify again.";
         if (!(kept instanceof Map<?, ?> files) || files.isEmpty()) return route + "verify did not keep which test file failed before the change and passed after it" + again;
+        // Only hash the prefix before a missing file. A change earlier in that prefix still comes first.
+        List<String> paths = files.keySet().stream().map(String::valueOf)
+                .takeWhile(path -> Files.exists(Ctx.root.resolve(path), LinkOption.NOFOLLOW_LINKS)).toList();
+        List<String> ids = proofIds(paths);
+        int index = 0;
         for (Map.Entry<?, ?> e : files.entrySet()) {
             String path = String.valueOf(e.getKey());
             String where = route + path + ", the test file that failed before the change and passed after it, ";
-            if (!Files.exists(Ctx.root.resolve(path), LinkOption.NOFOLLOW_LINKS)) return where + "was deleted after verify ran it" + again;
-            Proc now = Proc.run(Ctx.root, "git", "hash-object", "--", path);
-            if (!now.ok() || !now.out().strip().equals(String.valueOf(e.getValue()))) return where + "changed after verify ran it" + again;
+            if (index == paths.size()) return where + "was deleted after verify ran it" + again;
+            String expected = String.valueOf(e.getValue());
+            // An incomplete group (e.g. a command-line limit) still needs a verdict per file.
+            boolean same = ids.size() == paths.size() ? ids.get(index).equals(expected)
+                    : paths.size() > 1 && proofIds(List.of(path)).equals(List.of(expected));
+            if (!same) return where + "changed after verify ran it" + again;
+            index++;
         }
         return null;
+    }
+
+    private static List<String> proofIds(List<String> paths) {
+        if (paths.isEmpty()) return List.of();
+        List<String> cmd = new ArrayList<>(List.of("git", "hash-object", "--"));
+        cmd.addAll(paths);
+        Proc hashes = Proc.run(Ctx.root, cmd.toArray(String[]::new));
+        return hashes.ok() ? hashes.out().lines().toList() : List.of();
     }
 
     // What the tests that ran show, in words: none of it is a test that fails before the change and passes after it.

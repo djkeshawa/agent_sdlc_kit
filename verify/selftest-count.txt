@@ -110,4 +110,5 @@
 # The status command scans current files only once.
 # Shared publication rules and the reason for a test failure.
 # Draft assumptions, delegated choices and early alternatives.
-5702
+# Grouped proving tests, changed contents, order, missing and unreadable files.
+5707
