@@ -24,6 +24,15 @@ import urllib.error
 import urllib.request
 
 KIT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+HOME = os.path.realpath(os.path.expanduser("~"))
+
+
+def in_home(path):
+    """The real path, links followed. This script copies tokens, so it works only inside the home folder of the person who runs it."""
+    real = os.path.realpath(path)
+    if real.startswith(HOME + os.sep):
+        return real
+    raise SystemExit(f"{path} is outside your home folder ({HOME}). Use a project and a configuration file inside it.")
 
 
 def read_env(path):
@@ -67,8 +76,8 @@ def main():
     parser.add_argument("conf")
     parser.add_argument("--stack", default="node", choices=["node", "java-maven"])
     args = parser.parse_args()
-    app = os.path.abspath(args.app)
-    conf = read_env(args.conf)
+    app = in_home(args.app)
+    conf = read_env(in_home(args.conf))
     site, project = conf["SDLC_LIVE_SITE"].rstrip("/"), conf["SDLC_LIVE_PROJECT"]
     space, parent = conf["SDLC_LIVE_SPACE"], conf["SDLC_LIVE_PARENT"]
     env = read_env(conf["SDLC_LIVE_ENV"])

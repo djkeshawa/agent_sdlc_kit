@@ -408,7 +408,7 @@ maven_path() {
 n=0
 run() {
   n=\$((n + 1))
-  docker run --rm --name "sdlc-verify-\$\$-\$n" --label "sdlc-verify=$work" -u "\$(id -u):\$(id -g)" -e HOME=/tmp/home \${SDLC_E2E_DOCKER_ENV:-} -v "$cache/m2/repository:/m2" -v "$work/bin/settings.xml:/settings.xml:ro" -v "\$PWD:\$PWD" -w "\$PWD" \\
+  docker run --rm --name "sdlc-verify-\$\$-\$n" --label "sdlc-verify=$work" -u "\$(id -u):\$(id -g)" -e HOME=/tmp/home \${SDLC_E2E_DOCKER_ENV:-} -v "$cache/m2/repository:/m2" -v "$work/bin/settings.xml:/settings.xml:ro" -v "$work:$work" -v "\$PWD:\$PWD" -w "\$PWD" \\
     --entrypoint mvn $maven_image -Dmaven.repo.local=/m2 -s /settings.xml "\$@"
 }
 out=\$(mktemp)
