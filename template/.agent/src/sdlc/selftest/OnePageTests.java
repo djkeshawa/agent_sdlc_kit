@@ -13,6 +13,7 @@ import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.Work;
 import sdlc.workflow.Approvals;
+import sdlc.workflow.Gates;
 import sdlc.workflow.Verify;
 import sdlc.workflow.Workflow;
 
@@ -498,11 +499,18 @@ final class OnePageTests {
             sdlc.core.Trusted.env = v -> sdlc.core.Trusted.BASE_VARIABLES.contains(v) ? null : runner.apply(v); // a CI runner's own base is not this project's
             try {
                 check("proof: check-pr prints the warning", sdlc.workflow.Checks.prPolicy(null, false).warns().contains(unclear));
+                var gate = Gates.readiness("PROJ-41", null);
+                check("proof: status reports the current build and its warning without making it a refusal",
+                        gate.build().current() && unclear.equals(gate.build().warning()) && !gate.problems().contains(unclear));
             } finally {
                 sdlc.core.Trusted.env = runner;
             }
 
             Files.delete(r.resolve("checks/slow.t"));
+            var changed = Gates.readiness("PROJ-41", null);
+            check("proof: the next status drops the obsolete warning and refuses the changed tree",
+                    !changed.build().current() && changed.build().warning() == null
+                            && changed.problems().stream().anyMatch(p -> p.contains("the build was not verified")));
             write(r, "checks/bug.t", "kept: pass\n");
             write(r, "src/bill.test.js", "test('rollover', () => {})\n");
             verify(r);
@@ -549,7 +557,7 @@ final class OnePageTests {
     }
 
     private static List<String> gate() {
-        return sdlc.workflow.Gates.prProblems("PROJ-41", null);
+        return Gates.prProblems("PROJ-41", null);
     }
 
     private static String verify(Path r) {

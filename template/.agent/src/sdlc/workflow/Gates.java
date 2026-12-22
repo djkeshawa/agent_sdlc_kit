@@ -32,6 +32,12 @@ public final class Gates implements Gate {
     }
 
     public static List<String> prProblems(String story, String title) {
+        return readiness(story, title).problems();
+    }
+
+    public record Readiness(Verify.Proof build, List<String> problems) {}
+
+    public static Readiness readiness(String story, String title) {
         List<String> out = new ArrayList<>();
         Map<String, Object> state = Work.state(story);
         Map<String, Object> tasks = Work.tasks(state);
@@ -55,12 +61,11 @@ public final class Gates implements Gate {
             }
         }
         if (!Git.dirtyFiles().isEmpty()) out.add("uncommitted changes: commit or discard them");
-        if (!Verify.current()) out.add("the build was not verified for the current files (java .agent/Sdlc.java verify)");
-        String unproved = Verify.proof(story).refusal();
-        if (unproved != null) out.add(unproved);
-        Checks.Result policy = Checks.prPolicy(title, true);
-        out.addAll(policy.fails());
-        return out;
+        Verify.Proof build = Verify.proof(story);
+        if (!build.current()) out.add("the build was not verified for the current files (java .agent/Sdlc.java verify)");
+        if (build.refusal() != null) out.add(build.refusal());
+        out.addAll(Checks.prFailures(title, true));
+        return new Readiness(build, out);
     }
 
     static Map<String, Object> last(List<Object> rounds) {

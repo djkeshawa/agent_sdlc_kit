@@ -49,12 +49,14 @@ public final class Status {
 
     public static int run() {
         System.out.println(text());
-        System.out.println("Build verified for the current files: " + (Verify.current() ? "yes" : "no (java .agent/Sdlc.java verify)"));
         String story = Work.currentStory();
-        if (!story.isEmpty()) {
-            var problems = Gates.prProblems(story, null);
+        var gate = story.isEmpty() ? null : Gates.readiness(story, null);
+        boolean verified = gate == null ? Verify.current() : gate.build().current();
+        System.out.println("Build verified for the current files: " + (verified ? "yes" : "no (java .agent/Sdlc.java verify)"));
+        if (gate != null) {
+            var problems = gate.problems();
             System.out.println(problems.isEmpty() ? "PR gate: READY" : "PR gate: not ready\n  - " + String.join("\n  - ", problems));
-            String warning = Verify.proof(story).warning();
+            String warning = gate.build().warning();
             if (warning != null) System.out.println("WARN  " + warning);
         }
         return 0;

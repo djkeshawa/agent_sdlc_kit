@@ -106,4 +106,5 @@
 # The team's saved solution and slice come from the same read.
 # Then 4 for recently published and moved pages during discovery.
 # Preserve creative freedom and refine the result before review.
-5692
+# The build and one-page evidence agree on current and stale files.
+5694

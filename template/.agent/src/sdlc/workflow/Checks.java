@@ -73,11 +73,20 @@ public final class Checks {
         return prPolicy(title, withTrace, "");
     }
 
-    // In a pull request build the rules are the base branch tip's: a pull request cannot loosen the rules it is judged by.
     public static Result prPolicy(String title, boolean withTrace, String declaredStory) {
+        return prPolicy(title, withTrace, declaredStory, true);
+    }
+
+    // The gates check the build themselves and use only failures. Don't hash the tree for a discarded warning.
+    public static List<String> prFailures(String title, boolean withTrace) {
+        return prPolicy(title, withTrace, "", false).fails();
+    }
+
+    // In a pull request build the rules are the base branch tip's: a pull request cannot loosen the rules it is judged by.
+    private static Result prPolicy(String title, boolean withTrace, String declaredStory, boolean proofWarning) {
         sdlc.core.Config own = Ctx.cfg;
         try {
-            Result r = policy(title, withTrace, declaredStory);
+            Result r = policy(title, withTrace, declaredStory, proofWarning);
             // Each line on one line of printable signs: a changed file's name, a commit subject or the title may hold a line break.
             for (List<String> lines : List.of(r.passes(), r.fails(), r.warns())) lines.replaceAll(SafeOut::oneLine);
             return r;
@@ -86,7 +95,7 @@ public final class Checks {
         }
     }
 
-    private static Result policy(String title, boolean withTrace, String declaredStory) {
+    private static Result policy(String title, boolean withTrace, String declaredStory, boolean proofWarning) {
         List<String> passes = new ArrayList<>(), fails = new ArrayList<>(), warns = new ArrayList<>();
         Result result = new Result(passes, fails, warns);
         String base = Git.base();
@@ -236,7 +245,7 @@ public final class Checks {
         warns.addAll(contracts.warns());
         List<String> guardrails = files.stream().filter(Glob.matching(Ctx.cfg.list("paths.protected"))).toList();
         if (!guardrails.isEmpty()) warns.add(guardrails.size() + " guardrail file(s) changed (CODEOWNERS review required)");
-        String unproved = story.isEmpty() ? null : Verify.proof(story).warning();
+        String unproved = proofWarning && Verify.onePage(story) ? Verify.proof(story).warning() : null;
         if (unproved != null) warns.add(unproved);
         if (withTrace && !story.isEmpty()) {
             List<String> trace = Trace.problems(story);

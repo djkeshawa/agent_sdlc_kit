@@ -107,15 +107,19 @@ public final class Verify {
         return p;
     }
 
-    /** What verify measured of a one-page story's tests for the current files: a refusal of the PR gate, a warning, or neither (null). */
-    public record Proof(String refusal, String warning) {}
+    /** One view of the build and, for a one-page story, the evidence for its tests. */
+    public record Proof(boolean current, String refusal, String warning) {
+        private Proof(String refusal, String warning) { this(true, refusal, warning); }
+    }
 
     // In this order: a proof measured against another base than the one verify measures against now refuses; a test that fails before the change
     // and passes after it opens the gate while its test file is as verify ran it; a test not judged, a test file no runner here runs or an engine
     // that failed warns; anything else refuses, also a change with no test. A verify.json of a version that kept no base is read without that check.
     public static Proof proof(String story) {
-        if (!onePage(story) || !current()) return new Proof(null, null);
-        if (!(last().get("proof") instanceof Map<?, ?> m)) return new Proof("verify did not run the tests of " + story + " before and after the change: run java .agent/Sdlc.java verify", null);
+        Map<String, Object> build = last();
+        if (!matches(build)) return new Proof(false, null, null);
+        if (!onePage(story)) return new Proof(null, null);
+        if (!(build.get("proof") instanceof Map<?, ?> m)) return new Proof("verify did not run the tests of " + story + " before and after the change: run java .agent/Sdlc.java verify", null);
         String moved = moved(story, m.get("base"));
         if (moved != null) return new Proof(moved, null);
         if (m.get("stopped") != null) return new Proof("verify could not run the tests of " + story + " before and after the change: "
@@ -179,7 +183,11 @@ public final class Verify {
     }
 
     public static boolean current() {
-        return fingerprint().equals(String.valueOf(last().get("fingerprint")));
+        return matches(last());
+    }
+
+    private static boolean matches(Map<String, Object> build) {
+        return build.get("fingerprint") instanceof String saved && saved.equals(fingerprint());
     }
 
     // Keep the raw bytes Git holds. A name that is no UTF-8, or that this locale cannot spell

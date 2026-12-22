@@ -151,7 +151,7 @@ public final class GitHooks {
             else pushesBranch = true;
         }
         if (errors.isEmpty() && pushesBranch) {
-            errors.addAll(Checks.prPolicy(null, false).fails());
+            errors.addAll(Checks.prFailures(null, false));
             if (errors.isEmpty() && !Verify.current()) {
                 System.out.println("[sdlc] the build was not verified for these files; running it now");
                 if (Verify.run() != 0) errors.add("The build failed. Fix it before pushing.");
