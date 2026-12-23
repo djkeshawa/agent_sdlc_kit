@@ -56,6 +56,7 @@ final class PageVersionTests {
             newVersion("the one page", "PROJ-1");
             newVersion("the full route", "PROJ-2");
             parentsPage();
+            eachTask();
             byHand();
         });
     }
@@ -130,12 +131,36 @@ final class PageVersionTests {
         check("a parent's page: another page is no version of it", w.tasks.create("PROJ-4") == 0 && problems("PROJ-3").size() == 1);
     }
 
+    // With a review per task, the review of one task says nothing about another one's code against the new page.
+    private static void eachTask() throws IOException {
+        String story = "PROJ-6", other = "PROJ-998";
+        tracker.types.put(story, "Bug");
+        Ctx.cfg = Config.parse(RULES + "loops:\n  review: {each: task}\n");
+        String task = started(story);
+        review(task, "APPROVE");
+        publish(story, "50.00 EUR ships free");
+        approve(story);
+        w.tasks.create(story);
+        Map<String, Object> state = Work.state(story);
+        Work.taskState(state, other).put("status", "started");
+        Work.save(story, state);
+        openPullRequest(story);
+        String behind = task + ": the page changed to v2 after the last review (" + head().substring(0, 7) + "): review the current HEAD against it";
+        check("a review per task: the review of another task does not cover this one", review(other, "APPROVE") == 0 && problems(story).equals(List.of(behind))
+                && Asserts.shell("git push origin HEAD").reason().contains(behind));
+        check("a review per task: its own review does", review(task, "APPROVE") == 0 && problems(story).isEmpty() && !Asserts.shell("git push origin HEAD").denied());
+        Ctx.cfg = Config.parse(RULES);
+    }
+
     // Saved in Confluence, not through the tool: nothing here records it, so only check-pr, which reads the page, can see it.
     private static void byHand() throws IOException {
         String story = "PROJ-5";
         tracker.types.put(story, "Bug");
         started(story);
         String id = Json.str(Work.state(story), "lld.id");
+        wiki.read = p -> new sdlc.workflow.Wiki.Page(p.id(), p.title(), p.space(), p.version(), p.storage() + "<ac:inline-comment-marker/>", p.url(), p.author());
+        check("a mark Confluence keeps in the same version is no new page", checked().fails().isEmpty());
+        wiki.read = p -> p;
         wiki.edit(id, "<p>49.99 EUR pays</p>", "someone");
         check("edited by hand: the gates do not see it, check-pr does", problems(story).isEmpty() && checked().fails().size() == 1
                 && checked().fails().get(0).startsWith("the LLD of PROJ-5 is at v2, but its tasks were made from v1."));

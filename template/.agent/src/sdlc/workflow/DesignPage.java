@@ -2,6 +2,8 @@ package sdlc.workflow;
 
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 import sdlc.core.Ctx;
@@ -53,7 +55,8 @@ final class DesignPage {
         String made = "v" + Json.str(lld, "version");
         try {
             Wiki.Page now = w.wiki.page(Json.str(lld, "id"));
-            if (Approvals.hash(now.storage()).equals(lld.get("hash"))) result.passes().add("The LLD of " + story + " is still the one its tasks were made from (" + made + ")");
+            // Confluence gives each edit a version of its own. Text that differs within one is a mark it keeps in the page, such as a comment's place.
+            if (number(now.version()) == number(lld.get("version")) || Approvals.hash(now.storage()).equals(lld.get("hash"))) result.passes().add("The LLD of " + story + " is still the one its tasks were made from (" + made + ")");
             else result.fails().add(old(story, lld, String.valueOf(now.version())));
         } catch (RuntimeException e) {
             result.warns().add(SafeOut.oneLine("the LLD of " + story + " could not be read, so it is not known whether it changed since its tasks were made from " + made + ": " + e.getMessage()));
@@ -66,6 +69,21 @@ final class DesignPage {
         Instant changed = instant(lld.get(CHANGED)), reviewed = instant(review.get("at"));
         if (changed == null || reviewed != null && reviewed.isAfter(changed)) return null;
         return "the page changed to v" + Json.str(lld, "version") + " after the last review (" + review.get("commit") + ")";
+    }
+
+    /** Why the tasks' last reviews do not cover the page the tasks have now, with the tasks it holds for when it is not all of them; null when they do.
+     *  Each task counts: with loops.review.each: task a review of one task says nothing about another. */
+    static String unread(Map<String, Object> state) {
+        List<String> behind = new ArrayList<>();
+        String why = null;
+        for (var task : Work.tasks(state).entrySet()) {
+            Map<String, Object> last = Gates.last(Work.list(Json.obj(task.getValue()), "reviews"));
+            String changed = last.isEmpty() ? null : changedAfter(state, last);
+            if (changed == null) continue;
+            behind.add(task.getKey());
+            why = changed;
+        }
+        return why == null ? null : (behind.size() == Work.tasks(state).size() ? "" : String.join(", ", behind) + ": ") + why + ": review the current HEAD against it";
     }
 
     private static String old(String story, Map<String, Object> lld, String now) {

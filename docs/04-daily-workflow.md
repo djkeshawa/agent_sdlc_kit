@@ -311,8 +311,8 @@ turns a test off on the added test lines, no secrets, scenario links checked, no
 
 The gate also looks at the LLD. When `docs publish` made a newer version than the one the tasks
 came from, it refuses until a person approved that version and `tasks create` took it. The last
-review must then be newer than that: a page that says 50 EUR is not met by code that was
-reviewed against 100 EUR. If the code is right for the new page as it is, the reviewer may
+review of every task must then be newer than that: a page that says 50 EUR is not met by code
+that was reviewed against 100 EUR. If the code is right for the new page as it is, the reviewer may
 review the same commit again. With a pull request open, an agent's push waits for the same.
 A page edited by hand in Confluence is seen by `check-pr` on your machine, which reads the live
 page, and by `task start`. If Confluence does not answer, `check-pr` prints a WARN line.

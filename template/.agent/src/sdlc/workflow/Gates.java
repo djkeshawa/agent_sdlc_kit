@@ -17,7 +17,6 @@ import sdlc.util.Json;
 
 public final class Gates implements Gate {
     private static final Gate FOR_GUARD = new Gates();
-    private static final String REVIEW_IT = ": review the current HEAD against it";
 
     private Gates() {}
 
@@ -57,8 +56,8 @@ public final class Gates implements Gate {
         if (lastReview != null && !Loops.sameCommit(lastReview, head)) {
             out.add("commits were added after the last review (" + lastReview.get("commit") + "); review the current HEAD");
         }
-        String changed = lastReview == null ? null : DesignPage.changedAfter(state, lastReview);
-        if (changed != null) out.add(changed + REVIEW_IT);
+        String unread = DesignPage.unread(state);
+        if (unread != null) out.add(unread);
         if (qaRequired(state)) {
             Map<String, Object> last = last(Work.list(state, "qa"));
             if (!"PASS".equals(last.get("verdict")) || !Loops.sameCommit(last, head)) {
@@ -131,9 +130,9 @@ public final class Gates implements Gate {
             if (outgrown != null) return Decision.deny(outgrown);
             String newer = DesignPage.newer(story, state);
             if (newer != null) return Decision.deny(newer);
+            String unread = DesignPage.unread(state);
+            if (unread != null) return Decision.deny(unread + ".");
             Map<String, Object> last = lastReview(state);
-            String changed = last == null ? null : DesignPage.changedAfter(state, last);
-            if (changed != null) return Decision.deny(changed + REVIEW_IT + ".");
             if (last == null || !"APPROVE".equals(last.get("verdict")) || !Loops.sameCommit(last, Git.head())) {
                 return Decision.deny("this branch has an open pull request: every fix is reviewed before it is pushed. Run the reviewer on the current HEAD first.");
             }

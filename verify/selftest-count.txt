@@ -159,4 +159,5 @@
 # so 6617 not as root and 6614 here.
 # An outage is not the full route, the next step at publish, spaces on Data Center, braces of paths.fullRoute, the author's file: 15 checks,
 # so 6632 not as root and 6629 here.
-6629
+# A changed page is read by a review of every task, a mark in the same version is no change, a brace never closed: 5 checks.
+6634

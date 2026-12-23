@@ -325,6 +325,8 @@ final class OnePageTests {
             said.err.clear();
             check("small story: tasks create decides from the approved page, and makes no task for a scope that hides a build file", w.tasks.create("PROJ-64") == 1
                     && err().contains("services/a/core/app/pom.xml (paths.ask") && Work.tasks(Work.state("PROJ-64")).isEmpty());
+            publish("PROJ-64", List.of(BILL + "{Units.java"));
+            check("small story: a scope with a brace that never closes is not known to be small, and is named", !lastComment("PROJ-64").contains("only approval") && err().contains(BILL + "{Units.java"));
             StringBuilder many = new StringBuilder(BILL + "{Part0");
             for (int i = 1; i <= 2000; i++) many.append(",Part").append(i);
             publish("PROJ-64", List.of(many + "}.java"));
@@ -370,7 +372,7 @@ final class OnePageTests {
                     gradle.properties app/gradle.properties buildSrc/src/main/java/X.java app/settings.gradle.kts settings.gradle p/package-lock.json p/yarn.lock p/pnpm-lock.yaml
                     pnpm-workspace.yaml Dockerfile p/Dockerfile.dev
                     p/OIDCConfig.java p/OidcConfig.java p/MyOIDCFilter.java p/oidc.ts p/oidc/client.ts p/KeycloakConfig.java p/keycloak.ts p/ApiKeyFilter.java p/apiKey.ts p/api-key.ts p/API_KEY.ts
-                    p/SignInController.java p/signIn.ts p/sign-in.tsx p/useSignIn.ts p/RoleGuard.java p/AdminRoleGuard.java p/role.guard.ts p/roles.guard.ts p/admin.role.guard.ts
+                    p/SignInController.java p/signin.ts p/SigninForm.tsx app/sign-in/page.tsx compose.yml GNUmakefile p/signIn.ts p/sign-in.tsx p/useSignIn.ts p/RoleGuard.java p/AdminRoleGuard.java p/role.guard.ts p/roles.guard.ts p/admin.role.guard.ts
                     p/AUTH.java p/AUTH_RULES.java p/BASIC_AUTH.java
                     Jenkinsfile ci/Jenkinsfile.release docker-compose.yml p/docker-compose.dev.yaml Makefile next.config.js web/next.config.mjs""".strip().split("\\s+")) {
                 publish("PROJ-64", List.of(f));
@@ -379,7 +381,7 @@ final class OnePageTests {
             publish("PROJ-64", List.of("""
                     p/Author.java p/AuthorService.java p/AuthoringTool.java p/authors.ts p/authors/list.ts p/author.ts p/SecuritiesTrade.java p/Tokenizer.java p/Pricing.java p/Order.java p/Invoice.java
                     p/Refund.java p/Units.java p/Processor.java p/Lesson.java p/OracleClient.java p/ORACLEClient.java p/Diameter.java p/Corset.java p/LogInterceptor.java p/BlogInput.java
-                    p/TokenBucket.java p/ParoleGuardian.java p/roleGuardian.ts p/AssignInvoice.java p/DesignInput.java p/SignInput.java p/design-input.ts p/VoidCheck.java p/voidCommand.ts p/AUTHORS.java p/SessionPlanner.java p/orders.ts p/middlewareList.ts README.md AUTHORS.md docs/security/rules.md docs/auth.md docs/db/schema.sql""".strip().split("\\s+")));
+                    p/TokenBucket.java p/ParoleGuardian.java p/roleGuardian.ts p/AssignInvoice.java p/Signing.java p/designing.ts p/compose.ts p/DesignInput.java p/SignInput.java p/design-input.ts p/VoidCheck.java p/voidCommand.ts p/AUTHORS.java p/SessionPlanner.java p/orders.ts p/middlewareList.ts README.md AUTHORS.md docs/security/rules.md docs/auth.md docs/db/schema.sql""".strip().split("\\s+")));
             check("small story: on " + stack + " the names of paths.fullRoute need the full route, and ordinary names and texts under docs/ do not", lastComment("PROJ-64").contains("only approval"));
         }
         Ctx.cfg = Config.parse(SMALL + "paths:\n  fullRoute+: [\"!**/legacy/**\", \"**/legacy/Keys.java\"]\n");
