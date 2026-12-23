@@ -392,11 +392,12 @@ final class PromptTests {
                 read(repo.resolve(".claude/agents/author.md")).contains("Never run /story and never start another `author` agent."));
         int words = read(kit.resolve(".github/agents/author.agent.md")).strip().split("\\s+").length;
         check("prompts: the author's file has at most 450 words (" + words + ")", words > 1 && words <= 450);
-        String defaults = read(kit.resolve(".agent/src/sdlc/core/Defaults.java")), shipped = read(kit.resolve(".agent/sdlc.yml"));
+        // Git for Windows checks the kit out with \r\n.
+        List<String> defaults = read(kit.resolve(".agent/src/sdlc/core/Defaults.java")).lines().map(String::strip).toList(), shipped = read(kit.resolve(".agent/sdlc.yml")).lines().toList();
         for (Path f : list(kit.resolve(".github/agents"), ".agent.md")) {
             String name = sdlc.util.Fs.name(f).replace(".agent.md", "");
             check("prompts: " + name + " has a model setting in the defaults and in the shipped sdlc.yml",
-                    defaults.contains(" " + name + ": {model: \"\"}\n") && shipped.contains("\n  " + name + ": {model: \"\"}"));
+                    defaults.contains(name + ": {model: \"\"}") && shipped.stream().anyMatch(l -> l.startsWith("  " + name + ": {model: \"\"}")));
         }
     }
 
