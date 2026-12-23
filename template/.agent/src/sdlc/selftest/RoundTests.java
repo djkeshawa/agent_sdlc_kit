@@ -39,6 +39,7 @@ final class RoundTests {
             write(repo, ".agent/sdlc.yml", "stack: java-maven\njira:\n  projectKeys: [PROJ]\nloops:\n  review: {min: 2}\n");
             write(repo, "src/A.java", "class A {}\n");
             git(repo, "init", "-q", "-b", "develop");
+            git(repo, "config", "core.autocrlf", "false"); // else Git for Windows commits CRLF line ends as LF, and there is no change to commit
             commit(repo, "chore(PROJ-7): base");
             Ctx.init(repo);
             Map<String, Object> state = Work.state(STORY);
