@@ -100,10 +100,9 @@ public final class Docs {
     }
 
     // A space that is not there, or that the account may not see, answers a lookup like a space without the page.
-    void needSpaces() {
-        for (String space : searched()) {
-            if (!w.wiki.visible(space)) throw new UsageException("the Confluence space " + space + " is not found or not visible to this account");
-        }
+    String unseenSpace() {
+        for (String space : searched()) if (!w.wiki.visible(space)) return "the Confluence space " + space + " is not found or not visible to this account";
+        return null;
     }
 
     // parents false: the ticket's own page only, as a type of gates.onePage needs.
@@ -348,6 +347,7 @@ public final class Docs {
             if (!only.isEmpty()) w.console.out(only);
             w.console.out("\nApproval (" + gate + "): the approver posts this line as a NEW Jira comment on " + key + ":\n\n    " + line + "\n");
             w.console.out("A comment with the line was added to " + key + " for the approver. Any later page edit needs a new approval.");
+            if (byPage) w.console.out(w.approvals.afterPublish(key, new Doc(type, key, live.id(), title, space, String.valueOf(live.version()), live.url(), true), live, route));
         }
         // Written last: if asking the approver failed, the next publish of the same draft asks again.
         Store.write(record, Store.map("id", page.id(), "version", page.version(), "url", page.url(), "title", title, "sent", sent, "attached", attached));

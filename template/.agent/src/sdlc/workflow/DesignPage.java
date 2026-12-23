@@ -20,12 +20,18 @@ final class DesignPage {
 
     /** What tasks create keeps of the page. */
     static Map<String, Object> taken(Map<String, Object> state, Docs.Doc doc, Wiki.Page page, Instant now) {
-        Map<String, Object> before = Json.map(state.get("lld"));
-        String hash = Approvals.hash(page.storage()), had = Json.str(before, "hash");
-        Map<String, Object> lld = Store.map("key", doc.key(), "id", page.id(), "version", page.version(), "hash", hash, "url", page.url());
-        Object changed = had.isEmpty() || had.equals(hash) ? before.get(CHANGED) : now.toString();
+        Map<String, Object> lld = Store.map("key", doc.key(), "id", page.id(), "version", page.version(), "hash", Approvals.hash(page.storage()), "url", page.url());
+        Object changed = changedBy(state, page).isEmpty() ? Json.map(state.get("lld")).get(CHANGED) : now.toString();
         if (changed != null) lld.put(CHANGED, changed);
         return lld;
+    }
+
+    /** What tasks create says when it takes a page with another text than the tasks had; empty when the text is the same or the first. */
+    static String changedBy(Map<String, Object> state, Wiki.Page page) {
+        Map<String, Object> before = Json.map(state.get("lld"));
+        String had = Json.str(before, "hash");
+        return had.isEmpty() || had.equals(Approvals.hash(page.storage())) ? "" : "The page changed since the tasks were made: v" + Json.str(before, "version") + " -> v" + page.version()
+                + ". Bring the change in line with it, then verify and review again.";
     }
 
     /** Why the tasks of a story come from an old version of their page, by what docs publish recorded here; null when they do not. It asks no server. */

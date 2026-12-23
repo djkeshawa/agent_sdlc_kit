@@ -157,4 +157,6 @@
 # The rules on review rounds joined with the one-page route: 6566 not as root, so the floor is 6563.
 # A new version of the design page: approved, taken by tasks create and reviewed before a pull request or a push to one: 51 checks,
 # so 6617 not as root and 6614 here.
-6614
+# An outage is not the full route, the next step at publish, spaces on Data Center, braces of paths.fullRoute, the author's file: 15 checks,
+# so 6632 not as root and 6629 here.
+6629

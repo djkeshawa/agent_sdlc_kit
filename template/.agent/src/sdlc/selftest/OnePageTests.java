@@ -188,8 +188,9 @@ final class OnePageTests {
         tracker.typeDown = true;
         try {
             said.err.clear();
-            check("type not read: the full route, said in one line", cli("PROJ-37", "test-design") == 1
-                    && err().startsWith("Could not read the type of PROJ-37 from Jira (the tracker is down), so it takes the full route: a test design and an LLD.\nNOT APPROVED:"));
+            check("type not read: not checked, try again, and no other command is named", cli("PROJ-37", "test-design") == 1
+                    && err().startsWith("NOT CHECKED: the type of PROJ-37 in Jira could not be checked (the tracker is down).") && err().contains("try again when the server answers") && !err().contains("Next for"));
+            check("type not read: an approved test design still counts", cli("PROJ-30", "test-design") == 0 && out().startsWith("APPROVED: Test design"));
         } finally {
             tracker.typeDown = false;
         }
@@ -217,6 +218,7 @@ final class OnePageTests {
                         + " with exactly one task, and no test design)."));
         publish("PROJ-61", List.of(BILL + "Units.java", "src/test/java/com/acme/bill/UnitsTest.java"));
         String only = "This is the only approval for PROJ-61: a small Story takes the one-page route, so no test design and no QE approval follow.";
+        check("small story: publishing ends with the next step", said.out.get(said.out.size() - 1).equals("Next for PROJ-61: a person approves the page, then /story PROJ-61."));
         check("small story: publishing says the page is the only approval, also to the approver", out().contains(only) && lastComment("PROJ-61").contains(only));
         String byName = "The tool knows an API contract, security, build or database file by its name only: check that the page changes none under another name.";
         check("small story: the approver reads that files are known by their names only", lastComment("PROJ-61").contains(byName));
@@ -237,6 +239,7 @@ final class OnePageTests {
         limitFiles();
         fullRouteChosen();
         failedLookups();
+        visibleSpaces();
         limitBetweenReads();
         Ctx.cfg = Config.parse(ON);
     }
@@ -247,6 +250,8 @@ final class OnePageTests {
 
     private static void tooManyTasks() throws IOException {
         publish("PROJ-63", 2);
+        check("small story, two tasks: publishing ends with the steps of the full route, and does not name /story", said.out.get(said.out.size() - 1)
+                .equals("Next for PROJ-63: /test-design PROJ-63, then a person approves the LLD, then /feature PROJ-63."));
         String note = "PROJ-63 is a Story, but its LLD has 2 tasks. The one-page route takes exactly one, so PROJ-63 also needs an approved test design.";
         check("small story, two tasks: publishing says it needs a test design, also to the approver", out().contains(note) && lastComment("PROJ-63").contains(note)
                 && !lastComment("PROJ-63").contains("only approval"));
@@ -363,14 +368,18 @@ final class OnePageTests {
                     p/schema.sql p/V1.SQL prisma/schema.prisma drizzle/0001_x.ts knexfile.js db/migrations/001.js p/db/changelog/1.xml
                     p/orders.wsdl p/orders.xsd p/openapi.yaml p/OpenApiConfig.java p/orders-asyncapi.json p/b.proto p/schema.graphql p/b.avsc docs/openapi.yaml docs/orders.xsd
                     gradle.properties app/gradle.properties buildSrc/src/main/java/X.java app/settings.gradle.kts settings.gradle p/package-lock.json p/yarn.lock p/pnpm-lock.yaml
-                    pnpm-workspace.yaml Dockerfile p/Dockerfile.dev""".strip().split("\\s+")) {
+                    pnpm-workspace.yaml Dockerfile p/Dockerfile.dev
+                    p/OIDCConfig.java p/OidcConfig.java p/MyOIDCFilter.java p/oidc.ts p/oidc/client.ts p/KeycloakConfig.java p/keycloak.ts p/ApiKeyFilter.java p/apiKey.ts p/api-key.ts p/API_KEY.ts
+                    p/SignInController.java p/signIn.ts p/sign-in.tsx p/useSignIn.ts p/RoleGuard.java p/AdminRoleGuard.java p/role.guard.ts p/roles.guard.ts p/admin.role.guard.ts
+                    p/AUTH.java p/AUTH_RULES.java p/BASIC_AUTH.java
+                    Jenkinsfile ci/Jenkinsfile.release docker-compose.yml p/docker-compose.dev.yaml Makefile next.config.js web/next.config.mjs""".strip().split("\\s+")) {
                 publish("PROJ-64", List.of(f));
                 if (!lastComment("PROJ-64").contains("task T1 may change " + f + " (paths.")) check("small story: on " + stack + " the name " + f + " needs the full route", false);
             }
             publish("PROJ-64", List.of("""
                     p/Author.java p/AuthorService.java p/AuthoringTool.java p/authors.ts p/authors/list.ts p/author.ts p/SecuritiesTrade.java p/Tokenizer.java p/Pricing.java p/Order.java p/Invoice.java
                     p/Refund.java p/Units.java p/Processor.java p/Lesson.java p/OracleClient.java p/ORACLEClient.java p/Diameter.java p/Corset.java p/LogInterceptor.java p/BlogInput.java
-                    p/TokenBucket.java p/SessionPlanner.java p/orders.ts p/middlewareList.ts README.md AUTHORS.md docs/security/rules.md docs/auth.md docs/db/schema.sql""".strip().split("\\s+")));
+                    p/TokenBucket.java p/ParoleGuardian.java p/roleGuardian.ts p/AssignInvoice.java p/DesignInput.java p/SignInput.java p/design-input.ts p/VoidCheck.java p/voidCommand.ts p/AUTHORS.java p/SessionPlanner.java p/orders.ts p/middlewareList.ts README.md AUTHORS.md docs/security/rules.md docs/auth.md docs/db/schema.sql""".strip().split("\\s+")));
             check("small story: on " + stack + " the names of paths.fullRoute need the full route, and ordinary names and texts under docs/ do not", lastComment("PROJ-64").contains("only approval"));
         }
         Ctx.cfg = Config.parse(SMALL + "paths:\n  fullRoute+: [\"!**/legacy/**\", \"**/legacy/Keys.java\"]\n");
@@ -429,11 +438,21 @@ final class OnePageTests {
     private static void failedLookups() throws IOException {
         String full = "PROJ-72 takes the full route, a test design and an LLD: whether it is small could not be checked (";
         tracker.parentsDown = true;
-        check("small story: parents that cannot be read mean the full route", cli("PROJ-72", "test-design") == 1 && err().contains(full + "the parents cannot be read)."));
+        outage("parents that cannot be read", "the parents cannot be read");
         tracker.parentsDown = false;
         wiki.searchDown = true;
-        check("small story: a failed lookup of the solution design means the full route", cli("PROJ-72", "test-design") == 1 && err().contains(full + "the search is down)."));
+        outage("a failed lookup of the solution design", "the search is down");
+        publish("PROJ-77", 1);
+        check("small story, an outage: publishing promises no route", err().startsWith("NOT CHECKED: whether PROJ-77 is small enough") && !out().contains("Next for") && !lastComment("PROJ-77").contains("only approval"));
+        approveLld("PROJ-77");
+        said.err.clear();
+        check("small story, an outage: tasks create makes nothing, so the story is not put on the full route", w.tasks.create("PROJ-77") == 1
+                && err().startsWith("Tasks NOT created. NOT CHECKED: whether PROJ-77 is small enough for one page could not be checked (the search is down).") && !Work.state("PROJ-77").containsKey("route"));
         wiki.searchDown = false;
+        check("small story, after the outage: the same page is a small story's", w.tasks.create("PROJ-77") == 0 && small("PROJ-77"));
+        wiki.titlesDown = true;
+        outage("Confluence down", "the wiki is down");
+        wiki.titlesDown = false;
         for (String space : List.of("QE", "ARCH", "DEV", "PROD")) {
             Ctx.cfg = Config.parse(SMALL.replace("confluence:\n", "confluence:\n  searchSpaces: [PROD]\n"));
             wiki.hidden.add(space);
@@ -445,7 +464,7 @@ final class OnePageTests {
         }
         Ctx.cfg = Config.parse(SMALL);
         tracker.typeDown = true;
-        check("small story: a type that cannot be read means the full route", cli("PROJ-72", "test-design") == 1 && err().startsWith("Could not read the type of PROJ-72"));
+        outage("a type that cannot be read", "the tracker is down");
         tracker.typeDown = false;
         wiki.publish("DEV", "", "PROJ-72 - LLD - pay", "<p>no tasks here</p>");
         check("small story: a page whose tasks cannot be read means the full route", cli("PROJ-72", "test-design") == 1 && err().contains(full + "the approved LLD page has no '# sdlc-tasks' code block)."));
@@ -453,6 +472,25 @@ final class OnePageTests {
         int reads = tracker.typeReads;
         check("small story: with gates.lld optional the route is off and the type is not read", cli("PROJ-73", "test-design") == 1 && tracker.typeReads == reads);
         Ctx.cfg = Config.parse(SMALL);
+    }
+
+    private static void outage(String what, String why) {
+        check("small story, an outage: " + what + ", so nothing is known: try again, and no command of the full route is named", cli("PROJ-72", "test-design") == 1 && err().lines().anyMatch(l -> l.startsWith("NOT CHECKED: "))
+                && err().contains(" could not be checked (" + why + "). This is not the answer that it takes the full route: try again when the server answers.")
+                && !err().contains("Next for") && !err().contains("/test-design") && !out().contains("NOT NEEDED"));
+    }
+
+    // Data Center finds a space by its key, Cloud by a list of keys: an unknown one is an empty list in both.
+    private static void visibleSpaces() {
+        for (String[] site : new String[][] {{"datacenter", "/rest/api/space?spaceKey="}, {"cloud", "/api/v2/spaces?keys="}}) {
+            List<String> asked = new java.util.ArrayList<>();
+            var confluence = new sdlc.integrations.Confluence(Config.parse("jira:\n  deployment: " + site[0] + "\n"), (method, path, body) -> {
+                asked.add(method + " " + path);
+                return sdlc.util.Json.parse(path.endsWith("=DEV%2FA") ? "{\"results\": [{\"id\": 7, \"key\": \"DEV/A\"}]}" : "{\"results\": [], \"size\": 0}");
+            });
+            check("spaces on " + site[0] + ": one that is there is visible, one that is not is not", confluence.visible("DEV/A") && !confluence.visible("GONE")
+                    && asked.equals(List.of("GET " + site[1] + "DEV%2FA", "GET " + site[1] + "GONE")));
+        }
     }
 
     // The route reads the page, the gate reads it again: an approved version with a limit file in its scope, saved in between, makes no task.
@@ -677,6 +715,11 @@ final class OnePageTests {
                 .anyMatch(p -> p.startsWith("gates.onePageSmall names [Story], but gates.lld is optional")));
         check("config check: a type in both lists is refused, in any case", Config.parse(ON + "  onePageSmall: [Story, bug]\n").problems().stream()
                 .anyMatch(p -> p.startsWith("gates.onePage and gates.onePageSmall both name [bug]")));
+        for (String broken : List.of("**/{ledger,vault/**", "**/ledger}/**", "**/}ledger{/**")) {
+            check("config check: a brace of paths.fullRoute that does not match is named: " + broken, Config.parse(SMALL + "paths:\n  fullRoute+: [\"" + broken + "\"]\n").problems().stream()
+                    .anyMatch(p -> p.equals("paths.fullRoute: the braces of " + broken + " do not match, so no file name can be compared with it")));
+        }
+        check("config check: the kit's own paths.fullRoute has no such brace", Config.parse(SMALL).problems().stream().noneMatch(p -> p.contains("paths.fullRoute")));
         check("config check: two lists without a common type are fine", Config.parse(SMALL).problems().stream().noneMatch(p -> p.contains("onePage")));
     }
 

@@ -50,7 +50,8 @@ public final class Gates implements Gate {
             Map<String, Object> t = Json.obj(e.getValue());
             List<Object> reviews = Work.list(t, "reviews");
             if (reviews.size() < min) out.add(e.getKey() + ": " + reviews.size() + " review round(s), at least " + min + " needed");
-            if (!lastApproved(reviews)) out.add(e.getKey() + ": the last review did not approve");
+            String report = Json.str(last(reviews), "file");
+            if (!lastApproved(reviews)) out.add(e.getKey() + ": the last review did not approve" + (report.isEmpty() ? "" : ": its findings are in " + report));
         }
         Map<String, Object> lastReview = lastReview(state);
         if (lastReview != null && !Loops.sameCommit(lastReview, head)) {

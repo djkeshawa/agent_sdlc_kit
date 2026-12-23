@@ -38,6 +38,7 @@ security, build or database file. The tool decides this, not the agent. Start wi
 - Any other answer names the reason, for example `task T1 may change pom.xml (paths.ask)`. The story
   then takes the full route below, as it does when it has a test design already, uses its parent's
   LLD, or belongs to a solution design.
+- `NOT CHECKED:` means that Jira or Confluence did not answer. That is not the full route: try again.
 
 The tool looks again when the page is published, when `tasks create` runs, and before the pull
 request, and again before each fix that is pushed to an open pull request. Those last looks read the
@@ -65,8 +66,12 @@ the approval and once after it:
 The author works in your session, so it does not read the ticket and the code again for each step.
 If it finds later that its approved page is wrong (say the page expects 4.90 where the ticket's rule
 gives 4.95), it corrects the page, publishes it again and stops for a new approval. It does not write
-a test against the wrong value. For a ticket that needs the full route, `/story` says so, names the next command and
-stops. `/design KEY` and then `/feature KEY` still work for a one-page ticket, with more agents.
+a test against the wrong value. When a person changes the page later, also after the pull request is
+open, get the new version approved and type `/story PAY-9` again: it changes the test and the code
+for the new page and has them reviewed again. When a review stops with findings, `sdlc status` names
+the report that holds them, so a new session finds them too. For a ticket that needs the full route,
+`/story` says so, names the next command and stops. `/design KEY` and then `/feature KEY` still work
+for a one-page ticket, with more agents.
 
 ## Before you start
 

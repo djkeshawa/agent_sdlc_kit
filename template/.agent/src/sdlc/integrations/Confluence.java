@@ -14,9 +14,15 @@ import sdlc.workflow.Wiki;
 
 public final class Confluence implements Wiki {
     private final Config cfg;
+    private final Jira.Transport transport;
 
     public Confluence(Config cfg) {
+        this(cfg, null);
+    }
+
+    public Confluence(Config cfg, Jira.Transport transport) {
         this.cfg = cfg;
+        this.transport = transport;
     }
 
     private String auth() {
@@ -27,7 +33,7 @@ public final class Confluence implements Wiki {
     }
 
     private Object call(String method, String path, Object body) {
-        return Http.json(method, cfg.serviceUrl("confluence") + path, auth(), body);
+        return transport != null ? transport.call(method, path, body) : Http.json(method, cfg.serviceUrl("confluence") + path, auth(), body);
     }
 
     @Override

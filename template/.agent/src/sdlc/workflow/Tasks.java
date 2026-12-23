@@ -122,6 +122,7 @@ public final class Tasks {
     // anyway: create a task again although an earlier create may have worked (--create-anyway, after a person checked Jira).
     public int create(String story, boolean anyway) {
         Approvals.Route route = w.approvals.route(story);
+        if (route.unchecked()) return w.console.fail("Tasks NOT created. " + route.note());
         if (!route.note().isEmpty()) w.console.err(route.note());
         if (route.onePage()) w.console.out(story + " is a " + (route.small() ? "small " : "") + route.type() + ": it takes the one-page route (" + route.setting() + "), so no test design is needed.");
         boolean required = !route.onePage() && Ctx.cfg.str("gates.testDesign", "required").equals("required");
@@ -148,6 +149,7 @@ public final class Tasks {
         }
         Map<String, Object> state = Work.state(story);
         if (!lane.isEmpty()) state.put("lane", lane);
+        String newPage = DesignPage.changedBy(state, page);
         state.put("lld", DesignPage.taken(state, lld, page, w.clock.instant()));
         state.put("route", route.onePage() ? "one-page" : "full");
         state.remove(SmallStory.STATE);
@@ -185,6 +187,7 @@ public final class Tasks {
         }
         Work.save(story, state);
         Work.setCurrent(story, "");
+        if (!newPage.isEmpty()) w.console.out(newPage);
         return w.console.done("\n" + tasks.size() + " task(s) for " + story + " from LLD v" + page.version() + (lane.isEmpty() ? "" : ", lane " + lane) + ". Start one with: java .agent/Sdlc.java task start <TASK-KEY>");
     }
 

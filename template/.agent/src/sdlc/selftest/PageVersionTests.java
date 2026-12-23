@@ -81,14 +81,17 @@ final class PageVersionTests {
 
         approve(story);
         check(at + "v2 approved, tasks create not run: still refused", problems(story).equals(List.of(old)));
-        check(at + "tasks create takes v2", w.tasks.create(story) == 0 && checked().fails().isEmpty());
+        said.out.clear();
+        String changed = "The page changed since the tasks were made: v1 -> v2. Bring the change in line with it, then verify and review again.";
+        check(at + "tasks create takes v2, and says that the page changed", w.tasks.create(story) == 0 && said.out.contains(changed) && checked().fails().isEmpty());
+        said.out.clear();
         String unread = "the page changed to v2 after the last review (" + head().substring(0, 7) + "): review the current HEAD against it";
         check(at + "v2 approved, the old code: status asks for a review with the reason, and the guard opens no pull request", problems(story).equals(List.of(unread))
                 && TestOutput.stdout(Status::run).contains("  - " + unread) && Asserts.shell("gh pr create --fill").reason().contains(unread));
         check(at + "v2 approved, the old code: no push to the open pull request", Asserts.shell("git push origin HEAD").reason().contains(unread));
         check(at + "the reviewer reads in status that the whole change is judged again", Gates.summary(story).stream()
                 .anyMatch(l -> l.startsWith("Next review: the page changed to v2 after the last review (") && l.endsWith("Review the whole change against it, not only later commits.")));
-        check(at + "the same version taken again still asks for the review", w.tasks.create(story) == 0 && problems(story).equals(List.of(unread)));
+        check(at + "the same version taken again still asks for the review", w.tasks.create(story) == 0 && said.out.stream().noneMatch(l -> l.contains("page changed")) && problems(story).equals(List.of(unread)));
 
         check(at + "a page whose change needs no code can be reviewed on the same commit", review(task, "APPROVE") == 0 && problems(story).isEmpty());
         check(at + "a second review on that commit is a duplicate again", review(task, "APPROVE") == 1);
