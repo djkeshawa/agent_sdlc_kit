@@ -146,4 +146,5 @@
 # A small story on the one-page route: the limits of its page and of its real change, and every way back to the full route.
 # The author of the one-page route: its rules, its length, its command in the session, and a model setting for every agent.
 # A small story: names of limit files, a push to an open pull request, spaces that cannot be seen, submodules and braces.
-6514
+# The three lines above, joined with main: 6280 there, and 90, 40 and 29 more, are 6439 not as root, so the floor is 6436.
+6436
