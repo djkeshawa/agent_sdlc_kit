@@ -31,8 +31,9 @@ public final class Findings {
     private static final Pattern KNOWN = Pattern.compile("(?i)\\b(?:(TS|" + RULES + ")-|AC[- ]?|criterion #?)([0-9]+)\\b");
     private static final String SHORT_ID = "(?:[A-Z]{1,2}[0-9]{1,3}|F-[0-9]+)\\b"; // F1, B1; never TS-19 or P-03
     private static final Pattern NUMBER = Pattern.compile("(?i)^\\W{0,9}(" + SHORT_ID + ")");
-    // The reviewer's mark stands first, after the number of the finding, or after its place and a dash. In the text the same words can say the opposite.
-    private static final Pattern SAME_CLASS = Pattern.compile("(?i)^\\W{0,9}(?:" + SHORT_ID + "\\W{0,9})?(?:(?=\\S*[./\\\\])\\S++\\s+[-\u2013\u2014]\\s+\\W{0,9})?same class as\\b");
+    private static final Pattern LEAD = Pattern.compile("(?i)^\\W{0,9}(?:" + SHORT_ID + "\\W{0,9})?");
+    private static final Pattern DASH = Pattern.compile("\\s[-\u2013\u2014]\\s");
+    private static final Pattern SAME_CLASS = Pattern.compile("(?i)^\\W{0,9}same class as\\b");
 
     private Findings() {}
 
@@ -49,8 +50,13 @@ public final class Findings {
                 .map(m -> file + " " + (m.group(1) == null ? "AC" : m.group(1).toUpperCase(Locale.ROOT)) + "-" + m.group(2)).distinct().toList();
     }
 
+    /** The reviewer's mark SAME CLASS AS stands first, after the number of the finding, or after its place and a dash. In the text the same words can say the opposite. */
     public static boolean sameClass(String finding) {
-        return SAME_CLASS.matcher(finding).find();
+        Matcher lead = LEAD.matcher(finding), dash = DASH.matcher(finding);
+        int start = lead.find() ? lead.end() : 0;
+        if (SAME_CLASS.matcher(finding.substring(start)).find()) return true;
+        // The place is all before the first dash: "src/A.java:3 and :9 (TS-17) - SAME CLASS AS round 1".
+        return dash.find(start) && SAME_CLASS.matcher(finding.substring(dash.end())).find() && !firstPlace(finding.substring(0, dash.start()), false).isEmpty();
     }
 
     /** How many findings these lines are: reports often write one in the body and again under FINDINGS. */

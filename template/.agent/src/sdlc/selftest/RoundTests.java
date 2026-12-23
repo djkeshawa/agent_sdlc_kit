@@ -410,12 +410,15 @@ final class RoundTests {
             check("finding: " + lines.getValue() + " in " + lines.getKey(), Findings.count(lines.getKey()) == lines.getValue());
 
         for (String marked : List.of("B1 SAME CLASS AS round 1 src/gate-34.test.ts:125-132 - no test - cites TS-34", "F1 src/pay/cli.test.ts:92 - SAME CLASS AS round 2: no test - cites TS-34",
-                "**B1** `src/pay/cli.test.ts:92` \u2014 **SAME CLASS AS** round 1: no test - cites TS-34", "src/pay/cli.test.ts:92 - SAME CLASS AS round 1 - cites TS-34")) {
+                "**B1** `src/pay/cli.test.ts:92` \u2014 **SAME CLASS AS** round 1: no test - cites TS-34", "src/pay/cli.test.ts:92 - SAME CLASS AS round 1 - cites TS-34",
+                "F1 src/pay/validate.ts:31, src/pay/validate.ts:45, src/pay/cli.ts:37 - SAME CLASS AS round 2: no test - cites TS-34", "F1 src/gate.test.ts:214 (TS-17) - SAME CLASS AS round 1 - cites TS-34",
+                "B1 `src/gate.ts:61` and `src/gate-21.test.ts` \u2013 SAME CLASS AS round 1 - cites TS-34", "F1 - src/a.ts:22-27 and :109-120 - **SAME CLASS AS** round 1 - cites TS-34")) {
             newLoop();
             round(repo, b1, c1);
             check("finding: marked by the reviewer: " + marked, report(repo, "CHANGES_REQUESTED", "- [BLOCKING] " + marked + repro).contains("marks a finding SAME CLASS AS"));
         }
-        for (String unmarked : List.of("B1 not the SAME CLASS AS round 1 src/D.java:1", "F1 src/D.java:1 - not the SAME CLASS AS round 1", "F1 src/D.java:1 - wrong tax - SAME CLASS AS round 1 was fixed", "F1 this is - SAME CLASS AS round 1"))
+        for (String unmarked : List.of("B1 not the SAME CLASS AS round 1 src/D.java:1", "F1 src/D.java:1 - not the SAME CLASS AS round 1", "F1 src/D.java:1 - wrong tax - SAME CLASS AS round 1 was fixed", "F1 this is - SAME CLASS AS round 1",
+                "F1 total - SAME CLASS AS round 1", "F1 BigDecimal.scale - SAME CLASS AS round 1", "F1 and/or - SAME CLASS AS round 1", "F1 src/a.ts:22-27 and :109-120 - not the SAME CLASS AS round 1"))
             check("finding: no mark: " + unmarked, !Findings.sameClass(unmarked));
 
         for (String mark : List.of("SAME CLASS AS round 1 ", "- same class as round 1: ", "**Same Class As** round 1 ")) {
@@ -447,6 +450,7 @@ final class RoundTests {
         none.put("only a line of dashes", old + "---\n");
         none.put("only a comment", old + "<!-- decisions -->\n");
         none.put("only a comment of more lines", old + "<!--\n- round 2, F1: write it like this\n-->\n");
+        none.put("text below a comment that is never closed", old + "<!-- decisions\n- round 2, F1: Ann said keep it\n");
         none.put("a line that starts with #", old + "#1 F1: Ann said keep it\n");
         for (var change : none.entrySet()) {
             stopped(repo, file, old);
@@ -462,6 +466,13 @@ final class RoundTests {
         write(repo, file, old + "## Round 2\n<!-- decisions -->\n- round 2, F1: Ann said \"keep it\" <!-- by phone -->\n");
         commit(repo, "docs(PROJ-90): the decision");
         check("decision: a new line under a heading and a comment ends it", implementer().kind() == Decision.Kind.ALLOW);
+
+        for (String words : List.of("\u0dad\u0db6\u0db1\u0dca\u0db1", "\u4fdd\u7559")) { // "keep" in Sinhala and Chinese
+            stopped(repo, file, old);
+            write(repo, file, old + "- " + words + "\n");
+            commit(repo, "docs(PROJ-90): the decision in other letters");
+            check("decision: letters other than Latin count: " + words, implementer().kind() == Decision.Kind.ALLOW);
+        }
 
         stopped(repo, file, old);
         Map<String, Object> state = Work.state("PROJ-90");
@@ -504,7 +515,7 @@ final class RoundTests {
         java.util.concurrent.atomic.AtomicBoolean read = new java.util.concurrent.atomic.AtomicBoolean();
         Thread reader = new Thread(() -> read.set(Findings.keys(finding).equals(List.of("src/A.java TS-02")) && Findings.citation(finding) == Findings.Citation.CLEAR
                 && Findings.citation(finding.replace("cites TS-02", "x")) == Findings.Citation.NONE && Loops.location(finding).equals("src/A.java:1")
-                && !Findings.sameClass(finding) && !Findings.sameClass(finding.substring(3)) && Findings.count(List.of(finding, finding.substring(3))) == 1));
+                && !Findings.sameClass(finding) && !Findings.sameClass(finding.substring(3)) && Findings.sameClass(finding.replace("- a -", "- SAME CLASS AS round 1 -")) && Findings.count(List.of(finding, finding.substring(3))) == 1));
         reader.setDaemon(true);
         reader.start();
         try {
