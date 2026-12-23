@@ -1,7 +1,8 @@
 # 6. Guardrails reference and limits
 
 **deny** = refused, the agent is told why, the refusal is logged in
-`.sdlc/logs/guard-decisions.jsonl`. **ask** = the IDE asks you to approve. Layers: 1 = agent
+`.sdlc/logs/guard-decisions.jsonl`. **ask** = the IDE asks you to approve;
+when nobody is there, and always in Codex, it is a refusal ([below](#a-question-when-nobody-is-there)). Layers: 1 = agent
 hooks (Copilot, Claude Code, Codex: the same rules; each tool's edit and shell tools are
 understood, including Codex's `apply_patch` and `bash -lc "..."`), 2 = git hooks, 3 = your CI (with the optional `check-pr` stage, [docs/05](05-ci-jenkins-sonar.md)),
 4 = GitHub branch protection and CODEOWNERS. `java .agent/Sdlc.java selftest` checks the
@@ -68,7 +69,7 @@ layer-1 and layer-2 rules (part of the kit's self tests, about 4,500 checks in a
 | Starting another implementer or ci-fixer after `loops.review.max` rounds, or after a round without progress until a person's decision is committed | deny | - | - | - |
 | Network tools (`curl`, `wget`, `ssh`, `scp`, `Invoke-WebRequest`, ...). `curl` to this machine itself (`localhost`, `127.0.0.1`) that prints its answer or drops it (`-o /dev/null`, `> /dev/null`) is free: the project's own dev server | ask | - | - | - |
 | Inline interpreter code (`node -e`, `python -c`, `perl -e`, `ruby -e`, `deno eval`, `python3 - <<'EOF'`, code piped in: `echo '...' | python3`, also with options only: `| python3 -u`, ...), which could write files the guard cannot see. `node --test` runs the project's test files and is free | ask | - | - | - |
-| Running a file nobody reviewed (`sh x.sh`, `python3 x.py`, `node x.js`, `java X.java`, `./x.sh`, `source x.sh`): outside the repository, in `.sdlc/`, not committed, or changed outside the task scope. Committed files, in-scope changes and build output (`target/`, `dist/`, `node_modules/`) run freely. A script in the agent's scratch folder (Claude Code: `<temp>/claude-.../scratchpad`) runs when it is there before the line starts, is the first thing the line does and has nothing but plain readers (`head`, `tail`, `grep`, ...) beside it: the guard keeps a copy of its text in `.sdlc/logs/scratch/` and a line in `.sdlc/logs/scratch-runs.jsonl` (the script file only, as it was when the line was checked; not a file it loads). When the copy cannot be saved, or the line sends the script's output to the script itself, the guard asks | ask | - | - | - |
+| Running a file nobody reviewed (`sh x.sh`, `python3 x.py`, `node x.js`, `java X.java`, `./x.sh`, `source x.sh`): outside the repository, in `.sdlc/`, not committed, or changed outside the task scope. Committed files, in-scope changes and build output (`target/`, `dist/`, `node_modules/`) run freely. A script in the agent's scratch folder (Claude Code: `<temp>/claude-.../scratchpad`) runs when it is there before the line starts, is the first thing the line does and has nothing but plain readers (`head`, `tail`, `grep`, ...) beside it: the guard keeps a copy of its text in `.sdlc/logs/scratch/` and a line in `.sdlc/logs/scratch-runs.jsonl` (the script file only, as it was when the line was checked; not a file it loads). When the copy cannot be saved, or the line sends the script's output to the script itself, the guard asks. A subagent is not told where that folder is, so the refusal names one made from the session's id (not on Windows) | ask | - | - | - |
 | Packages downloaded and run on the spot: `npx <pkg>` when it is not in `node_modules/.bin`, `npx --yes`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bun x` | ask | - | - | - |
 | Downloaded code piped into an interpreter (`curl ... \| sh`, `iwr ... \| iex`) | deny | - | - | - |
 | Machine changes (`sudo`, `su`, `chown`, `mkfs`, `dd`, `setx`, `reg`, `shutdown`) | deny | - | - | - |
@@ -99,6 +100,26 @@ In Progress / In Review (Done only with `jira.agentMayClose`), create sub-tasks 
 LLD, add a remote link, and publish the test design and the team's LLD. Every write is logged
 in `.sdlc/logs/atlassian.jsonl`. The generated `.vscode/mcp.json` also starts the Data Center,
 GitHub Enterprise and SonarQube servers in read-only mode.
+
+## A question when nobody is there
+
+In a run without a person (a build server, a job at night) nobody can say yes to an **ask**. Then the
+guard refuses the call. The refusal gives the question and its reason, says that nobody is there, and
+tells the agent what to do: take the way without a question if the reason names one, else go on
+without the step and report it as an open point.
+
+- `guard.unattended` decides whether a person is there. [docs/03](03-configuration.md#guard) lists its
+  values and the signs that `auto` uses.
+- **Codex cannot ask.** It reports a hook's "ask" as unsupported and then runs the call (seen in the
+  source and in version 0.179.0). So for Codex every **ask** is a refusal, also with you there and with
+  `guard.unattended: never`, and so it is for a hook whose `--for` names a program the kit does not
+  know. Do such a step yourself, outside Codex. Codex also runs the call when a hook fails or takes
+  too long; the generated `.codex/hooks.json` says `onFailure: block` against that (Codex 0.179 reads
+  it; an older version may not).
+- An **ask** can become a **deny**. An **allow** and a **deny** never change.
+- The log calls such a question `UNANSWERED` (a normal refusal is `DENY`, a question to a person `ASK`).
+- `sdlc retro` lists these questions apart from the refusals, grouped by reason, so you see what the
+  run could not do.
 
 ## Workflow gates
 

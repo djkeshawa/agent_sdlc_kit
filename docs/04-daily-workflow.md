@@ -284,7 +284,7 @@ commit and `verify` passed for it; the next round is green. After `loops.ci.max`
 pushes are refused and a human takes over.
 
 **The report.** `sdlc retro PAY-9` lists every mistake found and fixed (review findings, CI
-failures, Sonar conditions), the loop counts and every hook refusal; `--comment` posts it on the
+failures, Sonar conditions), the loop counts, every hook refusal and every question nobody could answer; `--comment` posts it on the
 story.
 
 ## 4. Human: review and merge

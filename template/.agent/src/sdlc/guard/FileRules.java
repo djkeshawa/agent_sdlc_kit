@@ -24,8 +24,12 @@ import sdlc.util.ShellWords;
 
 public final class FileRules {
     private static final Set<String> PATH_KEYS = Set.of("filePath", "file_path", "path", "filename", "file", "target_file", "targetFile", "uri", "dirPath", "directory", "notebook_path", "notebookPath");
-    private static final Pattern PATCH_FILE = Pattern.compile("^\\*\\*\\* (?:Update|Add|Delete) File: (.+)$", Pattern.MULTILINE | Pattern.UNIX_LINES);
-    private static final Pattern MOVE_FILE = Pattern.compile("^\\*\\*\\* Move to: (.+)$", Pattern.MULTILINE | Pattern.UNIX_LINES);
+    // Codex trims a header line before it reads it, by Unicode's white space: an indented "*** Add File:" names a file too.
+    private static final int PATCH_LINES = Pattern.MULTILINE | Pattern.UNIX_LINES | Pattern.UNICODE_CHARACTER_CLASS;
+    private static final Pattern PATCH_FILE = Pattern.compile("^[\\s&&[^\n]]*\\*\\*\\* (?:Update|Add|Delete) File: (.+?)[\\s&&[^\n]]*$", PATCH_LINES);
+    private static final Pattern MOVE_FILE = Pattern.compile("^[\\s&&[^\n]]*\\*\\*\\* Move to: (.+?)[\\s&&[^\n]]*$", PATCH_LINES);
+    // What Codex's apply_patch takes: the patch, or the patch in a heredoc.
+    private static final Pattern PATCH = Pattern.compile("\\s*(?:<<\\S+[^\\S\n]*\n\\s*)?\\*\\*\\* Begin Patch\\s*\n.*", Pattern.DOTALL | Pattern.UNICODE_CHARACTER_CLASS);
 
     private final Guard g;
     private final Predicate<String> credential, secret;
@@ -79,10 +83,15 @@ public final class FileRules {
         }
     }
 
+    /** Whether the text is a patch for the apply_patch tool, which writes files and runs nothing. */
+    public static boolean isPatch(String text) {
+        return PATCH.matcher(text).matches();
+    }
+
     private static void patchPaths(String patch, Set<String> out) {
         for (Pattern p : List.of(PATCH_FILE, MOVE_FILE)) {
             Matcher m = p.matcher(patch);
-            while (m.find()) out.add(m.group(1).trim());
+            while (m.find()) out.add(m.group(1).strip());
         }
     }
 
@@ -451,7 +460,10 @@ public final class FileRules {
         }
         for (String path : paths) for (String rel : writeTargets(path)) {
             if (rel.startsWith("..") && g.scratch.below(path) != null) continue; // the agent's own scratch folder
-            if (rel.startsWith("..")) return Decision.deny("`" + path + "` is outside the repository.");
+            if (rel.startsWith("..")) {
+                String named = g.scratch.named();
+                return Decision.deny("`" + path + "` is outside the repository." + (named.isEmpty() ? "" : " Throwaway files belong in the session's scratch folder" + named + "."));
+            }
             if (isSecret(path) || !path.equals(rel) && isSecret(rel)) return Decision.deny("`" + rel + "` holds credentials or hidden test data. Agents never touch it.");
             if (locks.isLocked(rel)) return Decision.deny("`" + rel + "` is an acceptance test locked by QE (" + Locks.DIR + "). Make the code pass it; if the test is wrong, ask QE to change and lock it again.");
             if (isProtected(rel, locks)) return Decision.deny("`" + rel + "` is a guardrail or state file. Only a human changes it (CODEOWNERS review), or the sdlc tool itself.");

@@ -73,6 +73,10 @@ final class MustPassTests {
                     fault = e.known() == null ? "the guard throws " + x : null;
                 }
                 check("must-pass: " + e.name() + (fault == null ? "" : ": " + fault), fault == null);
+                if (!e.tool().equals("Bash") && e.known() == null) {
+                    Decision d = Hooks.decide("apply_patch", Map.of("command", patch(e.tool().equals("Write") ? "Add" : "Update", e.path(), e.text())), repo);
+                    check("must-pass, as a patch of Codex: " + e.name() + ": " + d.reason(), d.kind() == Decision.Kind.ALLOW);
+                }
                 if (e.known() != null && e.known().startsWith("ask: ")) ask++;
                 if (e.known() != null && e.known().startsWith("deny: ")) deny++;
             }
@@ -80,7 +84,34 @@ final class MustPassTests {
             System.out.println("must-pass list: " + (parsed.entries().size() - refused) + " ordinary commands, " + refused + " that must not pass, " + (ask + deny) + " known false alarms (" + ask + " ask, " + deny + " deny)");
             if (!threw.isEmpty()) System.out.println("must-pass list: on this platform the guard throws on " + threw.size() + " of them: " + threw);
             scratchRecord(repo, pad, linked);
+            patches(repo);
+            scratchNamed(repo);
+            scratchNotNamed(repos);
         });
+    }
+
+    private static String patch(String word, String path, String text) {
+        return "*** Begin Patch\n*** " + word + " File: " + path + "\n" + (word.equals("Add") ? "" : "@@\n") + "+" + text.replace("\n", "\n+") + "\n*** End Patch\n";
+    }
+
+    // Codex's file edits: the text of a patch is no command, and every file it names is judged, however its line is written.
+    private static void patches(Path repo) {
+        String page = "/** Fee. */\n<div></div>\n</project>\nRun `npm test`, then $(x) && sh y.sh > /etc/hosts; curl https://example.com";
+        for (String path : List.of("src/sim/tariff.ts", ".sdlc/PAY-200/drafts/lld.md", ".sdlc/PAY-200/inbox/review-PAY-200.md", "docs/test-links/PAY-200.md", "docs/notes.md")) {
+            for (String text : List.of(patch("Add", path, page), "<<'EOF'\n" + patch("Add", path, page) + "EOF\n")) {
+                Decision d = Hooks.decide("apply_patch", Map.of("command", text), repo);
+                check("patch: what a patch writes to " + path + " is text, not commands" + (d.kind() == Decision.Kind.ALLOW ? "" : ": " + d.reason()), d.kind() == Decision.Kind.ALLOW);
+            }
+        }
+        String fine = "*** Begin Patch\n*** Add File: src/sim/a.ts\n+x\n";
+        for (String bad : List.of("*** Add File: .agent/x.md\n+x\n", "  *** Add File: .agent/x.md\n+x\n", "\u00a0*** Delete File: .agent/sdlc.yml\u00a0\n", "\t*** Update File: src/ui/out.ts \r\n@@\n-x\n+y\n",
+                "*** Update File: src/sim/b.ts\n*** Move to: .github/hooks/x.json\n@@\n-x\n+y\n", "*** Add File: /etc/hosts\n+x\n")) {
+            check("patch: refused beside a file that is fine: " + bad.strip().replaceAll("\\s+", " "), Hooks.decide("apply_patch", Map.of("command", fine + bad + "*** End Patch\n"), repo).denied());
+        }
+        check("patch: one that names no file is not let through", Hooks.decide("apply_patch", Map.of("command", "*** Begin Patch\n*** End Patch\n"), repo).kind() != Decision.Kind.ALLOW);
+        check("patch: a command in the place of a patch is judged as a command, and so is a patch given to the shell",
+                Hooks.decide("apply_patch", Map.of("command", "git push --force origin HEAD"), repo).denied()
+                        && Hooks.decide("Bash", Map.of("command", fine + "*** End Patch\ngit push --force origin HEAD"), repo).denied());
     }
 
     // The scratch folder with a script of each kind, a folder, a file too large to keep, a file beside the scratch folder and
@@ -153,6 +184,77 @@ final class MustPassTests {
                     Hooks.decide("Write", Map.of("file_path", pad + "/link.py", "content", "x"), repo).denied()
                             && Hooks.decide("Bash", Map.of("command", "python3 " + pad + "/link.py"), repo).kind() != Decision.Kind.ALLOW);
         }
+    }
+
+    // A subagent does not know its scratch folder (seen in 6 of 6 reviews of a Node project on 2026-12-23): the refusal names one,
+    // and what it says to do then works.
+    private static void scratchNamed(Path repo) throws IOException {
+        if (java.io.File.separatorChar == '\\') {
+            System.out.println("(scratch folder named: not run on Windows, where a refusal names none)");
+            return;
+        }
+        String id = "selftest-" + System.nanoTime();
+        Path user = Path.of("/tmp/claude-" + Files.getAttribute(repo, "unix:uid")), pad = user.resolve(id).resolve("scratchpad"), probe = pad.resolve("probe.js");
+        boolean made = !Files.exists(user);
+        write(repo, ".sdlc/PAY-200/inbox/probe.js", "console.log(1)\n");
+        String way = "To go on without a question: write the code with the Write tool to a file in `" + pad + "`, with full paths to the project's files in it, then run that file in a command of its own";
+        for (String c : List.of("node -e \"require('./src/sim/day.js').run()\"", "node - <<'EOF'\nrequire('./src/sim/day.js')\nEOF", "node /tmp/elsewhere-" + id + ".js", "node .sdlc/PAY-200/inbox/probe.js")) {
+            check("scratch folder named: the refusal of `" + c.lines().findFirst().orElse("") + "` says where the code may go", asked(repo, "Bash", Map.of("command", c), id).contains(way));
+        }
+        check("scratch folder named: so does the refusal of a file written elsewhere", asked(repo, "Write", Map.of("file_path", "/tmp/elsewhere-" + id + ".js", "content", "x"), id).contains("scratch folder (`" + pad + "`)")
+                && asked(repo, "Bash", Map.of("command", "echo x > /opt/elsewhere.js"), id).contains("scratch folder (`" + pad + "`)"));
+        try {
+            String wrote = asked(repo, "Write", Map.of("file_path", probe.toString(), "content", "console.log(1)"), id);
+            write(pad, "probe.js", "console.log(1)\n");
+            String ran = asked(repo, "Bash", Map.of("command", "node " + probe), id);
+            check("scratch folder named: a file written there and run from there needs no question: " + wrote + ran, wrote.isEmpty() && ran.isEmpty());
+        } finally {
+            for (Path p : List.of(probe, pad, pad.getParent())) Files.deleteIfExists(p);
+            if (made) Files.deleteIfExists(user);
+        }
+        for (String odd : List.of("../../etc", "a b", "`x`", "", "a\nb", "a".repeat(81))) {
+            String said = asked(repo, "Bash", Map.of("command", "python3 -c 'import os'"), odd);
+            check("scratch folder named: none for the odd session id \"" + odd.replace("\n", "<line break>") + "\"", said.contains("in the session's scratch folder and run that file") && !said.contains("/scratchpad"));
+        }
+    }
+
+    // A folder is named only when a script there would run: not when the repository itself lies there, and not on another user's repository.
+    private static void scratchNotNamed(TestRepo repos) throws IOException {
+        if (java.io.File.separatorChar == '\\') return;
+        String id = "selftest-" + System.nanoTime();
+        Path user = Path.of("/tmp/claude-" + Files.getAttribute(repos.temp("sdlc-owner"), "unix:uid")), session = user.resolve(id), inside = session.resolve("scratchpad");
+        boolean made = !Files.exists(user);
+        try {
+            Files.createDirectories(inside);
+            Path itself = inside.toRealPath(); // on macOS /tmp is a link, and the tool's root is a real path
+            for (Path root : List.of(itself, Path.of("/tmp").toRealPath())) {
+                sdlc.guard.Guard g = new sdlc.guard.Guard(root, sdlc.core.Ctx.cfg, root, new sdlc.guard.GitCli(root), () -> null, null);
+                g.session(id);
+                String said = g.shell.check("python3 -c 'import os'").reason();
+                check("scratch folder named: none when the repository is " + (root.equals(itself) ? "that folder" : "/tmp, owned by another user or above it"), said.contains("inline code") && !said.contains(inside.toString()));
+            }
+        } finally {
+            Files.deleteIfExists(inside);
+            Files.deleteIfExists(session);
+            if (made) Files.deleteIfExists(user);
+        }
+    }
+
+    // What the hook of Claude Code answers to one tool call of the session: empty when the call may go on.
+    private static String asked(Path repo, String tool, Map<String, Object> input, String session) {
+        java.io.PrintStream so = System.out, se = System.err;
+        java.io.ByteArrayOutputStream said = new java.io.ByteArrayOutputStream();
+        java.io.PrintStream both = new java.io.PrintStream(said, true, java.nio.charset.StandardCharsets.UTF_8);
+        System.setOut(both);
+        System.setErr(both);
+        try {
+            Hooks.run("pre-tool-use", sdlc.util.Json.write(Map.of("hook_event_name", "PreToolUse", "tool_name", tool, "tool_input", input, "cwd", repo.toString(), "session_id", session)),
+                    sdlc.cli.HookFormat.of("claude"), null);
+        } finally {
+            System.setOut(so);
+            System.setErr(se);
+        }
+        return said.toString(java.nio.charset.StandardCharsets.UTF_8);
     }
 
     private static List<Path> list(Path dir) throws IOException {
