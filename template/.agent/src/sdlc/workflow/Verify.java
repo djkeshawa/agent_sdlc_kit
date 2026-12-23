@@ -55,7 +55,8 @@ public final class Verify {
                     Store.log("verify", Store.map("exit", m, "step", "mutation", "commit", Git.shortHead(), "story", Work.currentStory()));
                     return 1;
                 }
-                if (!fingerprint().equals(before)) return Console.TERMINAL.fail(CHANGED);
+                if (!fingerprint().equals(before)) return Console.TERMINAL.fail("[sdlc] VERIFY REFUSED: files changed while the mutation command (build.mutation) ran. "
+                        + "If it writes a report there, name that path in .gitignore or verify.ignore. Then run verify again.");
             }
             Map<String, Object> record = Store.map("fingerprint", before, "at", Instant.now().toString(), "commit", Git.head(), "command", cmd);
             String story = Work.currentStory();

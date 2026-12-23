@@ -285,6 +285,7 @@ public final class Config {
         List<String> twice = small.stream().filter(t -> onePage.stream().anyMatch(t::equalsIgnoreCase)).toList();
         if (!twice.isEmpty()) p.add("gates.onePage and gates.onePageSmall both name " + twice + ": a type takes the one page always (onePage) or only while the job is small (onePageSmall)."
                 + " Take it out of one of them.");
+        if (!str("guard.unattended", "auto").matches("auto|always|never")) p.add("guard.unattended must be auto, always or never");
         int min = num("loops.review.min", 1), max = num("loops.review.max", 5);
         if (min < 1 || max < min) p.add("loops.review: need 1 <= min <= max");
         if (!str("loops.review.each", "story").matches("story|task")) p.add("loops.review.each must be story or task");

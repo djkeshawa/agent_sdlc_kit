@@ -5,10 +5,16 @@ import java.util.Map;
 import sdlc.core.Store;
 
 public enum HookFormat {
-    COPILOT, STRICT;
+    COPILOT, STRICT, CODEX;
 
+    // No name: the hooks file of Copilot has none. An unknown name gets no question, as nobody knows what its program does with one.
     public static HookFormat of(String tool) {
-        return "claude".equals(tool) || "codex".equals(tool) ? STRICT : COPILOT;
+        return tool == null || tool.equals("copilot") ? COPILOT : tool.equals("claude") ? STRICT : CODEX;
+    }
+
+    /** Whether the tool puts a hook's question to a person. Codex does not: it reports the "ask" as unsupported and runs the call (its test unsupported_permission_decision_fails_open). */
+    boolean asks() {
+        return this != CODEX;
     }
 
     public Map<String, Object> permission(String word, String reason) {
@@ -20,7 +26,7 @@ public enum HookFormat {
     }
 
     public Map<String, Object> block(String reason) {
-        return this == STRICT ? Store.map("decision", "block", "reason", reason)
+        return this != COPILOT ? Store.map("decision", "block", "reason", reason)
                 : output(Store.map("hookEventName", "Stop", "decision", "block", "reason", reason));
     }
 

@@ -123,6 +123,7 @@ public final class Defaults {
               minScopeDepth: 2
               maxFileKb: 1024
               maxStopBlocks: 3
+              unattended: auto
               allowPlainHttp: false
             paths:
               protected:

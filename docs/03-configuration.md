@@ -150,7 +150,7 @@ no line break at its end.
 | `catalog.repos` | `[]` | more repositories (`owner/name`) for `catalog sync`, besides `github.relatedRepos` |
 | `tests.lockAcceptance` | `false` | `true`: `task start` refuses until QE has locked the story's acceptance tests (`tests lock`) |
 | `holdout.jenkinsJob` | `""` | QE's Jenkins job that runs the hold-out scenarios against the PR build (on `ci.jenkins.url`); read by `holdout status` |
-| `build.mutation` | `""` | optional mutation test command run by `verify` after the build (e.g. PIT on changed code); non-zero fails verify, and so does a command that leaves changed files behind |
+| `build.mutation` | `""` | optional mutation test command run by `verify` after the build (e.g. PIT on changed code); non-zero fails verify, and so does a command that leaves changed files behind: name a report it writes in `.gitignore` or `verify.ignore` |
 | `lanes.enabled` | `false` | `true`: `tasks create` checks the LLD's `lane:` and `solutionSlice:`, the PR policy refuses contract file changes in a patch-lane story |
 
 ## Coding agents, models and MCP
@@ -234,7 +234,21 @@ string: `| TS-01 | src/refund/policy.test.ts#refuses a refund after day 30 |`.
 | `guard.minScopeDepth` | Java `4`, Node `2` | folders a task scope must name before its first wildcard: `src/main/java/com/**` passes, `src/main/java/**` and `**/src/**` are refused by `tasks create` |
 | `guard.maxFileKb` | `1024` | larger files are refused at commit |
 | `guard.maxStopBlocks` | `3` | how often the Stop hook sends an agent back to run `verify` before giving the turn to you |
+| `guard.unattended` | `auto` | what happens to a question of the guard ("ask"). `always` = nobody is there: every question is a refusal with its reason. `never` = a person is always there: every question stays a question (not in Codex, which cannot ask: [docs/06](06-guardrails-reference.md#a-question-when-nobody-is-there)). `auto` = the tool looks for a sign that nobody is there, see below |
 | `guard.allowPlainHttp` | `false` | `true` lets the tool send tokens to an `http://` server (Jira, Confluence, Jenkins, SonarQube) that is not this machine; leave it off unless a server inside your network has no https |
+
+**When is nobody there?** With `auto` the guard takes one of these two signs:
+
+- `CI=true` in the environment the agent was started in. GitHub Actions
+  always sets it; on another build server, look whether it is set.
+- `permission_mode` is `dontAsk` in what Claude Code sends to the hook. In that mode Claude Code
+  shows no question to anyone.
+
+With no sign, a question stays a question. **A plain `claude -p`, `codex exec` or `copilot -p` gives
+no documented sign.** Start it with `CI=true`, or set `guard.unattended: always`. The setting can only
+make an answer stricter: it never allows anything. A wrong word
+counts as `always`. Agents cannot edit it: `.agent/sdlc.yml` is a guardrail file (commit your change,
+as git can put back the committed file), and a variable the agent sets in its own command does not reach the hook.
 
 ## Environment variables (`.agent/local.env` or the environment)
 

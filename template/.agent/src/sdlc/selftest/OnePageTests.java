@@ -1068,11 +1068,16 @@ final class OnePageTests {
                     && Verify.proof("PROJ-41").refusal() == null);
             Map<String, Object> saved = Verify.last();
             Ctx.cfg = Config.parse(Files.readString(r.resolve(".agent/sdlc.yml")) + "  mutation: \"echo altered > prod.txt\"\n");
-            said = verify();
-            check("verify: a mutation command that leaves source changes does not certify the build", said.contains("files changed while the build ran")
+            TestOutput ran = TestOutput.merged(Verify::run);
+            said = ran.out();
+            check("verify: a mutation command that leaves source changes does not certify the build", ran.code() == 1 && said.contains("VERIFY REFUSED: files changed while the mutation command")
                     && !said.contains("VERIFY PASSED") && saved.equals(Verify.last()) && !Verify.current());
-            Ctx.init(r);
             write(r, "prod.txt", "FIX\n");
+            Ctx.cfg = Config.parse(Files.readString(r.resolve(".agent/sdlc.yml")) + "  mutation: \"echo no mutant survived\"\n");
+            ran = TestOutput.merged(Verify::run);
+            said = ran.out();
+            check("verify: a mutation command that changes nothing certifies the build", ran.code() == 0 && said.contains("VERIFY PASSED") && !saved.equals(Verify.last()) && Verify.current());
+            Ctx.init(r);
             verify();
             Work.save("PROJ-41", new java.util.LinkedHashMap<>(Map.of("route", "one-page")));
             check("proof: a verify that measured nothing for a one-page story does not open the gate",
