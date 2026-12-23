@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import sdlc.core.AgentRun;
 import sdlc.core.BranchRule;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
@@ -78,15 +79,27 @@ public final class Hooks {
             }
         }
         if (d.kind() == Decision.Kind.ALLOW && kept.isEmpty()) return 0;
+        // the logs call a question nobody could answer UNANSWERED, with the question as its reason; the agent gets a refusal
+        Decision answer = d.kind() == Decision.Kind.ASK ? unanswered(d, AgentRun.nobodyThere(input.get("permission_mode")), format) : d;
+        String decision = answer == d ? d.kind().name() : "UNANSWERED";
         String story = Work.currentStory(), branch = Git.branch();
         if (d.kind() != Decision.Kind.ALLOW) {
-            Store.log("guard-decisions", Store.map("tool", tool, "decision", d.kind().name(), "reason", d.reason(), "story", story, "branch", branch));
+            Store.log("guard-decisions", Store.map("tool", tool, "decision", decision, "reason", d.reason(), "story", story, "branch", branch));
         }
         for (Map<String, String> k : kept) {
             Store.log("scratch-runs", Store.map("file", k.get("file"), "sha256", k.get("sha256"), "copy", k.containsKey("problem") ? "not kept: " + k.get("problem") : k.get("copy"),
-                    "decision", d.kind().name(), "story", story, "branch", branch));
+                    "decision", decision, "story", story, "branch", branch));
         }
-        return emit(d, format);
+        return emit(answer, format);
+    }
+
+    // The question itself while a person can answer it. guard.unattended: never does not change what Codex can do.
+    private static Decision unanswered(Decision question, String nobody, HookFormat format) {
+        if (nobody == null && format.asks()) return question;
+        String why = nobody != null ? "nobody is there to give it (" + nobody + ")" : "the agent's program cannot ask for it (Codex runs a call that a hook asks about)";
+        String open = nobody != null ? "go on without it and report it to the person as an open point." : "ask the person to do this step themselves, outside the agent, or go on without it and report it as an open point.";
+        return Decision.deny("this needs a person's approval, and " + why + ". The question was: " + question.reason()
+                + " Agent: if the question names a way that needs no approval, take that way. Else do not try this again: " + open);
     }
 
     public static Decision decide(String tool, Map<String, Object> args) {
@@ -110,6 +123,11 @@ public final class Hooks {
         Object command = args.get("command");
         if (command instanceof List<?> argv) command = ShellWords.join(argv.stream().map(String::valueOf).toList());
         if (command instanceof String cmd) {
+            // Codex sends a file edit as {"command": "*** Begin Patch..."}: only its file names count, as for any edit. Its lines are text, not commands.
+            if (tool.equals("apply_patch") && FileRules.isPatch(cmd)) {
+                List<String> patched = FileRules.paths(Map.of("input", cmd));
+                return patched.isEmpty() ? new Decision(Decision.Kind.ASK, "this patch names no file the guard can read. Approve only if every file it changes is inside the task scope.") : guard.files.checkEdit(patched);
+            }
             Decision d = guard.shell.check(cmd, tool.equals("Bash"));
             if (d.denied() || !cmd.contains("*** ")) return d;
             List<String> patched = FileRules.paths(Map.of("input", cmd));

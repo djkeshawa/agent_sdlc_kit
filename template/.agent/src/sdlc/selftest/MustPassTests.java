@@ -73,6 +73,10 @@ final class MustPassTests {
                     fault = e.known() == null ? "the guard throws " + x : null;
                 }
                 check("must-pass: " + e.name() + (fault == null ? "" : ": " + fault), fault == null);
+                if (!e.tool().equals("Bash") && e.known() == null) {
+                    Decision d = Hooks.decide("apply_patch", Map.of("command", patch(e.tool().equals("Write") ? "Add" : "Update", e.path(), e.text())), repo);
+                    check("must-pass, as a patch of Codex: " + e.name() + ": " + d.reason(), d.kind() == Decision.Kind.ALLOW);
+                }
                 if (e.known() != null && e.known().startsWith("ask: ")) ask++;
                 if (e.known() != null && e.known().startsWith("deny: ")) deny++;
             }
@@ -80,9 +84,34 @@ final class MustPassTests {
             System.out.println("must-pass list: " + (parsed.entries().size() - refused) + " ordinary commands, " + refused + " that must not pass, " + (ask + deny) + " known false alarms (" + ask + " ask, " + deny + " deny)");
             if (!threw.isEmpty()) System.out.println("must-pass list: on this platform the guard throws on " + threw.size() + " of them: " + threw);
             scratchRecord(repo, pad, linked);
+            patches(repo);
             scratchNamed(repo);
             scratchNotNamed(repos);
         });
+    }
+
+    private static String patch(String word, String path, String text) {
+        return "*** Begin Patch\n*** " + word + " File: " + path + "\n" + (word.equals("Add") ? "" : "@@\n") + "+" + text.replace("\n", "\n+") + "\n*** End Patch\n";
+    }
+
+    // Codex's file edits: the text of a patch is no command, and every file it names is judged, however its line is written.
+    private static void patches(Path repo) {
+        String page = "/** Fee. */\n<div></div>\n</project>\nRun `npm test`, then $(x) && sh y.sh > /etc/hosts; curl https://example.com";
+        for (String path : List.of("src/sim/tariff.ts", ".sdlc/PAY-200/drafts/lld.md", ".sdlc/PAY-200/inbox/review-PAY-200.md", "docs/test-links/PAY-200.md", "docs/notes.md")) {
+            for (String text : List.of(patch("Add", path, page), "<<'EOF'\n" + patch("Add", path, page) + "EOF\n")) {
+                Decision d = Hooks.decide("apply_patch", Map.of("command", text), repo);
+                check("patch: what a patch writes to " + path + " is text, not commands" + (d.kind() == Decision.Kind.ALLOW ? "" : ": " + d.reason()), d.kind() == Decision.Kind.ALLOW);
+            }
+        }
+        String fine = "*** Begin Patch\n*** Add File: src/sim/a.ts\n+x\n";
+        for (String bad : List.of("*** Add File: .agent/x.md\n+x\n", "  *** Add File: .agent/x.md\n+x\n", "\u00a0*** Delete File: .agent/sdlc.yml\u00a0\n", "\t*** Update File: src/ui/out.ts \r\n@@\n-x\n+y\n",
+                "*** Update File: src/sim/b.ts\n*** Move to: .github/hooks/x.json\n@@\n-x\n+y\n", "*** Add File: /etc/hosts\n+x\n")) {
+            check("patch: refused beside a file that is fine: " + bad.strip().replaceAll("\\s+", " "), Hooks.decide("apply_patch", Map.of("command", fine + bad + "*** End Patch\n"), repo).denied());
+        }
+        check("patch: one that names no file is not let through", Hooks.decide("apply_patch", Map.of("command", "*** Begin Patch\n*** End Patch\n"), repo).kind() != Decision.Kind.ALLOW);
+        check("patch: a command in the place of a patch is judged as a command, and so is a patch given to the shell",
+                Hooks.decide("apply_patch", Map.of("command", "git push --force origin HEAD"), repo).denied()
+                        && Hooks.decide("Bash", Map.of("command", fine + "*** End Patch\ngit push --force origin HEAD"), repo).denied());
     }
 
     // The scratch folder with a script of each kind, a folder, a file too large to keep, a file beside the scratch folder and

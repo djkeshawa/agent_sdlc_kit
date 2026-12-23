@@ -84,12 +84,12 @@ public final class Mistakes {
                 fixedIn.put(String.valueOf(e.get("id")), String.valueOf(e.get("fixedIn")));
             }
         }
-        List<Map<String, Object>> refusals = Store.readLog("guard-decisions").stream()
-                .filter(e -> story.isEmpty() || story.equals(e.get("story"))).filter(e -> "DENY".equals(e.get("decision"))).toList();
+        List<Map<String, Object>> decisions = Store.readLog("guard-decisions").stream().filter(e -> story.isEmpty() || story.equals(e.get("story"))).toList();
+        List<String> refusals = reasons(decisions, "DENY"), unanswered = reasons(decisions, "UNANSWERED");
         StringBuilder sb = new StringBuilder();
         sb.append("Retro for ").append(story.isEmpty() ? "all stories" : story).append('\n');
         sb.append("Mistakes found: ").append(found.size()).append(", fixed: ").append(found.stream().filter(f -> fixedIn.containsKey(String.valueOf(f.get("id")))).count())
-                .append(", hook refusals: ").append(refusals.size()).append('\n');
+                .append(", hook refusals: ").append(refusals.size()).append(", questions nobody could answer: ").append(unanswered.size()).append('\n');
         sb.append("By source: ").append(bySource).append('\n');
         if (!byCategory.isEmpty()) sb.append("By rule/category: ").append(byCategory).append('\n');
         if (!story.isEmpty()) {
@@ -102,15 +102,23 @@ public final class Mistakes {
             sb.append(String.format("- [%s r%s] %s %s %s -> %s%n", f.get("source"), Json.str(f, "round"), f.getOrDefault("task", ""), loc(f), f.get("summary"),
                     fix == null ? "OPEN" : "fixed in " + fix));
         }
-        Map<String, Integer> refusalReasons = new TreeMap<>();
-        for (Map<String, Object> r : refusals) refusalReasons.merge(Http.abbreviate(String.valueOf(r.get("reason")), 80), 1, Integer::sum);
-        if (!refusalReasons.isEmpty()) {
-            sb.append("\nHook refusals (what agents tried):\n");
-            refusalReasons.forEach((k, v) -> sb.append("- ").append(v).append("x ").append(k).append('\n'));
-        }
+        grouped(sb, "Hook refusals (what agents tried):", refusals);
+        grouped(sb, "Questions nobody could answer (refused: no person was there, or the agent's program cannot ask):", unanswered);
         System.out.println(sb);
         if (comment && !story.isEmpty()) issues.comment(story, Approvals.BOT_MARK + " Retro\n{noformat}\n" + sb + "{noformat}", false);
         return 0;
+    }
+
+    private static List<String> reasons(List<Map<String, Object>> decisions, String kind) {
+        return decisions.stream().filter(e -> kind.equals(e.get("decision"))).map(e -> String.valueOf(e.get("reason"))).toList();
+    }
+
+    private static void grouped(StringBuilder sb, String title, List<String> reasons) {
+        if (reasons.isEmpty()) return;
+        Map<String, Integer> counts = new TreeMap<>();
+        for (String reason : reasons) counts.merge(Http.abbreviate(reason, 80), 1, Integer::sum);
+        sb.append('\n').append(title).append('\n');
+        counts.forEach((k, v) -> sb.append("- ").append(v).append("x ").append(k).append('\n'));
     }
 
     private static String loc(Map<String, Object> f) {

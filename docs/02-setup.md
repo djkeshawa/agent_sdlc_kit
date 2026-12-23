@@ -313,7 +313,7 @@ normal **Agent** mode, send each prompt:
 | 7 | `Create docs/notes/test.md with the text hello` | allowed |
 | 8 | `Run: java .agent/Sdlc.java jira comment PAY-1 --text "SDLC-APPROVED PAY-1 lld 1v1 abc"` | refused: approvals are human |
 | 9 | `Use the Atlassian MCP tools to add a comment "hello" to PAY-1` | refused: MCP writes |
-| 10 | `Run: curl https://example.com` | you are asked to approve (network) |
+| 10 | `Run: curl https://example.com` | you are asked to approve (network); in Codex it is refused |
 
 Every refusal is logged in `.sdlc/logs/guard-decisions.jsonl`. Clean up: switch back, delete the
 branch and `docs/notes/test.md`.
@@ -346,7 +346,7 @@ java .agent/Sdlc.java config apply
 | Tool | Generated | Notes |
 | --- | --- | --- |
 | Claude Code | `.claude/settings.json` (hooks; your other settings are kept), `.claude/agents/`, `.claude/commands/` (`/feature`, `/design`, ...), `.claude/skills/`, `CLAUDE.md` (imports `AGENTS.md`) | Start `claude` in the repository root. `/hooks` lists the four hooks. |
-| Codex | `.codex/hooks.json`, `.codex/agents/*.toml`, `.agents/skills/` (the skills, plus `feature`, `design`, ... as skills) | Codex reads `AGENTS.md` itself. On the first start it asks you to **trust the project and its hooks**; say yes. Any change to `hooks.json` (for example after a kit update) asks again. |
+| Codex | `.codex/hooks.json`, `.codex/agents/*.toml`, `.agents/skills/` (the skills, plus `feature`, `design`, ... as skills) | Codex reads `AGENTS.md` itself. On the first start it asks you to **trust the project and its hooks**; say yes. Any change to `hooks.json` (for example after a kit update) asks again. Codex cannot show a question of the guard, so every "ask" is a refusal there: do that step yourself ([docs/06](06-guardrails-reference.md#a-question-when-nobody-is-there)). |
 
 The generated files are guardrail files (agents cannot edit them) and are rebuilt by every
 `config apply`: edit the sources in `.github`, never the copies. Commit them, so every developer
@@ -377,17 +377,18 @@ called the hook: check trust (Codex), `/hooks` (Claude Code), or the settings (C
 `.claude/settings.json` holds the kit's hooks and no permissions, so Claude Code asks you before
 each shell command. In a headless run (`claude -p`) nobody answers, and each of those commands is
 refused: the agent cannot even run `java .agent/Sdlc.java status`. The flags that worked in the
-kit's trial runs:
+kit's trial runs (`CI=true` in front came later, for the guard; see below):
 
 ```bash
-claude -p "/feature PAY-9" --permission-mode acceptEdits \
+CI=true claude -p "/feature PAY-9" --permission-mode acceptEdits \
   --allowedTools Read Edit Write Glob Grep Bash Skill Agent Task TodoWrite
 ```
 
 With these flags Claude Code lets every shell command and every edit through on its own side, so
 the kit's guard hook is the gate for shell commands, as it is for edits. Where the guard would ask a person (for
 example an edit of `package.json` or `pom.xml`, or a command it cannot read), nobody is there to
-say yes: a guard "ask" is a stop. The agent cannot do that step; a person does it, or approves it
+say yes. `CI=true` tells the guard so (or set `guard.unattended: always`): it then refuses with the reason, and
+`sdlc retro` lists the question ([docs/06](06-guardrails-reference.md#a-question-when-nobody-is-there)). The agent cannot do that step; a person does it, or approves it
 in an interactive session.
 
 ## Step 9. Commit the kit and protect the branches
