@@ -49,12 +49,15 @@ public final class Gates implements Gate {
             Map<String, Object> t = Json.obj(e.getValue());
             List<Object> reviews = Work.list(t, "reviews");
             if (reviews.size() < min) out.add(e.getKey() + ": " + reviews.size() + " review round(s), at least " + min + " needed");
-            if (!lastApproved(reviews)) out.add(e.getKey() + ": the last review did not approve");
+            String report = Json.str(last(reviews), "file");
+            if (!lastApproved(reviews)) out.add(e.getKey() + ": the last review did not approve" + (report.isEmpty() ? "" : ": its findings are in " + report));
         }
         Map<String, Object> lastReview = lastReview(state);
         if (lastReview != null && !Loops.sameCommit(lastReview, head)) {
             out.add("commits were added after the last review (" + lastReview.get("commit") + "); review the current HEAD");
         }
+        String unread = DesignPage.unread(state);
+        if (unread != null) out.add(unread);
         if (qaRequired(state)) {
             Map<String, Object> last = last(Work.list(state, "qa"));
             if (!"PASS".equals(last.get("verdict")) || !Loops.sameCommit(last, head)) {
@@ -65,6 +68,10 @@ public final class Gates implements Gate {
         Verify.Proof build = Verify.proof(story);
         if (!build.current()) out.add("the build was not verified for the current files (java .agent/Sdlc.java verify)");
         if (build.refusal() != null) out.add(build.refusal());
+        String outgrown = SmallStory.refusal(story);
+        if (outgrown != null) out.add(outgrown);
+        String newer = DesignPage.newer(story, state);
+        if (newer != null) out.add(newer);
         out.addAll(Checks.prFailures(title, true));
         return new Readiness(build, out);
     }
@@ -119,6 +126,12 @@ public final class Gates implements Gate {
         int max = Ctx.cfg.num("loops.ci.max", 3);
         if (failedCi(Work.list(state, "ci")) >= max) return Decision.deny("the CI fix loop reached its limit (" + max + " failed rounds). Stop and hand over to the human with: java .agent/Sdlc.java retro " + story);
         if (state.get("pr") instanceof Map<?, ?>) {
+            String outgrown = SmallStory.refusal(story);
+            if (outgrown != null) return Decision.deny(outgrown);
+            String newer = DesignPage.newer(story, state);
+            if (newer != null) return Decision.deny(newer);
+            String unread = DesignPage.unread(state);
+            if (unread != null) return Decision.deny(unread + ".");
             Map<String, Object> last = lastReview(state);
             if (last == null || !"APPROVE".equals(last.get("verdict")) || !Loops.sameCommit(last, Git.head())) {
                 return Decision.deny("this branch has an open pull request: every fix is reviewed before it is pushed. Run the reviewer on the current HEAD first.");
@@ -150,7 +163,9 @@ public final class Gates implements Gate {
      * With a review per task that is the active task's own last review. With a review per story it is the oldest of the tasks' last
      * reviews, so that no commit a task's review has not seen is left out.
      */
-    private static String laterRound(Map<String, Object> seenBy, List<String> fresh) {
+    private static String laterRound(Map<String, Object> state, Map<String, Object> seenBy, List<String> fresh) {
+        String changed = seenBy == null ? null : DesignPage.changedAfter(state, seenBy);
+        if (changed != null) return "Next review: " + changed + ". Review the whole change against it, not only later commits.";
         if (seenBy == null || Loops.sameCommit(seenBy, Git.head())) return "";
         String seen = String.valueOf(seenBy.get("commit")), was = "the last one (" + seenBy.get("verdict") + ", " + seenBy.get("file") + ") saw " + seen;
         if (!sdlc.util.Proc.run(Ctx.root, "git", "merge-base", "--is-ancestor", seen, "HEAD").ok())
@@ -187,7 +202,7 @@ public final class Gates implements Gate {
                 if (List.of("started", "approved").contains(Work.str(t.get("status")))) fresh.add(e.getKey());
             } else if (seenBy == null || String.valueOf(last.get("at")).compareTo(String.valueOf(seenBy.get("at"))) < 0) seenBy = last;
         }
-        String later = laterRound(seenBy, fresh);
+        String later = laterRound(state, seenBy, fresh);
         if (!later.isEmpty() && stopped.isEmpty()) out.add(later);
         stopped.forEach((why, keys) -> out.add("STOP: " + String.join(", ", keys) + " " + why));
         List<Object> qa = Json.list(state.get("qa"));

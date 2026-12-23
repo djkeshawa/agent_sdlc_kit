@@ -14,9 +14,15 @@ import sdlc.workflow.Wiki;
 
 public final class Confluence implements Wiki {
     private final Config cfg;
+    private final Jira.Transport transport;
 
     public Confluence(Config cfg) {
+        this(cfg, null);
+    }
+
+    public Confluence(Config cfg, Jira.Transport transport) {
         this.cfg = cfg;
+        this.transport = transport;
     }
 
     private String auth() {
@@ -27,7 +33,7 @@ public final class Confluence implements Wiki {
     }
 
     private Object call(String method, String path, Object body) {
-        return Http.json(method, cfg.serviceUrl("confluence") + path, auth(), body);
+        return transport != null ? transport.call(method, path, body) : Http.json(method, cfg.serviceUrl("confluence") + path, auth(), body);
     }
 
     @Override
@@ -79,10 +85,19 @@ public final class Confluence implements Wiki {
 
     private Lookup lookup(String key, String title) {
         if (!cfg.cloud()) return new Lookup(key, results("/rest/api/content?spaceKey=" + Http.enc(key) + "&title=" + Http.enc(title) + "&expand=version"));
-        List<Object> spaces = results("/api/v2/spaces?keys=" + Http.enc(key));
+        List<Object> spaces = spaces(key);
         if (spaces.isEmpty()) return null;
         String id = Json.str(spaces.get(0), "id");
         return new Lookup(id, results("/api/v2/pages?space-id=" + Http.enc(id) + "&title=" + Http.enc(title)));
+    }
+
+    private List<Object> spaces(String key) {
+        return results((cfg.cloud() ? "/api/v2/spaces?keys=" : "/rest/api/space?spaceKey=") + Http.enc(key));
+    }
+
+    @Override
+    public boolean visible(String space) {
+        return !spaces(space).isEmpty();
     }
 
     @Override

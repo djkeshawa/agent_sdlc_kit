@@ -148,6 +148,16 @@
 # guard.unattended, and retro lists it: 59 checks.
 # In Codex a question is a refusal, a patch is judged by its file names and not as commands, and a guard that fails blocks
 # the call: 38 checks.
+# A small story on the one-page route: the limits of its page and of its real change, and every way back to the full route.
+# The author of the one-page route: its rules, its length, its command in the session, and a model setting for every agent.
+# A small story: names of limit files, a push to an open pull request, spaces that cannot be seen, submodules and braces.
+# The three lines above, joined with main: 6280 there, and 90, 40 and 29 more, are 6439 not as root, so the floor is 6436.
 # Count since the rules on review rounds and those on unanswered questions were joined: 6399 as root, which is the floor.
 # Codex's name for starting an agent counts against the round limit: 5 checks.
-6404
+# The rules on review rounds joined with the one-page route: 6566 not as root, so the floor is 6563.
+# A new version of the design page: approved, taken by tasks create and reviewed before a pull request or a push to one: 51 checks,
+# so 6617 not as root and 6614 here.
+# An outage is not the full route, the next step at publish, spaces on Data Center, braces of paths.fullRoute, the author's file: 15 checks,
+# so 6632 not as root and 6629 here.
+# A changed page is read by a review of every task, a mark in the same version is no change, a brace never closed: 5 checks.
+6634

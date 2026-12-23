@@ -58,7 +58,8 @@ public final class Loops {
             Map<String, Object> previous = Gates.last(review.history);
             // One round on the commit approved in the round before it is the confirmation round that loops.review.min asks for.
             boolean confirmation = "APPROVE".equals(previous.get("verdict")) && review.history.size() < min;
-            if (sameCommit(previous, reviewed) && !confirmation) {
+            // Nor is one that reads a page newer than the round before it: the change may be right for it as it is.
+            if (sameCommit(previous, reviewed) && !confirmation && DesignPage.changedAfter(state, previous) == null) {
                 return refuse("REVIEWED_COMMIT (" + commit + ") is the same commit as review round " + review.history.size() + " of " + review.key + " (" + previous.get("commit")
                         + "). A new round reviews a new commit: commit the fix first, then review again. If a person decided the finding and no code changes,"
                         + " the commit is their decision, one line in " + decisions(story) + ". This report did not use up a round.");
@@ -109,11 +110,11 @@ public final class Loops {
         List<String> unclear = citing(blocking, Findings.Citation.UNCLEAR);
         if (!unclear.isEmpty()) System.out.println("WARNING: recorded, but it is unclear what these BLOCKING findings cite: " + String.join("; ", unclear)
                 + ". Next time write `cites <criterion, TS-.. or defect class>`.");
-        if (approved && fewest < min) System.out.println("Minimum is " + min + " rounds: run a confirmation round (implementer re-checks, then review again).");
+        if (approved && fewest < min) System.out.println("Minimum is " + min + " rounds: run a confirmation round (check the change again, then review again).");
         else if (!approved) {
             Review stopped = covered.stream().filter(r -> !stop(story, r.history).isEmpty()).findFirst().orElse(null);
-            System.out.println(stopped == null ? "Send the blocking findings to the implementer. Rounds left: " + (Ctx.cfg.num("loops.review.max", 3) - last) + "."
-                    : "STOP: " + stopped.key + " " + stop(story, stopped.history) + " Start no implementer run: hand over to the human.");
+            System.out.println(stopped == null ? "The blocking findings go to the one who wrote the change (implementer or author), then review again. Rounds left: " + (Ctx.cfg.num("loops.review.max", 3) - last) + "."
+                    : "STOP: " + stopped.key + " " + stop(story, stopped.history) + " Fix nothing more: hand over to the human.");
         }
         return 0;
     }

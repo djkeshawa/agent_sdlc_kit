@@ -7,10 +7,12 @@ The portable form is `java .agent/Sdlc.java`. A bug or a task that
 changes code takes the same flow, small: the test design is the scenario that fails today plus
 what must stay true, and the LLD is one task.
 
-**A bug on the one-page route.** With `gates.onePage: [Bug]` (the template's setting, see
+## The one-page route
+
+**A bug.** With `gates.onePage: [Bug]` (the template's setting, see
 [docs/03](03-configuration.md)) a ticket whose Jira type is Bug skips the test design:
 `sdlc approval check KEY test-design` answers `NOT NEEDED:` and names `.agent/templates/bugfix.md`.
-`/design KEY` writes that one page (the cause, the scenario that fails today with its expected
+`/story KEY` writes that one page (the cause, the scenario that fails today with its expected
 result, what must stay true, one task), asks its open questions before the first publish, and
 publishes it as the ticket's LLD. A tech lead approves it, and that is the ticket's only approval:
 no QE approval, and no QA round from test design scenarios. The person reads one short page in
@@ -24,6 +26,52 @@ that passes on both sides is no proof, new or old, and neither is a change with 
 refuses. Where a test could not be judged or no runner here runs a test file, `status` and
 `check-pr` print a WARN line, the agent copies it into the pull request's body, and a person checks
 the test. To switch the route off, set `onePage: []`.
+
+**A small story.** With `gates.onePageSmall: [Story]` (the template's setting)
+a story may take one page too, but only while it is small: exactly one task, and no API contract,
+security, build or database file. The tool decides this, not the agent. Start with
+`sdlc approval check KEY test-design`:
+
+- `NOT NEEDED:` means the story can be small. `/story KEY` writes one page from
+  `.agent/templates/small-story.md`: the goal in the story's own words, what it does with exact
+  values, what must stay true, one task. A tech lead approves it, and that is the only approval.
+- Any other answer names the reason, for example `task T1 may change pom.xml (paths.ask)`. The story
+  then takes the full route below, as it does when it has a test design already, uses its parent's
+  LLD, or belongs to a solution design.
+- `NOT CHECKED:` means that Jira or Confluence did not answer. That is not the full route: try again.
+
+The tool looks again when the page is published, when `tasks create` runs, and before the pull
+request, and again before each fix that is pushed to an open pull request. Those last looks read the
+real change, so a security file that was moved late is found as well. The tool knows such files by
+their names only ([the list](03-configuration.md)); a security rule in a file with an ordinary name is
+for the approver and the reviewer to see:
+
+    PAY-9 took the one-page route as a small story, but its change touches openapi/orders.yaml (paths.fullRoute). ...
+
+If the story turned out bigger, that is no fault: run `/test-design PAY-9`, have it approved, and run
+`sdlc tasks create PAY-9` again. The story is then on the full route and the refusal is gone. The proof
+is the same as for a bug: `verify` wants a test that fails before the change and passes after it. A new
+test often does not compile on the old code. That is no proof, so you get a WARN line and a person
+checks the test. To switch the route off, set `onePageSmall: []`.
+
+**One command, one author.** `/story KEY` is all a developer types for such a ticket, once before
+the approval and once after it:
+
+1. `/story PAY-9` reads the ticket and the code, asks its open questions, publishes the page and stops.
+2. The tech lead posts the approval line, as for any page.
+3. `/story PAY-9` again makes the branch and the task, writes a test that fails, then the code, and
+   runs `verify`. A separate reviewer, who gets only the story key, checks the result. The author
+   fixes what the reviewer proved. Then it opens the pull request and waits for CI. You merge.
+
+The author works in your session, so it does not read the ticket and the code again for each step.
+If it finds later that its approved page is wrong (say the page expects 4.90 where the ticket's rule
+gives 4.95), it corrects the page, publishes it again and stops for a new approval. It does not write
+a test against the wrong value. When a person changes the page later, also after the pull request is
+open, get the new version approved and type `/story PAY-9` again: it changes the test and the code
+for the new page and has them reviewed again. When a review stops with findings, `sdlc status` names
+the report that holds them, so a new session finds them too. For a ticket that needs the full route,
+`/story` says so, names the next command and stops. `/design KEY` and then `/feature KEY` still work
+for a one-page ticket, with more agents.
 
 ## Before you start
 
@@ -261,6 +309,14 @@ HEAD (if required), nothing is uncommitted, the build is verified for these exac
 PR policy passes (branch name, commit subjects, tests with main changes, no usual switch that
 turns a test off on the added test lines, no secrets, scenario links checked, no changed code outside the tasks' paths).
 
+The gate also looks at the LLD. When `docs publish` made a newer version than the one the tasks
+came from, it refuses until a person approved that version and `tasks create` took it. The last
+review of every task must then be newer than that: a page that says 50 EUR is not met by code
+that was reviewed against 100 EUR. If the code is right for the new page as it is, the reviewer may
+review the same commit again. With a pull request open, an agent's push waits for the same.
+A page edited by hand in Confluence is seen by `check-pr` on your machine, which reads the live
+page, and by `task start`. If Confluence does not answer, `check-pr` prints a WARN line.
+
 ```
 PR gate: READY
 ```
@@ -302,7 +358,7 @@ story; moving tickets to Done stays with you unless `jira.agentMayClose: true`.
 | `sdlc approval check KEY test-design\|lld` | approved? if not, why, and the line to post |
 | `sdlc tasks list STORY` | tasks with status and review rounds |
 | `sdlc trace STORY` | Check scenario references, showing manual, external and inapplicable cases separately. |
-| `sdlc check-pr --title "..."` | the PR policy, locally |
+| `sdlc check-pr --title "..."` | the PR policy, locally, and whether the LLD in Confluence is still the one the tasks came from |
 | `sdlc ci status` / `ci failures` | the PR's checks / the digest without recording a round |
 | `sdlc sync` | move Jira tickets to match the work |
 | `sdlc retro STORY [--comment]` | mistakes, loops, refusals |

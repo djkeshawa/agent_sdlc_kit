@@ -277,9 +277,15 @@ public final class Config {
             String g = str("gates." + gate);
             if (!g.matches("required|optional|off")) p.add("gates." + gate + " must be required, optional or off");
         }
-        List<String> onePage = list("gates.onePage");
-        if (!onePage.isEmpty() && !str("gates.lld").equals("required")) p.add("gates.onePage names " + onePage + ", but gates.lld is " + str("gates.lld")
-                + ": the one page is then the ticket's only approval, so the route needs gates.lld: required. Set it, or empty gates.onePage.");
+        List<String> onePage = list("gates.onePage"), small = list("gates.onePageSmall");
+        for (String route : List.of("gates.onePage", "gates.onePageSmall")) {
+            if (!list(route).isEmpty() && !str("gates.lld").equals("required")) p.add(route + " names " + list(route) + ", but gates.lld is " + str("gates.lld")
+                    + ": the one page is then the ticket's only approval, so the route needs gates.lld: required. Set it, or empty " + route + ".");
+        }
+        List<String> twice = small.stream().filter(t -> onePage.stream().anyMatch(t::equalsIgnoreCase)).toList();
+        if (!twice.isEmpty()) p.add("gates.onePage and gates.onePageSmall both name " + twice + ": a type takes the one page always (onePage) or only while the job is small (onePageSmall)."
+                + " Take it out of one of them.");
+        for (String line : list("paths.fullRoute")) if (!bracesClose(line)) p.add("paths.fullRoute: the braces of " + line + " do not match, so no file name can be compared with it");
         if (!str("guard.unattended", "auto").matches("auto|always|never")) p.add("guard.unattended must be auto, always or never");
         int min = num("loops.review.min", 1), max = num("loops.review.max", 3);
         if (min < 1 || max < min) p.add("loops.review: need 1 <= min <= max");
@@ -294,5 +300,14 @@ public final class Config {
             }
         }
         return p;
+    }
+
+    private static boolean bracesClose(String glob) {
+        int open = 0;
+        for (char c : glob.toCharArray()) {
+            open += c == '{' ? 1 : c == '}' ? -1 : 0;
+            if (open < 0) return false;
+        }
+        return open == 0;
     }
 }

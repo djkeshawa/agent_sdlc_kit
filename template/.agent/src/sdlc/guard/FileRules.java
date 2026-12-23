@@ -487,7 +487,7 @@ public final class FileRules {
             }
             if (task != null && !ask && !Glob.any(task.scope(), rel)) {
                 return Decision.deny("`" + rel + "` is outside the scope of task " + task.key() + " of story " + task.story() + " (" + String.join(", ", task.scope())
-                        + "). If the work truly needs it, stop this edit and report BLOCKED: the orchestrator has a new LLD version published that names it, and a person approves it.");
+                        + "). If the work truly needs it, stop this edit: a new version of the LLD must name it, and a person approves that version. The implementer reports BLOCKED; the author of a one-page ticket corrects the page itself.");
             }
         }
         // The approved design can give this very file to the task by name.

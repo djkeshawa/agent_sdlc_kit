@@ -19,7 +19,8 @@ Refresh changed inputs, run every gate and keep exit codes and failures.
 Every Jira ticket that changes code (story, bug, task) takes this flow. A bug takes it small: the
 test design is the scenario that fails today plus what must stay true; the LLD is one task. When
 `java .agent/Sdlc.java approval check KEY test-design` answers `NOT NEEDED:`, the ticket takes one
-page in place of the two: do what that answer says.
+page in place of the two: do what that answer says. `/story KEY` is that route in one session, before
+and after the approval: one author writes the page, the test and the code, and another agent reviews.
 `java .agent/Sdlc.java docs find KEY` shows which pages the ticket has; with none, start at step 1.
 Publishing a draft needs no go-ahead from a person: their approval is the gate. `/mandate ID` is
 no step of this flow and opens no code edit: run it only when a person asks for one. Never write `failsIf`.
@@ -60,6 +61,7 @@ Read `docs/agent/lessons.md` before coding. On the story branch it needs no task
 ## When a person reviews the work
 The session receiving a change request in chat or on a PR owns it. Follow step 4b in
 `.github/agents/orchestrator.agent.md`. Subagents do only their assigned job and report the rest.
+On the one-page route the author does the designer's and the implementer's part itself.
 1. Commit explicit team rules first. For changes within scope and consistent with approved pages,
    run `task start` and implement (under /feature, start an implementer).
 2. For code or tests outside scope or conflicting with approved pages, have the designer publish

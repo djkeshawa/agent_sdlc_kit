@@ -38,7 +38,7 @@ final class PromptTests {
             "the agent runs mandate draft until it passes", "Run `java .agent/Sdlc.java mandate draft <ID>`. When it reports a problem, fix the file and run it again, until it exits 0.",
             "the hand-over names the command a person runs", "for the person to run in a terminal: `java .agent/Sdlc.java mandate approve <ID>`",
             "the agent stops after the hand-over", "Then stop. Do not start the change in this turn unless the user asked for that.",
-            "the agent stops when no person asked for a mandate, and names the ticket's commands", "If no person asked for a mandate, stop: a ticket takes /test-design KEY, /design KEY, /feature KEY.",
+            "the agent stops when no person asked for a mandate, and names the ticket's commands", "If no person asked for a mandate, stop: a ticket takes /story KEY, or /test-design KEY, /design KEY, /feature KEY.",
             "this approval opens no code edit of a ticket", "Code edits of a ticket open with `task start`, not with this approval.");
 
     private static final String QUESTIONS = "Follow the Questions about a draft section of AGENTS.md. Stop for open questions before publishing.";
@@ -199,11 +199,61 @@ final class PromptTests {
             List.of(".github/agents/reviewer.agent.md", "the first round does the whole attack; a risk the LLD accepts is named, not searched, and a wrong result on an allowed input is a finding",
                     "The first round does the whole attack: break each rule the test design names and try the largest values those rules allow. For a risk the approved LLD names"
                             + " and accepts, do not search for where it begins: name it in one line. A wrong result on an input the test design's rules allow is still a finding."),
+            List.of(".github/agents/author.agent.md", "only two other agents, and no other work given away",
+                    "Do every step yourself. Start only the two agents named here."),
+            List.of(".github/agents/author.agent.md", "the tool, not the agent, says that a ticket takes one page, and any other ticket stops here with the full route's command",
+                    "`java .agent/Sdlc.java docs pull <KEY>`, then `java .agent/Sdlc.java approval check <KEY> test-design`. Unless it answers `NOT NEEDED:`, report the answer and stop."
+                            + " Name the full route's next command (/test-design, /design or /feature <KEY>), but not after `NOT CHECKED:`."),
+            List.of(".github/agents/author.agent.md", "a second run goes on from the ticket's own page, never from the LLD of its epic",
+                    "If the ticket's own page (<KEY> in its title) is published, go to step 3."),
+            List.of(".github/agents/author.agent.md", "a page comes from the template and the commands the tool names",
+                    "write the page as that answer says."),
+            List.of(".github/agents/author.agent.md", "the expected values are checked before the page is published",
+                    "Check each expected value against the ticket's rule, with a script in the session's scratch folder if it takes a calculation."),
+            List.of(".github/agents/author.agent.md", "the scope holds the documents of the change",
+                    "The scope names every file you will change: code, test, and each document the change makes wrong."),
+            List.of(".github/agents/author.agent.md", "open questions come before the publish, and the author stops for the approval, then pulls the approved page for the reviewer",
+                    "Ask every open question first (AGENTS.md). Publish. Report the link and the tool's line `Next for <KEY>:`, then stop."),
+            List.of(".github/agents/author.agent.md", "a refusal or CONFLICT line of tasks create stops the run",
+                    "`java .agent/Sdlc.java tasks create <KEY>`: if it refuses or prints `CONFLICT:`, report its answer and stop."),
+            List.of(".github/agents/author.agent.md", "the sources are read once in a session",
+                    "A page you just wrote needs no second reading."),
+            List.of(".github/agents/author.agent.md", "a page that changed after the code means test, change and review again; other finished work is not done again",
+                    "If the page changed since the last commit, do steps 4 and 5 for what changed, whatever else is done. Else do what `status` names as missing."),
+            List.of(".github/agents/author.agent.md", "a test that fails for the right reason comes before the change",
+                    "First a test with the page's values. See it fail for the missing behaviour, not for its setup. Then the change and its documents."),
+            List.of(".github/agents/author.agent.md", "a page that turns out wrong is corrected and approved again, never tested against",
+                    "**If the page is wrong** (a value, a missing file), correct and publish it again, then stop for the new approval."
+                            + " Never write a test against a value you know is wrong."),
+            List.of(".github/agents/author.agent.md", "the reviewer is blind",
+                    "Start a fresh **reviewer** with only the story key."),
+            List.of(".github/agents/author.agent.md", "with no reviewer the author does not review itself",
+                    "If none starts, stop: never write or record a review yourself."),
+            List.of(".github/agents/author.agent.md", "the fix of a bug carries its cause and its lesson",
+                    "(a bug: `fix`, with its `Cause:` line and lesson, AGENTS.md)"),
+            List.of(".github/agents/author.agent.md", "the author fixes proven findings, and each fix is reviewed",
+                    "Fix each reproduced finding test first, commit, `verify`, review again. Never argue a finding away."),
+            List.of(".github/agents/author.agent.md", "a disputed finding, one in the last fix, and a loop the tool stops go to a person",
+                    "If you dispute it, it sits in lines your last fix changed, or the tool prints `STOP:`, show a person the findings and stop."),
+            List.of(".github/agents/author.agent.md", "no commit after the approval of the review",
+                    "After APPROVE commit nothing."),
+            List.of(".github/agents/author.agent.md", "QA only when status asks for it",
+                    "`java .agent/Sdlc.java status`: start **qa-verifier** (job B) only if it asks for QA."),
+            List.of(".github/agents/author.agent.md", "the pull request says what a person still has to check",
+                    "outcome, evidence, advisories, each `WARN` line as it is."),
+            List.of(".github/agents/author.agent.md", "a CI fix is reviewed before its push",
+                    "Red: fix the cause like a finding, push after the review."),
+            List.of(".github/agents/author.agent.md", "the author never merges",
+                    "Never merge."),
+            List.of("AGENTS.md", "one command takes the one-page route", "`/story KEY` is that route in one session, before and after the approval:"),
+            List.of("AGENTS.md", "on the one-page route a person's change request starts no designer and no implementer",
+                    "On the one-page route the author does the designer's and the implementer's part itself."),
             List.of(".agent/templates/test-design.md", "the page opens with the approver's overview", OVERVIEW),
             List.of(".agent/templates/test-design.md", "a published page leaves open only what a person said to leave open",
                     "- Still open: none <!-- only a question a person said to leave open, with its default -->"),
             List.of(".agent/templates/test-design.md", "every requirement of the example has a scenario", "| R-02 | TS-04 |"),
             List.of(".agent/templates/bugfix.md", "the one-page overview also allows no assumptions", OVERVIEW),
+            List.of(".agent/templates/small-story.md", "the overview of a small story also allows no assumptions", OVERVIEW),
             List.of(".agent/templates/lld.md", "the page opens with the approver's overview", OVERVIEW));
 
     // Only the kit's own runs check these texts (selftest --kit-texts): in a repository they are the team's. The tool on its own
@@ -306,6 +356,7 @@ final class PromptTests {
                         && read(repo.resolve(".claude/agents/implementer.md")).contains("\ndisallowedTools: Task\n")
                         && read(repo.resolve(".claude/agents/architect.md")).contains("\ndisallowedTools: Skill\n") && read(repo.resolve(".claude/agents/reviewer.md")).contains("\ntools: ")
                         && !read(repo.resolve(".claude/agents/reviewer.md")).contains("disallowedTools"));
+        author(kit, repo);
         String decisions = "the key and, word for word, every answer and decision the person gave in this chat about this ticket, a \"your call\" too";
         String review = read(repo.resolve(".claude/commands/review.md"));
         check("prompts: /design and /test-design give their agent the person's decisions word for word; /review stays blind, for Claude Code and Codex",
@@ -319,6 +370,35 @@ final class PromptTests {
                         && read(repo.resolve(".agents/skills/analyse/SKILL.md")).contains("Start the `analyst` agent")
                         && read(repo.resolve(".claude/commands/feature.md")).contains("You are the orchestrator for: $ARGUMENTS"));
         return body;
+    }
+
+    // /story runs in the session the user typed it in, as /feature does: a subagent could not start the reviewer.
+    private static void author(Path kit, Path repo) throws IOException {
+        String claude = read(repo.resolve(".claude/commands/story.md")), codex = read(repo.resolve(".agents/skills/story/SKILL.md"));
+        check("prompts: /story runs in the session itself, with the author's file, for Claude Code and Codex",
+                claude.contains("You are the author for: $ARGUMENTS\nFollow `.claude/agents/author.md` exactly: read that file yourself now, do not start an author subagent.")
+                        && codex.contains("You are the author. Follow the developer_instructions in `.codex/agents/author.toml` exactly") && codex.contains("do not start an author subagent."));
+        check("prompts: /story lets the author edit code, /feature does not let the orchestrator",
+                !(claude + codex).contains("never edit code") && read(repo.resolve(".claude/commands/feature.md")).contains("; never edit code yourself.")
+                        && read(repo.resolve(".agents/skills/feature/SKILL.md")).contains("; never edit code yourself."));
+        String starts = "Start the other agents it names (";
+        boolean same = true;
+        for (String name : List.of("author", "orchestrator")) {
+            List<String> agents = AgentTools.listValue(AgentTools.fields(AgentTools.frontMatter(read(kit.resolve(".github/agents/" + name + ".agent.md")))[0]).get("agents"));
+            same &= read(repo.resolve(".agents/skills/" + (name.equals("author") ? "story" : "feature") + "/SKILL.md")).contains(starts + String.join(", ", agents) + ") as subagents by name");
+        }
+        check("prompts: the Codex command names the agents the agent's own file lets it start", same);
+        check("prompts: the author is told never to run /story and never to start another author",
+                read(repo.resolve(".claude/agents/author.md")).contains("Never run /story and never start another `author` agent."));
+        int words = read(kit.resolve(".github/agents/author.agent.md")).strip().split("\\s+").length;
+        check("prompts: the author's file has at most 450 words (" + words + ")", words > 1 && words <= 450);
+        // Git for Windows checks the kit out with \r\n.
+        List<String> defaults = read(kit.resolve(".agent/src/sdlc/core/Defaults.java")).lines().map(String::strip).toList(), shipped = read(kit.resolve(".agent/sdlc.yml")).lines().toList();
+        for (Path f : list(kit.resolve(".github/agents"), ".agent.md")) {
+            String name = sdlc.util.Fs.name(f).replace(".agent.md", "");
+            check("prompts: " + name + " has a model setting in the defaults and in the shipped sdlc.yml",
+                    defaults.contains(name + ": {model: \"\"}") && shipped.stream().anyMatch(l -> l.startsWith("  " + name + ": {model: \"\"}")));
+        }
     }
 
     private static void texts(Path kit) throws IOException {

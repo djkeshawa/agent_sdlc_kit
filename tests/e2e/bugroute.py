@@ -33,8 +33,8 @@ check("bug: approval check test-design answers NOT NEEDED, names the one page an
       and out.startswith("NOT NEEDED: %s is a Bug, which takes the one-page route" % KEY) and ".agent/templates/bugfix.md" in out
       and "docs publish %s lld --file .sdlc/%s/drafts/lld.md" % (KEY, KEY) in out, out)
 code, out = bug_sdlc("approval", "check", KEY, "lld")
-check("bug: the next step is /design with the template, and no test design", code != 0
-      and "Next for %s: /design %s (%s is a Bug, which takes the one-page route: one page from .agent/templates/bugfix.md" % (KEY, KEY, KEY) in out
+check("bug: the next step is /story with the template, and no test design", code != 0
+      and "Next for %s: /story %s (%s is a Bug, which takes the one-page route: one page from .agent/templates/bugfix.md" % (KEY, KEY, KEY) in out
       and "/test-design" not in out, out)
 
 page = (BUG / ".agent/templates/bugfix.md").read_text().replace("{KEY} {Bug title}", KEY + " Meter rollover").replace("- LLD - {team}", "- LLD - payments")

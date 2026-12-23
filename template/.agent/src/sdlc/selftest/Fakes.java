@@ -34,8 +34,10 @@ final class Fakes {
 
         public String text(String key, int maxComments) { return "# " + key; }
         int parentReads;
+        boolean parentsDown;
         public List<String> parents(String key) {
             parentReads++;
+            if (parentsDown) throw new IllegalStateException("the parents cannot be read");
             List<String> out = new ArrayList<>();
             for (String p = parent.get(key); p != null && out.size() < 5; p = parent.get(p)) out.add(p);
             return out;
@@ -109,9 +111,18 @@ final class Fakes {
         // What a read of a page gives: the page as kept, unless a test changes it on the way (a page edited between two reads).
         java.util.function.UnaryOperator<sdlc.workflow.Wiki.Page> read = p -> p;
 
-        public sdlc.workflow.Wiki.Page page(String id) { return read.apply(pages.get(id)); }
-        boolean attachFails, indexing;
+        int reads;
+
+        public sdlc.workflow.Wiki.Page page(String id) {
+            reads++;
+            return read.apply(pages.get(id));
+        }
+        boolean attachFails, indexing, searchDown, titlesDown;
         int attachments;
+        // Spaces the account cannot see: a lookup in one finds nothing.
+        final java.util.Set<String> hidden = new java.util.HashSet<>();
+
+        public boolean visible(String space) { return !hidden.contains(space); }
 
         public void attach(String pageId, String fileName, byte[] data, String mime) {
             if (attachFails) throw new IllegalStateException("upload refused");
@@ -121,12 +132,14 @@ final class Fakes {
         public String compare(sdlc.workflow.Wiki.Page p, int from) { return p.url() + "?compare=" + from + ".." + p.version(); }
 
         public List<sdlc.workflow.Wiki.Ref> titled(String words, List<String> spaces) {
+            if (searchDown) throw new IllegalStateException("the search is down");
             if (indexing) return List.of();
-            return pages.values().stream().filter(p -> p.title().contains(words) && (spaces.isEmpty() || spaces.contains(p.space()))).map(Wiki::ref).toList();
+            return pages.values().stream().filter(p -> p.title().contains(words) && !hidden.contains(p.space()) && (spaces.isEmpty() || spaces.contains(p.space()))).map(Wiki::ref).toList();
         }
 
         public sdlc.workflow.Wiki.Ref byTitle(String space, String title) {
-            return pages.values().stream().filter(p -> p.space().equals(space) && p.title().equals(title)).map(Wiki::ref).findFirst().orElse(null);
+            if (titlesDown) throw new IllegalStateException("the wiki is down");
+            return pages.values().stream().filter(p -> !hidden.contains(space) && p.space().equals(space) && p.title().equals(title)).map(Wiki::ref).findFirst().orElse(null);
         }
 
         public sdlc.workflow.Wiki.Page publish(String space, String parentId, String title, String storage) {

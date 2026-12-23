@@ -113,6 +113,12 @@ gates:
   # approved by a tech lead, and no test design, so no QE approval. Names as `jira get KEY` prints under Type.
   # Needs lld: required. [] = every ticket takes the full route.
   onePage: [Bug]
+  # Types that take one page (.agent/templates/small-story.md) only while the job is small: one task, no API
+  # contract, security, build or database file (paths.fullRoute, paths.ask, the contracts of catalog-info.yaml)
+  # and no solution design. The tool knows these files by their names only. It decides from the page and again
+  # from the real change; anything bigger needs the test design. A type stands in one of the two lists.
+  # [] = no story takes the short route.
+  onePageSmall: [Story]
   approvers:                      # Cloud: account ids, Data Center: usernames. Empty = any human.
     testDesign: []
     lld: []
@@ -140,7 +146,7 @@ tools: [copilot]                  # e.g. [copilot, claude, codex]
 # ---------------------------------------------------------------------------------------
 # Agent models per step. Use the names your Copilot model picker shows, e.g.
 # "Claude Sonnet 4.5 (copilot)". Empty = whatever the picker has selected.
-# Tip: give the reviewer a different model family than the implementer.
+# Tip: give the reviewer a different model family than the implementer and the author.
 # Run `java .agent/Sdlc.java config apply` after changing these.
 # ---------------------------------------------------------------------------------------
 agents:
@@ -149,6 +155,7 @@ agents:
   qe-designer: {model: ""}
   designer: {model: ""}
   implementer: {model: ""}
+  author: {model: ""}            # /story: writes the page and the code of a one-page ticket
   reviewer: {model: ""}
   qa-verifier: {model: ""}
   ci-fixer: {model: ""}
@@ -166,6 +173,7 @@ agents:
 # paths:
 #   protected+: [docs/legal/**]
 #   ask+: ["**/openapi/*.yaml"]
+#   fullRoute+: ["**/payments/ledger/**"]   # a story that touches these is never small (gates.onePageSmall)
 # git:
 #   branchPattern: "^(feature|bugfix)/[A-Z]+-[0-9]+-.+$"
 # mcp:

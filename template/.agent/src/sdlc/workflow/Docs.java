@@ -47,14 +47,19 @@ public final class Docs {
         return find(keysFor(key));
     }
 
-    private List<Doc> find(List<String> keys) {
-        List<Doc> out = new ArrayList<>();
-        Set<String> seen = new LinkedHashSet<>();
+    private static List<String> searched() {
         List<String> spaces = Ctx.cfg.list("confluence.searchSpaces");
         for (String type : TYPES) {
             String s = Ctx.cfg.str("confluence.publish." + type + ".space");
             if (!s.isBlank() && !spaces.contains(s)) spaces.add(s);
         }
+        return spaces;
+    }
+
+    private List<Doc> find(List<String> keys) {
+        List<Doc> out = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        List<String> spaces = searched();
         for (String k : keys) {
             Pattern exact = Pattern.compile("(^|[^A-Z0-9-])" + Pattern.quote(k) + "([^0-9]|$)");
             for (Wiki.Ref r : w.wiki.titled(k, spaces)) {
@@ -86,6 +91,18 @@ public final class Docs {
     // By exact title, not by search: a page published a minute ago is not in the search index yet.
     Doc own(String key, String type) {
         return own(key, type, true);
+    }
+
+    // The first of these keys with a page of ours. The caller has read the parents: a failed read must not look like a ticket without any.
+    Doc first(List<String> keys, String type) {
+        String space = Ctx.cfg.str("confluence.publish." + type + ".space");
+        return space.isBlank() ? null : own(keys, type, space);
+    }
+
+    // A space that is not there, or that the account may not see, answers a lookup like a space without the page.
+    String unseenSpace() {
+        for (String space : searched()) if (!w.wiki.visible(space)) return "the Confluence space " + space + " is not found or not visible to this account";
+        return null;
     }
 
     // parents false: the ticket's own page only, as a type of gates.onePage needs.
@@ -193,7 +210,7 @@ public final class Docs {
         return solution(keysFor(key), null);
     }
 
-    private Doc solution(List<String> keys, List<Doc> found) {
+    Doc solution(List<String> keys, List<Doc> found) {
         String space = Ctx.cfg.str("confluence.publish.solution.space");
         Doc direct = space.isBlank() ? null : own(keys, "solution", space);
         if (direct != null) return direct;
@@ -275,7 +292,7 @@ public final class Docs {
         String drafted = Files.readString(file);
         // A comment of the draft (a hint of the template) is a note to the writer, never page text.
         String md = Markdown.withoutComments(drafted);
-        int tasks = type.equals("lld") ? Tasks.parse(md).size() : 0;
+        List<Map<String, Object>> tasks = type.equals("lld") ? Tasks.parse(md) : List.of();
         List<String> badIds = type.equals("testDesign") ? Holdout.badIds(md) : List.of();
         if (!badIds.isEmpty()) throw new UsageException("scenario id(s) the trace and the gates cannot read: " + String.join(", ", badIds)
                 + ". A scenario id is TS- and digits only (TS-08, never TS-08b or TS-8.1): give the scenario the next free number.");
@@ -314,9 +331,11 @@ public final class Docs {
         w.console.out("Published " + label(type) + " v" + page.version() + ": " + page.url());
         if (!gate.equals("off")) {
             Approvals.Route route = type.equals("lld") ? w.approvals.route(key, tasks) : Approvals.Route.FULL;
-            String only = route.onePage() ? "This is the only approval for " + key + ": a " + route.type() + " takes the one-page route, so no test design and no QE approval follow."
-                    : route.listed() ? route.note() : "";
-            if (!route.listed() && !route.note().isEmpty()) w.console.err(route.note());
+            boolean byPage = route.listed() || route.small();
+            String only = route.onePage() ? "This is the only approval for " + key + ": a " + (route.small() ? "small " : "") + route.type()
+                    + " takes the one-page route, so no test design and no QE approval follow."
+                    + (route.small() ? " The tool knows an " + SmallStory.LIMITS + " by its name only: check that the page changes none under another name." : "") : byPage ? route.note() : "";
+            if (!byPage && !route.note().isEmpty()) w.console.err(route.note());
             Approvals.Earlier was = w.approvals.earlier(key, type, live);
             String link = was == null ? "" : w.wiki.compare(live, was.version());
             String since = was == null ? "" : "A comment by " + was.by() + " approved v" + was.version() + "; the page history shows what changed since then"
@@ -328,6 +347,7 @@ public final class Docs {
             if (!only.isEmpty()) w.console.out(only);
             w.console.out("\nApproval (" + gate + "): the approver posts this line as a NEW Jira comment on " + key + ":\n\n    " + line + "\n");
             w.console.out("A comment with the line was added to " + key + " for the approver. Any later page edit needs a new approval.");
+            if (byPage) w.console.out(w.approvals.afterPublish(key, new Doc(type, key, live.id(), title, space, String.valueOf(live.version()), live.url(), true), live, route));
         }
         // Written last: if asking the approver failed, the next publish of the same draft asks again.
         Store.write(record, Store.map("id", page.id(), "version", page.version(), "url", page.url(), "title", title, "sent", sent, "attached", attached));

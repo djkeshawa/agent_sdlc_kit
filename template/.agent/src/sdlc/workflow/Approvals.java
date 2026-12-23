@@ -2,12 +2,14 @@ package sdlc.workflow;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import sdlc.core.Ctx;
 import sdlc.core.Markers;
 import sdlc.core.UsageException;
+import sdlc.core.Work;
 import sdlc.util.Digests;
 
 public final class Approvals {
@@ -53,44 +55,108 @@ public final class Approvals {
             String space = Ctx.cfg.str("confluence.publish." + type + ".space");
             if (!route.listed()) reasons.add("no " + Docs.label(type) + " titled '" + Docs.title(type, key) + "' (or for a parent issue) in space " + space);
             else reasons.add(key + " is a " + route.type() + ", which takes the one-page route: it needs its own LLD titled '" + Docs.title(type, key) + "' in space " + space
-                    + (w.docs.own(key, type) == null ? "" : ", and the LLD of a parent issue does not count") + ". Write it with /design " + key);
+                    + (w.docs.own(key, type) == null ? "" : ", and the LLD of a parent issue does not count") + ". Write it with /story " + key);
             return new Result(false, "", null, reasons, "", null);
         }
         return checkDoc(doc, w.wiki.page(doc.id()));
     }
 
-    public static final String ONE_PAGE = ".agent/templates/bugfix.md";
+    public static final String ONE_PAGE = ".agent/templates/bugfix.md", SMALL_STORY = ".agent/templates/small-story.md";
 
-    /** The way a ticket goes. A type in gates.onePage (listed) takes one page, the LLD, with exactly one task, and no test design (onePage); a note says why not. */
-    public record Route(boolean listed, boolean onePage, String type, String note) {
-        static final Route FULL = new Route(false, false, "", "");
+    private static final String UNCHECKED = "NOT CHECKED:";
+
+    /** The way a ticket goes. A type in gates.onePage (listed) takes one page, the LLD, with exactly one task, and no test design (onePage); a note says why not.
+     *  A type in gates.onePageSmall takes it only while its page and its change are small; small: its page, or the lack of one, decided. It is listed only then. */
+    public record Route(boolean listed, boolean onePage, boolean small, String type, String note) {
+        static final Route FULL = new Route(false, false, false, "", "");
+
+        String template() {
+            return small ? SMALL_STORY : ONE_PAGE;
+        }
+
+        String setting() {
+            return small ? "gates.onePageSmall" : "gates.onePage";
+        }
+
+        // A server did not answer. That says nothing about the ticket, so no route is named.
+        static Route unchecked(String type, String what, RuntimeException e) {
+            return new Route(false, false, false, type, UNCHECKED + " " + what + " could not be checked (" + e.getMessage() + "). This is not the answer that it takes the full route: try again when the server answers.");
+        }
+
+        boolean unchecked() {
+            return note.startsWith(UNCHECKED);
+        }
     }
 
     Route route(String key) {
-        return route(key, -1);
+        return route(key, null);
     }
 
-    // tasks: the tasks of the LLD about to be published, or -1 for those of the ticket's own LLD page.
-    Route route(String key, int tasks) {
+    // tasks: the tasks of the LLD about to be published, or null for those of the ticket's own LLD page.
+    Route route(String key, List<Map<String, Object>> tasks) {
         Route r = typed(key);
+        if (r.small()) return smallRoute(key, r.type(), tasks);
         if (!r.listed()) return r;
-        int n = tasks >= 0 ? tasks : ownTasks(key);
-        return n < 2 ? r : new Route(true, false, r.type(), key + " is a " + r.type() + ", but its LLD has " + n + " tasks. The one-page route takes exactly one, so "
+        int n = tasks != null ? tasks.size() : ownTasks(key);
+        return n < 2 ? r : new Route(true, false, false, r.type(), key + " is a " + r.type() + ", but its LLD has " + n + " tasks. The one-page route takes exactly one, so "
                 + key + " also needs an approved test design.");
+    }
+
+    // One task that touches no limit file, unless the team is on the full route already or a solution design governs the story.
+    // Every lookup must answer: one that failed is no sign that there is nothing.
+    private Route smallRoute(String key, String type, List<Map<String, Object>> draft) {
+        String full, storage = null;
+        try {
+            full = chosen(key, draft != null);
+            Docs.Doc page = full != null || draft != null ? null : w.docs.own(key, "lld", false);
+            if (page != null) storage = w.wiki.page(page.id()).storage();
+        } catch (RuntimeException e) {
+            return Route.unchecked(type, "whether " + key + " is small enough for one page", e);
+        }
+        try {
+            if (full == null) {
+                String big = null;
+                if (draft != null) big = SmallStory.outgrown(key, draft);
+                else if (storage != null) big = SmallStory.outgrown(key, Tasks.parseStorage(storage));
+                return big == null ? new Route(true, true, true, type, "")
+                        : new Route(false, false, true, type, key + " is a " + type + ", but " + big + ", so " + key
+                                + (SmallStory.needsTestDesign() ? " also needs an approved test design." : " takes the full route."));
+            }
+        } catch (RuntimeException e) {
+            full = "whether it is small could not be checked (" + e.getMessage() + ")";
+        }
+        return new Route(false, false, false, type, key + " takes the full route, a test design and an LLD: " + full + ".");
+    }
+
+    // What puts a story on the full route before its page is read; null when nothing does.
+    private String chosen(String key, boolean ownPage) {
+        Map<String, Object> state = Work.state(key);
+        if (!Work.tasks(state).isEmpty() && !"one-page".equals(state.get("route"))) return "its tasks were made on it";
+        List<String> parents = w.issues.parents(key), keys = new ArrayList<>(List.of(key));
+        keys.addAll(parents);
+        Docs.Doc tests = w.docs.first(keys, "testDesign");
+        if (tests != null) return "the test design '" + tests.title() + "' counts for it";
+        Docs.Doc design = ownPage || w.docs.own(key, "lld", false) != null ? null : w.docs.first(parents, "lld");
+        if (design != null) return "the LLD of a parent issue, '" + design.title() + "', counts for it";
+        Docs.Doc solution = w.docs.solution(keys, null);
+        if (solution != null) return "the solution design '" + solution.title() + "' governs it";
+        String unseen = w.docs.unseenSpace();
+        return unseen == null ? null : "whether it is small could not be checked (" + unseen + ")";
     }
 
     // Only while the LLD's approval is required: the one page is then the ticket's only approval. With no list the tracker is not asked.
     private Route typed(String key) {
-        List<String> types = Ctx.cfg.list("gates.onePage");
-        if (types.isEmpty() || !Ctx.cfg.str("gates.lld", "required").equals("required")) return Route.FULL;
+        List<String> types = Ctx.cfg.list("gates.onePage"), small = Ctx.cfg.list("gates.onePageSmall");
+        if (types.isEmpty() && small.isEmpty() || !Ctx.cfg.str("gates.lld", "required").equals("required")) return Route.FULL;
         String type;
         try {
             type = w.issues.type(key);
         } catch (RuntimeException e) {
-            return new Route(false, false, "", "Could not read the type of " + key + " from Jira (" + e.getMessage() + "), so it takes the full route: a test design and an LLD.");
+            return Route.unchecked("", "the type of " + key + " in Jira", e);
         }
-        if (type == null || type.isBlank()) return new Route(false, false, "", "Jira gives no type for " + key + ", so it takes the full route: a test design and an LLD.");
-        return types.stream().anyMatch(type.strip()::equalsIgnoreCase) ? new Route(true, true, type.strip(), "") : new Route(false, false, type, "");
+        if (type == null || type.isBlank()) return new Route(false, false, false, "", "Jira gives no type for " + key + ", so it takes the full route: a test design and an LLD.");
+        if (small.stream().anyMatch(type.strip()::equalsIgnoreCase)) return new Route(false, false, true, type.strip(), "");
+        return types.stream().anyMatch(type.strip()::equalsIgnoreCase) ? new Route(true, true, false, type.strip(), "") : new Route(false, false, false, type, "");
     }
 
     private int ownTasks(String key) {
@@ -105,10 +171,14 @@ public final class Approvals {
 
     static String notNeeded(String key, Route route) {
         String draft = ".sdlc/" + key + "/drafts/lld.md";
-        return "NOT NEEDED: " + key + " is a " + route.type() + ", which takes the one-page route (gates.onePage in .agent/sdlc.yml): no test design.\n"
-                + "Write one page from " + ONE_PAGE + " to " + draft + ", with exactly one task. Put your open questions to a person before the first publish.\n"
+        String small = !route.small() ? "" : "It is small while all of this holds: its own LLD has exactly one task; the change touches no " + SmallStory.LIMITS
+                + " (paths.fullRoute and paths.ask in .agent/sdlc.yml, and the contracts of the catalog); no solution design governs it. docs publish and tasks create check the page,"
+                + " and the pull request gate checks the real change.\n";
+        return "NOT NEEDED: " + key + " is a " + route.type() + ", which takes the one-page route " + (route.small() ? "while it is small " : "") + "(" + route.setting() + " in .agent/sdlc.yml): no test design.\n"
+                + small + "Write one page from " + route.template() + " to " + draft + ", with exactly one task. Put your open questions to a person before the first publish.\n"
                 + "Publish it with: java .agent/Sdlc.java docs publish " + key + " lld --file " + draft + "\n"
-                + "A person approves that page; it is the ticket's only approval.";
+                + "A person approves that page; it is the ticket's only approval. /story " + key + " takes the ticket from here to its pull request, before and after that approval."
+                + (route.small() ? "\nIf the story turns out bigger, stop and take the full route: /test-design " + key : "");
     }
 
     Result checkDoc(Docs.Doc doc, Wiki.Page page) {
@@ -222,12 +292,18 @@ public final class Approvals {
         }
         Route route = type.equals("solution") ? Route.FULL : route(key);
         if (type.equals("testDesign") && route.onePage()) return w.console.done(notNeeded(key, route));
-        Result r = inspect(key, type, route);
+        Result r;
+        try {
+            r = inspect(key, type, route);
+        } catch (RuntimeException e) {
+            if (!route.unchecked()) throw e;
+            return w.console.fail(route.note());
+        }
         if (r.approved()) return w.console.done("APPROVED: " + Docs.label(type) + " v" + r.page().version() + " of " + r.doc().key() + " by " + r.by());
         if (!route.note().isEmpty()) w.console.err(route.note());
         w.console.err("NOT APPROVED: " + String.join("; ", r.reasons()));
         if (!r.expectedLine().isEmpty()) w.console.err("Line to post on " + r.doc().key() + ":\n    " + r.expectedLine());
-        if (r.doc() == null && !type.equals("solution")) {
+        if (r.doc() == null && !type.equals("solution") && !route.unchecked()) {
             String next = next(key, type, r, route);
             if (!next.isEmpty()) w.console.err(next);
         }
@@ -239,16 +315,23 @@ public final class Approvals {
         return type.equals("lld") && !route.type().isEmpty() ? check(key, type, route) : check(key, type);
     }
 
+    /** The line that ends docs publish of an LLD on a route its page decides. */
+    String afterPublish(String key, Docs.Doc lld, Wiki.Page page, Route route) {
+        return route.onePage() ? "Next for " + key + ": a person approves the page, then /story " + key + "." : next(key, "lld", checkDoc(lld, page), route);
+    }
+
     // The steps of the flow still open for a ticket, in order, as the gates are set: test design, LLD (tasks come from it), then /feature.
+    // On the one-page route one command takes all of them.
     private String next(String key, String type, Result known, Route route) {
+        if (route.onePage()) return "Next for " + key + ": /story " + key + " (" + key + " is a " + route.type() + ", which takes the one-page route: one page from " + route.template()
+                + " with exactly one task, and no test design).";
         List<String> steps = new ArrayList<>();
         try {
             for (String t : List.of("testDesign", "lld")) {
                 String mode = Ctx.cfg.str("gates." + t, "required");
-                if (t.equals("testDesign") && (mode.equals("off") || route.onePage())) continue;
+                if (t.equals("testDesign") && mode.equals("off")) continue;
                 Result r = t.equals(type) ? known : inspect(key, t, route);
-                if (r.doc() == null) steps.add(t.equals("testDesign") ? "/test-design " + key : "/design " + key + (route.onePage() ? " (" + key + " is a " + route.type()
-                        + ", which takes the one-page route: one page from " + ONE_PAGE + " with exactly one task, and no test design)" : ""));
+                if (r.doc() == null) steps.add(t.equals("testDesign") ? "/test-design " + key : "/design " + key);
                 else if (!r.approved() && mode.equals("required")) steps.add("a person approves the " + (t.equals("lld") ? "LLD" : "test design"));
             }
         } catch (RuntimeException e) {

@@ -14,7 +14,7 @@
   // Hooks (.github/hooks/guardrails.json) - the guardrails. Keep ON.
   "chat.useHooks": true,
   "chat.useCustomAgentHooks": true,
-  // Subagents (the orchestrator starts the other agents)
+  // Subagents (the orchestrator and the author start other agents)
   "chat.customAgentInSubagent.enabled": true,
 
   // ---- Approvals: never auto-approve everything ----

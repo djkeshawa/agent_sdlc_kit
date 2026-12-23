@@ -292,7 +292,7 @@ final class RoundTests {
         newLoop();
         round(repo, a1, a2, b1);
         String out = round(repo, "src/A.java:3 - day 32 - cites TS-03", "src/C.java:3 - wrong year - cites TS-02");
-        check("progress: fewer findings, none of them from before: the loop goes on", code == 0 && out.contains("Send the blocking findings to the implementer. Rounds left: 1.") && !out.contains("STOP"));
+        check("progress: fewer findings, none of them from before: the loop goes on", code == 0 && out.contains("The blocking findings go to the one who wrote the change (implementer or author), then review again. Rounds left: 1.") && !out.contains("STOP"));
         expect("progress: another implementer may start", implementer(), Decision.Kind.ALLOW);
         check("progress: status names no stop", stopLines().isEmpty());
         round(repo);
@@ -563,7 +563,7 @@ final class RoundTests {
     }
 
     private static boolean gateWaitsForApproval() {
-        return sdlc.workflow.Gates.prProblems("PROJ-90", null).contains("PROJ-91: the last review did not approve");
+        return sdlc.workflow.Gates.prProblems("PROJ-90", null).stream().anyMatch(p -> p.startsWith("PROJ-91: the last review did not approve: its findings are in .sdlc/PROJ-90/rounds/"));
     }
 
     // Records this BLOCKING finding as the first round of a new story.
