@@ -240,7 +240,6 @@ public final class Main {
             case "analyse", "analyze" -> Analyse.facts();
             case "verify" -> Verify.run();
             case "trace" -> Trace.run(pos(a, 1));
-            case "check-pr" -> Checks.printPolicy(Checks.prPolicy(opt.get("title"), true, opt.getOrDefault("story", "")));
             case "mindmap" -> MindMap.cli(file(opt), Path.of(opt.getOrDefault("out", file(opt).resolveSibling("mindmap.png").toString())));
             case "repos" -> c1.equals("sync") ? Repos.sync() : refuse("repos sync");
             case "review" -> c1.equals("record") ? Loops.recordReview(need(a, 2, "TASK or STORY"), file(opt)) : refuse("review record <TASK|STORY> --file <report> | review help");
@@ -255,6 +254,7 @@ public final class Main {
         return switch (a[0]) {
             case "hook" -> Hooks.run(c1, stdin, HookFormat.of(opt.get("for")), w.sync);
             case "doctor" -> Setup.doctor(w.issues, w.wiki);
+            case "check-pr" -> Checks.printPolicy(Checks.prPolicy(w, opt.get("title"), opt.getOrDefault("story", "")));
             case "docs" -> switch (c1) {
                 case "find" -> w.docs.printFind(need(a, 2, "KEY"));
                 case "pull" -> w.docs.pull(need(a, 2, "KEY"));

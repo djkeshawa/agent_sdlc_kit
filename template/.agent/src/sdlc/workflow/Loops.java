@@ -58,7 +58,8 @@ public final class Loops {
             Map<String, Object> previous = Gates.last(review.history);
             // One round on the commit approved in the round before it is the confirmation round that loops.review.min asks for.
             boolean confirmation = "APPROVE".equals(previous.get("verdict")) && review.history.size() < min;
-            if (sameCommit(previous, reviewed) && !confirmation) {
+            // Nor is one that reads a page newer than the round before it: the change may be right for it as it is.
+            if (sameCommit(previous, reviewed) && !confirmation && DesignPage.changedAfter(state, previous) == null) {
                 return refuse("REVIEWED_COMMIT (" + commit + ") is the same commit as review round " + review.history.size() + " of " + review.key + " (" + previous.get("commit")
                         + "). A new round reviews a new commit: commit the fix first, then review again. If a person decided the finding and no code changes,"
                         + " the commit is their decision, one line in " + decisions(story) + ". This report did not use up a round.");

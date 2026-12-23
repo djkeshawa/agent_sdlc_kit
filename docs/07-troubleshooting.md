@@ -57,6 +57,8 @@ Refusals are logged in `.sdlc/logs/guard-decisions.jsonl`; Jira/Confluence write
 | `[T1] was created before as PAY-12, which Jira does not have` | The key this workspace recorded is gone, or now under another parent or summary. Check Jira; to create the task again, run with `--create-anyway`. |
 | `CONFLICT: [T1] has 2 children of PAY-9: ...` | Another workspace created the same task, in the same moment or while Jira's search lagged. Keep the lower number: a person closes the other issue and takes `[T1]` out of its summary. A workspace that recorded the other key keeps using it for its own progress until then, and says so. |
 | `The LLD changed since the tasks were created` | Re-approve the new version, then `tasks create STORY` again. |
+| `the LLD of PAY-9 is at v2, but its tasks were made from v1` | The same, seen by the pull request gate or `check-pr`. After `tasks create`, bring the change in line with v2 and review it. |
+| `the page changed to v2 after the last review` | The code was reviewed against the old page. Fix what the new page changes, then review; if nothing changes in the code, review the same commit again. |
 | `REFUSED: PAY-9 used its time budget` | The story's `loops.time.maxMinutes` is spent. A person decides: review what is done, then raise the budget in `.agent/sdlc.yml`, or take over. |
 | `REFUSED: the time budget of PAY-9 cannot be read: ...` | The start time in `.sdlc/PAY-9/state.json` (`timeBudget.startedAt`) is not a time, lies in the future (the clock was set back), is missing after a task started (the budget was set mid-story), or the file is not valid JSON. A person writes the real start, as `"startedAt": "2026-12-09T09:00:00Z"`, or sets `loops.time.maxMinutes: 0`. |
 

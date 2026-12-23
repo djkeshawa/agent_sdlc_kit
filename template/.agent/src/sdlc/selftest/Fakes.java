@@ -111,7 +111,12 @@ final class Fakes {
         // What a read of a page gives: the page as kept, unless a test changes it on the way (a page edited between two reads).
         java.util.function.UnaryOperator<sdlc.workflow.Wiki.Page> read = p -> p;
 
-        public sdlc.workflow.Wiki.Page page(String id) { return read.apply(pages.get(id)); }
+        int reads;
+
+        public sdlc.workflow.Wiki.Page page(String id) {
+            reads++;
+            return read.apply(pages.get(id));
+        }
         boolean attachFails, indexing, searchDown, titlesDown;
         int attachments;
         // Spaces the account cannot see: a lookup in one finds nothing.

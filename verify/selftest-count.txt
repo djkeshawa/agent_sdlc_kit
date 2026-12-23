@@ -155,4 +155,6 @@
 # Count since the rules on review rounds and those on unanswered questions were joined: 6399 as root, which is the floor.
 # Codex's name for starting an agent counts against the round limit: 5 checks.
 # The rules on review rounds joined with the one-page route: 6566 not as root, so the floor is 6563.
-6563
+# A new version of the design page: approved, taken by tasks create and reviewed before a pull request or a push to one: 51 checks,
+# so 6617 not as root and 6614 here.
+6614

@@ -148,7 +148,7 @@ public final class Tasks {
         }
         Map<String, Object> state = Work.state(story);
         if (!lane.isEmpty()) state.put("lane", lane);
-        state.put("lld", Store.map("key", lld.key(), "id", page.id(), "version", page.version(), "hash", Approvals.hash(page.storage()), "url", page.url()));
+        state.put("lld", DesignPage.taken(state, lld, page, w.clock.instant()));
         state.put("route", route.onePage() ? "one-page" : "full");
         state.remove(SmallStory.STATE);
         if (route.onePage() && route.small()) state.put(SmallStory.STATE, true);

@@ -304,6 +304,14 @@ HEAD (if required), nothing is uncommitted, the build is verified for these exac
 PR policy passes (branch name, commit subjects, tests with main changes, no usual switch that
 turns a test off on the added test lines, no secrets, scenario links checked, no changed code outside the tasks' paths).
 
+The gate also looks at the LLD. When `docs publish` made a newer version than the one the tasks
+came from, it refuses until a person approved that version and `tasks create` took it. The last
+review must then be newer than that: a page that says 50 EUR is not met by code that was
+reviewed against 100 EUR. If the code is right for the new page as it is, the reviewer may
+review the same commit again. With a pull request open, an agent's push waits for the same.
+A page edited by hand in Confluence is seen by `check-pr` on your machine, which reads the live
+page, and by `task start`. If Confluence does not answer, `check-pr` prints a WARN line.
+
 ```
 PR gate: READY
 ```
@@ -345,7 +353,7 @@ story; moving tickets to Done stays with you unless `jira.agentMayClose: true`.
 | `sdlc approval check KEY test-design\|lld` | approved? if not, why, and the line to post |
 | `sdlc tasks list STORY` | tasks with status and review rounds |
 | `sdlc trace STORY` | Check scenario references, showing manual, external and inapplicable cases separately. |
-| `sdlc check-pr --title "..."` | the PR policy, locally |
+| `sdlc check-pr --title "..."` | the PR policy, locally, and whether the LLD in Confluence is still the one the tasks came from |
 | `sdlc ci status` / `ci failures` | the PR's checks / the digest without recording a round |
 | `sdlc sync` | move Jira tickets to match the work |
 | `sdlc retro STORY [--comment]` | mistakes, loops, refusals |
