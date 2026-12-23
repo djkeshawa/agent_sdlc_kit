@@ -81,7 +81,7 @@ public final class Defaults {
             loops:
               review:
                 min: 1
-                max: 5
+                max: 3
                 each: story
               qa:
                 max: 3

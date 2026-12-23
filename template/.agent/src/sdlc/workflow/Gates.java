@@ -2,6 +2,7 @@ package sdlc.workflow;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -137,11 +138,8 @@ public final class Gates implements Gate {
         if (story.isEmpty()) return Decision.allow();
         Map<String, Object> state = Work.state(story);
         String task = String.valueOf(Work.current().getOrDefault("task", ""));
-        int max = Ctx.cfg.num("loops.review.max", 5);
-        if (!task.isEmpty()) {
-            List<Object> reviews = Work.list(Work.taskState(state, task), "reviews");
-            if (reviews.size() >= max && !lastApproved(reviews)) return Decision.deny("task " + task + " used all " + max + " review rounds. Stop and hand over to the human.");
-        }
+        String stop = task.isEmpty() ? "" : Loops.stopRefusal(story, task, Work.list(Work.taskState(state, task), "reviews"));
+        if (!stop.isEmpty()) return Decision.deny(stop);
         if (failedCi(Work.list(state, "ci")) >= Ctx.cfg.num("loops.ci.max", 3) && state.get("pr") instanceof Map<?, ?>) return Decision.deny("the CI fix loop reached its limit. Stop and hand over to the human.");
         return Decision.allow();
     }
@@ -176,22 +174,26 @@ public final class Gates implements Gate {
 
     public static List<String> summaryOf(Map<String, Object> state, Work.Task active) {
         List<String> out = new ArrayList<>(), fresh = new ArrayList<>();
-        int min = Ctx.cfg.num("loops.review.min", 1), max = Ctx.cfg.num("loops.review.max", 5);
+        int min = Ctx.cfg.num("loops.review.min", 1), max = Ctx.cfg.num("loops.review.max", 3);
         boolean perTask = Ctx.cfg.reviewEachTask();
         Map<String, Object> seenBy = null;
+        Map<String, List<String>> stopped = new LinkedHashMap<>(); // one review of the story stops several tasks for the same reason
         for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {
             Map<String, Object> t = Json.obj(e.getValue());
             List<Object> reviews = Json.list(t.get("reviews"));
             Map<String, Object> last = last(reviews);
             out.add(String.format("%-10s %-9s reviews %d (min %d, max %d), last: %s  %s", e.getKey(), t.getOrDefault("status", "new"), reviews.size(), min, max,
                     reviews.isEmpty() ? "-" : String.valueOf(last.get("verdict")), t.getOrDefault("title", "")));
+            String stop = Loops.stop(Work.str(state.get("story")), reviews);
+            if (!stop.isEmpty()) stopped.computeIfAbsent(stop, k -> new ArrayList<>()).add(e.getKey());
             if (perTask && (active == null || !active.key().equals(e.getKey()))) continue;
             if (reviews.isEmpty()) {
                 if (List.of("started", "approved").contains(Work.str(t.get("status")))) fresh.add(e.getKey());
             } else if (seenBy == null || String.valueOf(last.get("at")).compareTo(String.valueOf(seenBy.get("at"))) < 0) seenBy = last;
         }
         String later = laterRound(seenBy, fresh);
-        if (!later.isEmpty()) out.add(later);
+        if (!later.isEmpty() && stopped.isEmpty()) out.add(later);
+        stopped.forEach((why, keys) -> out.add("STOP: " + String.join(", ", keys) + " " + why));
         List<Object> qa = Json.list(state.get("qa"));
         out.add("QA: " + (qaRequired(state) ? "required" : "not required") + ", rounds " + qa.size() + (qa.isEmpty() ? "" : ", last " + last(qa).get("verdict")));
         String warning = qaWarning(state, last(qa));

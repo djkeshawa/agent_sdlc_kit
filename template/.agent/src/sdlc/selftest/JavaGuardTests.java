@@ -925,6 +925,11 @@ final class JavaGuardTests {
         for (int i = 1; i <= 5; i++) Work.list(Work.taskState(state, "PROJ-2"), "reviews").add(Store.map("round", i, "verdict", "CHANGES_REQUESTED", "commit", "abc", "at", "2026-01-0" + i));
         Work.save("PROJ-1", state);
         expect("subagent after max rounds", tool("runSubagent", "{\"agentName\":\"implementer\",\"prompt\":\"fix\"}"), Decision.Kind.DENY);
+        for (String codex : List.of("collaborationspawn_agent", "spawn_agent")) {
+            expect("an implementer after max rounds in Codex: " + codex, tool(codex, "{\"task_name\":\"fix\",\"agent_type\":\"implementer\",\"message\":\"fix\"}"), Decision.Kind.DENY);
+            expect("a reviewer after max rounds in Codex: " + codex, tool(codex, "{\"task_name\":\"look\",\"agent_type\":\"reviewer\",\"message\":\"PROJ-7\"}"), Decision.Kind.ALLOW);
+        }
+        expect("a tool of an MCP server with that name is judged as one", tool("mcp__other__spawn_agent", "{\"message\":\"x\"}"), Decision.Kind.ASK);
         // A task is active only on the branch it was started on. On another ticket's branch the edit is refused; the story's gates stay as strict.
         Proc.run(tmp, "git", "switch", "-q", "-c", "feature/PROJ-5-other");
         Decision away = tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/orders/A.java\"}");

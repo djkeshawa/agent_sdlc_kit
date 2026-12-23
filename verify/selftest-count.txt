@@ -137,6 +137,11 @@
 # A mutation command that changes the files does not certify the build.
 # A mutation command that changes nothing certifies the build. The floor had stayed about 80 below the
 # count since the two branches were joined: 6169 not as root, so the floor is 6166.
+# A blocking finding cites a criterion, a scenario or a defect class: 10 refused, 18 recorded, 1 on the rounds used.
+# The review loop stops when a finding comes back or their number does not fall: 24 on recorded rounds, 2 on task start.
+# One finding written twice, new decision lines only, every covered task, rule ids of all skills, long base64 text: 30 on rounds, 1 on the skills.
+# One number for findings in several places, the forms of the SAME CLASS AS mark, comments and dashes that decide nothing: 25 on rounds.
+# A place of more than one word before the mark, a comment never closed, decisions in other letters: 11 on rounds.
 # A refusal of unreviewed code names the session's scratch folder, and what it says to do works: 14 checks, 6183
 # not as root, so the floor is 6180.
 # A question of the guard when nobody is there is a refusal with its reason, in each hook format and for each value of
@@ -147,4 +152,7 @@
 # The author of the one-page route: its rules, its length, its command in the session, and a model setting for every agent.
 # A small story: names of limit files, a push to an open pull request, spaces that cannot be seen, submodules and braces.
 # The three lines above, joined with main: 6280 there, and 90, 40 and 29 more, are 6439 not as root, so the floor is 6436.
-6436
+# Count since the rules on review rounds and those on unanswered questions were joined: 6399 as root, which is the floor.
+# Codex's name for starting an agent counts against the round limit: 5 checks.
+# The rules on review rounds joined with the one-page route: 6566 not as root, so the floor is 6563.
+6563
