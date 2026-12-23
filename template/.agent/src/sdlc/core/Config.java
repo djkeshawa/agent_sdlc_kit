@@ -281,7 +281,7 @@ public final class Config {
         if (!onePage.isEmpty() && !str("gates.lld").equals("required")) p.add("gates.onePage names " + onePage + ", but gates.lld is " + str("gates.lld")
                 + ": the one page is then the ticket's only approval, so the route needs gates.lld: required. Set it, or empty gates.onePage.");
         if (!str("guard.unattended", "auto").matches("auto|always|never")) p.add("guard.unattended must be auto, always or never");
-        int min = num("loops.review.min", 1), max = num("loops.review.max", 5);
+        int min = num("loops.review.min", 1), max = num("loops.review.max", 3);
         if (min < 1 || max < min) p.add("loops.review: need 1 <= min <= max");
         if (!str("loops.review.each", "story").matches("story|task")) p.add("loops.review.each must be story or task");
         if (!str("delivery.qa").matches("auto|always|never")) p.add("delivery.qa must be auto, always or never");

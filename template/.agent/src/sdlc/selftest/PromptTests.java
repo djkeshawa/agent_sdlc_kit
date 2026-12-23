@@ -214,6 +214,7 @@ final class PromptTests {
             Path repo = repos.temp("sdlc-prompts");
             Path drafted = repos.temp("sdlc-prompt-example");
             texts(kit);
+            ruleIds(kit);
             String body = generated(kit, repo);
             rules(body);
             example(body, drafted);
@@ -326,6 +327,18 @@ final class PromptTests {
             String text = Files.isRegularFile(f) ? Files.readString(f).replaceAll("\\s+", " ") : "";
             check(r.get(0) + ": " + r.get(1), text.contains(r.get(2)));
         }
+    }
+
+    // review record knows a rule by its id. A skill with ids of a new kind must be added there, or a finding that cites only its rule blocks.
+    private static void ruleIds(Path kit) throws IOException {
+        java.util.Set<String> kinds = new java.util.TreeSet<>();
+        try (var files = Files.walk(kit.resolve(".github/skills"))) {
+            for (Path f : files.filter(f -> f.toString().endsWith(".md")).toList())
+                java.util.regex.Pattern.compile("(?m)^- \\*\\*([A-Z]+)-[0-9]+").matcher(Files.readString(f)).results().forEach(m -> kinds.add(m.group(1)));
+        }
+        List<String> unknown = kinds.stream().map(kind -> "F1 src/A.java:1 - a - cites " + kind + "-01").filter(finding ->
+                sdlc.workflow.Findings.citation(finding) != sdlc.workflow.Findings.Citation.NONE || sdlc.workflow.Findings.keys(finding).isEmpty()).toList();
+        check("skills: review record knows the ids of every skill's rules as rules " + unknown, kinds.containsAll(List.of("JV", "JS", "JST", "JT", "RV", "SQ")) && unknown.isEmpty());
     }
 
     private static void rules(String body) {

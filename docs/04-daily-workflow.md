@@ -171,6 +171,7 @@ The report ends in `VERDICT:` and `REVIEWED_COMMIT:`.
 `sdlc review record PAY-9` records it as a round of every started or approved task.
 `sdlc review record` refuses a report for another commit than HEAD, an APPROVE with BLOCKING
 findings, a BLOCKING finding without `repro:` (a finding blocks only when it was reproduced),
+a BLOCKING finding that cites no criterion, scenario or defect class (see below),
 uncommitted changes, a copy of the previous round's report, a second round on the commit the
 round before it reviewed (commit the fix first; with `loops.review.min: 2` the one confirmation
 round after an approval may review the same commit), and rounds past `loops.review.max`. When a
@@ -190,6 +191,49 @@ REVIEWED_COMMIT: 56fdcaa
 
 The implementer fixes it (after `task start` of the task whose paths hold the file), and the
 reviewer approves round 2.
+
+**What may block.** A BLOCKING finding says what is broken. After `cites` it names one of these:
+
+- an acceptance criterion: `cites criterion 2`
+- a scenario of the test design: `cites TS-02`
+- a defect class (correctness, security, data loss, regression, performance): `cites correctness`
+
+A rule id may stand beside it (`cites correctness, JV-07`). A rule about design or style alone is
+advice, so the tool refuses this finding, says how to correct it, and no round is used up:
+
+```
+- [BLOCKING] F1 src/Refund.java:12 - the name says nothing - cites P-03 - repro: ...
+```
+
+When the tool cannot tell what is cited (`cites the approved LLD`), it records the report and
+prints a `WARNING`.
+
+**When the review loop stops.** After each round the tool compares the recorded rounds. It stops
+the loop and hands over to a person when:
+
+- **a blocking finding comes back.** Same file and same cited scenario, criterion or rule as in an
+  earlier round. Other words or another line number do not hide it. When the file or the citation
+  is another one, the reviewer writes `SAME CLASS AS round 1` right after the finding's number
+  (or after its place and a dash), and that stops it too.
+- **the number of blocking findings does not fall** from one round to the next: 2 then 2, or 1 then 1,
+  even when they are other findings. A finding written twice in one report (`F1` in the text and
+  again under `FINDINGS:`, for the same file and line) counts once.
+- **all rounds are used** (`loops.review.max`, 3 by default).
+
+An approval ends the loop. The rounds before it are not compared with those after it, but they still
+count for `loops.review.max`.
+
+```
+STOP: PAY-10 cannot go on: the blocking finding of round 1 in src/Refund.java (TS-02) is back in round 2. Show a person the findings and ask what to do. Commit their answer as one new line in docs/agent/review-decisions/PAY-9.md, not starting with # (that is a heading): it allows one more round. Start no implementer run: hand over to the human.
+```
+
+`status` shows the same line. `review record`, `task start` of that task and the start of another
+implementer are refused. The person says what to do: accept the finding, or fix it in a certain way.
+Their answer is one line in `docs/agent/review-decisions/<STORY>.md`. Once it is committed, one more
+round may run, but never more than `loops.review.max`. Only a new line counts: a heading (a line
+that starts with `#`), a comment, a moved line or other white space does not. When all rounds are
+used, a person raises `loops.review.max` or finishes the work. A stop and a decision approve
+nothing: the pull request gate stays closed until a review approves.
 
 **The time budget.** With `loops.time.maxMinutes` set (say 120), the story's first `task start`
 starts its clock, and `status`, `task start`, `task finish` and `tasks list` show where it stands,

@@ -235,6 +235,18 @@ final class WorkflowTests {
             check("offline: in story mode a task starts once the task it depends on is started, and task start says the review is once for the whole story",
                     w.tasks.start(t2) == 0 && said.out.contains("Review: once for the whole story, after its last task (loops.review.each: story).")
                     && said.out.stream().noneMatch(l -> l.contains("WARNING")));
+            var rounds = sdlc.core.Work.list(first, "reviews");
+            rounds.add(Store.map("round", 1, "verdict", "CHANGES_REQUESTED", "blocking", 2));
+            rounds.add(Store.map("round", 2, "verdict", "CHANGES_REQUESTED", "blocking", 1));
+            sdlc.core.Work.save("PROJ-7", state);
+            check("offline: task start of a task whose review loop makes progress", w.tasks.start(t1) == 0);
+            sdlc.util.Json.obj(rounds.get(1)).put("blocking", 2);
+            sdlc.core.Work.save("PROJ-7", state);
+            said.err.clear();
+            check("offline: task start of a task whose review loop stopped is refused and says to hand over", w.tasks.start(t1) == 1
+                    && said.err.get(0).contains("REFUSED: " + t1 + " cannot go on") && said.err.get(0).contains("does not fall") && said.err.get(0).contains("Hand over to the human"));
+            rounds.clear();
+            sdlc.core.Work.save("PROJ-7", state);
             Ctx.cfg = taskMode;
             said.err.clear();
             check("offline: in task mode the same task waits until the task it depends on is approved", w.tasks.start(t2) == 1

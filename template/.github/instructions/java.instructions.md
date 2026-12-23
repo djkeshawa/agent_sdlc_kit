@@ -5,7 +5,8 @@ description: "Java rules for production and test code in this repository"
 
 # Java files
 
-- Follow the `java-coding-standards` skill (rule ids `JV-..`). Reviews cite those ids.
+- Follow the `java-coding-standards` skill (rule ids `JV-..`). Reviews cite those ids
+  beside what is broken; a rule alone is advice (RV-02).
 - Match the package layout, naming and style of the surrounding code. Do not reformat lines
   you did not change; Spotless checks only changed files.
 - Constructor injection only (no field `@Autowired`). Make fields `final`.
