@@ -218,6 +218,8 @@ final class OnePageTests {
         publish("PROJ-61", List.of(BILL + "Units.java", "src/test/java/com/acme/bill/UnitsTest.java"));
         String only = "This is the only approval for PROJ-61: a small Story takes the one-page route, so no test design and no QE approval follow.";
         check("small story: publishing says the page is the only approval, also to the approver", out().contains(only) && lastComment("PROJ-61").contains(only));
+        String byName = "The tool knows an API contract, security, build or database file by its name only: check that the page changes none under another name.";
+        check("small story: the approver reads that files are known by their names only", lastComment("PROJ-61").contains(byName));
         check("small story: tasks create refuses the page before its approval, and asks for no test design", w.tasks.create("PROJ-61") == 1
                 && err().contains("LLD of PROJ-61 is NOT approved") && !err().contains("Test design"));
         approveLld("PROJ-61");
@@ -274,19 +276,20 @@ final class OnePageTests {
 
     private static void limitFiles() throws IOException {
         String billing = BILL + "Units.java";
-        write(tmp, "src/main/java/com/shop/login/SecurityConfig.java", "class SecurityConfig {}\n");
+        write(tmp, "src/main/java/com/shop/front/SecurityConfig.java", "class SecurityConfig {}\n");
         write(tmp, "services/a/core/app/pom.xml", "<project/>\n");
         write(tmp, "catalog-info.yaml", "kind: Component\nmetadata:\n  name: pay\nspec:\n  providesApis: [orders]\n---\nkind: API\nmetadata:\n  name: orders\nspec:\n  definition:\n    $text: ./docs/orders-v1.yaml\n");
         try {
             for (String ok : List.of(billing, BILL + "**", BILL + "Author.java", "src/main/java/com/acme/authors/AuthorService.java", BILL + "{Units,Rates}.java", "docs/orders-v2.yaml",
-                    "src/main/java/com/shop/login/Greeting.java")) {
+                    "src/main/java/com/shop/front/Greeting.java", "docs/security/{rules,login}.md")) {
                 publish("PROJ-64", List.of(billing, ok));
                 check("small story: the scope " + ok + " touches no limit file", lastComment("PROJ-64").contains("This is the only approval for PROJ-64: a small Story"));
             }
             for (String[] hit : new String[][] {
                     {"pom.xml", "pom.xml (paths.ask)"},
                     {"./pom.xml", "./pom.xml (paths.ask)"},
-                    {"src/main/resources/db/migration/V2__units.sql", "src/main/resources/db/migration/V2__units.sql (paths.ask)"},
+                    {"src/main/resources/db/migration/V2__units.sql", "src/main/resources/db/migration/V2__units.sql (paths.fullRoute)"},
+                    {"src/main/resources/db/migration/V2__units.java", "src/main/resources/db/migration/V2__units.java (paths.fullRoute)"},
                     {"src/main/java/com/acme/security/**", "src/main/java/com/acme/security/** (paths.fullRoute)"},
                     {"src/main/java/com/acme/{bill,security}/Rules.java", "src/main/java/com/acme/{bill,security}/Rules.java (paths.fullRoute)"},
                     {"src/main/java/com/acme/**/auth/Login.java", "src/main/java/com/acme/**/auth/Login.java (paths.fullRoute)"},
@@ -300,8 +303,12 @@ final class OnePageTests {
                     {"src/main/avro/units.avsc", "src/main/avro/units.avsc (paths.fullRoute)"},
                     {"docs/orders-v1.yaml", "docs/orders-v1.yaml (a contract of catalog-info.yaml)"},
                     {"docs", "docs/orders-v1.yaml (a contract of catalog-info.yaml, in its scope docs)"},
-                    {"src/main/java/com/shop/**", "src/main/java/com/shop/login/SecurityConfig.java (paths.fullRoute, in its scope src/main/java/com/shop/**)"},
-                    {"src/main/java/com/shop/login", "src/main/java/com/shop/login/SecurityConfig.java (paths.fullRoute, in its scope src/main/java/com/shop/login)"},
+                    {"src/main/java/com/shop/**", "src/main/java/com/shop/front/SecurityConfig.java (paths.fullRoute, in its scope src/main/java/com/shop/**)"},
+                    {"src/main/java/com/shop/front", "src/main/java/com/shop/front/SecurityConfig.java (paths.fullRoute, in its scope src/main/java/com/shop/front)"},
+                    // Braces as Glob reads them: one name, a list, a list in a list.
+                    {"src/main/java/com/acme/{auth}/Rules.java", "src/main/java/com/acme/{auth}/Rules.java (paths.fullRoute)"},
+                    {"src/main/java/com/acme/{bill,auth}/Rules.java", "src/main/java/com/acme/{bill,auth}/Rules.java (paths.fullRoute)"},
+                    {"src/main/java/com/acme/{bill,{rates,iam}}/Rules.java", "src/main/java/com/acme/{bill,{rates,iam}}/Rules.java (paths.fullRoute)"},
                     {"services/a/core/app/*", "services/a/core/app/pom.xml (paths.ask, in its scope services/a/core/app/*)"}}) {
                 publish("PROJ-64", List.of(billing, hit[0]));
                 String note = "PROJ-64 is a Story, but task T1 may change " + hit[1] + ". The one-page route takes no API contract, security, build or database file, so PROJ-64 also needs"
@@ -313,6 +320,18 @@ final class OnePageTests {
             said.err.clear();
             check("small story: tasks create decides from the approved page, and makes no task for a scope that hides a build file", w.tasks.create("PROJ-64") == 1
                     && err().contains("services/a/core/app/pom.xml (paths.ask") && Work.tasks(Work.state("PROJ-64")).isEmpty());
+            StringBuilder many = new StringBuilder(BILL + "{Part0");
+            for (int i = 1; i <= 2000; i++) many.append(",Part").append(i);
+            publish("PROJ-64", List.of(many + "}.java"));
+            check("small story: a scope that spells out more names than the tool reads is not known to be small", err().contains("PROJ-64 takes the full route, a test design and an LLD:"
+                    + " whether it is small could not be checked (the scope ") && err().contains("spells out more than 2000 names") && !lastComment("PROJ-64").contains("only approval"));
+            Path index = tmp.resolve(".git/index");
+            byte[] kept = Files.readAllBytes(index);
+            Files.writeString(index, "broken");
+            publish("PROJ-64", List.of(BILL + "Rates.java"));
+            Files.write(index, kept);
+            check("small story: files that git cannot list mean the full route", err().contains("whether it is small could not be checked (git ls-files failed (exit ")
+                    && !lastComment("PROJ-64").contains("only approval"));
             Files.writeString(tmp.resolve("catalog-info.yaml"), "kind: [\n");
             publish("PROJ-64", List.of(billing));
             check("small story: a catalog that cannot be read hides its contracts, so the story takes the full route", err().contains("PROJ-64 takes the full route, a test design and an LLD:"
@@ -320,13 +339,47 @@ final class OnePageTests {
         } finally {
             Files.delete(tmp.resolve("catalog-info.yaml"));
             Files.delete(tmp.resolve("services/a/core/app/pom.xml"));
-            Files.delete(tmp.resolve("src/main/java/com/shop/login/SecurityConfig.java"));
+            Files.delete(tmp.resolve("src/main/java/com/shop/front/SecurityConfig.java"));
         }
+        names();
         Ctx.cfg = Config.parse(SMALL + "paths:\n  fullRoute: []\n  fullRoute+: [\"**/ledger/**\"]\n");
         publish("PROJ-64", List.of(BILL + "AuthService.java"));
         boolean own = lastComment("PROJ-64").contains("only approval");
         publish("PROJ-64", List.of("src/main/java/com/acme/ledger/Entry.java"));
         check("small story: paths.fullRoute is the team's to set", own && lastComment("PROJ-64").contains("src/main/java/com/acme/ledger/Entry.java (paths.fullRoute)"));
+        Ctx.cfg = Config.parse(SMALL);
+    }
+
+    // paths.fullRoute as the kit ships it: files known by their names, and ordinary names left alone.
+    private static void names() throws IOException {
+        for (String stack : List.of("java-maven", "java-gradle", "node")) {
+            Ctx.cfg = Config.parse(SMALL.replace("java-maven", stack));
+            for (String f : """
+                    p/JWTFilter.java p/JwtFilter.java p/OAUTH2Client.java p/OAuth2Config.java p/SSOConfig.java p/OktaSSOConfig.java p/SamlConfig.java p/SAMLConfig.java
+                    p/authn/A.java p/authz/A.java p/authn.ts p/authz.ts p/AuthzFilter.java src/migration/1.ts p/iam/Roles.java p/identity/Users.java p/SECURITY/A.java p/Auth/A.java p/BasicAuthFilter.java p/ApiKeyAuthFilter.java p/AuthEntryPoint.java
+                    p/AuthUtils.java p/AuthController.java p/Authenticator.java p/PasswordEncoder.java p/PermissionRules.java p/CredentialStore.java p/LoginController.java p/CsrfFilter.java
+                    p/CorsConfig.java p/CryptoUtil.java p/EncryptionService.java p/useAuth.ts p/requireAuth.ts p/requireAuth/index.ts p/withAuth.tsx p/authUtils.ts p/auth.ts p/auth.service.ts
+                    p/auth-guard.js p/api.auth.ts p/auth0.ts p/nextauth.ts p/passport.ts p/rbac.ts p/acl.ts p/sso.ts p/cors.ts p/middleware.ts middleware.js p/securityHeaders.js
+                    p/schema.sql p/V1.SQL prisma/schema.prisma drizzle/0001_x.ts knexfile.js db/migrations/001.js p/db/changelog/1.xml
+                    p/orders.wsdl p/orders.xsd p/openapi.yaml p/OpenApiConfig.java p/orders-asyncapi.json p/b.proto p/schema.graphql p/b.avsc docs/openapi.yaml docs/orders.xsd
+                    gradle.properties app/gradle.properties buildSrc/src/main/java/X.java app/settings.gradle.kts settings.gradle p/package-lock.json p/yarn.lock p/pnpm-lock.yaml
+                    pnpm-workspace.yaml Dockerfile p/Dockerfile.dev""".strip().split("\\s+")) {
+                publish("PROJ-64", List.of(f));
+                if (!lastComment("PROJ-64").contains("task T1 may change " + f + " (paths.")) check("small story: on " + stack + " the name " + f + " needs the full route", false);
+            }
+            publish("PROJ-64", List.of("""
+                    p/Author.java p/AuthorService.java p/AuthoringTool.java p/authors.ts p/authors/list.ts p/author.ts p/SecuritiesTrade.java p/Tokenizer.java p/Pricing.java p/Order.java p/Invoice.java
+                    p/Refund.java p/Units.java p/Processor.java p/Lesson.java p/OracleClient.java p/ORACLEClient.java p/Diameter.java p/Corset.java p/LogInterceptor.java p/BlogInput.java
+                    p/TokenBucket.java p/SessionPlanner.java p/orders.ts p/middlewareList.ts README.md AUTHORS.md docs/security/rules.md docs/auth.md docs/db/schema.sql""".strip().split("\\s+")));
+            check("small story: on " + stack + " the names of paths.fullRoute need the full route, and ordinary names and texts under docs/ do not", lastComment("PROJ-64").contains("only approval"));
+        }
+        Ctx.cfg = Config.parse(SMALL + "paths:\n  fullRoute+: [\"!**/legacy/**\", \"**/legacy/Keys.java\"]\n");
+        publish("PROJ-64", List.of("p/legacy/AuthUtils.java"));
+        boolean out = lastComment("PROJ-64").contains("only approval");
+        publish("PROJ-64", List.of("p/legacy/pom.xml"));
+        boolean ask = lastComment("PROJ-64").contains("p/legacy/pom.xml (paths.ask)");
+        publish("PROJ-64", List.of("p/legacy/Keys.java"));
+        check("small story: a line with ! takes files out again, none of paths.ask, and a line below it takes them back", out && ask && lastComment("PROJ-64").contains("p/legacy/Keys.java (paths.fullRoute)"));
         Ctx.cfg = Config.parse(SMALL);
     }
 
@@ -353,6 +406,10 @@ final class OnePageTests {
                 && err().startsWith("PROJ-68 takes the full route, a test design and an LLD: the LLD of a parent issue, 'PROJ-67 - LLD - pay', counts for it."));
         publish("PROJ-68", 1);
         check("small story: with a page of its own the parent's LLD is not used, so it is small", lastComment("PROJ-68").contains("a small Story"));
+        approveLld("PROJ-68");
+        check("small story: and it stays small once that page is there", cli("PROJ-68", "test-design") == 0 && w.tasks.create("PROJ-68") == 0 && small("PROJ-68"));
+        tracker.types.put("PROJ-75", "sTORY");
+        check("small story: the letter case of the type does not matter", cli("PROJ-75", "test-design") == 0 && out().startsWith("NOT NEEDED: PROJ-75 is a sTORY"));
         wiki.publish("ARCH", "", "PROJ-69 - Solution design", "<p>x</p>");
         tracker.parent.put("PROJ-70", "PROJ-69");
         check("small story: a solution design of its epic keeps the full route", cli("PROJ-70", "test-design") == 1
@@ -377,6 +434,16 @@ final class OnePageTests {
         wiki.searchDown = true;
         check("small story: a failed lookup of the solution design means the full route", cli("PROJ-72", "test-design") == 1 && err().contains(full + "the search is down)."));
         wiki.searchDown = false;
+        for (String space : List.of("QE", "ARCH", "DEV", "PROD")) {
+            Ctx.cfg = Config.parse(SMALL.replace("confluence:\n", "confluence:\n  searchSpaces: [PROD]\n"));
+            wiki.hidden.add(space);
+            check("small story: the space " + space + " that the account cannot see is no empty space: full route, and the space is named", cli("PROJ-72", "test-design") == 1
+                    && err().contains(full + "the Confluence space " + space + " is not found or not visible to this account)."));
+            tracker.types.put("PROJ-76", "Bug");
+            check("small story: a bug asks for no space, as before (" + space + ")", cli("PROJ-76", "test-design") == 0 && out().startsWith("NOT NEEDED: PROJ-76 is a Bug"));
+            wiki.hidden.clear();
+        }
+        Ctx.cfg = Config.parse(SMALL);
         tracker.typeDown = true;
         check("small story: a type that cannot be read means the full route", cli("PROJ-72", "test-design") == 1 && err().startsWith("Could not read the type of PROJ-72"));
         tracker.typeDown = false;
@@ -435,16 +502,16 @@ final class OnePageTests {
             commit(repo, "small");
             String start = Proc.run(repo, "git", "rev-parse", "HEAD").out().strip();
             check("small change: a change inside the limits is not refused, and check-pr says so", outgrown().isEmpty() && policy().passes()
-                    .contains("The change of PROJ-61 is still a small story's: it touches no API contract, security, build or database file"));
+                    .contains("The change of PROJ-61 is still a small story's: no file of it is named like an API contract, security, build or database file"));
 
             String login = "src/main/java/com/acme/security/Login.java";
             late(repo, start, "a contract file touched late", List.of("docs/orders-v1.yaml (a contract of catalog-info.yaml)"), () -> write(repo, "docs/orders-v1.yaml", "openapi: 3.0.1\n"));
             late(repo, start, "a build file edited", List.of("pom.xml (paths.ask)"), () -> write(repo, "pom.xml", "<project></project>\n"));
             late(repo, start, "a security file deleted", List.of(login + " (paths.fullRoute)"), () -> Files.delete(repo.resolve(login)));
-            late(repo, start, "a security file moved to a plain folder", List.of(login + " (paths.fullRoute)"), () -> git(repo, "mv", login, BILL + "Login.java"));
+            late(repo, start, "a security file moved to a plain folder", List.of(login + " (paths.fullRoute)"), () -> git(repo, "mv", login, BILL + "Entry.java"));
             late(repo, start, "a plain file moved into a security folder", List.of("src/main/java/com/acme/security/Units.java (paths.fullRoute)"),
                     () -> git(repo, "mv", BILL + "Units.java", "src/main/java/com/acme/security/Units.java"));
-            late(repo, start, "a database migration added, beside a build file", List.of("services/a/pom.xml (paths.ask), src/main/resources/db/migration/V1__units.sql (paths.ask)"), () -> {
+            late(repo, start, "a database migration added, beside a build file", List.of("services/a/pom.xml (paths.ask), src/main/resources/db/migration/V1__units.sql (paths.fullRoute)"), () -> {
                 write(repo, "src/main/resources/db/migration/V1__units.sql", "select 1;\n");
                 write(repo, "services/a/pom.xml", "<project/>\n");
             });
@@ -452,6 +519,33 @@ final class OnePageTests {
                 write(repo, "catalog-info.yaml", "kind: Component\nmetadata:\n  name: pay\n");
                 write(repo, "docs/orders-v1.yaml", "openapi: 3.0.2\n");
             });
+
+            late(repo, start, "a contract the branch adds to its own catalog", List.of("docs/bills.yaml (a contract of catalog-info.yaml)"), () -> {
+                write(repo, "catalog-info.yaml", Files.readString(repo.resolve("catalog-info.yaml")).replace("orders-v1", "bills"));
+                write(repo, "docs/bills.yaml", "openapi: 3.0.0\n");
+            });
+            String catalog = Files.readString(repo.resolve("catalog-info.yaml"));
+            write(repo, "catalog-info.yaml", catalog.replace("orders-v1", "bills"));
+            write(repo, "docs/bills.yaml", "openapi: 3.0.0\n");
+            commit(repo, "late");
+            write(repo, "catalog-info.yaml", catalog);
+            check("small change: a catalog put back without a commit does not hide the committed contract", outgrown().size() == 1 && outgrown().get(0).contains("touches docs/bills.yaml"));
+            git(repo, "reset", "-q", "--hard", start);
+            late(repo, start, "a security submodule moved on, with ignore = all in .gitmodules,", List.of("libs/security (paths.fullRoute)"), () -> {
+                write(repo, ".gitmodules", "[submodule \"libs/security\"]\n\tpath = libs/security\n\turl = ../security.git\n\tignore = all\n");
+                git(repo, "update-index", "--add", "--cacheinfo", "160000," + start + ",libs/security");
+                // The folder of a submodule that is not checked out: git add -A keeps the entry.
+                Files.createDirectories(repo.resolve("libs/security"));
+            });
+            // The base moves on and takes a build file: no change of this story.
+            git(repo, "switch", "-q", "-c", "other", "origin/develop");
+            write(repo, "pom.xml", "<project>other</project>\n");
+            commit(repo, "other");
+            git(repo, "push", "-q", "origin", "other:develop");
+            git(repo, "fetch", "-q", "origin");
+            git(repo, "switch", "-q", "feature/PROJ-61-units");
+            check("small change: what the base branch got since is not the story's change", outgrown().isEmpty());
+            pushAfterPullRequest(repo, state);
 
             write(repo, "pom.xml", "<project></project>\n");
             commit(repo, "late build file");
@@ -477,6 +571,12 @@ final class OnePageTests {
                     && outgrown().get(0).startsWith("the change of PROJ-61 could not be compared with origin/develop"));
             git(repo, "fetch", "-q", "origin");
 
+            Ctx.cfg = Config.parse(SMALL.replace("approvers:", "testDesign: \"off\"\n  approvers:"));
+            check("small change: with gates.testDesign off the way out asks for no test design", outgrown().size() == 1 && !outgrown().get(0).contains("test design")
+                    && outgrown().get(0).endsWith("database file: the story takes the full route once its page names that file in the scope of the task and is published and approved again,"
+                            + " then java .agent/Sdlc.java tasks create PROJ-61."));
+            wayOutWithoutTestDesign(repo);
+            Ctx.cfg = Config.parse(SMALL);
             Work.save("PROJ-61", new java.util.LinkedHashMap<>(Map.of("route", "one-page")));
             check("small change: a bug is not held to the limits", outgrown().isEmpty() && policy().passes().stream().noneMatch(p -> p.contains("small story")));
             Work.save("PROJ-61", state);
@@ -497,6 +597,47 @@ final class OnePageTests {
                     && "full".equals(Work.state("PROJ-61").get("route")) && !Work.state("PROJ-61").containsKey("smallStory") && outgrown().isEmpty()
                     && policy().fails().stream().noneMatch(f -> f.contains("small story")));
         });
+    }
+
+    // The pull request is open: a fix that touches a limit file is not pushed on the one approval. Before the pull request a push is free.
+    private static void pushAfterPullRequest(Path repo, Map<String, Object> small) throws IOException {
+        String start = Proc.run(repo, "git", "rev-parse", "HEAD").out().strip(), rules = "src/main/java/com/acme/security/Rules.java";
+        write(repo, rules, "class Rules {}\n");
+        commit(repo, "fix the build");
+        Map<String, Object> state = new java.util.LinkedHashMap<>(small);
+        Work.save("PROJ-61", state);
+        check("small push: before the pull request a push is free", !Asserts.shell("git push origin HEAD").denied());
+        String head = Proc.run(repo, "git", "rev-parse", "HEAD").out().strip();
+        state.put("tasks", new java.util.LinkedHashMap<>(Map.of("PROJ-161", new java.util.LinkedHashMap<>(Map.of("id", "T1", "reviews",
+                List.of(Map.of("verdict", "APPROVE", "commit", head, "at", "2026-12-01T10:00:00Z", "file", "r.md")))))));
+        state.put("pr", new java.util.LinkedHashMap<>(Map.of("number", 7)));
+        Work.save("PROJ-61", state);
+        TestOutput.stdout(Verify::run);
+        String reason = Asserts.shell("git push origin HEAD").reason();
+        check("small push: with the pull request open, a security file is refused in the words of the other gates, though it was reviewed and verified", reason.contains("PROJ-61 took the one-page"
+                + " route as a small story, but its change touches " + rules + " (paths.fullRoute).") && outgrown().size() == 1 && reason.contains(outgrown().get(0)));
+        Map<String, Object> full = new java.util.LinkedHashMap<>(Work.state("PROJ-61"));
+        full.put("route", "full");
+        full.remove("smallStory");
+        Work.save("PROJ-61", full);
+        check("small push: on the full route the same push is allowed", !Asserts.shell("git push origin HEAD").denied());
+        git(repo, "reset", "-q", "--hard", start);
+        Work.save("PROJ-61", small);
+    }
+
+    private static void wayOutWithoutTestDesign(Path repo) throws IOException {
+        Path before = tmp;
+        tracker = new Fakes.Tracker();
+        wiki = new Fakes.Wiki();
+        said = new Fakes.Recorder();
+        w = new Workflow(tracker, wiki, said);
+        tmp = repo;
+        publish("PROJ-61", List.of(BILL + "Units.java", "pom.xml"));
+        check("small change: with gates.testDesign off a page that names the file takes the full route", lastComment("PROJ-61").contains("may change pom.xml (paths.ask).")
+                && lastComment("PROJ-61").contains("so PROJ-61 takes the full route.") && !lastComment("PROJ-61").contains("test design"));
+        approveLld("PROJ-61");
+        check("small change: and that page, approved, lifts the refusal", w.tasks.create("PROJ-61") == 0 && "full".equals(Work.state("PROJ-61").get("route")) && outgrown().isEmpty());
+        tmp = before;
     }
 
     private interface Edit {
@@ -537,15 +678,6 @@ final class OnePageTests {
         check("config check: a type in both lists is refused, in any case", Config.parse(ON + "  onePageSmall: [Story, bug]\n").problems().stream()
                 .anyMatch(p -> p.startsWith("gates.onePage and gates.onePageSmall both name [bug]")));
         check("config check: two lists without a common type are fine", Config.parse(SMALL).problems().stream().noneMatch(p -> p.contains("onePage")));
-        for (String stack : List.of("java-maven", "java-gradle", "node")) {
-            var limits = Config.parse("stack: " + stack + "\n").list("paths.fullRoute");
-            check("paths.fullRoute of " + stack + " takes security code and contracts, and leaves other names alone",
-                    java.util.stream.Stream.of("src/auth/login.ts", "src/users/auth.service.ts", "src/lib/auth-guard.js", "src/securityHeaders.js", "a/WebSecurityConfig.java", "a/JwtFilter.java",
-                            "a/AuthController.java", "a/Authenticator.java", "api/openapi.yaml", "api/orders-asyncapi.json", "a/b.proto", "a/schema.graphql", "a/b.avsc", "db/migrations/001.js",
-                            "src/main/resources/db/changelog/1.xml").allMatch(f -> sdlc.util.Glob.any(limits, f))
-                    && java.util.stream.Stream.of("a/Author.java", "a/AuthorService.java", "src/author.ts", "src/authors/list.ts", "a/Units.java", "README.md", "src/api/orders.ts")
-                            .noneMatch(f -> sdlc.util.Glob.any(limits, f)));
-        }
     }
 
     // The kit's own texts: the template the route names makes one task with no scenario to link, and the shipped sdlc.yml takes bugs this way.

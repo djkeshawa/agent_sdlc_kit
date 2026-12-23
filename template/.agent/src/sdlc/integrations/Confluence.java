@@ -79,10 +79,19 @@ public final class Confluence implements Wiki {
 
     private Lookup lookup(String key, String title) {
         if (!cfg.cloud()) return new Lookup(key, results("/rest/api/content?spaceKey=" + Http.enc(key) + "&title=" + Http.enc(title) + "&expand=version"));
-        List<Object> spaces = results("/api/v2/spaces?keys=" + Http.enc(key));
+        List<Object> spaces = spaces(key);
         if (spaces.isEmpty()) return null;
         String id = Json.str(spaces.get(0), "id");
         return new Lookup(id, results("/api/v2/pages?space-id=" + Http.enc(id) + "&title=" + Http.enc(title)));
+    }
+
+    private List<Object> spaces(String key) {
+        return results((cfg.cloud() ? "/api/v2/spaces?keys=" : "/rest/api/space?spaceKey=") + Http.enc(key));
+    }
+
+    @Override
+    public boolean visible(String space) {
+        return !spaces(space).isEmpty();
     }
 
     @Override

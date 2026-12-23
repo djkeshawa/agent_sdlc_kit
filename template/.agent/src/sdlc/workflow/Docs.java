@@ -47,14 +47,19 @@ public final class Docs {
         return find(keysFor(key));
     }
 
-    private List<Doc> find(List<String> keys) {
-        List<Doc> out = new ArrayList<>();
-        Set<String> seen = new LinkedHashSet<>();
+    private static List<String> searched() {
         List<String> spaces = Ctx.cfg.list("confluence.searchSpaces");
         for (String type : TYPES) {
             String s = Ctx.cfg.str("confluence.publish." + type + ".space");
             if (!s.isBlank() && !spaces.contains(s)) spaces.add(s);
         }
+        return spaces;
+    }
+
+    private List<Doc> find(List<String> keys) {
+        List<Doc> out = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        List<String> spaces = searched();
         for (String k : keys) {
             Pattern exact = Pattern.compile("(^|[^A-Z0-9-])" + Pattern.quote(k) + "([^0-9]|$)");
             for (Wiki.Ref r : w.wiki.titled(k, spaces)) {
@@ -92,6 +97,13 @@ public final class Docs {
     Doc first(List<String> keys, String type) {
         String space = Ctx.cfg.str("confluence.publish." + type + ".space");
         return space.isBlank() ? null : own(keys, type, space);
+    }
+
+    // A space that is not there, or that the account may not see, answers a lookup like a space without the page.
+    void needSpaces() {
+        for (String space : searched()) {
+            if (!w.wiki.visible(space)) throw new UsageException("the Confluence space " + space + " is not found or not visible to this account");
+        }
     }
 
     // parents false: the ticket's own page only, as a type of gates.onePage needs.
@@ -322,7 +334,8 @@ public final class Docs {
             Approvals.Route route = type.equals("lld") ? w.approvals.route(key, tasks) : Approvals.Route.FULL;
             boolean byPage = route.listed() || route.small();
             String only = route.onePage() ? "This is the only approval for " + key + ": a " + (route.small() ? "small " : "") + route.type()
-                    + " takes the one-page route, so no test design and no QE approval follow." : byPage ? route.note() : "";
+                    + " takes the one-page route, so no test design and no QE approval follow."
+                    + (route.small() ? " The tool knows an " + SmallStory.LIMITS + " by its name only: check that the page changes none under another name." : "") : byPage ? route.note() : "";
             if (!byPage && !route.note().isEmpty()) w.console.err(route.note());
             Approvals.Earlier was = w.approvals.earlier(key, type, live);
             String link = was == null ? "" : w.wiki.compare(live, was.version());

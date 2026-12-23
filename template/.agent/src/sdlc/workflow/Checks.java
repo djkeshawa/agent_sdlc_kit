@@ -250,7 +250,7 @@ public final class Checks {
         // The gates ask for this themselves, whatever a CI variable says.
         if (proofWarning && SmallStory.isSmall(story)) {
             String outgrown = SmallStory.refusal(story);
-            result.check(outgrown == null, "The change of " + story + " is still a small story's: it touches no " + SmallStory.LIMITS, outgrown);
+            result.check(outgrown == null, "The change of " + story + " is still a small story's: no file of it is named like an " + SmallStory.LIMITS, outgrown);
         }
         if (withTrace && !story.isEmpty()) {
             List<String> trace = Trace.problems(story);

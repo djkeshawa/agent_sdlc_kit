@@ -114,6 +114,10 @@ final class Fakes {
         public sdlc.workflow.Wiki.Page page(String id) { return read.apply(pages.get(id)); }
         boolean attachFails, indexing, searchDown, titlesDown;
         int attachments;
+        // Spaces the account cannot see: a lookup in one finds nothing.
+        final java.util.Set<String> hidden = new java.util.HashSet<>();
+
+        public boolean visible(String space) { return !hidden.contains(space); }
 
         public void attach(String pageId, String fileName, byte[] data, String mime) {
             if (attachFails) throw new IllegalStateException("upload refused");
@@ -125,12 +129,12 @@ final class Fakes {
         public List<sdlc.workflow.Wiki.Ref> titled(String words, List<String> spaces) {
             if (searchDown) throw new IllegalStateException("the search is down");
             if (indexing) return List.of();
-            return pages.values().stream().filter(p -> p.title().contains(words) && (spaces.isEmpty() || spaces.contains(p.space()))).map(Wiki::ref).toList();
+            return pages.values().stream().filter(p -> p.title().contains(words) && !hidden.contains(p.space()) && (spaces.isEmpty() || spaces.contains(p.space()))).map(Wiki::ref).toList();
         }
 
         public sdlc.workflow.Wiki.Ref byTitle(String space, String title) {
             if (titlesDown) throw new IllegalStateException("the wiki is down");
-            return pages.values().stream().filter(p -> p.space().equals(space) && p.title().equals(title)).map(Wiki::ref).findFirst().orElse(null);
+            return pages.values().stream().filter(p -> !hidden.contains(space) && p.space().equals(space) && p.title().equals(title)).map(Wiki::ref).findFirst().orElse(null);
         }
 
         public sdlc.workflow.Wiki.Page publish(String space, String parentId, String title, String storage) {

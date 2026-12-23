@@ -120,6 +120,8 @@ public final class Gates implements Gate {
         int max = Ctx.cfg.num("loops.ci.max", 3);
         if (failedCi(Work.list(state, "ci")) >= max) return Decision.deny("the CI fix loop reached its limit (" + max + " failed rounds). Stop and hand over to the human with: java .agent/Sdlc.java retro " + story);
         if (state.get("pr") instanceof Map<?, ?>) {
+            String outgrown = SmallStory.refusal(story);
+            if (outgrown != null) return Decision.deny(outgrown);
             Map<String, Object> last = lastReview(state);
             if (last == null || !"APPROVE".equals(last.get("verdict")) || !Loops.sameCommit(last, Git.head())) {
                 return Decision.deny("this branch has an open pull request: every fix is reviewed before it is pushed. Run the reviewer on the current HEAD first.");
