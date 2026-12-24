@@ -216,7 +216,7 @@ final class ProgramOutputTests {
                     strace -f -o /tmp/t rm -f AGENTS.md
                     """);
             for (String cmd : ORDINARY.strip().split("\n")) {
-                Decision d = decide(repo, cmd);
+                Decision d = decide(repo, Asserts.inTemp(cmd));
                 check("allowed: `" + cmd + "` (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
             }
             check("a patch the guard cannot read still asks", decide(repo, "patch -p1 < gone.patch").kind() == Decision.Kind.ASK);
