@@ -57,9 +57,6 @@ final class UpgradeTests {
         write(repo, LLD, "# LLD of the kit, r1\n");
         if (git) {
             Proc.run(repo, "git", "init", "-q", "-b", "develop");
-            // git on macOS runs its maintenance in the background after a commit, which makes and removes files below .git
-            Proc.run(repo, "git", "config", "maintenance.auto", "false");
-            Proc.run(repo, "git", "config", "gc.auto", "0");
             commit(repo, "kit r1");
         }
         Ctx.root = repo;
