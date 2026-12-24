@@ -97,9 +97,9 @@ public final class Ci {
     }
 
     public static int digest(IssueTracker issues, Pr seen, List<Check> cs, boolean record) {
-        String pr = seen.number();
+        String pr = seen.number(), local = Git.head(), of = seen.head().isBlank() ? local : seen.head();
         List<Check> failed = cs.stream().filter(c -> c.bucket().equals("fail") || c.bucket().equals("cancel")).toList();
-        StringBuilder sb = new StringBuilder("# CI result for PR #" + pr + " at " + Git.shortHead() + "\n\n");
+        StringBuilder sb = new StringBuilder("# CI result for PR #" + pr + " at " + shortId(of) + "\n\n");
         for (Check c : cs) sb.append("- ").append(c.bucket().toUpperCase(Locale.ROOT)).append(" ").append(c.name()).append(c.link().isBlank() ? "" : " - " + c.link()).append('\n');
         List<String[]> mistakes = new ArrayList<>();
         for (Check c : failed) {
@@ -111,24 +111,24 @@ public final class Ci {
         boolean gateHolds = sonar(pr, sb, mistakes);
         long open = open(cs);
         boolean red = !failed.isEmpty() || mistakes.stream().anyMatch(m -> m[0].equals("sonar-gate"));
-        boolean ofHead = seen.head().isBlank() || seen.head().equals(Git.head());
+        boolean ofHead = of.equals(local);
         boolean green = !red && ofHead && !cs.isEmpty() && open == 0 && gateHolds;
         String wait = "java .agent/Sdlc.java ci wait";
         sb.append("\nRESULT: ");
         if (green) sb.append("GREEN");
         else if (red) sb.append("FAILED - fix the causes above (never the checks), ").append(Ctx.cfg.workflow() ? "get the fix reviewed, " : "").append("then push.")
                 .append(open == 0 ? "" : " " + open + " check(s) have not ended yet and may fail too.");
-        else if (!ofHead) sb.append("NOT KNOWN - the checks are of commit ").append(seen.head(), 0, Math.min(7, seen.head().length())).append(", not of your local HEAD ").append(Git.shortHead())
+        else if (!ofHead) sb.append("NOT KNOWN - the checks are of commit ").append(shortId(of)).append(", not of your local HEAD ").append(shortId(local))
                 .append(". Push first (or pull, where the pull request is ahead), then run: ").append(wait);
         else if (cs.isEmpty()) sb.append("NOT KNOWN - no check is reported on PR #").append(pr).append(", so nothing says that it is green. Wait for the checks: ").append(wait);
         else if (open > 0) sb.append("NOT KNOWN - ").append(open).append(" of ").append(cs.size()).append(" check(s) have not ended, and none has failed so far. Wait for them: ").append(wait);
-        else sb.append("NOT KNOWN - no check failed, but SonarQube could not be read, or gave no passed quality gate (see above). No SonarQube, or an edition without pull request analysis: a person must set ci.sonar.url to \"\" in .agent/sdlc.yml. Else make it readable, then run: ").append(wait);
+        else sb.append("NOT KNOWN - no check failed, but SonarQube's quality gate could not be read, or has not passed (see above). No SonarQube, or an edition without pull request analysis: a person must set ci.sonar.url to \"\" in .agent/sdlc.yml. Else make it readable, then run: ").append(wait);
         sb.append('\n');
         String story = Work.currentStory();
         if (record && (green || red) && !story.isEmpty()) {
             Map<String, Object> state = Work.state(story);
             List<Object> rounds = Work.list(state, "ci");
-            Mistakes log = new Mistakes(story);
+            Mistakes log = new Mistakes(story, of);
             // Failed rounds count against loops.ci.max, so a second failed round for the commit of the round before it is a duplicate.
             if (!green && Loops.sameCommit(Gates.last(rounds), log.head)) {
                 sb.append("\n(Not recorded: CI round ").append(rounds.size()).append(" was already recorded for this commit (").append(log.commit)
@@ -156,9 +156,18 @@ public final class Ci {
         return green ? 0 : red ? 1 : 2;
     }
 
+    private static String shortId(String id) {
+        return id.substring(0, Math.min(7, id.length()));
+    }
+
+    // Why a server gave nothing to read: also an answer that is no JSON, and an address that is none.
+    private static String unread(RuntimeException e, String setting) {
+        return e instanceof Http.ApiException ? e.getMessage() : setting + " gave no answer that can be read (" + e.getMessage() + "): a login page, or an address without https:// or its base path?";
+    }
+
     private static boolean isJenkins(String link) {
-        String j = Ctx.cfg.str("ci.jenkins.url");
-        return !link.isBlank() && (!j.isBlank() && link.startsWith(Fs.stripTrailingSlashes(j)) || link.contains("/job/"));
+        String j = Ctx.cfg.jenkinsUrl();
+        return !link.isBlank() && (!j.isBlank() && link.startsWith(j) || link.contains("/job/"));
     }
 
     public static String buildUrl(String link) {
@@ -169,7 +178,7 @@ public final class Ci {
 
     // Check links are set by whoever reports a status: the Jenkins token goes only to the configured Jenkins.
     public static boolean trustedJenkins(String link) {
-        String j = Fs.stripTrailingSlashes(Ctx.cfg.str("ci.jenkins.url"));
+        String j = Ctx.cfg.jenkinsUrl();
         if (j.isBlank() || link.isBlank()) return false;
         try {
             URI a = URI.create(link);
@@ -195,7 +204,7 @@ public final class Ci {
         String url = buildUrl(c.link());
         boolean trusted = trustedJenkins(url);
         if (!trusted || token.isBlank()) {
-            if (!trusted) sb.append("(Not reading this log: ").append(Http.host(url)).append(" is not ci.jenkins.url in .agent/sdlc.yml, so the Jenkins token is not sent there. Open: ").append(url).append("console)\n");
+            if (!trusted) sb.append("(Not reading this log: ").append(Http.host(url)).append(" is not ci.jenkins.url (https:// included) in .agent/sdlc.yml, so the Jenkins token is not sent there. Open: ").append(url).append("console)\n");
             else sb.append("(Set JENKINS_USER and JENKINS_TOKEN in .agent/local.env to read the log here. Open: ").append(url).append("console)\n");
             mistakes.add(new String[] {"ci", "jenkins", c.name(), c.name() + " failed"});
             return;
@@ -215,8 +224,8 @@ public final class Ci {
                     mistakes.add(new String[] {"ci", "test", name, "test " + name + " failed: " + err});
                 }
             }
-        } catch (Http.ApiException e) {
-            if (e.status != 404) sb.append("(test report: ").append(e.getMessage()).append(")\n");
+        } catch (RuntimeException e) {
+            if (!(e instanceof Http.ApiException a) || a.status != 404) sb.append("(Jenkins test report: ").append(unread(e, "ci.jenkins.url")).append(")\n");
         }
         try {
             String log = Http.text("GET", url + "consoleText", auth, null, "text/plain");
@@ -239,8 +248,8 @@ public final class Ci {
             if (!errors.isEmpty()) sb.append("\n```text\n").append(String.join("\n", errors)).append("\n```\n");
             else sb.append("\nLast lines of the log:\n```text\n").append(String.join("\n", lines.subList(Math.max(0, lines.size() - 40), lines.size()))).append("\n```\n");
             if (!anyTest) mistakes.add(new String[] {"ci", failingStage.isEmpty() ? "jenkins" : "stage:" + failingStage, c.name(), c.name() + " failed" + (errors.isEmpty() ? "" : ": " + Http.abbreviate(firstError(errors).trim(), 200))});
-        } catch (Http.ApiException e) {
-            sb.append("(console log: ").append(e.getMessage()).append(")\n");
+        } catch (RuntimeException e) {
+            sb.append("(Jenkins console log: ").append(unread(e, "ci.jenkins.url")).append(")\n");
             if (!anyTest) mistakes.add(new String[] {"ci", "jenkins", c.name(), c.name() + " failed"});
         }
     }
@@ -278,6 +287,7 @@ public final class Ci {
             Object gate = Http.json("GET", url + "/api/qualitygates/project_status?projectKey=" + project, auth, null);
             String status = Json.str(gate, "projectStatus.status");
             if (status.isEmpty()) throw new IllegalArgumentException("no quality gate in it");
+            passed = status.equals("OK") || status.equals("WARN");
             sb.append("\n## SonarQube quality gate: ").append(status).append("\n\n");
             for (Object c : Json.list(Json.at(gate, "projectStatus.conditions"))) {
                 if (!Json.str(c, "status").equals("ERROR")) continue;
@@ -296,7 +306,6 @@ public final class Ci {
                         .append(loc).append(" - ").append(Json.str(i, "message")).append('\n');
                 mistakes.add(new String[] {"sonar", Json.str(i, "rule"), loc, Json.str(i, "message")});
             }
-            passed = status.equals("OK") || status.equals("WARN");
             // Sonar sorts new_* metrics by their period, or the server returns nothing.
             Object tree = Http.json("GET", url + "/api/measures/component_tree?component=" + project
                     + "&metricKeys=" + Http.enc("new_coverage,new_uncovered_lines,new_duplicated_lines_density")
@@ -316,9 +325,8 @@ public final class Ci {
                     sb.append("- ").append(Json.str(c, "path")).append(": ").append(ms.toString().trim()).append('\n');
                 }
             }
-        } catch (RuntimeException e) { // an answer that is no JSON, or an address that is none, too: the failed checks above stand
-            String why = !(e instanceof Http.ApiException a) ? "ci.sonar.url gave no answer that can be read (" + e.getMessage() + "): a login page, or an address without https:// or its base path?"
-                    : a.status == 404 ? "404 Not Found: no analysis of this pull request, another ci.sonar.projectKey than the server's, or a wrong ci.sonar.url." : a.getMessage();
+        } catch (RuntimeException e) {
+            String why = e instanceof Http.ApiException a && a.status == 404 ? "404 Not Found: no analysis of this pull request, another ci.sonar.projectKey than the server's, or a wrong ci.sonar.url." : unread(e, "ci.sonar.url");
             sb.append("\n(SonarQube: ").append(why).append(token.isBlank() ? " Private project? Set SONAR_TOKEN in .agent/local.env." : "").append(")\n");
         }
         return passed;

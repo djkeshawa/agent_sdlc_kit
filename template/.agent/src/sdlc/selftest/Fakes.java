@@ -11,11 +11,11 @@ import sdlc.workflow.IssueTracker;
 final class Fakes {
     private Fakes() {}
 
-    /** A web server on this machine that answers as SonarQube, or as what stands in front of it. */
+    /** A web server on this machine that answers as SonarQube or Jenkins, or as what stands in front of them. */
     static final class Web implements AutoCloseable {
         private final java.net.ServerSocket socket = new java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"));
         final String url = "http://127.0.0.1:" + socket.getLocalPort();
-        private volatile int status;
+        private volatile int status, restStatus;
         private volatile String gate, rest;
 
         Web() throws java.io.IOException {
@@ -25,8 +25,14 @@ final class Fakes {
         }
 
         void answers(int code, String toGate, String toRest) {
+            answers(code, toGate, code, toRest);
+        }
+
+        // The first two are for SonarQube's gate and Jenkins' test report, the others for the rest.
+        void answers(int code, String toGate, int restCode, String toRest) {
             status = code;
             gate = toGate;
+            restStatus = restCode;
             rest = toRest;
         }
 
@@ -37,8 +43,9 @@ final class Fakes {
                     String first = in.readLine();
                     for (String line = first; line != null && !line.isEmpty();) line = in.readLine();
                     if (first == null) continue;
-                    byte[] body = (first.contains("/api/qualitygates/") ? gate : rest).getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                    s.getOutputStream().write(("HTTP/1.1 " + status + " X\r\nContent-Length: " + body.length + "\r\nConnection: close\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                    boolean main = first.contains("/api/qualitygates/") || first.contains("/testReport/");
+                    byte[] body = (main ? gate : rest).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    s.getOutputStream().write(("HTTP/1.1 " + (main ? status : restStatus) + " X\r\nContent-Length: " + body.length + "\r\nConnection: close\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
                     s.getOutputStream().write(body);
                 } catch (java.io.IOException e) {
                     // the socket was closed, or the caller went away

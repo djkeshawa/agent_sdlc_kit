@@ -222,10 +222,13 @@ public final class Config {
         return sdlc.util.Fs.stripTrailingSlashes(url);
     }
 
-    /** The SonarQube to read, "" where there is none: the example address that .agent/sdlc.yml was once shipped with is none. */
-    public String sonarUrl() {
-        String url = sdlc.util.Fs.stripTrailingSlashes(str("ci.sonar.url"));
-        return url.matches("(?i)https?://sonar\\.yourcompany\\.com([:/].*)?") ? "" : url;
+    public String jenkinsUrl() { return ciUrl("ci.jenkins.url"); }
+    public String sonarUrl() { return ciUrl("ci.sonar.url"); }
+
+    /** The server to read, "" where there is none: the example addresses that .agent/sdlc.yml was once shipped with are none. */
+    private String ciUrl(String path) {
+        String url = sdlc.util.Fs.stripTrailingSlashes(str(path));
+        return url.matches("(?i)https?://(jenkins|sonar)\\.yourcompany\\.com([:/].*)?") ? "" : url;
     }
 
     public String stack() { return str("stack", "java-maven"); }

@@ -104,7 +104,7 @@ ci:
   waitMinutes: 60                 # how long `ci wait` waits for the PR checks
   pollSeconds: 30
   jenkins:
-    url: https://jenkins.yourcompany.com
+    url: ""                       # e.g. https://jenkins.yourcompany.com; "" = no Jenkins log is read
   sonar:
     url: ""                       # e.g. https://sonar.yourcompany.com; "" = no SonarQube, or an edition without pull request analysis
     projectKey: com.yourcompany:payments-service

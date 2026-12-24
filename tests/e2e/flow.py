@@ -147,7 +147,7 @@ yml = (PROJ / ".agent/sdlc.yml").read_text()
 base = "http://127.0.0.1:%s" % PORT
 for old, new in [("url: https://yourcompany.atlassian.net\n", "url: %s\n" % base), ("projectKeys: [PAY]", "projectKeys: [PAY]"),
                  ("url: https://yourcompany.atlassian.net/wiki", "url: %s/wiki" % base),
-                 ("url: https://jenkins.yourcompany.com", "url: %s" % base), ("  sonar:\n    url: \"\"", "  sonar:\n    url: %s" % base),
+                 ("  jenkins:\n    url: \"\"", "  jenkins:\n    url: %s" % base), ("  sonar:\n    url: \"\"", "  sonar:\n    url: %s" % base),
                  ("projectKey: com.yourcompany:payments-service", "projectKey: acme:payments"),
                  ("    testDesign: []\n    lld: []\n    solution: []\n  botAccounts: []", "    testDesign: [qe-lead-1]\n    lld: [tech-lead-1]\n    solution: [architect-1]\n  botAccounts: [bot-1]"),
                  ("tools: [copilot] ", "tools: [copilot, claude, codex]"), ("pollSeconds: 30", "pollSeconds: 10"),
@@ -609,6 +609,7 @@ for what, ci, code_wanted, said in (("no check at all", {"round": 0}, 2, "RESULT
                                     ("no analysis in SonarQube", {"round": 2, "gate": ""}, 2, "RESULT: NOT KNOWN - no check failed, but"),
                                     ("a login page in front of SonarQube", {"round": 2, "gate": "html"}, 2, "RESULT: NOT KNOWN - no check failed, but"),
                                     ("a failed check, with a login page in front of SonarQube,", {"round": 1, "gate": "html"}, 1, "RESULT: FAILED"),
+                                    ("a failed check, with a login page in front of Jenkins' test report,", {"round": 1, "report": "html"}, 1, "(Jenkins test report: ci.jenkins.url"),
                                     ("a SonarQube gate with no result", {"round": 2, "gate": "NONE"}, 2, "RESULT: NOT KNOWN - no check failed, but")):
     admin("/__admin/ci", ci)
     code, out = sdlc("ci", "failures")

@@ -234,10 +234,10 @@ final class AloneTests {
         check("no workflow: doctor looks at no Jira, Confluence or project profile: " + doctor, doctor.contains("not needed (workflow.enabled: false)") && !doctor.contains("FAIL  Jira") && !doctor.contains("FAIL  Confluence")
                 && !doctor.contains("FAIL  project profile"));
         Config own = Ctx.cfg;
-        Ctx.cfg = Config.parse(OFF + BUILD + "ci:\n  sonar: {url: \"https://sonar.yourcompany.com\", projectKey: x}\n");
+        Ctx.cfg = Config.parse(OFF + BUILD + "ci:\n  jenkins: {url: \"https://jenkins.yourcompany.com\"}\n  sonar: {url: \"https://sonar.yourcompany.com\", projectKey: x}\n");
         String example = said(() -> Setup.doctor(null, null));
         Ctx.cfg = own;
-        check("doctor does not look at the SonarQube of the shipped example: " + example, !example.contains("SonarQube"));
+        check("doctor does not look at the Jenkins and the SonarQube of the shipped example: " + example, !example.contains("SonarQube") && !example.contains("Jenkins"));
         git(repo, "switch", "-q", "develop");
         String hint = said(() -> GitHooks.run("pre-commit", new String[0], ""));
         check("no workflow: the pre-commit hook on a protected branch names a branch without a key: " + hint, hint.contains("protected branch 'develop'") && hint.contains("git switch -c feature/short-name") && !hint.contains("KEY"));

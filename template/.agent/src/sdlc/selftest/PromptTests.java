@@ -537,7 +537,8 @@ final class PromptTests {
         check("prompts: the author's file has at most 450 words (" + words + ")", words > 1 && words <= 450);
         // Git for Windows checks the kit out with \r\n.
         List<String> defaults = read(kit.resolve(".agent/src/sdlc/core/Defaults.java")).lines().map(String::strip).toList(), shipped = read(kit.resolve(".agent/sdlc.yml")).lines().toList();
-        check("prompts: the shipped sdlc.yml names no SonarQube until a team writes its own in", sdlc.core.Config.parse(String.join("\n", shipped)).str("ci.sonar.url").isEmpty());
+        var settings = sdlc.core.Config.parse(String.join("\n", shipped));
+        check("prompts: the shipped sdlc.yml names no Jenkins and no SonarQube until a team writes its own in", settings.str("ci.jenkins.url").isEmpty() && settings.str("ci.sonar.url").isEmpty());
         for (Path f : list(kit.resolve(".github/agents"), ".agent.md")) {
             String name = sdlc.util.Fs.name(f).replace(".agent.md", "");
             check("prompts: " + name + " has a model setting in the defaults and in the shipped sdlc.yml",

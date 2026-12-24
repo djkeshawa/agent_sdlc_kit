@@ -624,6 +624,7 @@ final class RoundTests {
         try {
             notKnown(jira, red.get(0), green.get(0));
             sonar(jira, red, green);
+            jenkins(repo, jira);
         } finally {
             sdlc.util.Http.proxy = proxy;
         }
@@ -639,6 +640,18 @@ final class RoundTests {
         commit(repo, "fix(PROJ-8): ci fix");
         out = capture(() -> Ci.digest(jira, PR, red, true));
         check("rounds: a failed CI round for a new commit is recorded", code == 1 && ciRounds().size() == 3 && failed(ciRounds(), "result", "failed") == 2);
+        String pushed = head(repo);
+        write(repo, "src/A.java", "class A { int fixed; int again; int qa; int ci; int more; }\n");
+        commit(repo, "fix(PROJ-8): not pushed yet");
+        out = capture(() -> Ci.digest(jira, new Ci.Pr("1", pushed), red, true));
+        check("rounds: a failed CI round of the pushed commit is a duplicate of its own round, whatever the local HEAD is: " + out, code == 1 && ciRounds().size() == 3 && out.contains("already recorded for this commit (" + pushed.substring(0, 7) + ")"));
+        String other = "0123456789012345678901234567890123456789";
+        out = capture(() -> Ci.digest(jira, new Ci.Pr("1", other), red, true));
+        Map<String, Object> last = Json.obj(ciRounds().get(ciRounds().size() - 1));
+        check("rounds: a failed CI round is stored under the commit its checks are of: " + last, code == 1 && ciRounds().size() == 4 && other.equals(last.get("commitId")) && "0123456".equals(last.get("commit"))
+                && out.startsWith("# CI result for PR #1 at 0123456\n") && Store.readLog("mistakes").stream().anyMatch(m -> "ci".equals(m.get("source")) && "0123456".equals(m.get("commit"))));
+        out = capture(() -> Ci.digest(jira, new Ci.Pr("1", head(repo)), red, true));
+        check("rounds: a real failure of the local commit is recorded after it", code == 1 && ciRounds().size() == 5 && head(repo).equals(Json.obj(ciRounds().get(4)).get("commitId")));
     }
 
     // GREEN is said only of checks that were reported, have all ended and did not fail; what is not known is neither green nor a failed round.
@@ -688,10 +701,18 @@ final class RoundTests {
             web.answers(200, "{\"projectStatus\":{\"status\":\"ERROR\",\"conditions\":[]}}", none);
             out = capture(() -> Ci.digest(jira, PR, green, false));
             check("sonar: a failed gate that names no condition is FAILED: " + out, code == 1 && out.contains("RESULT: FAILED"));
-            for (String[] bad : new String[][] {{"a login page", page, none}, {"a cut answer", ok.substring(0, 30), none}, {"an empty answer", "", none}, {"an answer without a gate", "{}", none}, {"a login page for the issues", ok, page}, {"a cut list of issues", ok, "{\"issues\":["}}) {
+            for (String[] bad : new String[][] {{"a login page", page, none}, {"a cut answer", ok.substring(0, 30), none}, {"an empty answer", "", none}, {"an answer without a gate", "{}", none}}) {
                 web.answers(200, bad[1], bad[2]);
                 out = capture(() -> Ci.digest(jira, PR, green, true));
                 check("sonar: " + bad[0] + " is not green, and names SonarQube and the way out: " + out, code == 2 && !out.contains("GREEN") && out.contains("(SonarQube: ") && out.contains("RESULT: NOT KNOWN - no check failed, but") && out.contains(way));
+            }
+            for (String[] list : new String[][] {{"a login page", "200", page}, {"a cut list", "200", "{\"issues\":["}, {"a 403", "403", "no"}}) {
+                web.answers(200, ok, Integer.parseInt(list[1]), list[2]);
+                out = capture(() -> Ci.digest(jira, PR, green, false));
+                check("sonar: a passed gate stays passed with " + list[0] + " for the issues, and the digest says so: " + out, code == 0 && out.contains("RESULT: GREEN") && out.contains("(SonarQube: "));
+                web.answers(200, "{\"projectStatus\":{\"status\":\"ERROR\"}}", Integer.parseInt(list[1]), list[2]);
+                out = capture(() -> Ci.digest(jira, PR, green, false));
+                check("sonar: a failed gate stays FAILED with " + list[0] + " for the issues: " + out, code == 1 && out.contains("RESULT: FAILED") && out.contains("(SonarQube: "));
             }
             web.answers(404, "", "");
             out = capture(() -> Ci.digest(jira, PR, green, false));
@@ -713,6 +734,40 @@ final class RoundTests {
             Ctx.cfg = Config.parse("stack: java-maven\nci:\n  sonar: {url: \"https://sonar.yourcompany.community/x/\", projectKey: x}\n");
             check("sonar: an address that only looks like the example is one", Ctx.cfg.sonarUrl().equals("https://sonar.yourcompany.community/x"));
         } finally {
+            Ctx.cfg = saved;
+        }
+    }
+
+    // What stands in front of Jenkins may answer in its place: the check that failed is still in the digest.
+    private static void jenkins(Path repo, Fakes.Tracker jira) throws IOException {
+        Config saved = Ctx.cfg;
+        write(repo, ".agent/local.env", "JENKINS_USER=dev\nJENKINS_TOKEN=x\n");
+        Ctx.init(repo);
+        boolean read = !Ctx.secret("JENKINS_TOKEN", "").isEmpty();
+        Files.delete(repo.resolve(".agent/local.env"));
+        String page = "<!DOCTYPE html><html>Log in</html>", log = "[Pipeline] { (Test)\n[ERROR] boom\n";
+        try (Fakes.Web web = new Fakes.Web()) {
+            Ctx.cfg = Config.parse("stack: java-maven\nci:\n  jenkins: {url: \"" + web.url + "\"}\n");
+            List<Ci.Check> red = List.of(new Ci.Check("build", "fail", web.url + "/job/svc/5/display/redirect", "cannot be built"));
+            for (String[] bad : new String[][] {{"a login page", page}, {"a cut answer", "{\"suites\":["}}) {
+                web.answers(200, bad[1], log);
+                String out = capture(() -> Ci.digest(jira, PR, red, false));
+                check("jenkins: " + bad[0] + " for the test report is named, and the failed check and its log stay: " + out, read && code == 1 && out.contains("## Failed: build") && out.contains("cannot be built")
+                        && out.contains("(Jenkins test report: ci.jenkins.url") && out.contains("First failing stage: **Test**") && out.contains("RESULT: FAILED"));
+            }
+            for (String url : List.of(web.url.substring(7), "ftp://127.0.0.1")) {
+                Ctx.cfg = Config.parse("stack: java-maven\nci:\n  jenkins: {url: \"" + url + "\"}\n");
+                String link = url.startsWith("ftp") ? url + "/job/svc/5/" : red.get(0).link();
+                String out = capture(() -> Ci.digest(jira, PR, List.of(new Ci.Check("build", "fail", link, "cannot be built")), false));
+                check("jenkins: an address that is no web address is named, and the failed check stays: " + out, code == 1 && out.contains("## Failed: build") && out.contains("ci.jenkins.url") && out.contains("RESULT: FAILED"));
+            }
+            String job = "https://jenkins.yourcompany.com/job/qe-holdout";
+            Ctx.cfg = Config.parse("stack: java-maven\nci:\n  jenkins: {url: \"https://jenkins.yourcompany.com/\"}\n");
+            check("jenkins: the address of the shipped example is no Jenkins, so no token goes there", Ctx.cfg.jenkinsUrl().isEmpty() && !Ci.trustedJenkins(job));
+            Ctx.cfg = Config.parse("stack: java-maven\nci:\n  jenkins: {url: \"https://jenkins.yourcompany.community/\"}\n");
+            check("jenkins: an address that only looks like the example is one", Ctx.cfg.jenkinsUrl().equals("https://jenkins.yourcompany.community") && Ci.trustedJenkins("https://jenkins.yourcompany.community/job/x/1/"));
+        } finally {
+            Ctx.init(repo);
             Ctx.cfg = saved;
         }
     }

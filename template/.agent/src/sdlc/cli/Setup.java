@@ -295,10 +295,10 @@ public final class Setup {
                 return "reachable";
             });
         } else line("Jira, Confluence and the project profile are not needed (workflow.enabled: false)", true, "");
-        if (!Ctx.cfg.str("ci.jenkins.url").isBlank()) {
+        if (!Ctx.cfg.jenkinsUrl().isEmpty()) {
             if (Ctx.secret("JENKINS_TOKEN", "").isBlank()) line("Jenkins API token", false, "set JENKINS_USER and JENKINS_TOKEN in .agent/local.env to read failed builds");
             else bad += check("Jenkins", () -> {
-                Http.json("GET", sdlc.util.Fs.stripTrailingSlashes(Ctx.cfg.str("ci.jenkins.url")) + "/api/json?tree=mode", Http.basic(Ctx.secret("JENKINS_USER", ""), Ctx.secret("JENKINS_TOKEN", "")), null);
+                Http.json("GET", Ctx.cfg.jenkinsUrl() + "/api/json?tree=mode", Http.basic(Ctx.secret("JENKINS_USER", ""), Ctx.secret("JENKINS_TOKEN", "")), null);
                 return "reachable";
             });
         }

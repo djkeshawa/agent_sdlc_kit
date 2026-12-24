@@ -112,7 +112,7 @@ Refusals are logged in `.sdlc/logs/guard-decisions.jsonl`; Jira/Confluence write
 | --- | --- |
 | `No checks reported on PR` | Jenkins does not build PRs or does not report status to GitHub ([docs/05](05-ci-jenkins-sonar.md)). |
 | `gh pr checks failed` / `gh pr view failed` | `gh` older than 2.40 or not logged in: `gh auth status`. |
-| `RESULT: NOT KNOWN` | The checks are not known to be green: some have not ended, none is reported, they are of another commit than your local HEAD, or SonarQube could not be read. The line names the next step. For SonarQube the line `(SonarQube: ...)` above it names the cause; without SonarQube, or with a Community Build, set `ci.sonar.url` to `""`. |
+| `RESULT: NOT KNOWN` | The checks are not known to be green: some have not ended, none is reported, they are of another commit than your local HEAD, or SonarQube's quality gate could not be read. The line names the next step. For SonarQube the line `(SonarQube: ...)` above it names the cause; without SonarQube, or with a Community Build, set `ci.sonar.url` to `""`. |
 | Digest says "Set JENKINS_USER and JENKINS_TOKEN" | Add a Jenkins API token to `local.env` to see failed tests and log lines. |
 | `(SonarQube: 401 ...)` | `SONAR_TOKEN` missing or expired, or the project is private. |
 | Every PR fails the Sonar gate on coverage | No coverage report: JaCoCo for Maven ([docs/05](05-ci-jenkins-sonar.md#54-maven-quality-plugins)); for Node run tests with coverage to `coverage/lcov.info` and set `sonar.javascript.lcov.reportPaths` ([docs/05](05-ci-jenkins-sonar.md#55-node--typescript-quality-setup)). |

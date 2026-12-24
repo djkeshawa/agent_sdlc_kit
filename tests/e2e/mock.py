@@ -152,8 +152,9 @@ class H(BaseHTTPRequestHandler):
         if path == "/__admin/ci":
             S["ci_round"] = data.get("round", S["ci_round"])
             S["ci_auto"] = data.get("auto", False)
-            # open: so many more checks that have not ended; gate: another answer of SonarQube than the round's ("" for a 404, "html" for a login page)
-            S["ci_open"], S["ci_gate"] = data.get("open", 0), data.get("gate")
+            # open: so many more checks that have not ended; gate: another answer of SonarQube than the round's ("" for a 404, "html" for a login page); report: "html" for a login page
+            # in place of Jenkins' test report
+            S["ci_open"], S["ci_gate"], S["ci_report"] = data.get("open", 0), data.get("gate"), data.get("report")
             S["ci_heads"] = []
             return self.send({})
         if path == "/__gh/pr":
@@ -300,6 +301,8 @@ class H(BaseHTTPRequestHandler):
         mj = re.match(r"^/job/payments/job/PR-1/(\d+)/(testReport/api/json|consoleText)$", path)
         if mj:
             S["auth_seen"].append(["jenkins", path, self.headers.get("Authorization", "")[:12]])
+            if S.get("ci_report") == "html" and mj.group(2) != "consoleText":
+                return self.send(None, text="<!DOCTYPE html><html>Log in to Jenkins</html>")
             if mj.group(1) == "1" and mj.group(2) == "consoleText":
                 return self.send(None, text="[Pipeline] { (Build and test)\n[INFO] Tests run: 4, Failures: 0\n[Pipeline] { (SonarQube)\n[ERROR] Quality Gate failed: new_coverage 30.0 < 80\nERROR: script returned exit code 1\n")
             if mj.group(2) == "consoleText":
