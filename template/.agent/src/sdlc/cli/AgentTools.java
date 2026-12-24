@@ -108,7 +108,10 @@ public final class AgentTools {
         if (tools.contains("claude") || tools.contains("codex")) {
             boolean workflow = Ctx.cfg.workflow();
             new AgentTools(workflow).all(plan, tools);
-            if (!workflow) leaveOut(plan, tools);
+            if (!workflow) {
+                leaveOut(plan, tools);
+                notReached(plan);
+            }
         }
         for (Path f : plan.files().keySet()) Links.target(f);
         for (Path f : plan.copies().keySet()) Links.target(f);
@@ -138,7 +141,27 @@ public final class AgentTools {
             else kept.add(Ctx.rel(f.getKey()));
         }
         if (!plan.gone().isEmpty()) plan.lines().add("- removed " + plan.gone().size() + " generated file(s) of the workflow, which is off (workflow.enabled: false)");
-        for (String rel : kept) plan.lines().add("- " + rel + " kept: it belongs to the workflow, which is off, but differs from what config apply makes, so it may hold a person's edit. Delete it if nobody needs it");
+        if (kept.isEmpty()) return;
+        plan.lines().add("- kept " + kept.size() + " generated file(s) of the workflow, which is off: they differ from what config apply makes now, so they may hold a person's edits");
+        for (String rel : kept) plan.lines().add("    " + rel);
+        plan.lines().add("  If they hold nobody's edits (an older kit made them, say): set workflow.enabled to true, run config apply, set it to false, run config apply. This writes over them, then removes them.");
+    }
+
+    // What a team wrote in .github and the generated files do not show: edits in a source that has other words here, and a prompt left
+    // out because it names no agent.
+    private static void notReached(Plan plan) throws IOException {
+        for (String[] kind : new String[][] {{".github/agents", ".agent.md"}, {".github/prompts", ".prompt.md"}}) {
+            for (Path f : list(Ctx.root.resolve(ALONE), kind[1])) {
+                Path source = Ctx.root.resolve(kind[0]).resolve(sdlc.util.Fs.name(f));
+                if (Files.isRegularFile(source) && Upgrade.edited(Ctx.rel(source), Files.readString(source)))
+                    plan.lines().add("- " + Ctx.rel(source) + " differs from what the kit shipped. Without the workflow " + Ctx.rel(f) + " is used in its place, so your edits do not show");
+            }
+        }
+        for (Path f : sources(".github/prompts", ".prompt.md", false)) {
+            Map<String, String> m = fields(frontMatter(Files.readString(f))[0]);
+            if (!m.containsKey("agent"))
+                plan.lines().add("- " + shown(Ctx.rel(f)) + " left out: it has no agent: line, so it goes to the orchestrator, which belongs to the workflow. With `agent: agent` the session follows it itself");
+        }
     }
 
     private static String bytes(byte[] content) {

@@ -90,7 +90,7 @@ public final class Upgrade {
             changed.forEach(f -> System.out.println("changed  " + f));
             added.forEach(f -> System.out.println("added    " + f));
             local.forEach(f -> System.out.println("local    " + f + " (not in the kit; kept)"));
-            kept.forEach(f -> System.out.println("kept     " + f + " (the kit's own text in it was edited; compare it with " + Ctx.rel(RulesText.template(Ctx.root, f, false)) + ")"));
+            kept.forEach(f -> System.out.println("kept     " + f + " (" + RulesText.notFound(f, false) + ")"));
             int n = changed.size() + added.size();
             if (check) {
                 System.out.println(n == 0 ? "The kit is up to date with " + label + "." : n + " kit file(s) differ from " + label + ". A human runs: java .agent/Sdlc.java upgrade --from " + from
@@ -114,7 +114,7 @@ public final class Upgrade {
     }
 
     // Without the workflow AGENTS.md and Copilot's instructions get the new kit's short text in place of the kit text they hold; the team's
-    // lines stay. A file whose kit text was edited is not written: its name is returned. A kit without short texts ships its files as they are.
+    // lines stay. A file without a kit text in it is not written: its name is returned. A kit without short texts ships its files as they are.
     private static List<String> shortRules(Path root, Map<String, RulesText> rules, Map<String, String> wants) throws IOException {
         List<String> kept = new ArrayList<>();
         for (Map.Entry<String, RulesText> e : rules.entrySet()) {
@@ -164,6 +164,11 @@ public final class Upgrade {
         if (ours.isEmpty()) return "";
         String at = shipped.get("version") instanceof String v && !v.isBlank() ? SafeOut.oneLine(v) : "the last upgrade";
         return "Your own edits were in " + ours.size() + " of the replaced texts, as they differ from what the kit shipped at " + at + ": " + names(ours) + ". " + TAKE_BACK;
+    }
+
+    // Whether the text differs from what the last upgrade recorded as the kit's. Without a record (setup writes none) nobody can tell: false.
+    static boolean edited(String rel, String text) {
+        return Store.read(Ctx.root.resolve(".agent/kit.version")).get("texts") instanceof Map<?, ?> was && was.get(rel) instanceof String kit && !kit.equals(hash(rel, text));
     }
 
     // Line ends do not count, nor an agent's model line, which upgrade and config apply write from sdlc.yml.

@@ -110,13 +110,25 @@ Your coding agent then reads and finds only what holds:
 Agents, prompts and skills that your team added in `.github` stay, except a prompt that starts an
 agent of the workflow. Switching back to `true` and running `config apply` gives every file as it was.
 
-- **Your own lines in `AGENTS.md` stay.** Only the kit's text in it is exchanged, as one piece. If
-  somebody edited inside that text, the file stays as it is, and `config apply` names it.
-- **A generated file goes only if it is as `config apply` makes it.** One that a person edited stays
-  and is named; delete it yourself if nobody needs it.
-- `upgrade` does the same: with `false` it brings the new short text and keeps your lines around it.
+- **Your own lines in `AGENTS.md` stay.** Only the kit's text in it is exchanged, as one piece. Where
+  that text does not stand word for word, the file stays as it is, and `config apply` says so.
+- **`upgrade` keeps them too**, with `false`: it brings the new short text and leaves your lines around it.
+  One exception: the first upgrade into a kit with these short texts still runs the older kit's code,
+  which puts the kit's `AGENTS.md` in place of yours. Take your lines back from git that once
+  (`git restore -p --source=HEAD -- AGENTS.md`), before `config apply`.
+- **Your edits in `.github` to `ci-fixer` or `fix-ci` do not show** with `false`, as both are then made
+  from `.agent/templates/alone/`. `config apply` names an edited one once an `upgrade` has recorded
+  what the kit shipped; before that it cannot tell.
+- **A prompt of yours with no `agent:` line is left out** and named, as it goes to the orchestrator.
 - **Copilot reads its agents and prompts from `.github` itself**, the source of all the others. They
   stay there, so Copilot still lists the commands of the workflow.
+
+`config apply` removes a generated file only if it is as it would make it now. It lists the others, which
+a person may have edited, or an older kit made. To clear that list:
+
+- A file with somebody's edits: move them where they belong, then delete the file.
+- Nobody's edits in any of them: set `workflow.enabled: true`, run `config apply`, set it to `false`,
+  run `config apply`. This writes over the files, then removes them.
 
 ## Jira
 

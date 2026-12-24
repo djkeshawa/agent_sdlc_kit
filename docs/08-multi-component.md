@@ -304,7 +304,8 @@ upgrade of a project has no record yet: it says it cannot tell this time, and li
 text. A text you keep your own line in stays different from the kit's, so `--check` reports it
 (exit 1) at every run. With [`workflow.enabled: false`](03-configuration.md#workflow-on-or-off)
 `AGENTS.md` and `copilot-instructions.md` are the exception: `upgrade` exchanges only the kit's short
-text in them and keeps your lines, and it leaves and names a file whose kit text was edited.
+text in them and keeps your lines, and it leaves and names a file where that text does not stand word
+for word.
 
 `.agent/sdlc.yml`,
 `local.env`, `CODEOWNERS`, the PR template and `docs/agent/lessons.md` stay yours (the lessons

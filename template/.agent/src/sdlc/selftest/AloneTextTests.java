@@ -34,7 +34,7 @@ final class AloneTextTests {
 
     private static final String ON = "stack: node\ntools: [copilot, claude, codex]\n", OFF = ON + "workflow:\n  enabled: false\n";
     private static final String RULES = "AGENTS.md", COPILOT = ".github/copilot-instructions.md", FLOW = ".agent/templates/flow/", ALONE = ".agent/templates/alone/";
-    private static final String FULL = "# Full rules\n\nTake a task.\n- No secrets.\n", SHORT = "# Short rules\n\n- No secrets.\n";
+    private static final String FULL = "# Full rules\n\nTake a task.\n- No secrets.\n", SHORT = "# Short rules\n\nWork your way.\n- No tricks.\n- No secrets.\n";
     private static final String TEAM = "- Our own line.\n";
 
     private record Done(String said, Map<String, String> files) {
@@ -50,7 +50,8 @@ final class AloneTextTests {
             TestRepo.run(repos -> {
                 bothWays(repos.temp("sdlc-short"));
                 teamRules(repos.temp("sdlc-short-rules"));
-                teamFiles(repos.temp("sdlc-short-files"));
+                teamFiles(repos.temp("sdlc-short-files"), repos.temp("sdlc-short-outside"));
+                teamSources(repos.temp("sdlc-short-sources"));
                 upgrade(repos.temp("sdlc-short-upgrade"), repos.temp("sdlc-short-kit"));
             });
         } finally {
@@ -148,11 +149,11 @@ final class AloneTextTests {
             check("workflow off: the team's own lines around the kit's text stay, line ends " + ends, off.text(RULES).equals(bytes(mine + SHORT.replace("\n", end) + TEAM + "\r\nLast line, no end")));
             check("workflow on again: and the whole file is as the team left it, line ends " + ends, apply(repo, ON).text(RULES).equals(bytes(full)));
         }
-        String edited = FULL.replace("- No secrets.", "- No secrets, says Ann."), named = "- AGENTS.md kept as it is: the kit's own text in it was edited, so it was not exchanged for the ";
+        String edited = FULL.replace("- No secrets.", "- No secrets, says Ann."), named = "- AGENTS.md left as it is: the kit's own text was not found in it word for word. The ", noText = "- AGENTS.md left as it is: it is not a plain text file of this repository (a link, a folder or not UTF-8)\n";
         write(repo, RULES, edited);
         Done on = apply(repo, ON), off = apply(repo, OFF);
-        check("workflow on: an edited AGENTS.md is no matter: " + on.said, on.text(RULES).equals(edited) && !on.said.contains("kept as it is"));
-        check("workflow off: an AGENTS.md with an edit inside the kit's text stays and is named: " + off.said, off.text(RULES).equals(edited) && off.said.contains(named + "short one. Take that over by hand from .agent/templates/alone/rules.md\n"));
+        check("workflow on: an edited AGENTS.md is no matter: " + on.said, on.text(RULES).equals(edited) && !on.said.contains("left as it is"));
+        check("workflow off: an AGENTS.md with an edit inside the kit's text stays and is named: " + off.said, off.text(RULES).equals(edited) && off.said.contains(named + "short rules, to take over by hand: .agent/templates/alone/rules.md\n"));
         check("workflow off: a session is told which parts of the full text hold", session().contains("Of AGENTS.md only what the team has learned"));
         write(repo, RULES, FULL);
         apply(repo, OFF);
@@ -161,16 +162,25 @@ final class AloneTextTests {
         String inside = SHORT.replace("- No secrets.", "- No secrets, says Ann.");
         write(repo, RULES, inside);
         Done back = apply(repo, ON);
-        check("workflow on again: a short text with an edit inside stays and is named: " + back.said, back.text(RULES).equals(inside) && back.said.contains(named + "full one. Take that over by hand from .agent/templates/flow/rules.md\n"));
+        check("workflow on again: a short text with an edit inside stays and is named: " + back.said, back.text(RULES).equals(inside) && back.said.contains(named + "full rules, to take over by hand: .agent/templates/flow/rules.md\n"));
+        for (String own : List.of("# Short rules\n\nOur own file, which only starts alike.\n- No secrets.\n", "")) {
+            write(repo, RULES, own);
+            Done with = apply(repo, ON), without = apply(repo, OFF);
+            check("a file of the team's without the kit's text: nothing is said with the workflow, and without it only that the text was not found: " + with.said + without.said, !with.said.contains("left as it is")
+                    && without.said.contains(named) && !without.said.contains("edited") && without.text(RULES).equals(own));
+        }
+        write(repo, RULES, FULL + TEAM + FULL.replace("\n", "\r\n") + SHORT);
+        Done twice = apply(repo, OFF);
+        check("workflow off: every copy of the kit's text is exchanged, so that a second run changes nothing", twice.text(RULES).equals(SHORT + TEAM + SHORT.replace("\n", "\r\n") + SHORT) && apply(repo, OFF).files.equals(twice.files));
         Files.write(repo.resolve(RULES), new byte[] {'#', ' ', (byte) 0xe9, '\n'});
-        check("an AGENTS.md that is no UTF-8 stops nothing: with the workflow nothing is said, without it the file is named", !apply(repo, ON).said.contains("kept as it is") && apply(repo, OFF).said.contains(named));
+        check("an AGENTS.md that is no UTF-8 stops nothing: with the workflow nothing is said, without it the file is named", !apply(repo, ON).said.contains("left as it is") && apply(repo, OFF).said.contains(noText));
         Files.delete(repo.resolve(RULES));
         check("workflow off: no AGENTS.md is made where the team has none", !apply(repo, OFF).files.containsKey(RULES));
         if (TestRepo.linksMade(repo, "an AGENTS.md that is a link")) {
             write(repo, "docs/rules.md", FULL);
             TestRepo.link(repo, RULES, "docs/rules.md");
             Done link = apply(repo, OFF);
-            check("workflow off: an AGENTS.md that is a link is left, with the file behind it: " + link.said, Files.isSymbolicLink(repo.resolve(RULES)) && link.text("docs/rules.md").equals(FULL) && link.said.contains("- AGENTS.md kept as it is"));
+            check("workflow off: an AGENTS.md that is a link is left, with the file behind it: " + link.said, Files.isSymbolicLink(repo.resolve(RULES)) && link.text("docs/rules.md").equals(FULL) && link.said.contains(noText));
             Files.delete(repo.resolve(RULES));
             write(repo, RULES, FULL);
             Files.move(repo.resolve(ALONE), repo.resolve("docs/alone"));
@@ -187,7 +197,7 @@ final class AloneTextTests {
     }
 
     // A generated file goes only where it is as config apply makes it. Line ends are no edit.
-    private static void teamFiles(Path repo) throws IOException {
+    private static void teamFiles(Path repo, Path outside) throws IOException {
         kit(repo);
         Done full = apply(repo, ON);
         String agent = ".claude/agents/designer.md", skill = ".agents/skills/code-review/SKILL.md", same = ".codex/agents/designer.toml", ours = ".claude/commands/ours.md";
@@ -197,11 +207,44 @@ final class AloneTextTests {
         write(repo, ours, "Our own command.\n");
         Done off = apply(repo, OFF);
         check("workflow off: a generated file a person edited stays as it is", (full.text(agent) + TEAM).equals(off.text(agent)) && (full.text(skill) + TEAM).equals(off.text(skill)));
-        check("workflow off: and each is named, and no other: " + off.said, off.said.contains("- " + agent + " kept: it belongs to the workflow, which is off, but differs from what config apply makes")
-                && off.said.contains("- " + skill + " kept: ") && off.said.split(" kept: ", -1).length == 3);
+        String out = "  If they hold nobody's edits (an older kit made them, say): set workflow.enabled to true, run config apply, set it to false, run config apply.";
+        check("workflow off: the kept files are listed once, with the way out once: " + off.said, off.said.contains("- kept 2 generated file(s) of the workflow, which is off: they differ from what config apply makes now, so they may hold a person's edits\n    "
+                + agent + "\n    " + skill + "\n" + out) && off.said.split("If they hold nobody's edits", -1).length == 2);
         check("workflow off: a generated file with other line ends alone goes", !off.files.containsKey(same));
         check("workflow off: a command the kit did not make stays, and is not named", "Our own command.\n".equals(off.text(ours)) && !off.said.contains(ours));
         check("workflow on again: a kept file is made anew, as config apply always does", apply(repo, ON).text(agent).equals(full.text(agent)));
+        Done after = apply(repo, OFF);
+        check("workflow off after that: the way out that is named works, and nothing more is said of it: " + after.said, !after.files.containsKey(agent) && !after.files.containsKey(skill) && !after.said.contains("- kept ") && !after.said.contains("nobody's edits"));
+        if (!TestRepo.linksMade(repo, "a generated skill that is a link")) return;
+        write(outside, "SKILL.md", full.text(".github/skills/code-review/SKILL.md"));
+        TestRepo.link(repo, ".claude/skills/code-review", outside.toString());
+        String refused = "";
+        try {
+            Setup.configApply();
+        } catch (UsageException e) {
+            refused = e.getMessage();
+        }
+        check("workflow off: a generated skill that is a link to a folder outside is refused, and the file there stays: " + refused, refused.startsWith(".claude/skills/code-review is a link: ") && Files.isRegularFile(outside.resolve("SKILL.md")));
+        Files.deleteIfExists(repo.resolve(".claude/skills/code-review"));
+    }
+
+    // What a team wrote in .github, and the generated files do not show, is said.
+    private static void teamSources(Path repo) throws IOException {
+        kit(repo);
+        String fixer = ".github/agents/ci-fixer.agent.md", prompt = ".github/prompts/fix-ci.prompt.md", kit = Files.readString(repo.resolve(fixer)), differs = " differs from what the kit shipped. Without the workflow ";
+        write(repo, fixer, kit + TEAM);
+        check("workflow off: with no record of what the kit shipped, nothing is said of an edited source", !apply(repo, OFF).said.contains(differs));
+        String shipped = "\"" + prompt + "\": \"" + sdlc.util.Digests.sha256(Files.readString(repo.resolve(prompt))) + "\"";
+        write(repo, ".agent/kit.version", "{\"texts\": {" + shipped + "}}");
+        check("workflow off: nor with a record that does not hold that source", !apply(repo, OFF).said.contains(differs));
+        write(repo, ".agent/kit.version", "{\"texts\": {\"" + fixer + "\": \"" + sdlc.util.Digests.sha256(kit) + "\", " + shipped + "}}");
+        String said = apply(repo, OFF).said;
+        check("workflow off: a source the team edited is named where other words are used in its place, and no other: " + said, said.contains("- " + fixer + differs + ALONE + "ci-fixer.agent.md is used in its place, so your edits do not show\n") && said.split(differs, -1).length == 2);
+        check("workflow on: nothing is said of it", !apply(repo, ON).said.contains(differs));
+        write(repo, ".github/prompts/notes.prompt.md", source("notes", "", "Take notes."));
+        Done off = apply(repo, OFF);
+        check("workflow off: a prompt with no agent: line is left out and named: " + off.said, !off.files.containsKey(".claude/commands/notes.md") && off.said.contains("- .github/prompts/notes.prompt.md left out: it has no agent: line") && off.said.split(" left out: ", -1).length == 2);
+        check("workflow on: and made as before, with no word of it", apply(repo, ON).files.containsKey(".claude/commands/notes.md") && !apply(repo, ON).said.contains("left out"));
     }
 
     private static void upgrade(Path repo, Path kit) throws IOException {
@@ -221,11 +264,14 @@ final class AloneTextTests {
         commit(repo, "r2");
         check("upgrade --check, workflow off: the short text is up to date", upgraded(repo, kit, true).said.contains("The kit is up to date with r2."));
         check("config apply after an upgrade: the short text stays, and the workflow on gives the new full one", apply(repo, OFF).text(RULES).equals(SHORT + next + TEAM) && apply(repo, ON).text(RULES).equals(FULL + next + TEAM));
+        write(repo, RULES, SHORT + next + "- r2b\n" + TEAM);
+        commit(repo, "The next short text, taken over by hand");
+        check("upgrade, workflow off: a text of the new version that begins with the old one is not made longer", after(repo, kit, OFF, "r2b").text(RULES).equals(SHORT + next + "- r2b\n" + TEAM));
         write(repo, RULES, SHORT.replace("secrets", "tokens") + next);
         commit(repo, "An edit inside the short text");
         Done kept = after(repo, kit, OFF, "r3");
         check("upgrade, workflow off: a short text with an edit inside is not written over, and is named: " + kept.said, kept.text(RULES).equals(SHORT.replace("secrets", "tokens") + next)
-                && kept.said.contains("kept     AGENTS.md (the kit's own text in it was edited; compare it with .agent/templates/alone/rules.md)\n"));
+                && kept.said.contains("kept     AGENTS.md (the kit's own text was not found in it word for word. The short rules, to take over by hand: .agent/templates/alone/rules.md)\n"));
         write(repo, RULES, SHORT + next + "- r3\n");
         commit(repo, "The short text again");
         Done on = after(repo, kit, ON, "r4");
@@ -284,8 +330,15 @@ final class AloneTextTests {
             check("workflow off: the CI fixer and /fix-ci name no story and no task", free);
             String fixer = off.text(".claude/agents/ci-fixer.md"), fix = off.text(".claude/commands/fix-ci.md");
             check("workflow off: the CI fixer mends the cause, verifies and does not push", fixer.contains("Fix the root cause, never the check, and change nothing else.") && fixer.contains("`java .agent/Sdlc.java verify`, then commit. Do not push."));
-            check("workflow off: /fix-ci has the CI fixer work on the live result, pushes, waits, and ends", fix.contains("Run `java .agent/Sdlc.java ci failures`.") && fix.contains("Start a fresh **ci-fixer** agent") && fix.contains("`java .agent/Sdlc.java ci wait`")
+            check("workflow off: /fix-ci has the CI fixer work on the live result, pushes, waits, and ends", fix.contains("1. Run `java .agent/Sdlc.java ci wait`.") && !fix.contains("ci failures") && fix.contains("Start a fresh **ci-fixer** agent") && fix.contains("run `git push origin HEAD` and step 1 again")
                     && fix.contains("at most three times in all") && fix.contains("Never merge."));
+            check("workflow off: /fix-ci takes no pending check, no check at all and no failed gh for green, nor the result of an older commit", fix.contains("no pull request, no check reported, checks still pending at the limit, or `gh` failed.")
+                    && fix.contains("Never call that green.") && fix.contains("run it again.\n   - First look for a warning that the PR head is not your local HEAD: the result, green or not, is for an older commit.") && fix.contains("if it still warns, say so and stop."));
+            write(repo, RULES, rules.replace("Work in your own way.", "Work as Ann says."));
+            String edited = apply(repo, ON).said;
+            write(repo, RULES, shipped.get(RULES).replaceFirst("\\R", " by Ann$0"));
+            Done full = apply(repo, ON), none = apply(repo, OFF);
+            check("workflow on: an edited short text is known by its lines, and an edited full one is not taken for it: " + edited, edited.contains("- AGENTS.md left as it is") && !full.said.contains("left as it is") && none.said.contains("- AGENTS.md left as it is"));
         });
     }
 
