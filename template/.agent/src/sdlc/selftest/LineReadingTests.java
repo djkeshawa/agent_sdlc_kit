@@ -43,7 +43,7 @@ final class LineReadingTests {
 
     private static void allowed(Path repo, String... lines) {
         for (String line : lines) {
-            Decision d = bash(repo, line);
+            Decision d = bash(repo, Asserts.inTemp(line));
             check("line reading: allowed: " + line.replace("\n", "\\n") + " (" + d.kind() + " " + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
     }
