@@ -9,6 +9,7 @@ permissions:
   contents: read
 
 jobs:
+  # The macOS bundle is built, checked and kept by the job `macos` of selftest.yml.
   package:
     strategy:
       fail-fast: false
@@ -17,9 +18,6 @@ jobs:
           - os: ubuntu-latest
             bundle: sdlc-linux-x64
             image: true
-          - os: macos-latest
-            bundle: sdlc-macos-arm64
-            image: false
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -32,7 +30,7 @@ jobs:
       - name: Check the pilot runtime after extraction
         shell: bash
         run: |
-          # Exercise both module discovery paths without another runtime build.
+          # Linux takes the module path given here, macOS (selftest.yml) the one the JDK finds itself.
           options=()
           if [ "$RUNNER_OS" = Linux ]; then options=(--jmods "$JAVA_HOME/jmods"); fi
           python3 -I packaging/pilot.py --bundle "${options[@]}"
