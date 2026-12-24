@@ -180,8 +180,18 @@
 # The shipped texts there and back, line ends and the model line of a source, a short text of one line: 3 checks, 6942 here.
 # The check of the pull request workflow takes a team's plain edits (a skip of forks, bots or titles in an if:, a trigger on one line, a comment
 # after steps:, a first line ---) and refuses a wait with text outside its braces: 16 checks, 6958 here.
+# ci failures and ci wait say GREEN only of checks that were reported, have all ended and did not fail, with SonarQube's gate read:
+# 10 checks, so 6955 not as root and 6952 here.
+# Its second round, after a tester's look: answers of SonarQube that nobody can read, a failed gate, the shipped example address, a cancelled
+# check, checks of another commit than the local HEAD, and the agents' texts on NOT KNOWN: 26 checks, so 6981 not as root and 6978 here.
+# Its last points: a gate stays read without its list of issues, answers of Jenkins that nobody can read, its shipped example address, and a
+# failed round under the commit its checks are of: 13 checks, so 6994 not as root and 6991 here.
+# Joined with the 16 of the line on the pull request workflow: 7010 not as root and 7007 here.
+# A push while ci wait or ci failures reads the checks, the head of --pr, a gh that names no head, and the refusal of holdout on the shipped
+# example: 35 checks, so 7045 not as root and 7042 here.
 # The saved verdict of check --mandate (its keys, names and states, a blocked check, reviewer's tests, an approver's sentence with
 # no test, a file that cannot be written, the guard on it): 11 checks, so 6972 not as root and 6969 here.
 # The same after a tester's look: a line also when the reviewer's tests could not be run, incomplete ones as unknown, what a line never
 # holds, a line that was cut off: 15 checks, so 6987 not as root and 6984 here.
-6984
+# Joined with the 84 checks of ci failures and ci wait: 7071 not as root and 7068 here.
+7068

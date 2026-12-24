@@ -24,6 +24,7 @@ import sdlc.core.Ctx;
 import sdlc.core.Trusted;
 import sdlc.guard.Decision;
 import sdlc.workflow.Checks;
+import sdlc.workflow.Ci;
 import sdlc.workflow.Gates;
 import sdlc.workflow.Verify;
 
@@ -214,6 +215,8 @@ final class AloneTests {
         check("no workflow: after gh pr create the note speaks of the pull request only: " + after, after.contains("No open pull request was found for this branch. Read the output") && !after.contains("Jira") && !after.contains("STORY"));
         var open = Hooks.prNote(Map.of("number", "7", "state", "OPEN"));
         check("no workflow: an open pull request is named, and the next step is its CI: " + open, open.equals("Pull request #7 is open. Now wait for CI: java .agent/Sdlc.java ci wait"));
+        String red = said(() -> Ci.digest(null, new Ci.Pr("7", ""), List.of(new Ci.Check("build", "fail", "", "compile error")), false));
+        check("no workflow: a failed CI result asks for no review: " + red, red.contains("RESULT: FAILED - fix the causes above (never the checks), then push."));
         Fakes.Recorder told = new Fakes.Recorder();
         var none = new sdlc.workflow.Workflow(null, null, told);
         int start = none.tasks.start("PAY-2"), list = none.tasks.list("PAY-1");
@@ -230,6 +233,11 @@ final class AloneTests {
         String doctor = said(() -> Setup.doctor(null, null));
         check("no workflow: doctor looks at no Jira, Confluence or project profile: " + doctor, doctor.contains("not needed (workflow.enabled: false)") && !doctor.contains("FAIL  Jira") && !doctor.contains("FAIL  Confluence")
                 && !doctor.contains("FAIL  project profile"));
+        Config own = Ctx.cfg;
+        Ctx.cfg = Config.parse(OFF + BUILD + "ci:\n  jenkins: {url: \"https://jenkins.yourcompany.com\"}\n  sonar: {url: \"https://sonar.yourcompany.com\", projectKey: x}\n");
+        String example = said(() -> Setup.doctor(null, null));
+        Ctx.cfg = own;
+        check("doctor does not look at the Jenkins and the SonarQube of the shipped example: " + example, !example.contains("SonarQube") && !example.contains("Jenkins"));
         git(repo, "switch", "-q", "develop");
         String hint = said(() -> GitHooks.run("pre-commit", new String[0], ""));
         check("no workflow: the pre-commit hook on a protected branch names a branch without a key: " + hint, hint.contains("protected branch 'develop'") && hint.contains("git switch -c feature/short-name") && !hint.contains("KEY"));
