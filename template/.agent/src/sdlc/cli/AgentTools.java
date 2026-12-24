@@ -27,7 +27,7 @@ public final class AgentTools {
     // use runs for every tool.
     static final String CHANGING_TOOLS = "Bash|PowerShell|Edit|MultiEdit|Write|NotebookEdit|apply_patch";
 
-    private record Agent(String name, String description, List<String> tools, String body) {}
+    private record Agent(String name, String description, List<String> tools, String effort, String body) {}
 
     public record Prompt(String name, String description, String agent, String argumentHint, String body) {}
 
@@ -52,8 +52,9 @@ public final class AgentTools {
         for (Path f : list(Ctx.root.resolve(".github/agents"), ".agent.md")) {
             String[] fm = frontMatter(Files.readString(f));
             Map<String, String> m = fields(fm[0]);
-            agents.add(new Agent(name(f, "name", m.getOrDefault("name", sdlc.util.Fs.name(f).replace(".agent.md", ""))),
-                    line(f, "description", unquote(m.getOrDefault("description", ""))), listValue(m.getOrDefault("tools", "")), fm[1].strip() + "\n"));
+            String file = sdlc.util.Fs.name(f).replace(".agent.md", ""); // sdlc.yml names an agent by its file, for the model too
+            agents.add(new Agent(name(f, "name", m.getOrDefault("name", file)), line(f, "description", unquote(m.getOrDefault("description", ""))),
+                    listValue(m.getOrDefault("tools", "")), Ctx.cfg.str("agents." + file + ".effort"), fm[1].strip() + "\n"));
         }
         prompts = prompts();
         skillFiles = skills();
@@ -83,6 +84,8 @@ public final class AgentTools {
     }
 
     public static Plan plan() throws IOException {
+        List<String> wrong = Ctx.cfg.effortProblems();
+        if (!wrong.isEmpty()) throw new UsageException(String.join("; ", wrong) + ". It stands in .agent/sdlc.yml or .agent/org.yml. config apply wrote nothing.");
         Plan plan = new Plan(new LinkedHashMap<>(), new LinkedHashMap<>(), new ArrayList<>());
         List<String> tools = Ctx.cfg.list("tools");
         if (!tools.contains("claude") && !tools.contains("codex")) return plan;
@@ -134,7 +137,8 @@ public final class AgentTools {
         s.put("hooks", hooks("claude"));
         plan.text(settings, Json.pretty(s) + "\n");
         for (Agent a : agents) {
-            StringBuilder fm = new StringBuilder("---\nname: " + a.name() + "\ndescription: " + yamlString(a.description()) + "\n");
+            StringBuilder fm = new StringBuilder("---\nname: " + a.name() + "\ndescription: " + yamlString(a.description()) + "\n"
+                    + (a.effort().isEmpty() ? "" : "effort: " + a.effort() + "\n"));
             List<String> mapped = claudeTools(a.tools());
             if (mapped != null) fm.append("tools: ").append(String.join(", ", mapped)).append('\n');
             else {
@@ -202,6 +206,7 @@ public final class AgentTools {
             String toml = "# " + GENERATED.trim() + "\n"
                     + "name = " + tomlString(a.name()) + "\n"
                     + "description = " + tomlString(a.description()) + "\n"
+                    + (a.effort().isEmpty() ? "" : "model_reasoning_effort = " + tomlString(a.effort()) + "\n")
                     + (a.tools().contains("edit") || a.tools().contains("execute") ? "" : "sandbox_mode = \"read-only\"\n")
                     + "developer_instructions = " + tomlString(reminders.getOrDefault(a.name(), "") + a.body()) + "\n";
             plan.text(root.resolve(".codex/agents/" + a.name() + ".toml"), toml);

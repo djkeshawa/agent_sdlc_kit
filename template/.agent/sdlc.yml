@@ -146,6 +146,7 @@ tools: [copilot]                  # e.g. [copilot, claude, codex]
 # ---------------------------------------------------------------------------------------
 # Agent models per step. Use the names your Copilot model picker shows, e.g.
 # "Claude Sonnet 4.5 (copilot)". Empty = whatever the picker has selected.
+# effort (Claude Code and Codex, not Copilot): low, medium, high, xhigh or max; empty = the program's own.
 # Tip: give the reviewer a different model family than the implementer and the author.
 # Run `java .agent/Sdlc.java config apply` after changing these.
 # ---------------------------------------------------------------------------------------
@@ -157,6 +158,7 @@ agents:
   implementer: {model: ""}
   author: {model: ""}            # /story: writes the page and the code of a one-page ticket
   reviewer: {model: ""}
+  checker: {model: "", effort: low}   # /ticket-check: a fresh agent that compares a change with its ticket
   qa-verifier: {model: ""}
   ci-fixer: {model: ""}
   architect: {model: ""}

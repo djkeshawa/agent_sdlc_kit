@@ -12,6 +12,7 @@ import java.util.regex.Pattern;
 
 import sdlc.util.Glob;
 import sdlc.util.Json;
+import sdlc.util.SafeOut;
 import sdlc.util.Yaml;
 
 public final class Config {
@@ -264,8 +265,18 @@ public final class Config {
         return !branch.isEmpty() && Glob.any(list("git.protectedBranches"), branch);
     }
 
-    public List<String> problems() {
+    // Each wrong agents.<name>.effort, also of an agent that has no file. Claude Code and Codex both know these levels.
+    public List<String> effortProblems() {
         List<String> p = new ArrayList<>();
+        if (get("agents") instanceof Map<?, ?> agents) agents.forEach((name, agent) -> {
+            if (agent instanceof Map<?, ?> a && !java.util.Objects.toString(a.get("effort"), "").trim().matches("(low|medium|high|xhigh|max)?"))
+                p.add("agents." + SafeOut.oneLine(name.toString()) + ".effort must be low, medium, high, xhigh or max, or empty for the program's own");
+        });
+        return p;
+    }
+
+    public List<String> problems() {
+        List<String> p = effortProblems();
         if (projectKeys().isEmpty()) p.add("jira.projectKeys is empty (e.g. [PAY])");
         if (str("jira.url").isBlank()) p.add("jira.url is empty");
         if (str("confluence.url").isBlank()) p.add("confluence.url is empty");

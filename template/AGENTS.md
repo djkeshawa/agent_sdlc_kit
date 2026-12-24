@@ -24,6 +24,8 @@ and after the approval: one author writes the page, the test and the code, and a
 `java .agent/Sdlc.java docs find KEY` shows which pages the ticket has; with none, start at step 1.
 Publishing a draft needs no go-ahead from a person: their approval is the gate. `/mandate ID` is
 no step of this flow and opens no code edit: run it only when a person asks for one. Never write `failsIf`.
+`/ticket-check` has a fresh agent compare a finished change with its ticket. It works without this
+flow and approves nothing.
 
 Assign manual checks to the blind reviewer unless the request or policy requires a person.
 Report observations and limits. All approval rules still apply.

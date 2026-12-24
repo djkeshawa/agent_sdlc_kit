@@ -58,6 +58,7 @@ final class ConfigApplyTests {
             names(repo);
             values(repo);
             model(repo);
+            effort(repo);
             upgrade(repo);
             links(repo);
             folders(repo);
@@ -122,6 +123,41 @@ final class ConfigApplyTests {
         Ctx.cfg = Config.parse(YML.replace("'GPT-5 (copilot)'", "\"it's\""));
         String applied = refusal(Setup::configApply);
         check("config apply: a quote in a model stays inside its value", applied == null && read(repo, AGENT_FILE).contains("\nmodel: 'it''s'\n"));
+        write(repo, AGENT_FILE, agent("helper", "'Helps.'"));
+        Ctx.cfg = Config.parse(YML);
+    }
+
+    // The effort in sdlc.yml goes into the generated agents of Claude Code and Codex, each with its own key, and not into Copilot's file.
+    private static void effort(Path repo) throws IOException {
+        for (String effort : List.of("low", "medium", "high", "xhigh", "max", "")) {
+            Ctx.cfg = Config.parse(YML + "    effort: \"" + effort + "\"\n");
+            String applied = refusal(Setup::configApply), md = read(repo, ".claude/agents/helper.md"), toml = read(repo, ".codex/agents/helper.toml");
+            check("config apply: the effort " + (effort.isEmpty() ? "'' leaves the program its own" : effort + " goes to Claude Code and Codex, not to Copilot"), applied == null
+                    && md.contains("\neffort: " + effort + "\n") != effort.isEmpty() && toml.contains("\nmodel_reasoning_effort = \"" + effort + "\"\n") != effort.isEmpty()
+                    && md.contains("effort") != effort.isEmpty() && toml.contains("effort") != effort.isEmpty() && !read(repo, AGENT_FILE).contains("effort")
+                    && Ctx.cfg.problems().stream().noneMatch(p -> p.startsWith("agents.")));
+        }
+        Map<String, String> before = tree(repo);
+        for (String wrong : List.of("lowest", "Low", "low\\ntools: Bash")) {
+            Ctx.cfg = Config.parse(YML + "    effort: \"" + wrong + "\"\n");
+            String shown = wrong.replace("\\n", "?"), message = refusal(Setup::configApply), problem = "agents.helper.effort must be low, medium, high, xhigh or max, or empty for the program's own";
+            check("config check names the wrong effort " + shown + ", and config apply writes nothing", Ctx.cfg.problems().contains(problem)
+                    && message != null && message.equals(problem + ". It stands in .agent/sdlc.yml or .agent/org.yml. config apply wrote nothing.") && tree(repo).equals(before));
+        }
+        String gone = "    model: 'GPT-6 (copilot)'\n  gone:\n    effort: huge\n", yml = YML.replace("    model: 'GPT-5 (copilot)'\n", gone);
+        for (String tools : List.of("[copilot]", "[claude, codex]")) {
+            Ctx.cfg = Config.parse(yml.replace("[claude, codex]", tools));
+            String message = refusal(Setup::configApply);
+            check("config apply: with tools " + tools + " a wrong effort of an agent that has no file is refused before the first write", message != null
+                    && message.startsWith("agents.gone.effort must be ") && tree(repo).equals(before) && Ctx.cfg.problems().stream().anyMatch(p -> p.startsWith("agents.gone.effort ")));
+        }
+        write(repo, AGENT_FILE, agent("other-name", "'Helps.'"));
+        Ctx.cfg = Config.parse(YML + "    effort: high\n  other-name:\n    effort: max\n");
+        String applied = refusal(Setup::configApply);
+        check("config apply: model and effort are both read under the agent's file name, not its name", applied == null && read(repo, AGENT_FILE).contains("\nmodel: 'GPT-5 (copilot)'\n")
+                && read(repo, ".claude/agents/other-name.md").contains("\neffort: high\n") && read(repo, ".codex/agents/other-name.toml").contains("\nmodel_reasoning_effort = \"high\"\n"));
+        Files.delete(repo.resolve(".claude/agents/other-name.md"));
+        Files.delete(repo.resolve(".codex/agents/other-name.toml"));
         write(repo, AGENT_FILE, agent("helper", "'Helps.'"));
         Ctx.cfg = Config.parse(YML);
     }

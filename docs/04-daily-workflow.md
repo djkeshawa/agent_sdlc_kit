@@ -349,6 +349,60 @@ Review the PR like any other (the template lists what to check), with CODEOWNERS
 files. Merge when Jenkins and SonarQube are green. `sdlc sync` then comments "merged" on the
 story; moving tickets to Done stays with you unless `jira.agentMayClose: true`.
 
+## The ticket check
+
+`/ticket-check [KEY | file | the ticket's words]` asks one question: does the program do what the
+ticket says? A fresh agent, the `checker`, gets only the ticket and the commit the change started
+from. It takes the ticket sentence by sentence and runs small examples of its own. It does not read
+the author's page or reasons, which may repeat the author's misreading. Then your session runs each
+example again, corrects what is wrong, with a test, and leaves the rest.
+
+**When to use it.** When the code is finished and committed. In the flow above, run it before the
+review: a correction after the reviewer's APPROVE needs a new review. It also runs in a project that
+uses nothing else of the workflow, with no Jira, story, task or page. There, set
+`guard.requireTaskForCodeEdits: false`, or the guard refuses the corrections. If the kit's git hooks
+are on, a commit still needs a branch name that fits `git.branchPattern` (`bugfix/PAY-7-free-shipping`) and
+a subject that fits `git.commitPattern` and names an issue: `fix(PAY-7): ship free from 50 EUR`. If the
+change is on a protected branch such as `main`, the session first makes a branch from it with
+`git switch -c`, so the change comes along.
+
+**An example.** The ticket: "Orders of 50 EUR or more ship free, others pay 4.90. A voucher takes
+10 % off the order." The code says `total > 50`, and its own test tries 60 EUR, so it passes.
+`/ticket-check ticket.md` gives this list:
+
+    1. fault: "Orders of 50 EUR or more ship free". Ran shipping(50): got 4.90, the ticket says 0.
+    2. unclear: "Orders of 50 EUR or more". An order of 52 EUR with a voucher comes to 46.80 EUR.
+       Free if 50 is meant before the voucher, 4.90 if after it. Ran it: got 4.90.
+
+The session changes `>` to `>=` and adds a test with 50 EUR. Nothing in the repository settles the
+second entry, so the code stays as it is and the question goes to the person who wrote the ticket:
+
+    1. corrected
+    2. a question: does the 50 EUR count before or after the voucher?
+
+For the list alone, with no edit, add "only report".
+
+**What it is not.** It is no approval and no gate, it records nothing, and it replaces neither the
+reviewer nor QA. An empty list is no proof that the change is right.
+
+**Measured** on Haiku 5.5, on small practice tasks. At the default effort of Claude Code the check
+named 60 of 61 planted bugs and 9 of 11 real mistakes, and the author then repaired all 60 and
+spoiled none of 6 right changes. At low effort it named 61 of 61 planted bugs, saw a fault in 1 of
+15 right changes (2 at the default), and took a median of 61 seconds in place of 96. So the checker
+runs at low effort in Claude Code and Codex; `agents.checker.effort` changes it
+([docs/03](03-configuration.md)). For Copilot the kit sets no effort.
+
+Agents also built whole changes, which were then checked and repaired. Of 30 small changes on three
+practice tasks, 24 were right before the check and all 30 after it. Of 20 changes on four other
+tasks, 19 were right before and 19 after: the check did not find the one mistake. It spoiled none of
+the 50. Check and repair together take about as long again as building the change (on the first three
+tasks the median was about 1.2 times the building time).
+
+The command itself was tried in projects with the kit installed and the guard on, on planted bugs. With
+its present wording it repaired 23 of 23 on one task and left 5 of 5 right changes right. In the 36 runs
+before that it had repaired 29 of 30, and one run also made a right part wrong: it followed a decision
+that a newer one had replaced. So read the corrections like any other change.
+
 ## Useful commands
 
 | Command | Does |

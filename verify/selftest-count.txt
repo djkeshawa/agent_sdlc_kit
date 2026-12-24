@@ -160,4 +160,7 @@
 # An outage is not the full route, the next step at publish, spaces on Data Center, braces of paths.fullRoute, the author's file: 15 checks,
 # so 6632 not as root and 6629 here.
 # A changed page is read by a review of every task, a mark in the same version is no change, a brace never closed: 5 checks.
-6634
+# The ticket check: the rules of its command and its agent, both generated for every program from sources with either line end, and
+# its steps in a project without the workflow: 49 checks. The effort of an agent in Claude Code and Codex: 14 checks,
+# so 6700 not as root and 6697 here.
+6697

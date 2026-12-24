@@ -8,7 +8,7 @@ first the common ones, then the preset for your `stack`. After editing:
 
 ```bash
 java .agent/Sdlc.java config check     # validates and prints the effective key settings
-java .agent/Sdlc.java config apply     # only after changing agents.*.model or mcp.*
+java .agent/Sdlc.java config apply     # only after changing agents.* or mcp.*
 ```
 
 **Replace or extend a list.** Setting a list replaces the default. To add to it, end the key
@@ -159,6 +159,7 @@ no line break at its end.
 | --- | --- | --- |
 | `tools` | `[copilot]` | the coding agents used here: `copilot`, `claude`, `codex`. `config apply` generates the Claude Code (`.claude/`, `CLAUDE.md`) and Codex (`.codex/`, `.agents/skills/`) setups from `.github` |
 | `agents.<name>.model` | `""` | Copilot only: model name as the Copilot picker shows it, e.g. `Claude Sonnet 4.5 (copilot)`; comma-separated = fallbacks; empty = the picker's choice. Run `config apply` |
+| `agents.<name>.effort` | `low` for `checker`, else `""` | how long the agent thinks: `low`, `medium`, `high`, `xhigh` or `max` (not every model has every level); empty = the program's own setting. `config apply` writes it as `effort` for Claude Code and as `model_reasoning_effort` for Codex, and refuses any other value, with every value of `tools`, before it writes anything, as `config check` does. `<name>` is the name of the agent's file, as for the model. It writes nothing for Copilot: there, add VS Code's own line `reasoning-effort: low` to `.github/agents/<name>.agent.md` by hand if you want it |
 | `mcp.servers.atlassian` / `github` / `sonarqube` | `true` | which read-only MCP servers `config apply` writes to `.vscode/mcp.json` |
 | `mcp.allowWrites` | `false` | `true` stops refusing MCP write tools (not recommended) |
 | `mcp.serverHints` | `[mcp, atlassian, jira, ...]` | words that identify external MCP tools by name |
