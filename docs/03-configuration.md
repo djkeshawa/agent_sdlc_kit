@@ -171,7 +171,7 @@ a person may have edited, or an older kit made. To clear that list:
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `ci.jenkins.url` | `""` | your Jenkins; with `JENKINS_USER`/`JENKINS_TOKEN` the tool reads failed builds' test reports and logs |
-| `ci.sonar.url` / `ci.sonar.projectKey` | `""` | SonarQube (or `https://sonarcloud.io`); the tool reads the PR's gate, new issues and coverage gaps |
+| `ci.sonar.url` / `ci.sonar.projectKey` | `""` | SonarQube (or `https://sonarcloud.io`); the tool reads the PR's gate, new issues and coverage gaps, and says GREEN only when it could. `""` where there is no SonarQube, or an edition without pull request analysis. The example address of older kits (`https://sonar.yourcompany.com`) counts as `""` |
 | `ci.waitMinutes` / `ci.pollSeconds` | `60` / `30` | how long `ci wait` waits for the PR checks, and how often it asks (min 10 s) |
 
 ## Human gates and loops

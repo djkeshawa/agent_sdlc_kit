@@ -152,7 +152,7 @@ class H(BaseHTTPRequestHandler):
         if path == "/__admin/ci":
             S["ci_round"] = data.get("round", S["ci_round"])
             S["ci_auto"] = data.get("auto", False)
-            # open: so many more checks that have not ended; gate: another answer of SonarQube than the round's ("" for a 404)
+            # open: so many more checks that have not ended; gate: another answer of SonarQube than the round's ("" for a 404, "html" for a login page)
             S["ci_open"], S["ci_gate"] = data.get("open", 0), data.get("gate")
             S["ci_heads"] = []
             return self.send({})
@@ -308,6 +308,8 @@ class H(BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             S["auth_seen"].append(["sonar", path, self.headers.get("Authorization", "")[:12]])
             red = S["ci_round"] == 1
+            if S.get("ci_gate") == "html":
+                return self.send(None, text="<!DOCTYPE html><html>Log in to SonarQube</html>")
             if path == "/api/qualitygates/project_status" and S.get("ci_gate") is not None:
                 return self.send({"projectStatus": {"status": S["ci_gate"], "conditions": []}}, 200 if S["ci_gate"] else 404)
             if path == "/api/qualitygates/project_status":

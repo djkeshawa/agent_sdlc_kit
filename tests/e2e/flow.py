@@ -147,7 +147,7 @@ yml = (PROJ / ".agent/sdlc.yml").read_text()
 base = "http://127.0.0.1:%s" % PORT
 for old, new in [("url: https://yourcompany.atlassian.net\n", "url: %s\n" % base), ("projectKeys: [PAY]", "projectKeys: [PAY]"),
                  ("url: https://yourcompany.atlassian.net/wiki", "url: %s/wiki" % base),
-                 ("url: https://jenkins.yourcompany.com", "url: %s" % base), ("url: https://sonar.yourcompany.com", "url: %s" % base),
+                 ("url: https://jenkins.yourcompany.com", "url: %s" % base), ("  sonar:\n    url: \"\"", "  sonar:\n    url: %s" % base),
                  ("projectKey: com.yourcompany:payments-service", "projectKey: acme:payments"),
                  ("    testDesign: []\n    lld: []\n    solution: []\n  botAccounts: []", "    testDesign: [qe-lead-1]\n    lld: [tech-lead-1]\n    solution: [architect-1]\n  botAccounts: [bot-1]"),
                  ("tools: [copilot] ", "tools: [copilot, claude, codex]"), ("pollSeconds: 30", "pollSeconds: 10"),
@@ -607,6 +607,8 @@ for what, ci, code_wanted, said in (("no check at all", {"round": 0}, 2, "RESULT
                                     ("two checks open", {"round": 2, "open": 2}, 2, "RESULT: NOT KNOWN - 2 of 4 check(s) have not ended"),
                                     ("a failed check and one open", {"round": 1, "open": 1}, 1, "then push. 1 check(s) have not ended yet"),
                                     ("no analysis in SonarQube", {"round": 2, "gate": ""}, 2, "RESULT: NOT KNOWN - no check failed, but"),
+                                    ("a login page in front of SonarQube", {"round": 2, "gate": "html"}, 2, "RESULT: NOT KNOWN - no check failed, but"),
+                                    ("a failed check, with a login page in front of SonarQube,", {"round": 1, "gate": "html"}, 1, "RESULT: FAILED"),
                                     ("a SonarQube gate with no result", {"round": 2, "gate": "NONE"}, 2, "RESULT: NOT KNOWN - no check failed, but")):
     admin("/__admin/ci", ci)
     code, out = sdlc("ci", "failures")
@@ -616,6 +618,12 @@ check("ci wait: a SonarQube gate with no result is not green, and no round", cod
 admin("/__admin/ci", {"round": 2})
 code, out = sdlc("ci", "failures")
 check("ci failures: green once every check has passed", code == 0 and "RESULT: GREEN" in out, out)
+ENV["FAKE_GH_HEAD"] = "0123456789" * 4
+code, out = sdlc("ci", "failures")
+code2, out2 = sdlc("ci", "wait")
+check("ci failures and ci wait: green checks of another commit than the local HEAD are not green, and no round", code == code2 == 2 and "GREEN" not in out + out2
+      and all("the checks are of commit 0123456, not of your local HEAD" in o for o in (out, out2)) and not (PROJ / ".sdlc/PAY-100/inbox/ci-round-1.md").exists(), out + out2)
+del ENV["FAKE_GH_HEAD"]
 ENV["FAKE_GH_LOGGED_OUT"] = "1"
 for sub in ("failures", "wait"):
     code, out = sdlc("ci", sub)

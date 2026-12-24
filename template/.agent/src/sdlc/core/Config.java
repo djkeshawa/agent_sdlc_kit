@@ -222,6 +222,12 @@ public final class Config {
         return sdlc.util.Fs.stripTrailingSlashes(url);
     }
 
+    /** The SonarQube to read, "" where there is none: the example address that .agent/sdlc.yml was once shipped with is none. */
+    public String sonarUrl() {
+        String url = sdlc.util.Fs.stripTrailingSlashes(str("ci.sonar.url"));
+        return url.matches("(?i)https?://sonar\\.yourcompany\\.com([:/].*)?") ? "" : url;
+    }
+
     public String stack() { return str("stack", "java-maven"); }
     public boolean cloud() { return !str("jira.deployment", "cloud").toLowerCase().matches("datacenter|data-center|server|dc"); }
     public String baseBranch() { return str("delivery.baseBranch", "develop"); }

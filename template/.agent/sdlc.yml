@@ -106,7 +106,7 @@ ci:
   jenkins:
     url: https://jenkins.yourcompany.com
   sonar:
-    url: https://sonar.yourcompany.com
+    url: ""                       # e.g. https://sonar.yourcompany.com; "" = no SonarQube, or an edition without pull request analysis
     projectKey: com.yourcompany:payments-service
 
 # ---------------------------------------------------------------------------------------

@@ -180,4 +180,6 @@
 # The shipped texts there and back, line ends and the model line of a source, a short text of one line: 3 checks, 6942 here.
 # ci failures and ci wait say GREEN only of checks that were reported, have all ended and did not fail, with SonarQube's gate read:
 # 10 checks, so 6955 not as root and 6952 here.
-6952
+# Its second round, after a tester's look: answers of SonarQube that nobody can read, a failed gate, the shipped example address, a cancelled
+# check, checks of another commit than the local HEAD, and the agents' texts on NOT KNOWN: 26 checks, so 6981 not as root and 6978 here.
+6978

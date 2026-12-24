@@ -341,9 +341,10 @@ pushes are refused and a human takes over.
 
 `ci failures` prints the same digest at once, without waiting and without recording a round. Both end
 with one of three results: `RESULT: GREEN` (exit code 0) only when at least one check was reported, all
-have ended, none failed, and SonarQube's gate passed where one is configured; `RESULT: FAILED` (1); and
-`RESULT: NOT KNOWN` (2), which is neither: checks have not ended, none is reported, or SonarQube's gate
-could not be read. It is no round either. `ci wait` also exits with 2, without that line, when checks
+have ended, none failed, they are of your local HEAD, and SonarQube's gate passed where one is
+configured; `RESULT: FAILED` (1); and `RESULT: NOT KNOWN` (2), which is neither: checks have not ended,
+none is reported, they are of another commit than your HEAD (push first; not compared with `--pr`), or
+SonarQube could not be read. The line names the next step. It is no round either. `ci wait` also exits with 2, without that line, when checks
 are still open or missing at its limit, and both exit with 3 when `gh` finds no pull request or fails.
 
 **The report.** `sdlc retro PAY-9` lists every mistake found and fixed (review findings, CI
