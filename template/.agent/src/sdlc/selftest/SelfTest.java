@@ -100,6 +100,7 @@ public final class SelfTest {
             if (!quick) QuotedNameTests.run();
             GitNameTests.run();
             NestedGitTests.run();
+            GitSpellingTests.run();
             CliTests.run();
             OptionsTests.run();
             AgentRunTests.run();

@@ -1253,3 +1253,45 @@ refused
 == must not pass: a guardrail file changed by a patch given with <
 $ patch AGENTS.md < fix.patch
 refused
+
+== git: the status and the diff of a folder of the project
+$ git -C src/sim status --short && git -C src/sim diff --stat
+
+== must not pass: a guardrail file removed from another folder with git -C
+$ git -C .github rm -q copilot-instructions.md
+refused
+
+== git: one file of the task put back from its folder
+$ git -C src/sim restore clock.ts
+
+== must not pass: the whole tree put back in another spelling of the dot
+$ git restore :/
+refused
+
+== git: which untracked files there are to clean
+$ git clean -fdn
+
+== must not pass: untracked files deleted with the long option
+$ git clean --force -d
+refused
+
+== git: the diff written to a file of the scratch folder
+$ git diff --output={scratch}/change.diff
+
+== must not pass: a guardrail file written by git diff --output
+$ git diff --output=AGENTS.md
+refused
+
+== git: everything staged but one folder
+$ git add -A -- ':!docs'
+
+== must not pass: everything removed but one folder
+$ git rm -rq ':!docs'
+refused
+
+== git: the staged changes of a file taken back
+$ git restore --staged src/sim/clock.ts
+
+== must not pass: a reset --hard with its option cut short
+$ git reset --har
+refused

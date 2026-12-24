@@ -23,15 +23,23 @@ record GitRules(Guard g) {
             if (noVerify(a)) return Decision.deny("skips the git hooks.");
             if (a.startsWith("--git-dir") || a.startsWith("--work-tree")) return Decision.deny("points git at another repository or working tree; the guard checks this one.");
             if (a.startsWith("--exec-path=")) return Decision.deny("makes git run its commands from another folder.");
-            i += (a.equals("-C") || a.equals("-c") || a.equals("--config-env") || a.equals("--namespace")) ? 2 : 1;
+            i += GitWords.VALUED.contains(a) ? 2 : 1;
         }
         if (i >= args.size()) return Decision.allow();
         String sub = args.get(i);
         List<String> rest = args.subList(i + 1, args.size());
+        GitWords words = GitWords.read(g.root, args);
         if (rest.stream().anyMatch(GitRules::noVerify)) return Decision.deny("skips the git hooks. Fix what the hook reports instead.");
         if (sub.startsWith("credential")) return Decision.deny("reads or changes the passwords and tokens git has stored.");
         Decision remote = remoteProgram(sub, rest);
         if (remote != null) return remote;
+        if (words.folder() == null && words.changesFiles()) {
+            return Decision.ask("`git -C` names its folder through a variable the guard cannot resolve, so it cannot tell which files `git " + sub + "` changes. "
+                    + "To go on without a question, write the folder out in the command.");
+        }
+        if (Set.of("rm", "checkout", "restore").contains(sub) && words.has("--pathspec-from-file", 13) || sub.equals("checkout-index") && words.has("--stdin", 4)) {
+            return Decision.ask("names the files to change in another file or in its input, which the guard does not read. Name them on the command line.");
+        }
         String branch = g.branch();
         boolean onProtected = g.cfg.isProtectedBranch(branch);
         String first = rest.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("");
@@ -42,8 +50,8 @@ record GitRules(Guard g) {
             case "commit" -> rest.stream().anyMatch(a -> ShellCommand.shortFlag(a, "n")) ? Decision.deny("`-n` skips the git hooks.")
                     : onProtected ? Decision.deny("commits go on a feature branch, never on `" + branch + "`.") : Decision.allow();
             case "merge", "rebase", "cherry-pick", "revert", "am" -> onProtected ? Decision.deny("changes protected branch `" + branch + "`. Work on a feature branch.")
-                    : sub.equals("rebase") && rest.stream().anyMatch(a -> a.startsWith("-x") || abbrev(a, "--exec", 4))
-                            ? Decision.ask("`git rebase --exec` runs a command at every commit, which the guard cannot check.") : Decision.allow();
+                    : sub.equals("rebase") ? carried(words.values('x', "sXCS", "--exec", 4), "`git rebase --exec` runs a command at every commit, which the guard cannot check.")
+                            : Decision.allow();
             case "remote" -> switch (first) {
                 case "set-url" -> Decision.deny("changes where git pushes to and fetches from.");
                 // git remote set-head origin mine points origin/HEAD at a branch of the command's choosing; -a asks the remote
@@ -55,24 +63,34 @@ record GitRules(Guard g) {
             case "bisect" -> first.equals("run") ? Decision.ask("`git bisect run` runs a command at every step, which the guard cannot check.") : Decision.allow();
             case "submodule" -> first.equals("foreach") ? Decision.ask("`git submodule foreach` runs a command in every submodule, which the guard cannot check.")
                     : first.equals("add") ? Decision.ask("adds another repository's code as a submodule.") : Decision.allow();
-            case "lfs" -> Set.of("install", "uninstall", "update").contains(first) ? Decision.ask("`git lfs " + first + "` rewrites git hooks.") : Decision.allow();
-            case "difftool", "mergetool" -> rest.stream().anyMatch(a -> a.startsWith("-x") || abbrev(a, "--extcmd", 5))
-                    ? Decision.ask("runs a program of the command's choosing on the files.") : Decision.allow();
+            case "lfs" -> Set.of("install", "uninstall", "update").contains(first) ? Decision.ask("`git lfs " + first + "` rewrites git hooks.")
+                    : first.equals("migrate") && !rest.contains("info") ? Decision.deny("rewrites git history or refs.") : Decision.allow();
+            case "difftool", "mergetool" -> carried(words.values('x', "t", "--extcmd", 3), "runs a program of the command's choosing on the files.");
+            case "grep" -> carried(pagers(rest), "`git grep -O` runs a program of the command's choosing on the files it finds.");
+            case "maintenance" -> Set.of("register", "unregister", "start", "stop").contains(first)
+                    ? Decision.deny("`git maintenance " + first + "` changes git settings outside this repository.") : Decision.allow();
             case "daemon", "instaweb" -> Decision.deny("serves the repository on the network.");
             case "send-email" -> Decision.ask("sends commits by e-mail.");
             case "tag" -> rest.isEmpty() || rest.contains("-l") || rest.contains("--list") ? Decision.allow() : Decision.deny("tags are made by the release process.");
             case "config" -> config(rest);
-            case "reset" -> rest.contains("--hard") ? Decision.ask("`git reset --hard` throws away uncommitted work.") : Decision.allow();
-            case "clean" -> rest.stream().anyMatch(a -> ShellCommand.shortFlag(a, "xX")) ? Decision.deny("`git clean -x` deletes ignored files such as local settings and state.")
-                    : rest.stream().anyMatch(a -> ShellCommand.shortFlag(a, "f")) ? Decision.ask("`git clean -f` deletes untracked files.") : Decision.allow();
-            case "branch" -> rest.stream().anyMatch(a -> ShellCommand.shortFlag(a, "dDmMfF") || a.equals("--delete") || a.equals("--force") || a.equals("--move"))
+            case "reset" -> rest.contains("--hard") || words.has("--hard", 3) ? Decision.ask("`git reset --hard` throws away uncommitted work.")
+                    : words.has("--merge", 4) ? Decision.ask("`git reset --merge` throws away staged work.") : Decision.allow();
+            case "read-tree" -> words.has("--reset", 5) && words.has('u', "") ? Decision.ask("`git read-tree --reset -u` throws away uncommitted work.") : Decision.allow();
+            case "switch" -> words.has('f', "cC") || words.has("--force", 3) && !words.has("--force-create", 8) || words.has("--discard-changes", 4)
+                    ? Decision.ask("discards uncommitted changes.") : Decision.allow();
+            case "clean" -> words.dryRun() ? Decision.allow() : rest.stream().anyMatch(a -> ShellCommand.shortFlag(a, "xX")) ? Decision.deny("`git clean -x` deletes ignored files such as local settings and state.")
+                    : rest.stream().anyMatch(a -> ShellCommand.shortFlag(a, "fi") || abbrev(a, "--force", 3) || abbrev(a, "--interactive", 3))
+                            || words.settings().stream().anyMatch(s -> s.toLowerCase(Locale.ROOT).startsWith("clean.requireforce"))
+                            ? Decision.ask("`git clean -f` deletes untracked files. `git clean -n` only lists them.") : Decision.allow();
+            case "branch" -> rest.stream().anyMatch(a -> ShellCommand.shortFlag(a, "dDmMfF") || abbrev(a, "--delete", 3) || abbrev(a, "--force", 6) || abbrev(a, "--move", 4))
                     ? Decision.ask("deletes, renames or resets a branch.") : Decision.allow();
             case "update-ref", "filter-branch", "filter-repo", "replace" -> Decision.deny("rewrites git history or refs.");
             case "send-pack", "receive-pack" -> Decision.deny("`git " + sub + "` is the plumbing of git push and writes refs of the command's choosing. Use git push.");
             case "checkout-index" -> rest.stream().anyMatch(x -> x.startsWith("--p") || x.equals("--temp") || abbrev(x, "--temp", 3))
-                    ? Decision.deny("`git checkout-index --prefix` writes files of the index to a folder of the command's choosing, which the guard cannot check.") : Decision.allow();
+                    ? Decision.deny("`git checkout-index --prefix` writes files of the index to a folder of the command's choosing, which the guard cannot check.")
+                    : (words.has('f', "") || words.has("--force", 3)) && (words.has('a', "") || words.has("--all", 3)) ? Decision.ask("discards uncommitted changes.") : Decision.allow();
             case "stash" -> !rest.isEmpty() && (rest.get(0).equals("drop") || rest.get(0).equals("clear")) ? Decision.ask("drops stashed work.") : Decision.allow();
-            case "checkout", "restore" -> rest.contains(".") ? Decision.ask("discards uncommitted changes.") : Decision.allow();
+            case "checkout", "restore" -> rest.contains(".") || !words.unstages() && words.whole(g.folders.base()) || sub.equals("checkout") && forced(words) ? Decision.ask("discards uncommitted changes.") : Decision.allow();
             case "update-index" -> hides(rest);
             case "clone", "init" -> newRepository(sub, rest);
             case "worktree" -> first.equals("remove") || first.equals("prune") ? Decision.ask("removes a worktree.")
@@ -119,6 +137,39 @@ record GitRules(Guard g) {
             if (d != null) return d;
         }
         return Decision.allow();
+    }
+
+    // git checkout -f throws away every change; with paths after `--` it discards those only, as git checkout -- <path> does
+    private static boolean forced(GitWords words) {
+        boolean paths = words.args().contains("--") && !words.paths().isEmpty();
+        return !paths && (words.has('f', "bB") || words.has("--force", 3));
+    }
+
+    // git grep -O alone opens the files in the pager; -Ovim and --open-files-in-pager=vim name another program
+    private static List<String> pagers(List<String> rest) {
+        List<String> out = new ArrayList<>();
+        for (String a : rest) {
+            if (a.equals("--")) break;
+            java.util.regex.Matcher m = GREP_PAGER.matcher(a);
+            if (m.matches()) out.add(m.group(1));
+            else if (abbrev(a, "--open-files-in-pager", 4) && a.contains("=")) out.add(a.substring(a.indexOf('=') + 1));
+        }
+        out.removeIf(GitRules::harmlessProgram);
+        return out;
+    }
+
+    private static final java.util.regex.Pattern GREP_PAGER = java.util.regex.Pattern.compile("^-[^-efABCmO]*O(.+)$", java.util.regex.Pattern.DOTALL);
+
+    // A command that git is told to run is refused where the guard refuses it on its own, and asked about otherwise.
+    private Decision carried(List<String> commands, String question) {
+        Decision result = commands.isEmpty() ? Decision.allow() : Decision.ask(question);
+        java.nio.file.Path cd = g.folders.cd();
+        for (String command : commands) {
+            Decision d = g.shell.check(command);
+            if (d.denied()) result = d;
+            g.folders.returnTo(cd);
+        }
+        return result;
     }
 
     // git fetch origin +mine:refs/remotes/origin/develop, git fetch . x:refs/remotes/origin/develop: the local copy of a remote
@@ -213,6 +264,9 @@ record GitRules(Guard g) {
         if (runsProgram(key) && !harmlessProgram(equals < 0 ? "true" : spec.substring(equals + 1))) {
             return Decision.deny("`" + sdlc.util.SafeOut.oneLine(key) + "` makes git run a program the guard cannot check.");
         }
+        if (key.matches("credential\\.(.+\\.)?helper") && equals >= 0 && !HELPER.matcher(spec.substring(equals + 1).strip()).matches()) {
+            return Decision.deny("`" + sdlc.util.SafeOut.oneLine(key) + "` makes git run a program the guard cannot check.");
+        }
         // git -c remote.x.fetch=+HEAD:refs/remotes/origin/develop fetch x: the same keys git config refuses to change
         if (key.startsWith("remote.") || key.startsWith("url.")) {
             return Decision.deny("`" + sdlc.util.SafeOut.oneLine(key) + "` changes a remote or its refs for this command. Run the command with the repository's own remotes.");
@@ -222,6 +276,9 @@ record GitRules(Guard g) {
         }
         return null;
     }
+
+    // the helpers that come with git and the GitHub client, without an option that names a file; an empty value turns the helpers off
+    private static final java.util.regex.Pattern HELPER = java.util.regex.Pattern.compile("|!gh auth git-credential|cache --timeout[= ][0-9]+|[A-Za-z][A-Za-z0-9-]*");
 
     private Decision alias(String sub, List<String> rest, int depth) {
         if (depth > 3) return Decision.deny("git aliases nest too deeply to check.");
@@ -237,6 +294,7 @@ record GitRules(Guard g) {
     private static final java.util.regex.Pattern PROGRAM_KEY = java.util.regex.Pattern.compile("^(core\\.(fsmonitor|pager|editor|sshcommand|askpass|gitproxy|worktree)|sequence\\.editor"
             + "|diff\\.external|diff\\..+\\.(textconv|command)|difftool\\..+|mergetool\\..+|merge\\..+\\.driver|filter\\..+|gpg\\.program|gpg\\..+\\.program|pager\\..+"
             + "|uploadpack\\.packobjectshook|sendemail\\..+|browser\\..+\\.cmd|man\\..+\\.cmd|trailer\\..+\\.(command|cmd)|interactive\\.difffilter|init\\.templatedir"
+            + "|tar\\..+\\.command|gpg\\..+\\.defaultkeycommand|guitool\\..+\\.cmd|(man|browser)\\..+\\.path|imap\\.tunnel|core\\.alternaterefscommand"
             + "|submodule\\..+\\.update|protocol\\.ext\\.allow|protocol\\.allow|remote\\..+\\.(uploadpack|receivepack))$");
 
     static boolean runsProgram(String key) {
@@ -309,6 +367,7 @@ record GitRules(Guard g) {
             if (runsProgram(name) && !unset && k + 1 < keys.size() && !harmlessProgram(keys.get(k + 1))) {
                 return Decision.deny("`" + sdlc.util.SafeOut.oneLine(a) + "` makes git run a program the guard cannot check.");
             }
+            if (name.equals("clean.requireforce") && !unset) return Decision.ask("lets `git clean` delete untracked files without -f.");
             if (name.startsWith("core.hookspath") || name.startsWith("user.") || name.startsWith("credential") || name.startsWith("url.") || name.startsWith("remote.")
                     || name.startsWith("alias.") || name.startsWith("include.") || name.startsWith("includeif.")) {
                 return Decision.deny("changes git hooks, identity, credentials, remotes, aliases or config includes.");
@@ -321,11 +380,11 @@ record GitRules(Guard g) {
         List<String> positional = new ArrayList<>();
         for (String a : rest) {
             if (a.startsWith("--")) {
-                if (abbrev(a, "--force", 5) || abbrev(a, "--force-with-lease", 9) || abbrev(a, "--force-if-includes", 9) || abbrev(a, "--mirror", 5)) {
+                if (abbrev(a, "--force", 5) || abbrev(a, "--force-with-lease", 9) || abbrev(a, "--force-if-includes", 9) || abbrev(a, "--mirror", 3)) {
                     return Decision.deny("force pushes rewrite shared history.");
                 }
                 if (abbrev(a, "--tags", 4) || abbrev(a, "--follow-tags", 5)) return Decision.deny("pushes tags.");
-                if (abbrev(a, "--delete", 5) || abbrev(a, "--prune", 5) || abbrev(a, "--all", 4)) return Decision.deny("deletes or pushes every remote branch.");
+                if (abbrev(a, "--delete", 4) || abbrev(a, "--prune", 5) || abbrev(a, "--all", 4) || abbrev(a, "--branches", 3)) return Decision.deny("deletes or pushes every remote branch.");
                 if (abbrev(a, "--repo", 4)) return Decision.deny("pushes to an address instead of the repository's remote. Push to `origin`.");
                 if (abbrev(a, "--receive-pack", 5) || abbrev(a, "--exec", 4)) return Decision.deny("makes the push run a program of the command's choosing.");
             } else if (a.startsWith("-") && a.length() > 1) {

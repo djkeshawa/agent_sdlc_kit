@@ -1,0 +1,102 @@
+package sdlc.selftest;
+
+import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.Asserts.expect;
+import static sdlc.selftest.TestRepo.write;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+import sdlc.cli.Hooks;
+import sdlc.guard.Decision;
+
+// Git takes one command in many spellings: options before the subcommand, options cut short or grouped, paths with magic. Each gets the
+// answer of the plain spelling. The project is the one of the must-pass list; src/ui is outside the scope of its task.
+final class GitSpellingTests {
+    private GitSpellingTests() {}
+
+    private static final List<String> DENIED = List.of(
+            // the plain spellings
+            "git rm -q AGENTS.md", "git rm src/ui/panel.ts",
+            // options before the subcommand
+            "git --no-pager rm -q AGENTS.md", "git -c core.quotepath=off rm -q AGENTS.md", "git --attr-source HEAD rm -q AGENTS.md", "git --shallow-file log checkout HEAD -- AGENTS.md",
+            "git -C .agent rm -q sdlc.yml", "git -C .agent -C .. rm -q AGENTS.md", "git -C src -C ui rm panel.ts", "git -C src/ui checkout HEAD panel.ts",
+            "git -C src/ui checkout panel.ts", "git -C src/ui restore panel.ts", "git -C src/ui mv panel.ts ../sim/panel.ts", "git -C \"$(pwd)\" rm -q AGENTS.md",
+            "git -C \"$(git rev-parse --show-toplevel)\" rm -q AGENTS.md", "git -C src/ui diff --output=panel.ts",
+            // paths as git reads them
+            "git rm -q ':/AGENTS.md'", "git rm -q ':(top)AGENTS.md'", "git -C src/sim rm -q :/src/ui/panel.ts", "git rm -q 'src/*panel.ts'", "git rm -q ':(icase)SRC/UI/PANEL.TS'",
+            "git --icase-pathspecs rm -q SRC/UI/PANEL.TS", "git rm -q 'AGENTS\\.md'", "git restore 'AGENTS\\.md'", "git rm -q '.a\\gent/new.md'", "git -C src/sim rm -q ':(top).agent/new.md'", "git checkout HEAD -- ':(glob)src/**/panel.ts'",
+            "git rm -r -q .", "git rm -rq ':!src'", "git rm -rq ':(exclude)docs'", "git rm -rq src", "git rm -rq :/", "git restore src/ui", "git checkout develop -- .github", "git restore .github", "git restore '*'",
+            // files git writes
+            "git diff --output=AGENTS.md", "git log -1 --output AGENTS.md", "git show --output=src/ui/panel.ts HEAD", "git whatchanged -b --output=src/ui/panel.ts",
+            "git log -1 {--output=AGENTS.md,}", "git diff --output=/etc/sdlc-x", "git format-patch -1 -o src/ui", "git format-patch -1 -ko src/ui",
+            "git format-patch -1 --output-d=src/ui", "git -c format.outputDirectory=src/ui format-patch -1", "git archive -o AGENTS.md HEAD", "git archive --output=src/ui/x.zip HEAD",
+            "git archive --o src/ui/x.zip HEAD", "git bundle create AGENTS.md HEAD", "git bugreport -o src/ui", "git diagnose --o src/ui", "git merge-file AGENTS.md a b",
+            "git checkout-index -f AGENTS.md", "git maintenance register --config-file src/ui/panel.ts", "git maintenance start", "git apply x.patch > AGENTS.md", "git lfs track '*.bin'", "git lfs untrack '*.bin'",
+            "git-lfs track '*.bin'", "git lfs migrate import --include='*.bin'",
+            // settings that name a program
+            "git -c tar.tgz.command='sh x.sh' archive --format=tgz HEAD", "git config tar.tgz.command 'sh x.sh'", "git -c gpg.ssh.defaultKeyCommand='sh x.sh' status",
+            "git -c guitool.x.cmd='sh x.sh' citool", "git config man.man.path /tmp/x.sh", "git config imap.tunnel 'sh x.sh'", "git -c core.alternateRefsCommand=date status",
+            "git -c credential.helper='!sh x.sh' fetch origin", "git -c credential.helper='store --file=AGENTS.md' fetch origin", "git -c credential.https://x.y.helper=/tmp/x.sh fetch origin",
+            // the command git carries is refused on its own
+            "git rebase -x 'echo x > AGENTS.md' HEAD~1", "git rebase -fx 'echo x > AGENTS.md' HEAD~1", "git difftool -yx 'rm -rf /' HEAD", "git grep -O'rm -rf /' x",
+            "git grep --op='rm -rf /' x",
+            // options cut short
+            "git push --mi origin", "git push --m origin", "git push --de origin topic", "git push --branches origin");
+
+    private static final List<String> ASKED = List.of(
+            "git reset --hard", "git reset --ha", "git reset --h HEAD", "git -c core.bare=false reset --har", "git reset {--hard,}", "git reset --merge", "git reset --me",
+            "git clean -fd", "git clean --force -d", "git clean --fo", "git clean -i", "git -c clean.requireForce=false clean -d", "git config clean.requireForce false",
+            "git clean -fe n", "git clean -fd --exclude -n", "git clean -n --no-dry-run -f",
+            "git branch --del topic", "git branch --forc topic HEAD~1", "git branch --mov topic t2",
+            "git checkout -f", "git checkout -qf develop", "git checkout --fo", "git checkout -f < README.md", "git checkout {-f,}", "git switch -f develop",
+            "git switch --discard-changes develop", "git switch --di develop", "git checkout-index -f -a", "git checkout-index -qaf", "git checkout-index -f --stdin",
+            "git read-tree --reset -u HEAD", "git restore .", "git restore ./", "git restore :/", "git restore ':(top)'", "git restore :", "git restore \"$(pwd)\"", "git restore src/..",
+            "git restore ':!src'", "git restore -Ws HEAD ':!src'", "git restore --sou HEAD ./", "git checkout -- :/", "git checkout HEAD ':!src'",
+            "git checkout develop -- .", "git -C src restore ..", "git -C src restore .", "git rm --pathspec-from-file=list.txt", "git restore --pathspec-from-file list.txt",
+            "git -C \"$WHERE\" rm -q x", "git -C \"$WHERE\" restore x", "git -C \"$WHERE\" checkout HEAD -- x", "git diff --output=\"$WHERE\"", "git -C \"$WHERE\" diff --output=x",
+            "git -C . apply x.patch", "git apply --stat --apply x.patch", "git apply --exclude --check x.patch",
+            "git rebase --ex 'npm test' HEAD~1", "git rebase -fx 'npm test' HEAD~1", "git difftool -yx vim HEAD", "git mergetool -yx vim", "git grep -nOvim x", "git-lfs install");
+
+    // Ordinary git, which must not become stricter.
+    private static final List<String> FREE = List.of(
+            "git stash", "git stash -u", "git stash push -m x", "git stash pop", "git stash apply", "git merge develop", "git merge --abort", "git rebase develop", "git rebase --continue",
+            "git cherry-pick develop", "git revert --no-edit HEAD", "git switch develop", "git switch -c feature/PAY-202-x", "git switch --force-create feature/PAY-202-x",
+            "git checkout develop", "git checkout -b feature/PAY-202-x origin/develop", "git -C src/ui checkout develop", "git -C \"$WHERE\" checkout develop", "git -C \"$WHERE\" pull",
+            "git reset --soft HEAD~1", "git reset --keep HEAD~1", "git reset HEAD src/ui/panel.ts", "git pull --rebase", "git clean -n", "git clean -fdn", "git clean -nd -e build",
+            "git -C src log --oneline -3", "git -C src status", "git -C src diff", "git log -- AGENTS.md", "git show HEAD:AGENTS.md", "git diff > /tmp/x", "git diff --output=/tmp/x",
+            "git add -A -- ':!docs'", "git restore --staged src/sim/clock.ts", "git restore --staged :/", "git restore --staged ':!src'", "git restore -S .github", "git restore src/sim/clock.ts", "git restore 'src/sim/*.ts'", "git -C src/sim restore clock.ts",
+            "git checkout HEAD~1 -- src/sim/clock.ts", "git checkout -f -- src/sim/clock.ts", "git rm -q src/sim/clock.ts", "git -C src/sim rm -q clock.ts",
+            "git mv src/sim/clock.ts src/sim/time.ts", "git mv docs/a.md .", "git grep -n clock", "git grep --only-matching clock", "git archive -o /tmp/x.tgz HEAD",
+            "git format-patch -1 -o /tmp/p", "git bundle create /tmp/x.bundle HEAD", "git merge-file -p AGENTS.md a b", "git lfs ls-files", "git lfs pull", "git lfs track",
+            "git maintenance run", "git -c credential.helper= fetch origin", "git -c credential.helper='cache --timeout=3600' fetch origin", "git -c credential.helper='!gh auth git-credential' fetch origin", "git -c tar.umask=0 archive HEAD",
+            "git push --dry-run origin HEAD", "git branch --format='%(refname)'", "git branch --merged", "git apply --check x.patch", "git apply --stat x.patch",
+            "git commit -m \"fix(PAY-201): {a,b} --hard\"");
+
+    static void run() throws IOException {
+        TestRepo.run(repos -> {
+            Path repo = repos.temp("sdlc-git-words");
+            MustPassTests.project(repo);
+            write(repo, "AGENTS.md", "rules\n");
+            each("refused", DENIED, repo, Decision.Kind.DENY);
+            each("asked", ASKED, repo, Decision.Kind.ASK);
+            each("free", FREE, repo, Decision.Kind.ALLOW);
+            // the files of another repository are not this one's
+            Path other = repos.temp("sdlc-git-other");
+            write(other, "AGENTS.md", "x\n");
+            TestRepo.git(other, "init", "-q");
+            TestRepo.git(other, "add", "AGENTS.md");
+            check("git: a file of the same name in another repository is free", decide("git -C " + other + " rm -r -q '*.md'", repo).kind() == Decision.Kind.ALLOW);
+        });
+    }
+
+    private static void each(String what, List<String> commands, Path repo, Decision.Kind want) {
+        for (String command : commands) expect("git, " + what + ": " + command, decide(command, repo), want);
+    }
+
+    private static Decision decide(String command, Path repo) {
+        return Hooks.decide("Bash", Map.of("command", command), repo);
+    }
+}

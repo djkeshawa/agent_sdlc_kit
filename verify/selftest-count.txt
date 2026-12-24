@@ -183,4 +183,5 @@
 # Another repository's git settings in the work tree, by edit, copy, move, clone and init, and files hidden from git status: 61 checks and 7 of the must-pass list, 7136 here.
 # A program that writes a file it is given is judged like > on that file, and a command behind uv run like the bare one
 # (ProgramOutputTests, 226 checks, and 10 entries of the must-pass list): 236 checks, 7372 here.
-7372
+# Git in its other spellings (GitSpellingTests): 210 refused, asked and free commands, and 12 entries of the must-pass list, 7594 here.
+7594

@@ -215,8 +215,14 @@ record WriteRules(Guard g, Set<String> inputFiles) {
                 return Decision.deny("`" + SafeOut.oneLine(t) + "` is outside the repository. Write files in the project or in the session's scratch folder" + g.scratch.named() + ".");
             }
         }
-        if (name.equals("git") && !args.isEmpty() && Set.of("rm", "mv", "checkout", "restore").contains(args.get(0))) {
-            args.stream().skip(1).filter(a -> !a.startsWith("-")).forEach(targets::add);
+        if (name.equals("git") || name.equals("git-lfs")) {
+            // git checkout -f < file: the file is the shell's; git reset {--hard,}: the shell writes the words out
+            List<String> words = new ArrayList<>(name.equals("git-lfs") ? List.of("lfs") : List.of());
+            for (String a : args) if (!inputFiles.contains(a)) ShellWords.braces(a).stream().filter(b -> !b.isEmpty() || a.isEmpty()).forEach(words::add);
+            Decision d = gitWrites(c, words, targets);
+            // a question does not hide what else the command writes: git apply x.patch > AGENTS.md
+            Written all = new Written(targets, made, List.of(), List.of(), List.of());
+            if (d != null) return d.denied() ? d : d.strictest(targets(new ShellCommand(c.raw(), c.words(), "git output", List.of(), all)));
         }
         List<String> expanded = new ArrayList<>();
         for (String t : targets) {
@@ -310,6 +316,87 @@ record WriteRules(Guard g, Set<String> inputFiles) {
             }
         }
         return unknown;
+    }
+
+    // The files a git command writes or removes. Paths go to `targets`, which are checked like those of rm; what git is told to write
+    // (--output, archive -o) is read like the file of a redirect. null: nothing found here.
+    private Decision gitWrites(ShellCommand c, List<String> args, List<String> targets) {
+        GitWords git = GitWords.read(g.root, args);
+        Decision found = null;
+        List<String> out = git.outputs();
+        if (!out.isEmpty()) {
+            ShellCommand writes = new ShellCommand(c.raw(), c.words(), "git output", List.of(), new Written(out, out, List.of(), List.of(), List.of()));
+            found = unknownTarget(writes).strictest(targets(writes));
+        }
+        if (Set.of("rm", "mv", "checkout", "restore").contains(git.sub())) {
+            if ("".equals(git.folder())) git.args().stream().filter(a -> !a.startsWith("-")).forEach(targets::add);
+            found = gitPaths(git, targets);
+        } else if (Set.of("apply", "am").contains(git.sub()) && git.folder() != null) {
+            Path cd = g.folders.cd();
+            if (!git.folder().isEmpty()) g.folders.enter(g.folders.resolve(git.folder()).normalize());
+            found = patch("git", git.applied(), List.of());
+            g.folders.returnTo(cd);
+        }
+        if (!args.equals(c.args())) found = g.git.check(args).strictest(found);
+        return found == null || found.kind() == Decision.Kind.ALLOW ? null : found.strictest(g.git.check(args));
+    }
+
+    // Git reads a path as a pattern: `*` takes in folders, a backslash escapes, `:/x` starts at the top, `:!x` is all but x. The files it
+    // stands for are asked of git; what git does not track, checkout, restore and rm leave alone.
+    private Decision gitPaths(GitWords git, List<String> targets) {
+        if (git.unstages()) return null;
+        Path base = g.folders.base();
+        // checkout and restore of the whole tree are a question of GitRules
+        boolean whole = git.whole(base), removes = git.sub().equals("rm"), ask = git.icase();
+        List<String> paths = new ArrayList<>(git.paths());
+        String into = git.sub().equals("mv") && paths.size() > 1 ? paths.remove(paths.size() - 1) : null;
+        if (into != null && git.folder() != null) {
+            String t = git.path(GitWords.spec(""), into);
+            targets.add(t);
+            if (isFolder(t)) paths.forEach(p -> targets.add(Fs.stripTrailingSlashes(t) + "/" + Fs.fileName(Fs.stripTrailingSlashes(p))));
+        }
+        String either = git.branchOrPath();
+        if (!either.isEmpty() && !paths.contains(either)) paths.add(either);
+        for (String word : paths) {
+            GitWords.Spec s = GitWords.spec(word);
+            ask |= s.magic() || FileRules.isGlob(word) || word.indexOf('\\') >= 0;
+            if (s.exclude() || whole && !removes) continue;
+            for (String p : new LinkedHashSet<>(List.of(s.path(), s.path().replaceAll("\\\\(.)", "$1")))) {
+                String t = git.path(s, p);
+                if (t == null || t.indexOf('$') >= 0) continue;
+                if (word.equals(either) && !s.magic() && !Files.exists(g.folders.resolve(t))) {
+                    ask |= !git.folder().isEmpty(); // a branch, or a file that is gone: git knows
+                    continue;
+                }
+                targets.add(t);
+                ask |= isFolder(t);
+                if (guardrails(t, Reach.TREE)) return Decision.deny("`" + SafeOut.oneLine(t) + "` holds guardrail or state files. Name the files of the task.");
+            }
+        }
+        if (!ask || git.folder() == null || whole && !removes) return null;
+        List<String> list = new ArrayList<>(List.of("git"));
+        if (git.icase()) list.add("--icase-pathspecs");
+        list.addAll(List.of("ls-files", "-z", "--"));
+        list.addAll(paths);
+        String tracked;
+        Path in;
+        try {
+            in = base.resolve(git.folder()).normalize();
+            tracked = Files.isDirectory(in) ? sdlc.util.Proc.run(in, list.toArray(String[]::new)).out() : "";
+        } catch (RuntimeException e) {
+            return null; // no path of this system
+        }
+        Locks.Snapshot locks = Locks.current(g.root);
+        for (String file : tracked.split("\0")) {
+            if (file.isEmpty()) continue;
+            String rel = g.files.relative(in.resolve(file).normalize().toString());
+            if (rel.startsWith("..")) continue; // another repository
+            if (g.files.isProtected(rel, locks)) return Decision.deny("`" + SafeOut.oneLine(rel) + "` is a guardrail or state file. Only a human or the sdlc tool changes it.");
+            if (!Glob.any(g.cfg.list("paths.code"), rel) || Glob.any(g.cfg.list("paths.agentWritable"), rel)) continue;
+            Decision scope = g.files.scope(rel);
+            if (scope.denied()) return scope;
+        }
+        return null;
     }
 
     // A file created directly in the folder can also match a wildcard. A tree operation
