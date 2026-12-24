@@ -27,6 +27,20 @@ public final class Folders {
         return base().resolve(word.replace('\\', '/'));
     }
 
+    // The path of a word that this system may have no path for: Windows takes no * < > | ? " in a name and no space at its end. No file
+    // has such a name, so another name that no file has stands for it, and the check goes on.
+    Path standIn(String word) {
+        try {
+            return resolve(word);
+        } catch (java.nio.file.InvalidPathException e) {
+            return resolve(valid(word));
+        }
+    }
+
+    public static String valid(String word) {
+        return word.replaceAll("[\\x00-\\x1f<>\"|?*]|(?<!^[A-Za-z]):| +(?=[/\\\\]|$)", "\uFFFD");
+    }
+
     static Path existing(Path path) {
         while (path != null && !Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) path = path.getParent();
         return path;

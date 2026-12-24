@@ -300,7 +300,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
                 if (found == null) return Decision.deny("`" + SafeOut.oneLine(s) + "` matches too many files to check.");
                 for (Path p : found) {
                     // onto itself, as the COPY . . of a Dockerfile in a here-document reads
-                    if (to.stream().allMatch(t -> g.folders.resolve(ShellRules.expandHome(t)).normalize().equals(p.toAbsolutePath().normalize()))) continue;
+                    if (to.stream().allMatch(t -> g.folders.standIn(ShellRules.expandHome(t)).normalize().equals(p.toAbsolutePath().normalize()))) continue;
                     FileRules.Brings brings = g.files.bringsGit(p, copy);
                     if (brings == FileRules.Brings.YES) {
                         return Decision.deny("`" + SafeOut.oneLine(s) + "` holds a git folder or gitfile, the settings of another repository: " + (copy ? "copied" : "moved")
