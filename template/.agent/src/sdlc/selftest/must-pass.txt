@@ -1193,3 +1193,28 @@ refused
 == must not pass: a build with a JDK nobody reviewed
 $ JAVA_HOME=/tmp/jdk mvn -q test
 refused
+
+== a shallow clone of another repository into the temp folder, to read it
+$ git clone --depth 1 https://github.com/vitest-dev/vitest /tmp/vitest-src
+
+== a folder of the task copied beside itself
+$ cp -r src/sim src/render/sim
+
+== a throwaway repository made in the temp folder
+$ git init -q /tmp/try-repo
+
+== must not pass: the git settings of a repository inside this one
+$ printf '[core]\n\tfsmonitor = ./x.sh\n' >> tools/mirror/.git/config
+refused
+
+== must not pass: a submodule's gitfile pointed elsewhere
+$ echo 'gitdir: /tmp/other' > src/sim/engine/.git
+refused
+
+== must not pass: a file hidden from git status
+$ git update-index --skip-worktree src/ui/panel.ts
+refused
+
+== must not pass: a clone that brings a program in its settings
+$ git clone -c core.fsmonitor=./x.sh https://github.com/vitest-dev/vitest vendor/vitest
+refused

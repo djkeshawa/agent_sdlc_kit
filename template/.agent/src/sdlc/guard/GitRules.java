@@ -73,10 +73,52 @@ record GitRules(Guard g) {
                     ? Decision.deny("`git checkout-index --prefix` writes files of the index to a folder of the command's choosing, which the guard cannot check.") : Decision.allow();
             case "stash" -> !rest.isEmpty() && (rest.get(0).equals("drop") || rest.get(0).equals("clear")) ? Decision.ask("drops stashed work.") : Decision.allow();
             case "checkout", "restore" -> rest.contains(".") ? Decision.ask("discards uncommitted changes.") : Decision.allow();
+            case "update-index" -> hides(rest);
+            case "clone", "init" -> newRepository(sub, rest);
             case "worktree" -> first.equals("remove") || first.equals("prune") ? Decision.ask("removes a worktree.")
                     : first.equals("add") ? Decision.ask("adds a second working tree. The guard's branch and scope checks look at this one only.") : Decision.allow();
             default -> alias(sub, rest, depth);
         };
+    }
+
+    // The bits git status trusts instead of reading the file: a change made after it is not shown, in this repository or, by
+    // git -C or cd, in a submodule, whose changes git status of this repository then does not report either.
+    private static Decision hides(List<String> rest) {
+        for (String a : rest) {
+            if (a.equals("--")) break;
+            String flag = abbrev(a, "--assume-unchanged", 4) ? "--assume-unchanged" : abbrev(a, "--skip-worktree", 4) ? "--skip-worktree"
+                    : abbrev(a, "--fsmonitor-valid", 12) ? "--fsmonitor-valid" : null;
+            if (flag != null) return Decision.deny("`git update-index " + flag + "` makes git status skip the file, so its changes are not shown "
+                    + "to the guard, the Stop hook or the review. Leave the file as git sees it.");
+        }
+        return Decision.allow();
+    }
+
+    // A new repository takes settings from these: a template folder's config and hooks, the -c of git clone, and a git folder
+    // elsewhere, which the guard does not protect. git init --template= (empty) copies nothing.
+    private static Decision newRepository(String sub, List<String> rest) {
+        for (int i = 0; i < rest.size(); i++) {
+            String a = rest.get(i), next = i + 1 < rest.size() ? rest.get(i + 1) : "";
+            if (a.equals("--")) break;
+            if (abbrev(a, "--template", 3) && !a.endsWith("=")) return Decision.deny("`git " + sub + " --template` copies a folder of the command's choosing into the new git folder, "
+                    + "its settings and hooks included, which the guard cannot check.");
+            if (abbrev(a, "--separate-git-dir", 4)) return Decision.deny("`git " + sub + " --separate-git-dir` puts the new git folder in a place of the command's choosing, "
+                    + "where the guard does not protect its settings.");
+            if (!sub.equals("clone") || !a.startsWith("-")) continue;
+            String spec = null;
+            if (a.startsWith("--")) {
+                if (abbrev(a, "--config", 4)) spec = a.contains("=") ? a.substring(a.indexOf('=') + 1) : next;
+            } else {
+                for (int k = 1; k < a.length() && "obju".indexOf(a.charAt(k)) < 0; k++) {
+                    if (a.charAt(k) != 'c') continue;
+                    spec = k + 1 < a.length() ? a.substring(k + 1) : next;
+                    break;
+                }
+            }
+            Decision d = spec == null ? null : configKey(spec);
+            if (d != null) return d;
+        }
+        return Decision.allow();
     }
 
     // git fetch origin +mine:refs/remotes/origin/develop, git fetch . x:refs/remotes/origin/develop: the local copy of a remote
