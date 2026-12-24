@@ -34,6 +34,16 @@ final class AloneTests {
     private static final String OFF = "stack: node\nworkflow:\n  enabled: false\n", BUILD = "build:\n  verify: exit 0\n", CREATE = "gh pr create --base develop --title 'Print one label'";
 
     static void run() throws IOException {
+        var env = Trusted.env;
+        Trusted.env = name -> null; // a pull request's run on GitHub names a base branch of its own
+        try {
+            all();
+        } finally {
+            Trusted.env = env;
+        }
+    }
+
+    private static void all() throws IOException {
         settings();
         TestRepo.run(repos -> {
             Path repo = repos.temp("sdlc-alone"), origin = repos.temp("sdlc-alone-origin");

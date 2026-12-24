@@ -346,6 +346,8 @@ final class WorkflowTests {
             check("fake repo: committed script runs, new script asks", guard.shell.check("python3 tools/gen.py").kind() == Decision.Kind.ALLOW
                     && guard.shell.check("python3 new.py").kind() == Decision.Kind.ASK);
             String repoPath = tmp.toString().replace('\\', '/').replaceFirst("^/", "");
+            check("a file: address is the path node reads, with the drive only on Windows", sdlc.guard.ShellRules.fileAddress("file:///C:/x/a.mjs", true).equals("C:/x/a.mjs") && sdlc.guard.ShellRules.fileAddress("file:///C:/x/a.mjs", false).equals("/C:/x/a.mjs")
+                    && sdlc.guard.ShellRules.fileAddress("file:x/a.mjs", true).equals("/x/a.mjs") && sdlc.guard.ShellRules.fileAddress("tsx", true).equals("tsx"));
             for (String hidden : List.of("java new/A.java", "java -cp lib new/A.java", "java -classpath lib/a.jar new/A.java", "java --class-path lib new/A.java", "java --class-path=lib new/A.java",
                     "java -p mods new/A.java", "java --module-path mods -cp lib new/A.java", "java --add-modules java.sql new/A.java", "java --add-opens java.base/java.lang=ALL-UNNAMED new/A.java",
                     "java --add-exports a/b=c new/A.java", "java --limit-modules java.base new/A.java", "java --enable-native-access ALL-UNNAMED new/A.java", "java --source 21 new/A.java",
