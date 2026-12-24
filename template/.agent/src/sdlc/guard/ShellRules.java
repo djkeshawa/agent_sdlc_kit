@@ -50,6 +50,8 @@ public final class ShellRules {
     private boolean onlyReadsFollow;
     private int depth;
     private boolean scriptShell;
+    private boolean alone = true; // nothing around the line that is read runs what it prints
+    private boolean runs, text; // a shell stands around it; it is the text of a heredoc that no shell reads
     private Map<List<String>, Decision> seen;
     private static final int MAX_NESTING = 12;
     // Shell words that stand before a command and run it (do rm ..., then sudo ..., { curl ...): the command after them is
@@ -250,13 +252,31 @@ public final class ShellRules {
     }
 
     private Decision line(String line) {
+        boolean aloneBefore = alone, runsBefore = runs, textBefore = text;
+        try {
+            ShellScript script = ShellScript.read(line, alone, false);
+            Decision d = line(line, script);
+            if (d.denied() || !script.unsure()) return d;
+            text = textBefore;
+            return d.strictest(line(line, ShellScript.read(line, aloneBefore, true)));
+        } finally {
+            alone = aloneBefore;
+            runs = runsBefore;
+        }
+    }
+
+    private Decision line(String line, ShellScript script) {
+        boolean onlyText = text;
+        text = false;
+        if (line.contains("<<")) alone = alone && script.harmless();
+        else alone = false;
+        runs = runs || script.runsText();
         if (line.toUpperCase(Locale.ROOT).contains(Markers.APPROVAL_WORD)) return Decision.deny("approvals are posted by a human in Jira, never by an agent.");
         Matcher setVariable = PS_SET.matcher(line);
         if (setVariable.find()) return markerDeny(setVariable.group(1));
         if (SECRET_VAR.matcher(line).find()) return Decision.deny("the command reads a secret from an environment variable.");
         if (PIPE_TO_SHELL.matcher(line).find()) return Decision.deny("downloaded code is piped straight into an interpreter; it cannot be checked.");
         // the text of a heredoc and a comment are no words of the line (only where a POSIX shell reads the whole line)
-        ShellScript script = ShellScript.read(line);
         String typed = scriptShell ? script.line() : line, run = glued(typed);
         List<String> between = new ArrayList<>();
         List<List<String>> commands = ShellWords.commands(run, false, true, between);
@@ -294,14 +314,17 @@ public final class ShellRules {
         for (String nested : inner) {
             Decision d;
             outer = mine;
+            text = !runs && scriptShell && script.texts().contains(nested);
             try {
                 d = check(nested);
             } finally {
                 outer = before;
+                text = false;
             }
             if (d.denied()) return d;
             result = result.strictest(d);
         }
+        if (onlyText) return result;
         for (String sub : scriptShell ? script.live() : ShellWords.liveSubstitutions(line)) {
             if (!predictable(scriptShell ? ShellScript.read(sub).line() : sub)) {
                 result = result.strictest(Decision.ask("the output of `" + brief(sub) + "` becomes part of the command, and the guard cannot see it. "
@@ -310,6 +333,8 @@ public final class ShellRules {
         }
         return result;
     }
+
+    private static final Pattern FIND_BEFORE = Pattern.compile("\\bfind[ \\t]+$");
 
     // echo y > $(pwd)/AGENTS.md: the words cut a $(...) out of the word it stands in, and the rest of the word becomes a command
     // of its own. Such a $(...) is read as it is between double quotes, where the word stays whole: "$(pwd)"/AGENTS.md. A
@@ -338,7 +363,8 @@ public final class ShellRules {
             while (start > 0 && " \t\r\n;&|()<>".indexOf(line.charAt(start - 1)) < 0) start--;
             String before = line.substring(start, i);
             boolean after = close + 1 < line.length() && " \t\r\n;&|()<>".indexOf(line.charAt(close + 1)) < 0;
-            if ((before.isEmpty() && !after) || before.matches("[A-Za-z_][A-Za-z0-9_]*\\+?=.*")) {
+            // find $(pwd) -delete: the folder to search stays in its command
+            if ((before.isEmpty() && !after && !(line.startsWith("$(pwd)", i) && FIND_BEFORE.matcher(out).find())) || before.matches("[A-Za-z_][A-Za-z0-9_]*\\+?=.*")) {
                 out.append(c);
                 continue;
             }
@@ -393,11 +419,11 @@ public final class ShellRules {
     // $PWD, $(pwd) and `pwd` are the folder the line is in at that command, whatever folder the hook itself runs in
     private static final Pattern HERE = Pattern.compile("\\$PWD(?![A-Za-z0-9_])|\\$\\{PWD\\}|\\$\\(pwd(?: -[LP])?\\)|`pwd(?: -[LP])?`"), PWD = Pattern.compile("\\$PWD(?![A-Za-z0-9_])|\\$\\{PWD\\}");
 
-    private static String inFolder(String word, String folder) {
+    static String inFolder(String word, String folder) {
         return word.indexOf('$') < 0 && word.indexOf('`') < 0 ? word : HERE.matcher(word).replaceAll(Matcher.quoteReplacement(folder));
     }
 
-    private String here() {
+    String here() {
         return g.folders.base().toString().replace('\\', '/');
     }
 
@@ -408,7 +434,7 @@ public final class ShellRules {
         Path lineStart = g.folders.cd();
         CdRules.Shells shells = new CdRules.Shells(g, false);
         for (int n = 0; n < commands.size(); n++) {
-            shells.between(between.get(n));
+            shells.between(between.get(n), n == 0 ? List.of() : commands.get(n - 1));
             out.add(here());
             cd.follow(commands.get(n), shells, CdRules.piped(between, n));
         }
@@ -428,7 +454,7 @@ public final class ShellRules {
         List<String> feeder = List.of();
         try {
             for (int n = 0; n < commands.size(); n++) {
-                shells.between(between.get(n));
+                shells.between(between.get(n), n == 0 ? List.of() : commands.get(n - 1));
                 while (next < loops.size() && loops.get(next).at() < n) {
                     Loop l = loops.get(next);
                     String selected = l.values().get(value[next++]);
@@ -447,8 +473,9 @@ public final class ShellRules {
                     // does not know whether the word stood in quotes, so it reads the command both ways.
                     List<String> cut = cut(commands.get(n), words);
                     if (!d.denied() && !cut.equals(words)) d = d.strictest(command(cut));
-                    if (!d.denied() && n > 0 && between.get(n).matches("\\|&?\\n*")) d = d.strictest(feed.piped(feeder, words));
-                    feeder = words;
+                    if (!d.denied() && n > 0 && between.get(n).matches("\\)?\\|&?\\n*")) d = d.strictest(feed.piped(feeder, words));
+                    // { echo x; } | and x | cat | pass on what they were given
+                    if (!words.equals(List.of("}")) && !words.equals(List.of("cat"))) feeder = words;
                 } finally {
                     onlyReadsFollow = false;
                     write = previous;

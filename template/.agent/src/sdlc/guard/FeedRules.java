@@ -29,6 +29,7 @@ import sdlc.util.SafeOut;
 record FeedRules(Guard g, ShellRules shell) {
     private static final Set<String> EXEC = Set.of("-exec", "-execdir", "-ok", "-okdir");
     private static final Set<String> FILE_OUT = Set.of("-fprint", "-fprint0", "-fprintf", "-fls");
+    private static final Pattern OF_FILE = Pattern.compile("\"?\\$(?:[0-9@*]|\\{[0-9@*][^}]*\\})[A-Za-z0-9_.-]*\"?");
     private static final int MOST_ENTRIES = 50_000, MOST_RUNS = 50;
 
     Decision check(ShellCommand c) {
@@ -100,6 +101,16 @@ record FeedRules(Guard g, ShellRules shell) {
             }
         }
 
+        // More brackets in brackets than anyone types
+        boolean deep() {
+            int open = 0;
+            for (String w : words) {
+                if (w.equals("(") && ++open > 100) return true;
+                if (w.equals(")")) open--;
+            }
+            return false;
+        }
+
         private boolean next(String... any) {
             return at < words.size() && List.of(any).contains(words.get(at));
         }
@@ -142,7 +153,12 @@ record FeedRules(Guard g, ShellRules shell) {
 
         private int one(int how) {
             String w = words.get(at++);
-            if (w.equals("!") || w.equals("-not")) return at < words.size() ? not(one(how)) : EITHER;
+            if (w.equals("!") || w.equals("-not")) {
+                boolean not = true;
+                for (; next("!", "-not"); at++) not = !not;
+                int value = at < words.size() ? one(how) : EITHER;
+                return not ? not(value) : value;
+            }
             if (w.equals("(")) {
                 int value = list(how);
                 if (next(")")) at++;
@@ -245,7 +261,7 @@ record FeedRules(Guard g, ShellRules shell) {
     }
 
     private Decision find(ShellCommand c) {
-        List<String> args = plain(c.args());
+        List<String> args = plain(c.args()).stream().map(a -> ShellRules.inFolder(a, shell.here())).toList();
         if (args.stream().noneMatch(a -> a.equals("-delete") || EXEC.contains(a) || FILE_OUT.contains(a))) return null;
         Search search = Search.of(args);
         List<String> words = search.expression().words;
@@ -254,14 +270,13 @@ record FeedRules(Guard g, ShellRules shell) {
             if (FILE_OUT.contains(words.get(i)) && i + 1 < words.size()) result[0] = result[0].strictest(writes(words.get(i + 1)));
             // a command that names a guardrail file itself needs no file found
             if (EXEC.contains(words.get(i))) {
-                Decision d = shell.command(words.subList(i + 1, Math.max(i + 1, Expression.end(words, i + 1))));
+                // sh -c 'mv "$1" "${1%.js}.ts"' _ {}: a name made of the file found is judged below, for each file
+                Decision d = shell.command(words.subList(i + 1, Math.max(i + 1, Expression.end(words, i + 1))).stream().map(w -> OF_FILE.matcher(w).replaceAll("{}")).toList());
                 if (d.denied()) return d;
             }
         }
         if (result[0].denied()) return result[0];
-        if (words.contains("-delete")) {
-            for (String root : search.roots()) if (root.indexOf('$') >= 0 || root.indexOf('`') >= 0) result[0] = result[0].strictest(shell.command(List.of("rm", root)));
-        }
+        if (search.expression().deep()) return Decision.ask("the search of `find` has more brackets in brackets than the guard can follow.");
         Locks.Snapshot locks = Locks.current(g.root);
         Set<Path> folders = new HashSet<>();
         int[] runs = new int[words.size()];
@@ -361,7 +376,8 @@ record FeedRules(Guard g, ShellRules shell) {
     // feeder | words: the names the feeder prints, as operands of the command that xargs or parallel runs
     Decision piped(List<String> feeder, List<String> words) {
         int at = 0;
-        while (at < words.size() && ShellRules.KEYWORDS.contains(words.get(at))) at++;
+        while (at < words.size() && (ShellRules.KEYWORDS.contains(words.get(at)) || Set.of("command", "builtin", "exec", "time", "nohup").contains(words.get(at)))) at++;
+        while (!feeder.isEmpty() && ShellRules.KEYWORDS.contains(feeder.get(0))) feeder = feeder.subList(1, feeder.size());
         String program = at < words.size() ? ShellRules.baseName(words.get(at)) : "";
         if (!program.equals("xargs") && !program.equals("parallel") || feeder.isEmpty()) return Decision.allow();
         List<String> args = plain(words.subList(at + 1, words.size())), names = new ArrayList<>();
@@ -437,7 +453,7 @@ record FeedRules(Guard g, ShellRules shell) {
         if (program.equals("find")) {
             // the action of a search that only prints is reached where -print would be
             Search s = Search.of(args);
-            if (s.expression().words.stream().anyMatch(w -> w.equals("-delete") || EXEC.contains(w) || FILE_OUT.contains(w))) return;
+            if (s.expression().deep() || s.expression().words.stream().anyMatch(w -> w.equals("-delete") || EXEC.contains(w) || FILE_OUT.contains(w))) return;
             List<String> words = new ArrayList<>(s.expression().words);
             boolean prints = false;
             for (int i = 0; i < words.size(); i++) {
@@ -479,9 +495,10 @@ record FeedRules(Guard g, ShellRules shell) {
 
     private Decision sed(List<String> args) {
         List<String> scripts = new ArrayList<>(), operands = new ArrayList<>();
-        boolean file = false;
+        boolean file = false, inPlace = false;
         for (int i = 0; i < args.size(); i++) {
             String a = args.get(i);
+            inPlace |= a.matches("--i(n(-(p(l(a(ce?)?)?)?)?)?)?(=.*)?"); // GNU sed takes the start of a long option
             Matcher m = Pattern.compile("(?s)-[nErsuz]*([efl])(.*)").matcher(a);
             if (a.startsWith("--expression")) {
                 if (a.contains("=")) scripts.add(a.substring(a.indexOf('=') + 1));
@@ -496,10 +513,11 @@ record FeedRules(Guard g, ShellRules shell) {
                 operands.add(a);
             }
         }
-        if (scripts.isEmpty() && !file && !operands.isEmpty()) scripts.add(operands.get(0));
+        if (scripts.isEmpty() && !file && !operands.isEmpty()) scripts.add(operands.remove(0));
         List<String> files = new ArrayList<>(), commands = new ArrayList<>();
         Decision result = Decision.allow();
         if (!scripts.isEmpty()) SedScript.read(String.join("\n", scripts), files, commands);
+        if (inPlace) files.addAll(operands);
         for (String f : files) result = result.strictest(writes(f));
         for (String c : commands) result = result.strictest(shell.check(c));
         return result;
@@ -632,6 +650,7 @@ record FeedRules(Guard g, ShellRules shell) {
                 if (next) programs.add(args.get(++i));
             } else if (a.startsWith("--source=")) programs.add(a.substring(9));
             else if (a.equals("-i") || a.equals("--include")) inPlace |= next && args.get(++i).startsWith("inplace");
+            else if (a.matches("(-i|--include=)inplace.*")) inPlace = true;
             else if (a.startsWith("-f") || a.startsWith("--file")) {
                 file = true;
                 if (a.equals("-f") || a.equals("--file")) i++;
@@ -652,6 +671,7 @@ record FeedRules(Guard g, ShellRules shell) {
     // (print > $1 ".csv" stays as it was). A > in brackets or outside print compares.
     private Decision awkProgram(String program, Map<String, String> values) {
         List<Token> tokens = tokens(program);
+        values = assigned(tokens, values);
         Decision result = Decision.allow();
         boolean print = false;
         int depth = 0;
@@ -675,6 +695,20 @@ record FeedRules(Guard g, ShellRules shell) {
             if (word != null) result = result.strictest(out ? writes(word) : shell.check(word));
         }
         return result;
+    }
+
+    // f = "FILE": a name the program itself gives one text
+    private static Map<String, String> assigned(List<Token> tokens, Map<String, String> values) {
+        Map<String, String> out = new HashMap<>(values);
+        Set<String> several = new HashSet<>(values.keySet());
+        for (int i = 1; i + 1 < tokens.size(); i++) {
+            Token name = tokens.get(i - 1), to = tokens.get(i + 1);
+            if (!sign(tokens, i, "=") || name.text() || !name.value().matches("[A-Za-z_][A-Za-z0-9_]*") || sign(tokens, i + 1, "=")) continue;
+            boolean alone = to.text() && (i + 2 == tokens.size() || Set.of(";", "\n", "}").contains(tokens.get(i + 2).value()));
+            if (several.add(name.value()) && alone) out.put(name.value(), to.value());
+            else if (!alone || !to.value().equals(out.get(name.value()))) out.remove(name.value());
+        }
+        return out;
     }
 
     private static boolean sign(List<Token> tokens, int i, String value) {
@@ -713,7 +747,7 @@ record FeedRules(Guard g, ShellRules shell) {
                     text.append(x);
                 }
                 out.add(new Token(true, text.toString()));
-            } else if (c == '/' && (last == null || !last.text() && !last.value().matches("[A-Za-z0-9_.]+|\\)|\\]|\\$") || last != null && last.value().matches("print|printf|return|in"))) {
+            } else if (c == '/' && (last == null || !last.text() && !last.value().matches("[A-Za-z0-9_.]+|\\)|\\]|\\$") || last.value().matches("print|printf|return|in"))) {
                 boolean set = false;
                 for (i++; i < program.length() && (set || program.charAt(i) != '/') && program.charAt(i) != '\n'; i++) {
                     char x = program.charAt(i);

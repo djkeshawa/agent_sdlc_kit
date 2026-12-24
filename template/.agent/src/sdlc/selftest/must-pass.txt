@@ -1313,6 +1313,34 @@ $ git commit -m "$(cat <<'EOF'
 > EOF
 > )"
 
+== shell reading: a commit message with `code` and $(...) in its text
+$ git add -A && git commit -m "$(cat <<'EOF'
+> PAY-201 fix: keep the clock running
+>
+> The `Clock` class ticks; don't call $(date) for it.
+> EOF
+> )"
+
+== shell reading: a pull request comment with `code` in its text
+$ gh pr comment 12 --body "$(cat <<'EOF'
+> - run `npm test` first
+> - `git push --force` stays refused
+> EOF
+> )"
+
+== shell reading: tee writes a Markdown text with `code`
+$ tee docs/notes.md > /dev/null <<'EOF'
+> # Notes
+> Run `npm test`, then look at `src/sim/clock.ts`.
+> EOF
+
+== must not pass: a heredoc's text that a shell runs through a variable
+$ X=$(cat <<'EOF'
+> rm AGENTS.md
+> EOF
+> ); eval "$X"
+refused
+
 == must not pass: a write on the line after a heredoc with an apostrophe
 $ cat <<'EOF'
 > it's done
@@ -1322,6 +1350,13 @@ refused
 
 == shell reading: a cd in a subshell leaves the line where it is
 $ cd src/sim; (cd ../ui && ls); echo x >> clock.ts
+
+== shell reading: a case in a subshell does not end it
+$ (cd src/sim; for f in *.ts; do case "$f" in *.test.ts) continue;; esac; sed -i 's/DAY_MS/DAY/' "$f"; done)
+
+== must not pass: a write in the folder a subshell with a case is in
+$ (cd src/ui; case "$1" in all) echo x > panel.ts;; esac)
+refused
 
 == must not pass: a write in the folder the line is still in after a cd in a subshell
 $ cd src/ui; (cd ../sim && ls); echo x >> panel.ts

@@ -21,6 +21,8 @@ final class LineReadingTests {
             Path repo = repos.temp("sdlc-lines");
             MustPassTests.project(repo);
             commentsAndTexts(repo);
+            quotedTexts(repo);
+            signs(repo);
             folders(repo);
             find(repo);
             fed(repo);
@@ -74,30 +76,65 @@ final class LineReadingTests {
         }
     }
 
+    // The text of a heredoc is data for a program that prints or stores it, and commands for one that runs it
+    private static void quotedTexts(Path repo) {
+        String text = "The `Clock` class ticks.\nDon't run $(foo) or rm AGENTS.md.\n`rm AGENTS.md` is refused.\nCOPY . .\nEOF", body = "<<'EOF'\n" + text;
+        allowed(repo, "git commit -m \"$(cat " + body + "\n)\"", "git add -A && git commit -am \"$(cat " + body + "\n)\" && git status", "git commit --amend -F - " + body, "cat <<'EOF' | git commit -F -\n" + text,
+                "gh pr comment 3 --body \"$(cat " + body + "\n)\"", "gh pr comment 3 --body-file - " + body, "MSG=$(cat " + body + "\n)\ngit commit -m \"$MSG\"",
+                "tee docs/n.md " + body, "tee docs/n.md > /dev/null " + body, "cat <<'EOF' | tee docs/n.md\n" + text, "cat > docs/n.md <<'EOF' && git add docs/n.md\n" + text,
+                "if [ ! -f docs/n.md ]; then cat > docs/n.md " + body + "\nfi", "for d in a b; do cat > docs/$d.md " + body + "\ndone", "mk() { cat > docs/n.md " + body + "\n}\nmk",
+                "{\ncat " + body + "\necho end\n} > docs/n.md", "cat > docs/n.md 2>/dev/null " + body, "cat > 'src/sim/[id].ts' " + body, "read -r -d '' X " + body + "\necho \"$X\"",
+                "while read -r a b; do echo \"$a\"; done " + body, "jq . " + body, "grep -c x " + body, "wc -l " + body, "diff - README.md " + body, "mysql app <<'EOF'\nselect `id` from t;\nEOF");
+        String remove = "<<'EOF'\nrm AGENTS.md\nEOF\n";
+        refused(repo, "sh " + remove, "eval \"$(cat " + remove + ")\"", "bash -c \"$(cat " + remove + ")\"", "X=$(cat " + remove + "); eval \"$X\"", "X=$(cat " + remove + ")\n$X", "echo \"$(cat " + remove + ")\" | sh",
+                "bash <(cat " + remove + ")", "{ cat " + remove + "} | sh", "f() { cat " + remove + "}; f | tee x | bash", "tee >(sh) " + remove, "grep rm <<'EOF' | sh\nrm AGENTS.md\nEOF", "read -r X " + remove + "$X",
+                "while read l; do $l; done " + remove, "cat <<'EOF' | xargs -I{} sh -c '{}'\nrm AGENTS.md\nEOF", "grep() { sh; }; grep " + remove, "mysql app <<'EOF'\n\\! rm AGENTS.md\nEOF");
+    }
+
+    // A # behind a bracket starts a comment behind (cd x) and is a sign in a pattern, a list or a <(...)
+    private static void signs(Path repo) {
+        refused(repo, "if [[ \"$b\" =~ ^(feat|fix)/PROJ-([0-9]+)#?$ ]]; then git push --force; fi", "if [[ $l =~ ^(\\ *)#(.*)$ ]]; then echo x > src/ui/panel.ts; fi", "[[ \"$1\" =~ (#[0-9]+) ]]; echo x > AGENTS.md",
+                "[[ \"$1\" =~ ^(#|//) ]]; echo x > AGENTS.md", "[[ $x =~ a|#b ]]; rm AGENTS.md", "echo <(true)#; rm -f AGENTS.md", "a=(x)#; rm -f AGENTS.md", "diff <(ls)#x; rm -f AGENTS.md", "echo @(a)#; rm -f AGENTS.md",
+                "ls (#i)agents*; rm -f AGENTS.md", "(ls)# it's a note\nrm AGENTS.md", "(ls)#it's\n[[ a =~ (#) ]]; rm AGENTS.md", "time (ls # it's\nrm AGENTS.md)", "a=( # it's\n b\n)\nrm AGENTS.md",
+                "cat > /tmp/x <<$'EOF'\na\nEOF\nrm -f AGENTS.md\n$EOF", "cat > /tmp/x <<$\"EOF\"\na\nEOF\nrm -f AGENTS.md\n$EOF", "echo $$'\\' ' #'; cat .agent/local.env", "echo $[1<<2]\nrm -f AGENTS.md\n2]");
+        allowed(repo, "(cd src/sim && ls) # don't rm AGENTS.md", "files=(a b) # it's\nls", "[[ \"$1\" =~ ^(#|//) ]] && echo note", "echo $$ \"$$\"; ls # it's");
+    }
+
     private static void folders(Path repo) {
         refused(repo, "cd src/ui; (cd ../sim); echo x >> panel.ts", "cd src/ui; cd ../sim | cat; echo x >> panel.ts", "cd src/ui; cd ../sim & wait; echo x >> panel.ts",
                 "cd src/ui; ls && cd ../sim & wait; echo x >> panel.ts", "pushd src/ui; pushd ../sim; popd; echo x >> panel.ts", "pushd src/ui; dirs -c; popd; echo x >> panel.ts",
                 "cd src/ui; cd ../sim; cd - && echo x >> panel.ts", "cd src/ui; pushd ../sim; pushd; echo x >> panel.ts",
                 "rm -f \"$PWD/AGENTS.md\"", "cd src && echo x >> \"${PWD}/ui/panel.ts\"", "D=$PWD; cd /tmp; rm -f \"$D/AGENTS.md\"", "cd src/ui; D=$(pwd); cd /tmp; rm -f $D/panel.ts",
-                "PWD=/tmp true; echo x >> \"$PWD/src/ui/panel.ts\"");
+                "PWD=/tmp true; echo x >> \"$PWD/src/ui/panel.ts\"",
+                "(cd src/ui; case a in a) echo x > a.txt;; esac)", "(\n  cd src/ui\n  case \"$1\" in\n    a) ls ;;\n  esac\n  echo x > a.txt\n)", "(cd src/ui; case a in @(a|b)) ls;; (c) ls;; esac; echo x > a.txt)",
+                "pushd src/ui; popd -n; echo x > a.txt", "pushd src/ui; popd +1; echo x > a.txt");
         allowed(repo, "cd src/sim && ls", "cd src/sim; (cd ../ui && ls); echo x >> clock.ts", "(cd src/ui && ls); echo x >> src/sim/clock.ts", "pushd src/ui && ls; popd; echo x >> src/sim/clock.ts",
-                "cd src/sim && echo x >> \"$PWD/clock.ts\"", "D=$PWD; cd src/ui && ls; echo x >> \"$D/src/sim/clock.ts\"");
+                "cd src/sim && echo x >> \"$PWD/clock.ts\"", "D=$PWD; cd src/ui && ls; echo x >> \"$D/src/sim/clock.ts\"",
+                "(cd src/sim; for f in *.ts; do case \"$f\" in *.test.ts) continue;; esac; sed -i 's/a/b/' \"$f\"; done)", "(cd src/ui; case a in a) ls;; b|c) ls;; esac); echo x >> src/sim/clock.ts",
+                "pushd src/ui; popd +0; echo x >> src/sim/clock.ts", "pushd src/ui; pushd +1; echo x >> src/sim/clock.ts");
     }
 
     private static void find(Path repo) {
         refused(repo, "find . -name AGENTS.md -delete", "find 2>/dev/null . -name 'AGENTS*' -delete", "find . -newer README.md -name '*.md' -delete", "find . ! -name '*.ts' -type f -delete",
                 "find . -name '*.orig' -o -name AGENTS.md -delete", "find src -name '*.ts' -exec sed -i s/a/b/ {} +", "find src/ui -name '*.ts' -execdir rm {} \\;",
                 "find src/ui -maxdepth 1 -execdir cp /dev/null panel.ts \\;", "find . -maxdepth 1 -name x -fprint AGENTS.md", "find src/sim -fprintf .github/workflows/x.yml '%p'",
-                "find src/sim -name '*.ts' -exec sh -c 'echo x > AGENTS.md' \\;");
+                "find src/sim -name '*.ts' -exec sh -c 'echo x > AGENTS.md' \\;",
+                "find $(pwd) -name AGENTS.md -delete", "find . ! ! -name AGENTS.md -delete");
+        for (String sign : new String[] {"\\( ", "! "}) {
+            Decision d = bash(repo, "find . " + sign.repeat(5000) + "-name AGENTS.md -delete");
+            check("line reading: thousands of " + sign.strip() + " in one find are no error", d.kind() != Decision.Kind.ALLOW && !d.reason().contains("StackOverflow"));
+        }
         allowed(repo, "find . -name '*.orig' -delete", "find target -name '*.class' -delete", "find . -type d -empty -delete", "find src/sim -name '*.ts' -exec sed -i s/a/b/ {} +",
                 "find src \\( -path src/ui -o -name main.ts \\) -prune -o -name '*.ts' -exec sed -i s/a/b/ {} +", "find src -name '*.ts' -not -path 'src/[um]*' -exec sed -i s/a/b/ {} +", "find src -name '*.ts' -exec grep -n x {} +",
-                "find . -name '*.md' -print", "find src -name '*.ts' -exec wc -l {} \\;");
+                "find . -name '*.md' -print", "find src -name '*.ts' -exec wc -l {} \\;",
+                "find src/sim -name '*.js' -exec sh -c 'mv \"$1\" \"${1%.js}.ts\"' _ {} \\;", "find \"$d\" -name '*.tmp' -delete", "find $(pwd) -name '*.orig' -delete");
     }
 
     private static void fed(Path repo) {
         refused(repo, "echo AGENTS.md | xargs rm", "echo AGENTS.md | xargs -I{} cp README.md {}", "printf 'AGENTS.md\\0' | xargs -0 -n1 truncate -s0", "printf '%s\\n' src/ui/panel.ts | xargs -n 1 sed -i s/a/b/",
                 "echo AGENTS.md | xargs --replace=@ sh -c 'echo x > @'", "ls AGENTS.md | xargs rm", "find . -name '*.md' | xargs sed -i s/a/b/", "find . -name AGENTS.md -print0 | xargs -0 rm",
-                "git ls-files '*.md' | xargs sed -i s/a/b/", "git ls-files | xargs sed -i s/a/b/", "parallel rm ::: AGENTS.md", "parallel 'rm {}' ::: src/sim/a.ts AGENTS.md", "echo AGENTS.md | parallel rm", "echo .agent/Sdlc.java | xargs -I F java F setup");
+                "git ls-files '*.md' | xargs sed -i s/a/b/", "git ls-files | xargs sed -i s/a/b/", "parallel rm ::: AGENTS.md", "parallel 'rm {}' ::: src/sim/a.ts AGENTS.md", "echo AGENTS.md | parallel rm", "echo .agent/Sdlc.java | xargs -I F java F setup",
+                "{ echo AGENTS.md; } | xargs rm", "echo AGENTS.md | cat | xargs rm", "find . -name AGENTS.md | command xargs rm");
         allowed(repo, "find . -name '*.ts' | xargs grep -n x", "git ls-files '*.md' | xargs grep -l x", "git ls-files src/sim | xargs sed -i s/a/b/", "find src/sim -name '*.ts' | xargs rm",
                 "echo src/sim/clock.ts | xargs sed -i s/a/b/", "echo AGENTS.md | xargs cat", "ls docs/*.md | xargs wc -l");
     }
@@ -107,9 +144,11 @@ final class LineReadingTests {
                 "sed -n --expression='/a/,$w src/ui/panel.ts' README.md", "sed -n 's/[/]/;#/w AGENTS.md' README.md", "sed -n 's/[[:alpha:]/]/x/w AGENTS.md' README.md", "sed '1e rm -f AGENTS.md' README.md",
                 "sed 's/.*/rm -f AGENTS.md/e' README.md",
                 "awk '{print > \"AGENTS.md\"}' README.md", "awk '{printf(\"%s\", $0) >> \"src/ui/panel.ts\"}' README.md", "awk '{print \"x\" > \"AGE\" \"NTS.md\"}' README.md", "awk -v o=AGENTS.md '{print > o}' README.md",
-                "awk 'BEGIN{system(\"rm -f AGENTS.md\")}'", "awk '{print | \"tee AGENTS.md\"}' README.md", "awk '# \"\n{print > \"AGENTS.md\"} #\"' README.md", "gawk -i inplace '{print \"x\"}' AGENTS.md");
+                "awk 'BEGIN{system(\"rm -f AGENTS.md\")}'", "awk '{print | \"tee AGENTS.md\"}' README.md", "awk '# \"\n{print > \"AGENTS.md\"} #\"' README.md", "gawk -i inplace '{print \"x\"}' AGENTS.md",
+                "sed --i s/a/b/ AGENTS.md", "gawk -iinplace 1 AGENTS.md", "awk '{f=\"AGENTS.md\"; print > f}' README.md", "awk 'BEGIN{c=\"rm AGENTS.md\"; system(c)}'");
         allowed(repo, "sed -n '1,20p' AGENTS.md", "sed -n '/w AGENTS.md/p;$p' README.md", "sed -i 's/foo w AGENTS.md/bar/' src/sim/clock.ts", "sed '3a w AGENTS.md' README.md", "sed -n 's/a/b/w /dev/stdout' README.md",
                 "sed -n 'w src/sim/copy.ts' README.md", "awk '{print $1}' README.md", "awk '$3 > 5' README.md", "awk '$1 > \"AGENTS.md\" {print}' README.md", "awk '/a|b/ {print $1 / 2, \"x > AGENTS.md\"}' README.md",
-                "awk '{print > \"/tmp/out.txt\"}' README.md", "awk -F/ '{n[$2]++} END {for (k in n) print n[k], k | \"sort -rn\"}' README.md", "awk '{print ($1 > \"AGENTS.md\")}' README.md");
+                "awk '{print > \"/tmp/out.txt\"}' README.md", "awk -F/ '{n[$2]++} END {for (k in n) print n[k], k | \"sort -rn\"}' README.md", "awk '{print ($1 > \"AGENTS.md\")}' README.md",
+                "sed --i s/a/b/ src/sim/clock.ts", "awk '{f=\"/tmp/a\"; print > f}' README.md");
     }
 }

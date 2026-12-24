@@ -54,7 +54,11 @@ public final class ShellWords {
         for (int i = 0; i < line.length(); i++) {
             char c = line.charAt(i);
             int arrayEnd;
-            if (c == '$' && i + 1 < line.length() && line.charAt(i + 1) == '\'') {
+            if (c == '$' && i + 1 < line.length() && line.charAt(i + 1) == '$') { // the shell's number: the second $ opens nothing
+                w.append("$$");
+                i++;
+                inWord = true;
+            } else if (c == '$' && i + 1 < line.length() && line.charAt(i + 1) == '\'') {
                 i = ansiC(line, i + 2, w); // $'...': the shell decodes \x2e, \056, ... before running the command
                 inWord = true;
             } else if (c == '\\' && i + 1 < line.length() && line.charAt(i + 1) == '\n') {
