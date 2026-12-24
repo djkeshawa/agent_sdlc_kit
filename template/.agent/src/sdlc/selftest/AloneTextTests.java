@@ -241,6 +241,14 @@ final class AloneTextTests {
         String said = apply(repo, OFF).said;
         check("workflow off: a source the team edited is named where other words are used in its place, and no other: " + said, said.contains("- " + fixer + differs + ALONE + "ci-fixer.agent.md is used in its place, so your edits do not show\n") && said.split(differs, -1).length == 2);
         check("workflow on: nothing is said of it", !apply(repo, ON).said.contains(differs));
+        write(repo, fixer, kit.replace("\r\n", "\n").replace("\n", "\r\n"));
+        said = apply(repo, OFF + "agents:\n  ci-fixer:\n    model: 'GPT-5 (copilot)'\n").said;
+        String source = Files.readString(repo.resolve(fixer));
+        check("workflow off: other line ends and the model line are no edit of a source: " + said + source, source.contains("GPT-5 (copilot)") && source.contains("\r\n") && !said.contains(differs));
+        write(repo, ALONE + "rules.md", "Work well.\n");
+        apply(repo, ON);
+        write(repo, RULES, FULL);
+        check("workflow on again: the line ends stay, also where the short text has one line", apply(repo, OFF).text(RULES).equals("Work well.\n") && apply(repo, ON).text(RULES).equals(FULL));
         write(repo, ".github/prompts/notes.prompt.md", source("notes", "", "Take notes."));
         Done off = apply(repo, OFF);
         check("workflow off: a prompt with no agent: line is left out and named: " + off.said, !off.files.containsKey(".claude/commands/notes.md") && off.said.contains("- .github/prompts/notes.prompt.md left out: it has no agent: line") && off.said.split(" left out: ", -1).length == 2);
@@ -334,6 +342,8 @@ final class AloneTextTests {
                     && fix.contains("at most three times in all") && fix.contains("Never merge."));
             check("workflow off: /fix-ci takes no pending check, no check at all and no failed gh for green, nor the result of an older commit", fix.contains("no pull request, no check reported, checks still pending at the limit, or `gh` failed.")
                     && fix.contains("Never call that green.") && fix.contains("run it again.\n   - First look for a warning that the PR head is not your local HEAD: the result, green or not, is for an older commit.") && fix.contains("if it still warns, say so and stop."));
+            Done back = apply(repo, ON);
+            check("workflow on again: the shipped texts come back sign for sign", back.text(RULES).equals(shipped.get(RULES)) && back.text(COPILOT).equals(shipped.get(COPILOT)) && !back.text(RULES).equals(off.text(RULES)));
             write(repo, RULES, rules.replace("Work in your own way.", "Work as Ann says."));
             String edited = apply(repo, ON).said;
             write(repo, RULES, shipped.get(RULES).replaceFirst("\\R", " by Ann$0"));

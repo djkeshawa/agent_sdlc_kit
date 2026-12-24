@@ -62,7 +62,7 @@ record RulesText(String flow, String alone) {
     static String exchange(String text, List<String> found, String to) {
         if (to.isEmpty()) return null;
         Map<String, String> parts = new HashMap<>();
-        for (String kit : found) for (String end : List.of("\n", "\r\n")) if (!kit.isEmpty()) parts.put(kit.replace("\n", end), to.replace("\n", end));
+        for (String kit : found) for (String end : List.of("\n", "\r\n")) if (!kit.isEmpty()) parts.putIfAbsent(kit.replace("\n", end), to.replace("\n", end)); // a text of one line: LF
         if (parts.isEmpty()) return null;
         Matcher m = Pattern.compile(parts.keySet().stream().sorted(Comparator.comparing(String::length).reversed()).map(Pattern::quote).collect(Collectors.joining("|"))).matcher(text);
         return m.find() ? m.replaceAll(part -> Matcher.quoteReplacement(parts.get(part.group()))) : null;
