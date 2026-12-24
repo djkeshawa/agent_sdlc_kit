@@ -125,6 +125,7 @@ final class NestedGitTests {
         expect("nested git: a copy of the submodule out of the work tree is allowed", shell("cp -r lib " + outside.toString().replace('\\', '/')), Decision.Kind.ALLOW);
         expect("nested git: git mv of the submodule is allowed", shell("git mv lib vendor/lib"), Decision.Kind.ALLOW);
         expect("nested git: clearing the bits is allowed", shell("git -C lib update-index --no-skip-worktree --no-assume-unchanged f.txt"), Decision.Kind.ALLOW);
+        expect("nested git: the COPY . . of a Dockerfile in a here-document is allowed", shell("tee Dockerfile <<'EOF'\nFROM node:20\nCOPY . .\nEOF"), Decision.Kind.ALLOW);
         expect("nested git: a plain clone is allowed", shell("git clone -c core.autocrlf=false https://example.com/x.git vendor/x"), Decision.Kind.ALLOW);
         expect("nested git: a .github folder is no git folder", shell("echo x > lib/.github/notes.md"), Decision.Kind.ALLOW);
 

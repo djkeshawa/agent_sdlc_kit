@@ -2,6 +2,7 @@ package sdlc.guard;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.function.Supplier;
 
 import sdlc.core.Config;
@@ -61,6 +62,11 @@ public final class Guard {
     String branch() {
         if (branch == null) branch = repo.branch();
         return branch;
+    }
+
+    // On Windows ; parts the entries, and in Git's bash : does as well, but not the : of a drive (a:C:/x.jar is a and C:/x.jar).
+    public static List<String> classPathEntries(String value, boolean windows) {
+        return List.of(value.split(windows ? ";|(?<!(?:^|[;:])[A-Za-z]):" : ":"));
     }
 
     public static Path folder(Path root, Path base, Object dir) {

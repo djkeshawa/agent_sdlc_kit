@@ -178,9 +178,14 @@
 # The same after a tester's look: /fix-ci takes no unfinished check for green, every copy of the kit's text, a generated skill that is a
 # link, what is named and what is not: 14 checks, so 6942 not as root and 6939 here.
 # The shipped texts there and back, line ends and the model line of a source, a short text of one line: 3 checks, 6942 here.
-# What java loads beside its program (class path, agents, CLASSPATH), and four entries of the must-pass list: 58 checks, 7000 here.
-# A file nobody reviewed that a build or test tool is told to run, programs named by a variable, and three entries of the must-pass list: 68 checks, 7068 here.
-# Another repository's git settings in the work tree, by edit, copy, move, clone and init, and files hidden from git status: 61 checks and 7 of the must-pass list, 7136 here.
-# A program that writes a file it is given is judged like > on that file, and a command behind uv run like the bare one
-# (ProgramOutputTests, 226 checks, and 10 entries of the must-pass list): 236 checks, 7372 here.
-7372
+# The check of the pull request workflow takes a team's plain edits (a skip of forks, bots or titles in an if:, a trigger on one line, a comment
+# after steps:, a first line ---) and refuses a wait with text outside its braces: 16 checks, 6958 here.
+# What java loads beside its program (class path, agents, CLASSPATH), and four entries of the must-pass list: 58 checks, 7016 here.
+# The entries of a class path on Windows, where a drive has a : of its own: 1 check, 7017 here.
+# A file nobody reviewed that a build or test tool is told to run, programs named by a variable, and three entries of the must-pass list: 68 checks, 7085 here.
+# Glued options, python3 -W, coverage and go run -tags before such a file, and one test file in a copy of the project: 12 checks, 7097 here.
+# The git settings of another repository, and seven entries of the must-pass list: 68 checks, 7165 here.
+# The COPY . . of a Dockerfile in a here-document: 1 check, 7166 here.
+# A program that writes a file it is given is judged like > on that file, and a command behind uv run like the bare one (ProgramOutputTests), with 10 entries of the must-pass list: 236 checks, 7402 here.
+# Values of the options of uv run and others, a build into an existing folder, tools behind pnpm and yarn, glued -oFILE, and very many programs in one line: 56 checks, 7458 here.
+7458
