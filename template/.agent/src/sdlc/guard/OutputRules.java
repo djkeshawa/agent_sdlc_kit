@@ -67,7 +67,7 @@ record OutputRules(Guard g, Set<String> inputFiles) {
         row("flake8", "- --output-file", "", "");
         row("ruff eslint", "o --output-file", "cfl", "");
         row("golangci-lint", "- --output.*.path --cpu-profile-path --mem-profile-path --trace-path", "", "");
-        row("jest vitest", "- --outputFile", "", "");
+        row("jest vitest", "- --outputFile --outputFile.*", "", "");
         row("node", "- =--test-reporter-destination =--redirect-warnings =--heap-prof-dir =--cpu-prof-dir =--diagnostic-dir", "", "");
         row("ssh-keygen", "f", "bCNtOPIVnzmaDrs", "");
         row("keytool", "- -keystore -destkeystore", "", "");
@@ -79,7 +79,7 @@ record OutputRules(Guard g, Set<String> inputFiles) {
     // The options as one program reads them, with the words that are no option.
     private record Read(List<String> written, List<String> operands) {}
 
-    private static Read read(Spec spec, List<String> args) {
+    private Read read(Spec spec, List<String> args) {
         String[] names = spec.writes().split(" ");
         String shorts = names[0].equals("-") ? "" : names[0];
         List<String> written = new ArrayList<>(), operands = new ArrayList<>();
@@ -99,7 +99,8 @@ record OutputRules(Guard g, Set<String> inputFiles) {
             String option = eq < 0 ? a : a.substring(0, eq);
             boolean named = false;
             for (int n = 1; n < names.length && !named; n++) {
-                if (names[n].length() <= 3 && a.length() > names[n].length() && a.startsWith(names[n]) && a.indexOf('/') > 0 && eq < 0) { // cc -oDIR/x, mvn -lDIR/x
+                if (names[n].length() <= 3 && a.length() > names[n].length() && a.startsWith(names[n]) && eq < 0
+                        && (a.indexOf('/') > 0 || guarded(a.substring(names[n].length())))) { // cc -oDIR/x, mvn -lAGENTS.md; -lib and -ll are options of their own
                     written.add(a.substring(names[n].length()));
                     named = true;
                 } else if (is(option, names[n])) {
@@ -136,10 +137,13 @@ record OutputRules(Guard g, Set<String> inputFiles) {
         return option.length() >= least && name.startsWith(option);
     }
 
+    private static final Pattern VERSIONED = Pattern.compile("^(?:[A-Za-z0-9_.]+-)*(gcc|g\\+\\+|cc|c\\+\\+|clang|clang\\+\\+|clang-format)(?:-[0-9.]+)?$");
+
     /** Every file the program writes, judged as the file of a redirect. before: the words in front of the program. */
     List<String> written(String name, List<String> before, List<String> all) {
         List<String> args = words(all);
         List<String> out = new ArrayList<>();
+        name = VERSIONED.matcher(name).replaceFirst("$1"); // gcc-13, x86_64-linux-gnu-gcc
         if ((name.equals("python") || name.equals("python3")) && args.contains("-m") && args.indexOf("-m") + 1 < args.size()) {
             int m = args.indexOf("-m") + 1;
             name = args.get(m);
@@ -170,6 +174,11 @@ record OutputRules(Guard g, Set<String> inputFiles) {
             case "ssh-keygen" -> {
                 if (args.stream().noneMatch(a -> ShellCommand.shortFlag(a, "lyeFiB"))) table(name, args, out);
             }
+            case "go" -> {
+                table(name, args, out);
+                List<String> packages = operands("", args);
+                out.removeIf(o -> (o.endsWith("/") || folder(o)) && !holdsBinary(o, packages.isEmpty() ? "" : packages.get(packages.size() - 1)));
+            }
             default -> table(name, args, out);
         }
         out.addAll(edited(name, args));
@@ -179,7 +188,7 @@ record OutputRules(Guard g, Set<String> inputFiles) {
         return out;
     }
 
-    private static void table(String name, List<String> args, List<String> out) {
+    private void table(String name, List<String> args, List<String> out) {
         Spec spec = TABLE.get(name);
         if (spec == null) return;
         Read r = read(spec, args);
@@ -201,6 +210,12 @@ record OutputRules(Guard g, Set<String> inputFiles) {
         }
     }
 
+    // go build -o DIR ./cmd/app writes DIR/app: no change of the folder. Only a guardrail file it would make there counts.
+    private boolean holdsBinary(String dir, String from) {
+        String binary = Fs.fileName(Fs.stripTrailingSlashes(from)).replaceFirst("\\.go$", "");
+        return guarded(dir) || !binary.isBlank() && !binary.startsWith(".") && guarded(Fs.stripTrailingSlashes(dir) + "/" + binary);
+    }
+
     // The words without redirects and without the file of an input redirect.
     private List<String> words(List<String> args) {
         List<String> out = new ArrayList<>();
@@ -211,7 +226,7 @@ record OutputRules(Guard g, Set<String> inputFiles) {
         return out;
     }
 
-    private static List<String> operands(String values, List<String> args) {
+    private List<String> operands(String values, List<String> args) {
         return read(new Spec("-", values, "", false), args).operands();
     }
 
@@ -318,7 +333,7 @@ record OutputRules(Guard g, Set<String> inputFiles) {
         return new Archive(files, moves && names.size() > 1 ? names.subList(1, names.size()) : List.of());
     }
 
-    private static List<String> jar(List<String> args) {
+    private List<String> jar(List<String> args) {
         if (args.isEmpty()) return List.of();
         String first = args.get(0);
         if (first.startsWith("--")) {
@@ -332,7 +347,7 @@ record OutputRules(Guard g, Set<String> inputFiles) {
     }
 
     // gzip FILE puts FILE.gz in its place, gunzip FILE.gz makes FILE; -c, -t and -l write no file, -k keeps the first.
-    private static List<String> compressed(String name, List<String> args) {
+    private List<String> compressed(String name, List<String> args) {
         if (args.stream().anyMatch(a -> ShellCommand.shortFlag(a, "ctl") || Set.of("--stdout", "--to-stdout", "--test", "--list").contains(a))) return List.of();
         boolean zstd = name.endsWith("zstd");
         List<String> out = new ArrayList<>(zstd ? read(new Spec("o", "DTM", "", false), args).written() : List.of());
@@ -362,16 +377,22 @@ record OutputRules(Guard g, Set<String> inputFiles) {
         for (int k = 1; k <= m.groupCount(); k++) if (m.group(k) != null && !m.group(k).matches("stdout|stderr")) out.add(m.group(k));
     }
 
+    // The options of these programs that stand alone.
+    private static final Pattern NO_VALUE = Pattern.compile("--|-[a-zA-Z]*[wiqSsEekPyvl]|--(?:no-.*|write|fix|fix-only|unsafe|unsafe-fixes|apply|apply-unsafe|in-?place|quiet|verbose|cache|preview|fast|safe|force|simplify"
+            + "|single-quote|jsx-single-quote|use-tabs|semi|bracket-same-line|check|diff|debug|atomic|overwrite-in-place)");
+
     // The files a formatter, a fixer or an editor changes in place: only a file that is there and is named. A folder it is given stays
     // its own choice, and so does a pattern ("**/*.md").
     private List<String> edited(String name, List<String> args) {
         String sub = args.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("");
         java.util.function.Predicate<String> has = p -> args.stream().anyMatch(a -> a.matches(p));
         boolean edits = switch (name) {
-            case "prettier" -> has.test("--write|-[a-zA-Z]*w[a-zA-Z]*");
+            case "prettier" -> has.test("--write(=true)?|-[a-zA-Z]*w[a-zA-Z]*");
             case "clang-format", "autopep8" -> has.test("--?i(=true)?|--in-place");
             case "gofmt", "goimports", "gofumpt", "shfmt" -> has.test("--?w(=true)?|-[a-z]*w|--write");
-            case "eslint", "stylelint" -> has.test("--fix");
+            case "eslint", "stylelint" -> has.test("--fix(=true)?");
+            case "biome" -> Set.of("format", "check", "lint").contains(sub) && has.test("--(write|fix|apply|apply-unsafe)(=true)?");
+            case "deno" -> sub.equals("fmt") && !has.test("--check");
             case "ruff" -> sub.equals("format") ? !has.test("--check|--diff") : has.test("--fix|--fix-only|--unsafe-fixes");
             case "black", "isort", "rustfmt" -> !has.test("--check|--diff|--check-only|-c");
             case "yq" -> has.test("--inplace|--in-place|-[a-zA-Z]*i[a-zA-Z]*");
@@ -381,8 +402,14 @@ record OutputRules(Guard g, Set<String> inputFiles) {
             default -> false;
         };
         List<String> out = new ArrayList<>();
-        if (edits) for (String a : args.stream().flatMap(a -> sdlc.util.ShellWords.braces(a).stream()).toList()) {
-            if (!a.startsWith("-") && !a.startsWith("+") && !FileRules.isGlob(a) && (guarded(a) || regular(a))) out.add(a);
+        if (!edits) return out;
+        boolean verb = Set.of("ruff", "biome", "deno").contains(name);
+        for (int i = 0; i < args.size(); i++) {
+            // the word behind an option that may take a value (--config eslint.config.js) is no file to change
+            if (i > 0 && args.get(i - 1).startsWith("-") && args.get(i - 1).indexOf('=') < 0 && !NO_VALUE.matcher(args.get(i - 1)).matches() || verb && args.get(i).equals(sub)) continue;
+            for (String a : sdlc.util.ShellWords.braces(args.get(i))) {
+                if (!a.startsWith("-") && !a.startsWith("+") && !FileRules.isGlob(a) && (guarded(a) || regular(a))) out.add(a);
+            }
         }
         return out;
     }
@@ -486,39 +513,74 @@ record OutputRules(Guard g, Set<String> inputFiles) {
     /** The command a program runs with the words it is given, and the folder it runs it in (null: the same). */
     record Inner(List<String> words, String folder) {}
 
-    private static final Set<String> RUN_VERB = Set.of("uv", "poetry", "pdm", "pipenv", "conda", "mamba", "micromamba", "hatch", "rye", "pixi");
+    // The options in front of the command: those that take the next word, and those that stand alone.
+    private record Runner(Set<String> values, Set<String> alone) {}
 
-    static Inner inner(String name, List<String> args) {
-        if (name.equals("valgrind")) return new Inner(args, null);
-        if (name.equals("cmake")) return args.size() > 2 && args.get(0).equals("-E") ? cmake(args.get(1), args.subList(2, args.size())) : null;
-        String first = args.isEmpty() ? "" : args.get(0);
-        boolean npx = Set.of("npx", "pnpx", "bunx", "uvx").contains(name);
-        if (npx || Set.of("npm", "pnpm", "yarn").contains(name) && first.equals("exec")) {
-            List<String> rest = args.subList(npx ? 0 : 1, args.size());
-            return rest.contains("-c") || rest.contains("--call") ? null : new Inner(command(rest), null); // npx -c '...' is read by the run rules
-        }
-        if (!RUN_VERB.contains(name)) return null;
-        String folder = null;
-        for (int i = 0; i < args.size(); i++) {
-            String a = args.get(i);
-            if (a.startsWith("--directory=")) folder = a.substring("--directory=".length());
-            else if ((a.equals("--directory") || a.equals("-C")) && i + 1 < args.size()) folder = args.get(++i);
-            else if (a.equals("run")) {
-                List<String> rest = new ArrayList<>(command(args.subList(i + 1, args.size())));
-                if (name.equals("hatch") && !rest.isEmpty()) rest.set(0, rest.get(0).substring(rest.get(0).indexOf(':') + 1)); // hatch run ENV:COMMAND
-                return new Inner(rest, folder);
-            } else if (!a.startsWith("-") && (i == 0 || !args.get(i - 1).startsWith("-"))) return null;
-        }
-        return null;
+    private static final Map<String, Runner> RUNNERS = new HashMap<>();
+
+    private static void runner(String names, String values, String alone) {
+        for (String n : names.split(" ")) RUNNERS.put(n, new Runner(Set.of(values.split(" ")), Set.of(alone.split(" "))));
     }
 
-    // uv run --no-sync -- rm x: what stands behind the -- is the command
-    private static List<String> command(List<String> rest) {
-        for (int i = 0; i < rest.size(); i++) {
-            if (rest.get(i).equals("--")) return rest.subList(i + 1, rest.size());
-            if (!rest.get(i).startsWith("-") && (i == 0 || !rest.get(i - 1).startsWith("-"))) break;
+    static {
+        runner("uv uvx", "--project --directory --with --with-editable --with-requirements --python -p --extra --no-extra --group --no-group --only-group --env-file --package --from"
+                + " --index --default-index --index-url -i --extra-index-url --find-links -f --index-strategy --keyring-provider --resolution --prerelease --exclude-newer --link-mode"
+                + " --config-setting -C --config-file --cache-dir --color --upgrade-package -P --reinstall-package --refresh-package --no-build-package --no-binary-package"
+                + " --allow-insecure-host --python-preference --python-platform",
+                "-q --quiet -v --verbose --no-sync --frozen --locked --isolated --active --exact --no-project --all-extras --dev --no-dev --only-dev --all-groups --no-default-groups"
+                + " --no-editable --all-packages --no-env-file --offline -n --no-cache --refresh -U --upgrade --reinstall --no-index --managed-python --no-managed-python"
+                + " --no-python-downloads --no-progress --no-config --native-tls --compile-bytecode --no-build --no-binary --no-sources");
+        runner("poetry", "-C --directory -P --project", "-q --quiet -v -vv -vvv --verbose -n --no-interaction --ansi --no-ansi --no-plugins --no-cache");
+        runner("pdm", "-p --project --venv -c --config", "-q --quiet -v --verbose -s --site-packages -g --global -n --non-interactive --recreate");
+        runner("pipenv", "--python --pypi-mirror", "-q --quiet -v --verbose --site-packages --clear");
+        runner("conda mamba micromamba", "-n --name -p --prefix --cwd -r --root-prefix -e --env", "-q --quiet -v --verbose --no-capture-output --live-stream --clean-env --debug-wrapper-scripts --dev");
+        runner("hatch", "-e --env -p --project --config --data-dir --cache-dir", "-q --quiet -v --verbose --color --no-color --interactive --no-interactive");
+        runner("rye", "--pyproject", "-q --quiet -v --verbose");
+        runner("pixi", "--manifest-path -e --environment --color", "-q --quiet -v --verbose --frozen --locked --clean-env --no-progress");
+        runner("npx pnpx bunx npm", "-p --package --registry --cache --userconfig --loglevel", "-y --yes --no --no-install -q --quiet --silent --offline --prefer-offline --prefer-online --bun --ignore-existing");
+        runner("pnpm", "-C --dir --reporter --loglevel", "-s --silent --color --no-color --offline");
+        runner("yarn", "--cwd", "-s --silent -q --quiet --offline --verbose");
+        runner("bun", "--cwd", "--bun -b --silent");
+    }
+
+    // pnpm, yarn and bun run an installed tool by its name. Any other word is a script of package.json or a command of their own.
+    private static final Set<String> NODE_TOOLS = Set.of("prettier", "eslint", "stylelint", "tsc", "jest", "vitest", "biome");
+    private static final Set<String> NODE = Set.of("npx", "pnpx", "bunx", "npm", "pnpm", "yarn", "bun");
+
+    static Inner inner(String name, List<String> args) {
+        if (name.equals("valgrind")) {
+            int at = 0;
+            while (at < args.size() && args.get(at).startsWith("-")) at++; // its options hold their value: --tool=memcheck
+            return new Inner(args.subList(at, args.size()), null);
         }
-        return rest;
+        if (name.equals("cmake")) return args.size() > 2 && args.get(0).equals("-E") ? cmake(args.get(1), args.subList(2, args.size())) : null;
+        Runner runner = RUNNERS.get(name);
+        if (runner == null) return null;
+        boolean node = NODE.contains(name), verb = !Set.of("npx", "pnpx", "bunx", "uvx").contains(name);
+        String folder = null;
+        for (int i = 0; i < args.size(); i++) {
+            String a = args.get(i), option = a.split("=", 2)[0];
+            boolean end = a.equals("--");
+            if (end && (verb || ++i == args.size())) return null;
+            if (!end && a.startsWith("-") && a.length() > 1) {
+                boolean glued = a.indexOf('=') > 0, value = runner.values().contains(option);
+                // an option not known here: which word is the command is not sure, and nothing is judged. A workspace is another folder.
+                if (!value && !runner.alone().contains(option) && !(glued && a.startsWith("--")) || node && option.matches("--(filter|workspaces?|prefix)")) return null;
+                if (value && !glued && ++i == args.size()) return null;
+                if (value && Set.of("--directory", "--cwd", "--dir").contains(option) || a.equals("-C") && !name.equals("uv") && !name.equals("uvx")) folder = glued ? a.substring(a.indexOf('=') + 1) : args.get(i);
+                continue;
+            }
+            if (verb && a.equals(node ? "exec" : "run")) {
+                verb = false;
+                continue;
+            }
+            if (verb && (!node || name.equals("npm") || !NODE_TOOLS.contains(a))) return null;
+            List<String> words = new ArrayList<>(args.subList(i, args.size()));
+            if (name.equals("hatch")) words.set(0, words.get(0).substring(words.get(0).indexOf(':') + 1)); // hatch run ENV:COMMAND
+            if (node || name.equals("uvx")) words.set(0, words.get(0).replaceFirst("(?<=.)@[^/]*$", "")); // npx prettier@3
+            return words.get(0).isEmpty() ? null : new Inner(words, folder);
+        }
+        return null;
     }
 
     // cmake -E runs small tools of its own: each is read as the tool of the shell that does the same
@@ -527,7 +589,7 @@ record OutputRules(Guard g, Set<String> inputFiles) {
         switch (tool) {
             case "env", "time" -> words.add(tool);
             case "chdir" -> {
-                return new Inner(command(args.subList(1, args.size())), args.get(0));
+                return new Inner(args.subList(args.get(1).equals("--") ? 2 : 1, args.size()), args.get(0));
             }
             case "copy", "copy_if_different", "copy_if_newer" -> words.add("cp");
             case "copy_directory", "copy_directory_if_different", "copy_directory_if_newer" -> {

@@ -21,7 +21,7 @@ final class ProgramOutputTests {
         TestRepo.run(repos -> {
             Path repo = repos.temp("sdlc-selftest-output");
             MustPassTests.project(repo);
-            for (String f : List.of("AGENTS", "docs/AGENTS", "docs/test-locks/PAY-200.json", "gh/workflows/ci.yml", ".github/workflows/ci.yml", "src/ui/other.ts", "docs/plain.md", "src/sim/clock.ts", "drafts/x.md"))
+            for (String f : List.of("AGENTS", "docs/AGENTS", "docs/test-locks/PAY-200.json", "gh/workflows/ci.yml", ".github/workflows/ci.yml", "src/ui/other.ts", "app/main.ts", "eslint.config.js", "docs/plain.md", "src/sim/clock.ts", "drafts/x.md"))
                 TestRepo.write(repo, f, "a\n");
             TestRepo.write(repo, "guard.patch", PATCH.replace("NAME", "AGENTS.md"));
             TestRepo.write(repo, "code.patch", PATCH.replace("NAME", "src/ui/panel.ts"));
@@ -154,6 +154,33 @@ final class ProgramOutputTests {
                     patch < deep.patch
                     patch -p0 < context.patch
                     """);
+            refused(repo, "a tool of another spelling", """
+                    vitest run --outputFile.json=AGENTS.md
+                    npx vitest run --outputFile.json=AGENTS.md
+                    npx prettier@3 --write AGENTS.md
+                    pnpm prettier --write AGENTS.md
+                    pnpm -C docs exec prettier --write test-locks/PAY-200.json
+                    yarn prettier --write src/ui/panel.ts
+                    yarn eslint --fix src/ui/panel.ts
+                    bun prettier --write AGENTS.md
+                    prettier --write=true AGENTS.md
+                    prettier --config package.json --write AGENTS.md
+                    gcc -oAGENTS.md a.c
+                    gcc-13 -o AGENTS.md a.c
+                    x86_64-linux-gnu-gcc -o AGENTS.md a.c
+                    mvn -lAGENTS.md test
+                    biome format --write AGENTS.md
+                    biome check --write src/ui/panel.ts
+                    deno fmt AGENTS.md
+                    go build -o .githooks ./cmd/app
+                    uv run --project . rm -f AGENTS.md
+                    uv run --python 3.12 --with rich rm -f AGENTS.md
+                    uvx --from rich rm -f AGENTS.md
+                    """);
+            for (String way : List.of("uv run ", "npx ", "cmake -E env ", "valgrind ")) {
+                check("thousands of `" + way.strip() + "` in one line ask", decide(repo, way.repeat(4000) + "ls").kind() == Decision.Kind.ASK);
+            }
+            check("three programs around a command are read", decide(repo, "uv run cmake -E env poetry run rm -f AGENTS.md").denied());
             refused(repo, "a folder that takes guardrail files along", """
                     mv docs documentation
                     mv docs/test-locks /tmp/x
@@ -275,6 +302,36 @@ final class ProgramOutputTests {
             script -q -c 'npm test' /tmp/log
             clang-format src/ui/panel.ts
             nice -n 5 npm test
+            uv run --project . pytest
+            uv run --directory . pytest
+            uv run --extra dev --group test --env-file settings.txt pytest
+            uv run --unknown . pytest
+            uv run -p 3.12 --index-url https://pypi.org/simple pytest
+            poetry -C . run pytest
+            conda run -n dev --cwd . pytest
+            go build -o app ./cmd/app
+            go build -o app/ ./...
+            go build -o src/ui ./cmd/app
+            yarn test
+            yarn build
+            pnpm build
+            pnpm test
+            pnpm lint --fix
+            bun test
+            yarn prettier --write src/sim/clock.ts
+            pnpm prettier --write src/sim
+            pnpm prettier --check AGENTS.md
+            pnpm --filter web prettier --write src/ui/panel.ts
+            eslint --config eslint.config.js --fix src/sim
+            eslint -c src/ui/panel.ts --fix src/sim/clock.ts
+            biome check AGENTS.md
+            biome format --write src/sim/clock.ts
+            deno fmt --check AGENTS.md
+            deno fmt src/sim/clock.ts
+            gcc a.c -olib -lib -lm
+            mvn -ll -lib test
+            gcc-13 -o build/a a.c
+            vitest run --outputFile.json=target/v.json
             patch -p1 < scope.patch
             patch -p1 -i scope.patch
             patch --dry-run -p1 -i guard.patch

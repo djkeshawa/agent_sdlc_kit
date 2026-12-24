@@ -601,10 +601,13 @@ public final class ShellRules {
 
     private static final Set<String> TRACERS = Set.of("strace", "ltrace", "time");
 
+    private int within; // how many such programs stand around the command
+
     // uv run CMD, npx CMD, cmake -E chdir DIR CMD: the command inside is judged as it is when it stands alone.
     private Decision inside(ShellCommand c) {
         OutputRules.Inner inner = OutputRules.inner(c.name(), c.args());
         if (inner == null || inner.words().isEmpty()) return null;
+        if (within >= MAX_NESTING) return Decision.ask("the command runs commands through other programs more than " + MAX_NESTING + " deep (uv run, npx, cmake -E); the guard cannot check that. Write it in plain steps.");
         Path before = g.folders.cd();
         try {
             if (inner.folder() != null) g.folders.enter(g.folders.resolve(expandHome(inner.folder())).normalize());
@@ -612,8 +615,10 @@ public final class ShellRules {
             return null; // no name of a folder: the program fails
         }
         try {
+            within++;
             return wrapped("", inner.words());
         } finally {
+            within--;
             g.folders.returnTo(before);
         }
     }
