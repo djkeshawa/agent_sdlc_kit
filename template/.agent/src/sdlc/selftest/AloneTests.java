@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import sdlc.cli.GitHooks;
 import sdlc.cli.HookFormat;
@@ -49,6 +50,12 @@ final class AloneTests {
             Ctx.init(repo);
             String first = said(() -> hook(repo, "session-start", ""));
             check("no workflow: the first words of a session on a protected branch name a branch without a key: " + first, first.contains("PROTECTED - before editing, create a branch named like feature/short-name)") && !first.contains("KEY"));
+            Config free = Ctx.cfg;
+            Ctx.cfg = Config.parse(OFF + "git:\n  branchPattern: \"^(feat|fix)/[a-z-]+$\"\n");
+            String rule = "a name that matches git.branchPattern ^(feat|fix)/[a-z-]+$", ownHook = said(() -> GitHooks.run("pre-commit", new String[0], ""));
+            check("no workflow, and the team's own branch rule: the way on names that rule, and no name it refuses: " + edit("src/label.js").reason() + ownHook,
+                    edit("src/label.js").reason().endsWith("git switch -c <name> origin/develop, with " + rule) && ownHook.contains(rule) && !ownHook.contains("feature/") && !ownHook.contains("KEY"));
+            Ctx.cfg = free;
             check("no workflow: a protected branch is still refused, and the way on names no ticket", edit("src/label.js").denied() && edit("src/label.js").reason().contains("git switch -c feature/short-name origin/develop"));
             git(repo, "switch", "-q", "-c", "one-label");
             write(repo, ".sdlc/current.json", "{\"story\":\"PAY-1\",\"task\":\"PAY-2\",\"branch\":\"one-label\"}");
@@ -79,7 +86,7 @@ final class AloneTests {
         for (String no : List.of("False", "no", "off", "\"false\"")) check("workflow.enabled: " + no + " switches it off", Config.parse("workflow:\n  enabled: " + no + "\n").problems().isEmpty());
         check("no workflow: guard.requireTaskForCodeEdits: true asks for no task, as there are none", !Config.parse(OFF + "guard:\n  requireTaskForCodeEdits: true\n").codeNeedsTask());
         check("no workflow: a broken branch or commit rule is still named", Config.parse(OFF + "git:\n  branchPattern: \"(\"\n  commitPattern: \"(\"\n").problems().size() == 2
-                && Config.parse(OFF + "git:\n  branchPattern: \"(\"\n").branchExample().contains("<KEY>"));
+                && Config.parse(OFF + "git:\n  branchPattern: \"(\"\n").ownBranch("").endsWith("with a name that matches git.branchPattern ("));
         check("no workflow: lanes, which need an LLD, are named", Config.parse(OFF + "lanes:\n  enabled: true\n").problems().stream().anyMatch(p -> p.startsWith("lanes.enabled needs the workflow")));
         check("workflow.enabled: on unless switched off", Config.parse("stack: node\n").workflow() && Config.parse("stack: node\n").problems().stream().anyMatch(p -> p.startsWith("jira.url")));
     }
@@ -103,6 +110,12 @@ final class AloneTests {
         write(repo, "test/seed.sh", "echo seed\n");
         write(repo, "src/fresh.js", "\n");
         write(repo, "src/label.js", "exports.label = p => `${p.id}`;\n");
+        for (String program : List.of("bun", "deno run")) check("no workflow: a new test runs with " + program, shell(program + " test/label.test.js").kind() == Decision.Kind.ALLOW);
+        Config node = Ctx.cfg;
+        Ctx.cfg = Config.parse("stack: java-maven\nworkflow:\n  enabled: false\n");
+        check("no workflow: a new test runs with java, and a new class of the main code asks", shell("java -cp target/classes src/test/java/a/LabelTest.java").kind() == Decision.Kind.ALLOW
+                && shell("java -cp target/classes src/main/java/a/Label.java").kind() == Decision.Kind.ASK);
+        Ctx.cfg = node;
         for (String free : List.of("node test/label.test.js", "node --test test/label.test.js", "node src/label.js", "sh tools/print.sh")) {
             Decision d = shell(free);
             check("no workflow: runs without a question: " + free + ": " + d.reason(), d.kind() == Decision.Kind.ALLOW);
@@ -184,6 +197,13 @@ final class AloneTests {
     private static void commands(Path repo) throws IOException {
         String after = said(() -> hook(repo, "post-tool-use", ",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"gh pr create --title x\"}"));
         check("no workflow: after gh pr create the note speaks of the pull request only: " + after, after.contains("No open pull request was found for this branch. Read the output") && !after.contains("Jira") && !after.contains("STORY"));
+        var open = Hooks.prNote(Map.of("number", "7", "state", "OPEN"));
+        check("no workflow: an open pull request is named, and the next step is its CI: " + open, open.equals("Pull request #7 is open. Now wait for CI: java .agent/Sdlc.java ci wait"));
+        Fakes.Recorder told = new Fakes.Recorder();
+        var none = new sdlc.workflow.Workflow(null, null, told);
+        int start = none.tasks.start("PAY-2"), list = none.tasks.list("PAY-1");
+        check("no workflow: task start is refused and tasks list ends, both with the way to work", start != 0 && list == 0 && told.err.size() == 1 && told.out.size() == 1
+                && told.err.get(0).contains("works without tasks") && told.out.get(0).contains("works without tasks"));
         String status = said(Status::run);
         check("no workflow: status names what a pull request still needs: " + status, status.contains("Pull request: not ready\n  - ") && status.contains("without test changes") && !status.contains("Story"));
         git(repo, "reset", "-q", "--hard", "origin/develop");

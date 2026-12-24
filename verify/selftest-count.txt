@@ -169,4 +169,6 @@
 # 35 checks, so 6786 not as root and 6783 here.
 # What a separate tester found: links on the way to a new test, other spellings of the setting, doctor, status, config check and the
 # hooks without the workflow, more options that hide a script: 46 checks, so 6832 not as root and 6829 here.
-6829
+# Its second look: the team's own branch rule without the workflow, every value option of node 26, tests that notice a broken rule:
+# 24 checks, so 6856 not as root and 6853 here.
+6853

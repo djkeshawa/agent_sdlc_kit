@@ -184,13 +184,15 @@ public final class Hooks {
         return 0;
     }
 
+    /** Without the workflow: only what gh says about the pull request; null when it knows none. */
+    public static String prNote(Map<String, Object> pr) {
+        return pr != null && "OPEN".equals(pr.get("state")) ? "Pull request #" + Json.str(pr, "number") + " is open. Now wait for CI: java .agent/Sdlc.java ci wait"
+                : "No open pull request was found for this branch. Read the output of gh pr create, fix the cause, then run it again.";
+    }
+
     // Report this sync's changes, and ask gh again in case the pull request has changed since then.
     private static String prNote(Sync sync, String story) {
-        if (!Ctx.cfg.workflow()) {
-            Map<String, Object> pr = Sync.currentPr("number,state");
-            return pr != null && "OPEN".equals(pr.get("state")) ? "Pull request #" + Json.str(pr, "number") + " is open. Now wait for CI: java .agent/Sdlc.java ci wait"
-                    : "No open pull request was found for this branch. Read the output of gh pr create, fix the cause, then run it again.";
-        }
+        if (!Ctx.cfg.workflow()) return prNote(Sync.currentPr("number,state"));
         if (story.isEmpty()) return "No story is in progress, so nothing moved in Jira. Run: java .agent/Sdlc.java sync <STORY>";
         List<String> moved;
         try {

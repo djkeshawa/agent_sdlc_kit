@@ -168,13 +168,21 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
     private static final Set<String> JAVA_VALUES = Set.of("-cp", "-classpath", "--class-path", "-p", "--module-path", "--upgrade-module-path", "--add-modules", "--limit-modules",
             "--add-exports", "--add-opens", "--add-reads", "--patch-module", "--enable-native-access", "--source");
     // -W, -X and -m also stand at the end of a bundle: -uW ignore, -um http.server
-    private static final Pattern PYTHON_VALUE = Pattern.compile("-[bBdEiIOPqsSuvx]*[WX]"), PYTHON_MODULE = Pattern.compile("-[bBdEiIOPqsSuvx]*m");
-    private static final Set<String> NODE_VALUES = Set.of("-C", "--conditions", "--diagnostic-dir", "--disable-warning", "--input-type", "--redirect-warnings", "--report-dir", "--report-directory",
-            "--test-concurrency", "--test-name-pattern", "--test-reporter-destination", "--test-timeout", "--title", "--tls-keylog", "--watch-path");
+    private static final Pattern PYTHON_VALUE = Pattern.compile("-[bBdEiIOPqRsStuvx]*[WX]"), PYTHON_MODULE = Pattern.compile("-[bBdEiIOPqRsStuvx]*m");
+    // Each option of `node --help` (26) that was seen to take the next word, but those in LOADS.
+    private static final Set<String> NODE_VALUES = Set.of("""
+            -C --conditions --cpu-prof-dir --cpu-prof-interval --cpu-prof-name --debug-port --diagnostic-dir --disable-proto --disable-warning --dns-result-order
+            --experimental-test-isolation --experimental-test-tag-filter --heap-prof-dir --heap-prof-interval --heap-prof-name --heapsnapshot-near-heap-limit --heapsnapshot-signal
+            --icu-data-dir --input-type --inspect-port --inspect-publish-uid --localstorage-file --max-http-header-size --max-old-space-size-percentage
+            --network-family-autoselection-attempt-timeout --redirect-warnings --report-dir --report-directory --report-filename --report-signal --secure-heap --secure-heap-min
+            --test-concurrency --test-coverage-branches --test-coverage-exclude --test-coverage-functions --test-coverage-include --test-coverage-lines --test-isolation
+            --test-name-pattern --test-random-seed --test-reporter-destination --test-rerun-failures --test-shard --test-skip-pattern --test-timeout --title --tls-cipher-list
+            --tls-keylog --trace-event-categories --trace-event-file-pattern --trace-require-module --unhandled-rejections --use-largepages --v8-pool-size --watch-kill-signal
+            --watch-path""".split("\\s+"));
     // Their value is code that runs before the program, or a file that can name such code (NODE_OPTIONS in an --env-file).
     private static final Set<String> LOADS = Set.of("-r", "--require", "--import", "--loader", "--experimental-loader", "--test-reporter", "--test-global-setup",
-            "--env-file", "--env-file-if-exists", "--experimental-config-file");
-    private static final Set<String> LOADS_PATH = Set.of("--test-global-setup", "--env-file", "--env-file-if-exists", "--experimental-config-file"); // never the name of a package
+            "--env-file", "--env-file-if-exists", "--experimental-config-file", "--experimental-package-map", "--openssl-config");
+    private static final Set<String> LOADS_PATH = Set.of("--test-global-setup", "--env-file", "--env-file-if-exists", "--experimental-config-file", "--experimental-package-map", "--openssl-config"); // never the name of a package
 
     private static boolean takesNextWord(String name, String option) {
         return switch (name) {
@@ -183,6 +191,12 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
             case "node" -> NODE_VALUES.contains(option);
             default -> false;
         };
+    }
+
+    // node reads --test_global_setup=x as --test-global-setup=x
+    private static String dashes(String option) {
+        int eq = option.indexOf('=');
+        return eq < 0 ? option.replace('_', '-') : option.substring(0, eq).replace('_', '-') + option.substring(eq);
     }
 
     // java @FILE reads options, the program and its words from FILE, up to the program: after the program (a .java or .jar file,
@@ -280,6 +294,7 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
             boolean java = name.equals("java"), source = false; // java --source 21 FILE runs a file of any name
             for (int i = 0; i < args.size(); i++) {
                 String a = args.get(i);
+                if (a.startsWith("--") && name.equals("node")) a = dashes(a);
                 source |= java && (a.equals("--source") || a.startsWith("--source="));
                 if (takesNextWord(name, a)) {
                     i++;
@@ -290,8 +305,8 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
                 String option = eq < 0 ? a : a.substring(0, eq);
                 if (LOADS.contains(option) && (eq > 0 || i + 1 < args.size())) {
                     String v = eq > 0 ? a.substring(eq + 1) : args.get(++i);
-                    if (v.startsWith("data:")) return inline(name);
-                    if (v.startsWith("file:")) v = v.replaceFirst("^file:(//)?", "");
+                    if (v.matches("(?is)\\s*data:.*")) return inline(name);
+                    v = v.replaceFirst("(?i)^\\s*file:(//(localhost)?(?=/))?", "");
                     Decision d = LOADS_PATH.contains(option) || v.startsWith(".") || v.startsWith("/") || v.startsWith("~") ? unlessAllowed(file(v)) : null;
                     if (d != null) return d;
                     continue;

@@ -229,14 +229,19 @@ public final class Config {
     /** Tickets, approved pages, tasks and reviews. Only a plain no switches them off: a value nobody can read keeps every rule. */
     public boolean workflow() { return !str("workflow.enabled", "true").matches("(?i)false|no|off"); }
     public boolean codeNeedsTask() { return workflow() && bool("guard.requireTaskForCodeEdits", true); }
-    /** A branch name for a hint. */
-    public String branchExample() {
-        String plain = "feature/short-name";
+    /** What to do on a protected branch: a name git.branchPattern takes, or the rule itself where no name is known without a ticket. */
+    public String ownBranch(String from) {
+        if (workflow()) return "git switch -c feature/<KEY>-short-name" + from;
+        return plainBranch() ? "git switch -c feature/short-name" + from : "git switch -c <name>" + from + ", with a name that matches git.branchPattern " + str("git.branchPattern");
+    }
+
+    /** Without the workflow, whether a branch without an issue key may be called feature/short-name. */
+    boolean plainBranch() {
         try {
-            if (!workflow() && plain.matches(str("git.branchPattern", ".*"))) return plain;
+            return !workflow() && "feature/short-name".matches(str("git.branchPattern", ".*"));
         } catch (java.util.regex.PatternSyntaxException e) { // config check names it
+            return false;
         }
-        return "feature/<KEY>-short-name";
     }
     public boolean reviewEachTask() { return str("loops.review.each", "story").equals("task"); }
 

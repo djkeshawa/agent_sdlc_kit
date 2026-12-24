@@ -469,7 +469,7 @@ public final class FileRules {
             if (isProtected(rel, locks)) return Decision.deny("`" + rel + "` is a guardrail or state file. Only a human changes it (CODEOWNERS review), or the sdlc tool itself.");
             if (Glob.any(g.cfg.list("paths.agentWritable"), rel)) continue;
             if (g.cfg.isProtectedBranch(branch)) {
-                return Decision.deny("you are on protected branch `" + branch + "`. Create a feature branch first: git switch -c " + g.cfg.branchExample() + " origin/" + g.cfg.baseBranch());
+                return Decision.deny("you are on protected branch `" + branch + "`. Create a feature branch first: " + g.cfg.ownBranch(" origin/" + g.cfg.baseBranch()));
             }
             result = result.strictest(scope(rel));
             if (result.denied()) return result;
