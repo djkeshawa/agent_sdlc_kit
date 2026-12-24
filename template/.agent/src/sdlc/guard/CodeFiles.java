@@ -111,8 +111,8 @@ record CodeFiles(Guard g, ShellRules shell, RunRules run) {
         if (word.isEmpty() || word.equals("-") || word.indexOf('$') >= 0 || word.indexOf('`') >= 0) return null;
         try {
             String path = ShellRules.expandHome(word), rel = g.files.relative(path);
-            if (rel.startsWith("..") && !word.startsWith("..") && !Path.of(path).isAbsolute()) return null; // cd COPY && pytest tests/test_x.py
-            if (!rel.startsWith("..") && !rel.startsWith(".sdlc/") || Files.isDirectory(g.folders.resolve(path))) return null;
+            if (rel.startsWith("..") && !word.startsWith("..") && !RunRules.outside(path) && !Path.of(path).isAbsolute()) return null; // cd COPY && pytest tests/test_x.py
+            if (!RunRules.outside(rel) && !rel.startsWith(".sdlc/") || Files.isDirectory(g.folders.resolve(path))) return null;
             return run.file(word);
         } catch (InvalidPathException e) {
             return null; // no file has such a name, and the tool finds none
