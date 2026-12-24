@@ -1,6 +1,7 @@
 package sdlc.check;
 
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -67,10 +68,20 @@ final class SavedVerdict {
         try {
             Path file = SelfApproval.store(Ctx.root).resolveSibling(FILE);
             Fs.makeParent(file);
-            Files.writeString(file, Json.write(record) + "\n", StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            // one write, so that the lines of two checks at the same time do not mix
+            Files.writeString(file, (cutOff(file) ? "\n" : "") + Json.write(record) + "\n", StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         } catch (IOException | UsageException e) {
             System.err.println("[sdlc] the verdict stands as printed, but it could not be saved (" + e.getClass().getSimpleName() + ": " + e.getMessage() + ")");
         }
         return exit;
+    }
+
+    // Whether the last line has no end, as when the disk was full: the next one would be lost with it.
+    private static boolean cutOff(Path file) throws IOException {
+        if (!Files.exists(file) || Files.size(file) == 0) return false;
+        try (RandomAccessFile in = new RandomAccessFile(file.toFile(), "r")) {
+            in.seek(in.length() - 1);
+            return in.read() != '\n';
+        }
     }
 }

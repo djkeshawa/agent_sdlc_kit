@@ -154,7 +154,7 @@ public final class Main {
         } catch (UsageException e) {
             if (guard(args)) return Hooks.emit(Decision.deny(SafeOut.clean("the guard could not decide (" + e.getMessage() + ").")), hookFormat(args));
             System.err.println(SafeOut.clean(e.getMessage()));
-            return 3;
+            return UsageException.EXIT;
         } catch (Http.ApiException e) {
             System.err.println(SafeOut.clean("Remote call failed: " + e.getMessage()));
             return 4;
@@ -166,7 +166,7 @@ public final class Main {
                 return args[0].equals("git-hook") ? 1 : 0;
             }
             System.err.println(SafeOut.clean("error: " + what));
-            return 3;
+            return UsageException.EXIT;
         }
     }
 

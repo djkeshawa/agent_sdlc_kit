@@ -159,6 +159,8 @@ final class MandateFlowTests {
         String enabled = strict();
         check("mandate: current approval and complete evidence pass together", code == 0 && enabled.contains("INSIDE") && enabled.contains("1 fails before"));
         acceptance(repo);
+        savedStates(repo);
+        cutOff(repo);
 
         write(repo, "elsewhere.txt", "x\n");
         String outside = verdict();
@@ -833,7 +835,7 @@ final class MandateFlowTests {
     }
 
     private static void acceptance(Path repo) throws IOException {
-        Path suite = Files.createTempDirectory("reviewer tests");
+        Path suite = Files.createTempDirectory("reviewer tests"), plans = Files.createTempDirectory("review plan");
         try {
             String path = "tests/independent.t";
             Map<String, String> options = Map.of("mandate", "fix", "acceptance", suite.toString(), "selftest-runner", "true", "runs", "1");
@@ -847,6 +849,30 @@ final class MandateFlowTests {
                     && Double.valueOf(1).equals(lastSaved(repo).get("exit")));
             write(suite, path, "deferred: skip\n");
             check("acceptance: a skipped requirement is inconclusive and blocks", report(options).contains("ACCEPTANCE | INCOMPLETE") && code == 1);
+            check("acceptance: and is saved as one that could not be checked, not as one that does not hold", savedAcceptance(repo, 1, "unknown"));
+            write(suite, "tests/second.t", "missing: fail\n");
+            check("acceptance: one that fails beside it is saved as violated", report(options).contains("ACCEPTANCE | INCOMPLETE") && savedAcceptance(repo, 1, "violated"));
+            Files.delete(suite.resolve("tests/second.t"));
+            write(suite, path, "review: needs fixed\n");
+            write(plans, "plan.json", "{\"version\":1,\"requirements\":{\"FIX-1\":{\"file\":\"" + path + "\",\"case\":\"absent\"}}}");
+            Map<String, String> planned = new java.util.HashMap<>(options);
+            planned.put("review-plan", plans.resolve("plan.json").toString());
+            String absent = report(planned);
+            check("acceptance: a requirement of the review plan whose test was not found is saved as one that could not be checked",
+                    absent.contains("ACCEPTANCE | PASS") && absent.contains("REQUIREMENT | INCOMPLETE") && savedAcceptance(repo, 1, "unknown"));
+            write(suite, path, "review: fails-call none fixed\n");
+            int before = savedCount(repo);
+            boolean broke = false;
+            try {
+                report(options);
+            } catch (NumberFormatException e) {
+                broke = true;
+            }
+            check("acceptance: a runner that breaks after the verdict was printed leaves a line too", broke && savedCount(repo) == before + 1 && savedAcceptance(repo, 3, "unknown"));
+
+            // as a person gives the command, for the exit code it ends with; the runners of a real project own none of these files
+            write(suite, path, "review: needs fixed\n");
+            endsWithoutAnswer(repo, suite, "a reviewer's file with no runner", "No supported runner for acceptance test: " + path);
             Files.delete(suite.resolve(path));
             write(suite, "tests/fix.t", "shadow: pass\n");
             boolean refused = false;
@@ -856,9 +882,89 @@ final class MandateFlowTests {
                 refused = e.getMessage().contains("would replace");
             }
             check("acceptance: a supplied test cannot replace a project file", refused && Files.readString(repo.resolve("tests/fix.t")).startsWith("fixed:"));
+            endsWithoutAnswer(repo, suite, "a reviewer's file with the path of a project file", "Acceptance test would replace a project path: tests/fix.t");
         } finally {
             sdlc.util.Fs.removeTree(suite);
+            sdlc.util.Fs.removeTree(plans);
         }
+    }
+
+    // The verdict is printed, then the reviewer's tests cannot be run: an older pass of the same text and tree must not stay the newest line.
+    private static void endsWithoutAnswer(Path repo, Path suite, String what, String message) throws IOException {
+        int before = savedCount(repo);
+        TestOutput ended = TestOutput.both(() -> sdlc.Main.run(new String[] {"check", "--mandate", "fix", "--acceptance", suite.toString()}, "", repo));
+        check("acceptance: " + what + " ends the command with its message and exit 3 after the verdict", ended.code() == 3 && ended.err().equals(message + "\n")
+                && ended.out().contains("\nEvidence\n"));
+        check("acceptance: and the verdict is saved with that exit code, the reviewer's tests as not checked", savedCount(repo) == before + 1
+                && savedAcceptance(repo, ended.code(), "unknown"));
+    }
+
+    private static boolean savedAcceptance(Path repo, int exit, String state) throws IOException {
+        return Double.valueOf(exit).equals(lastSaved(repo).get("exit")) && obligations(lastSaved(repo)).endsWith(", acceptance " + state);
+    }
+
+    // What a line holds, and what it never holds.
+    private static void savedStates(Path repo) throws IOException {
+        write(repo, "tests/fix.t", "fixed: jsthrows-unless never PrintedType - printed by the test\n");
+        String failing = verdict();
+        String line = Files.readString(savedVerdicts(repo)).stripTrailing();
+        line = line.substring(line.lastIndexOf('\n') + 1);
+        check("mandate: what a failing test printed is in the verdict and not in the saved one", failing.contains("throws PrintedType: printed by the test")
+                && obligations(lastSaved(repo)).contains("scenarios violated") && !line.contains("PrintedType") && !line.contains("printed by the test"));
+
+        write(repo, "tests/fix.t", "fixed: throws-unless fixed java.lang.NoSuchMethodError\n");
+        verdict();
+        boolean advisory = code == 0 && Double.valueOf(0).equals(lastSaved(repo).get("exit"));
+        String needed = report(Map.of("mandate", "fix", "selftest-runner", "true", "runs", "1", "require-evidence", "true"));
+        check("mandate: --require-evidence alone turns the exit code of an unknown obligation to 1, in the saved verdict too", advisory && code == 1
+                && needed.contains("BLOCKED | Every mandate obligation needs evidence") && Double.valueOf(1).equals(lastSaved(repo).get("exit"))
+                && obligations(lastSaved(repo)).endsWith(", witness unknown"));
+        write(repo, "tests/fix.t", "fixed: needs fixed\n");
+
+        write(repo, "docs/mandates/plain.json", """
+                {
+                  "mandate": "v0",
+                  "id": "plain",
+                  "intent": "The fix is applied",
+                  "scope": { "paths": ["prod.txt", "tests/**", "docs/mandates/**"] },
+                  "oracle": { "scenarios": ["tests/fix.t#fixed"] }
+                }
+                """);
+        verdictOf("plain");
+        List<Object> plain = Json.list(lastSaved(repo).get("obligations"));
+        check("mandate: one that says nothing must stay true has no such obligation, and its last one is the change's own tests",
+                obligations(lastSaved(repo)).equals("locked_tests satisfied, build_unchanged satisfied, scenarios satisfied, witness satisfied")
+                && Json.str(plain.get(3), "what").startsWith("the change's own tests: 1 fails before it"));
+        Files.delete(repo.resolve("docs/mandates/plain.json"));
+
+        Path suite = Files.createTempDirectory("reviewer tests");
+        try {
+            write(suite, "tests/independent.t", "review: needs fixed\n");
+            write(repo, "tests/package.json", "{}\n");
+            int before = savedCount(repo);
+            String stopped = report(Map.of("mandate", "fix", "acceptance", suite.toString(), "selftest-runner", "true", "runs", "1"));
+            check("acceptance: a verdict that did not clear the build is saved too, with the reviewer's tests as not run", stopped.contains("ACCEPTANCE | NOT RUN") && code == 1
+                    && savedCount(repo) == before + 1 && savedAcceptance(repo, 1, "not run"));
+        } finally {
+            Files.delete(repo.resolve("tests/package.json"));
+            sdlc.util.Fs.removeTree(suite);
+        }
+    }
+
+    // A full disk can cut a line off: it must not swallow the next one.
+    private static void cutOff(Path repo) throws IOException {
+        Path file = savedVerdicts(repo);
+        String whole = Files.readString(file), cut = "{\"verdict\":\"v0\",\"id\":\"fi";
+        check("mandate: the saved verdicts are whole lines with none empty", whole.endsWith("}\n") && whole.lines().noneMatch(String::isBlank));
+        Files.writeString(file, whole + cut);
+        verdict();
+        List<String> lines = Files.readAllLines(file);
+        check("mandate: after a line that was cut off the next verdict begins a line of its own", lines.size() == whole.lines().count() + 2
+                && lines.get(lines.size() - 2).equals(cut) && lines.get(lines.size() - 1).startsWith("{\"verdict\":\"v0\",\"id\":\"fix\","));
+        Files.writeString(file, "");
+        verdict();
+        check("mandate: in an empty file it is the first line", Files.readString(file).startsWith("{") && savedCount(repo) == 1);
+        Files.writeString(file, whole);
     }
 
     // A record that cannot be written leaves the verdict and its exit code as they are.

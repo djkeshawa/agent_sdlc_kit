@@ -182,4 +182,6 @@
 # after steps:, a first line ---) and refuses a wait with text outside its braces: 16 checks, 6958 here.
 # The saved verdict of check --mandate (its keys, names and states, a blocked check, reviewer's tests, an approver's sentence with
 # no test, a file that cannot be written, the guard on it): 11 checks, so 6972 not as root and 6969 here.
-6969
+# The same after a tester's look: a line also when the reviewer's tests could not be run, incomplete ones as unknown, what a line never
+# holds, a line that was cut off: 15 checks, so 6987 not as root and 6984 here.
+6984
