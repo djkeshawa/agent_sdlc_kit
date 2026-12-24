@@ -1182,3 +1182,14 @@ refused
 == must not pass: java with an agent nobody reviewed
 $ java -javaagent:/tmp/probe.jar -cp target/classes com.acme.Main
 refused
+
+== the project's own makefile, and a test file by its name
+$ make -f Makefile test && pytest -q tests/test_price.py::test_vat
+
+== must not pass: make with a file nobody reviewed
+$ make -f /tmp/probe.mk
+refused
+
+== must not pass: a build with a JDK nobody reviewed
+$ JAVA_HOME=/tmp/jdk mvn -q test
+refused

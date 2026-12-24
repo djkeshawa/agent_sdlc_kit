@@ -42,6 +42,7 @@ public final class ShellRules {
     private final CdRules cd;
     private final BuildRules build;
     private final RunRules run;
+    private final CodeFiles code;
     private final ReadRules read;
     private WriteRules write;
     private boolean onlyReadsFollow;
@@ -113,6 +114,7 @@ public final class ShellRules {
         this.cd = new CdRules(g);
         this.build = new BuildRules(g);
         this.run = new RunRules(g, this, build);
+        this.code = new CodeFiles(g, this, run);
         this.write = new WriteRules(g, Set.of());
         this.read = new ReadRules(g);
     }
@@ -411,6 +413,15 @@ public final class ShellRules {
         return result;
     }
 
+    // A file that a variable makes a program write.
+    Decision written(String path) {
+        return write.targets(ShellCommand.read(List.of("tee", path), 0, write));
+    }
+
+    Decision program(String variable, String value) {
+        return code.variable(variable, value);
+    }
+
     Decision classPath(String value) {
         return run.classPath(value);
     }
@@ -582,7 +593,7 @@ public final class ShellRules {
             if (secret != null) return secret;
         }
         ShellCommand command = ShellCommand.read(raw, at, write);
-        question = question.strictest(write.unknownTarget(command));
+        question = question.strictest(write.unknownTarget(command)).strictest(code.check(command));
         Decision first = firstRule(command);
         return first == null ? question : first.strictest(question);
     }

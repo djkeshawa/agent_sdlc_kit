@@ -425,6 +425,11 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
             }
             return null;
         }
+        return programFile(cmd);
+    }
+
+    /** A program named with a path, whatever its name is: null when it may run. */
+    Decision programFile(String cmd) {
         if (cmd.endsWith("/")) return null; // a word that ends in / names a folder, and the shell runs no folder
         if (cmd.contains("/") || cmd.contains("\\")) {
             String path = ShellRules.expandHome(cmd).replace('\\', '/');
