@@ -126,7 +126,8 @@ final class NestedGitTests {
         expect("nested git: git mv of the submodule is allowed", shell("git mv lib vendor/lib"), Decision.Kind.ALLOW);
         expect("nested git: clearing the bits is allowed", shell("git -C lib update-index --no-skip-worktree --no-assume-unchanged f.txt"), Decision.Kind.ALLOW);
         expect("nested git: the COPY . . of a Dockerfile in a here-document is allowed", shell("tee Dockerfile <<'EOF'\nFROM node:20\nCOPY . .\nEOF"), Decision.Kind.ALLOW);
-        check("nested git: a name for a word Windows has no path for", sdlc.guard.Folders.valid("C:/a*/$(mktemp /x:y ").equals("C:/a\uFFFD/$(mktemp\uFFFD/x\uFFFDy\uFFFD"));
+        String odd = "C:/a*/$(mktemp /x:y  ", valid = sdlc.guard.Folders.valid(odd);
+        check("nested git: a path Windows takes stands for a word it takes none for", valid.startsWith("C:/a") && !valid.substring(2).matches(".*[*: ](/.*)?") && sdlc.guard.Folders.typed(valid).equals(odd));
         expect("nested git: a plain clone is allowed", shell("git clone -c core.autocrlf=false https://example.com/x.git vendor/x"), Decision.Kind.ALLOW);
         expect("nested git: a .github folder is no git folder", shell("echo x > lib/.github/notes.md"), Decision.Kind.ALLOW);
 

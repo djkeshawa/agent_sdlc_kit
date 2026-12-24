@@ -97,15 +97,23 @@ public final class FileRules {
 
     public String relative(String path) {
         try {
-            Path abs = g.folders.resolve(path).normalize();
-            if (!abs.startsWith(g.root)) {
-                Path real = realish(abs, 0);
-                if (real.startsWith(g.root)) abs = real;
+            try {
+                return below(path);
+            } catch (java.nio.file.InvalidPathException e) { // *.ts after cd src names files of src on Windows too
+                return Folders.typed(below(Folders.valid(path)));
             }
-            return Fs.relative(g.root, abs);
         } catch (RuntimeException e) {
             return path.replace('\\', '/');
         }
+    }
+
+    private String below(String path) {
+        Path abs = g.folders.resolve(path).normalize();
+        if (!abs.startsWith(g.root)) {
+            Path real = realish(abs, 0);
+            if (real.startsWith(g.root)) abs = real;
+        }
+        return Fs.relative(g.root, abs);
     }
 
     private static Path realish(Path abs, int depth) {
