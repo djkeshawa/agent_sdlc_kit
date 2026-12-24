@@ -83,6 +83,7 @@ public final class SelfTest {
             SettingsTests.run();
             HookTests.run();
             AloneTests.run();
+            AloneTextTests.run();
             ConfigApplyTests.run();
             UpgradeTests.run();
             LineBreakNameTests.run();
@@ -93,6 +94,7 @@ public final class SelfTest {
             AgentRunTests.run();
             TimeBudgetTests.run();
             if (kitTexts) PromptTests.run(savedRoot);
+            if (kitTexts) AloneTextTests.texts(savedRoot);
             PrWorkflowTests.run(savedRoot);
         } finally {
             Ctx.root = savedRoot;

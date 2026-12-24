@@ -363,7 +363,9 @@ uses nothing else of the workflow, with no Jira, story, task or page. There, set
 [`workflow.enabled: false`](03-configuration.md#workflow-on-or-off), or the guard refuses the
 corrections and the git hooks ask for an issue key in each branch name and commit. If the
 change is on a protected branch such as `main`, the session first makes a branch from it with
-`git switch -c`, so the change comes along.
+`git switch -c`, so the change comes along. After `config apply` such a project has only two
+commands in Claude Code and Codex: this one, and `/fix-ci`, which mends the failed CI checks of the
+branch's pull request, pushes and waits for CI again.
 
 **An example.** The ticket: "Orders of 50 EUR or more ship free, others pay 4.90. A voucher takes
 10 % off the order." The code says `total > 50`, and its own test tries 60 EUR, so it passes.

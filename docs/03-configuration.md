@@ -8,7 +8,7 @@ first the common ones, then the preset for your `stack`. After editing:
 
 ```bash
 java .agent/Sdlc.java config check     # validates and prints the effective key settings
-java .agent/Sdlc.java config apply     # only after changing agents.* or mcp.*
+java .agent/Sdlc.java config apply     # only after changing agents.*, mcp.* or workflow.enabled
 ```
 
 **Replace or extend a list.** Setting a list replaces the default. To add to it, end the key
@@ -96,6 +96,27 @@ names it. `config check` also says whether the workflow is on. `lanes.enabled` n
 | A story or task left open in `.sdlc/` | in force | ignored |
 
 Protected branches, credentials, guardrail files, dangerous commands and skipped tests are refused in both.
+
+**After you change the switch, run `java .agent/Sdlc.java config apply`** and commit what it changed.
+Your coding agent then reads and finds only what holds:
+
+| | `true` | `false` |
+| --- | --- | --- |
+| `AGENTS.md`, `.github/copilot-instructions.md` | the full text | a short one (`.agent/templates/alone/`): the team's lessons, the hard rules, `/ticket-check` |
+| Agents for Claude Code and Codex | all | `checker` and `ci-fixer` |
+| Commands for Claude Code and Codex | all | `/ticket-check` and `/fix-ci`. The CI fixer has its own words here, with no task and no story |
+| Skills | all | without `jira-confluence` and `code-review` |
+
+Agents, prompts and skills that your team added in `.github` stay, except a prompt that starts an
+agent of the workflow. Switching back to `true` and running `config apply` gives every file as it was.
+
+- **Your own lines in `AGENTS.md` stay.** Only the kit's text in it is exchanged, as one piece. If
+  somebody edited inside that text, the file stays as it is, and `config apply` names it.
+- **A generated file goes only if it is as `config apply` makes it.** One that a person edited stays
+  and is named; delete it yourself if nobody needs it.
+- `upgrade` does the same: with `false` it brings the new short text and keeps your lines around it.
+- **Copilot reads its agents and prompts from `.github` itself**, the source of all the others. They
+  stay there, so Copilot still lists the commands of the workflow.
 
 ## Jira
 

@@ -171,6 +171,9 @@ final class AloneTests {
         check("no workflow: check-pr takes a title with no issue key", Checks.prPolicy("Print one label", true).fails().isEmpty());
         check("no workflow: the push of the branch goes, a forced one and one to develop do not", shell("git push -u origin one-label").kind() == Decision.Kind.ALLOW
                 && shell("git push --force origin one-label").denied() && shell("git push origin HEAD:develop").denied());
+        for (String step : List.of("java .agent/Sdlc.java ci failures", "java .agent/Sdlc.java ci wait", "git push origin HEAD")) {
+            check("no workflow: a step of /fix-ci runs without a question: " + step + ": " + shell(step).reason(), shell(step).kind() == Decision.Kind.ALLOW);
+        }
         change(repo, "test/label.test.js", "it.only('one label', () => {});\n", "a focused test", "switched off or focused");
         change(repo, "src/label.js", "const key = 'AKIA" + "QWERTYUIOPASDFGH';\n", "a secret", "Possible secrets added");
         git(repo, "reset", "-q", "--hard", "origin/develop");

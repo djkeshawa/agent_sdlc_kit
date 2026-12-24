@@ -173,4 +173,6 @@
 # 24 checks, so 6856 not as root and 6853 here.
 # Its last points: file: addresses without a slash, nodejs, status with the team's own rule, tasks create and task finish without the
 # workflow, and the drive of a file: address on Windows: 9 checks, so 6865 not as root and 6862 here.
-6862
+# workflow.enabled: false after config apply (AloneTextTests): the short text of AGENTS.md, only the agents and commands that need no story,
+# both ways of the switch, a person's edits, upgrade and the kit's own texts: 63 checks, so 6928 not as root and 6925 here.
+6925

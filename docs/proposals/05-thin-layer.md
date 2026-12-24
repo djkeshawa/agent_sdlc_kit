@@ -52,8 +52,13 @@ The code of the guard uses nothing of the workflow. Its behaviour did, in five p
 | Branch names and commit subjects | Must name an issue | Free, unless the team sets a rule |
 | First words of a session | Designs, approvals and tasks | A short text |
 
-Still open: `AGENTS.md` is as long as before and says at its top which parts hold, and `config apply` still
-makes the agents and commands of the whole workflow.
+The texts follow the switch too. After `config apply` the kit's part of `AGENTS.md` is a short text of about
+230 words in place of about 1,200, and Claude Code and Codex get only `/ticket-check` with its `checker`, and
+`/fix-ci` with its CI fixer. `/review` is not among them: its reviewer reads approved pages, and
+`review record` needs a story.
+
+Still open: Copilot reads its agents and prompts from `.github` itself, so it still lists those of the workflow.
+The short text has not been tried in runs.
 
 ---
 

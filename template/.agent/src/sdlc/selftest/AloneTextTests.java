@@ -1,0 +1,339 @@
+package sdlc.selftest;
+
+import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.commit;
+import static sdlc.selftest.TestRepo.git;
+import static sdlc.selftest.TestRepo.write;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.regex.Pattern;
+
+import sdlc.cli.HookFormat;
+import sdlc.cli.Hooks;
+import sdlc.cli.Setup;
+import sdlc.cli.Upgrade;
+import sdlc.core.Config;
+import sdlc.core.Ctx;
+import sdlc.core.Trusted;
+import sdlc.core.UsageException;
+
+// workflow.enabled: false after config apply: a short text of rules, and only the agents and commands that need no story. Switching
+// back gives every file as it was, and nothing a person wrote is lost in either direction.
+final class AloneTextTests {
+    private AloneTextTests() {}
+
+    private static final String ON = "stack: node\ntools: [copilot, claude, codex]\n", OFF = ON + "workflow:\n  enabled: false\n";
+    private static final String RULES = "AGENTS.md", COPILOT = ".github/copilot-instructions.md", FLOW = ".agent/templates/flow/", ALONE = ".agent/templates/alone/";
+    private static final String FULL = "# Full rules\n\nTake a task.\n- No secrets.\n", SHORT = "# Short rules\n\n- No secrets.\n";
+    private static final String TEAM = "- Our own line.\n";
+
+    private record Done(String said, Map<String, String> files) {
+        String text(String file) {
+            return files.getOrDefault(file, "");
+        }
+    }
+
+    static void run() throws IOException {
+        var env = Trusted.env;
+        Trusted.env = name -> null;
+        try {
+            TestRepo.run(repos -> {
+                bothWays(repos.temp("sdlc-short"));
+                teamRules(repos.temp("sdlc-short-rules"));
+                teamFiles(repos.temp("sdlc-short-files"));
+                upgrade(repos.temp("sdlc-short-upgrade"), repos.temp("sdlc-short-kit"));
+            });
+        } finally {
+            Trusted.env = env;
+        }
+    }
+
+    private static String source(String name, String more, String body) {
+        return "---\nname: " + name + "\ndescription: 'Does " + name + ".'\n" + more + "---\n" + body + "\n";
+    }
+
+    // A small kit: agents and commands of the flow, those that stay, and some a team added itself.
+    private static void kit(Path repo) throws IOException {
+        git(repo, "init", "-q", "-b", "develop");
+        write(repo, ".gitignore", ".sdlc/\n");
+        write(repo, ".agent/Sdlc.java", "class Sdlc {}\n");
+        rules(repo, "");
+        write(repo, RULES, FULL);
+        write(repo, COPILOT, "# Full for Copilot\n\nTake a task.\n");
+        for (String agent : List.of("orchestrator", "designer", "reviewer", "checker", "ci-fixer", "helper")) write(repo, ".github/agents/" + agent + ".agent.md", source(agent, "tools: ['read']\n", "Be the " + agent + " of a story."));
+        for (String prompt : List.of("feature orchestrator", "fix-ci orchestrator", "design designer", "review reviewer", "mandate agent", "ticket-check agent", "deploy helper", "release orchestrator")) {
+            String[] p = prompt.split(" ");
+            write(repo, ".github/prompts/" + p[0] + ".prompt.md", source(p[0], "agent: " + p[1] + "\nargument-hint: 'STORY'\n", "Do " + p[0] + "."));
+        }
+        for (String skill : List.of("code-review", "jira-confluence", "java-testing", "ours")) write(repo, ".github/skills/" + skill + "/SKILL.md", source(skill, "", "Know " + skill + "."));
+        write(repo, ALONE + "ci-fixer.agent.md", source("ci-fixer", "tools: ['read']\n", "Fix the checks alone."));
+        write(repo, ALONE + "fix-ci.prompt.md", source("fix-ci", "agent: agent\nargument-hint: ''\n", "Fix them alone."));
+        Ctx.init(repo);
+    }
+
+    private static void rules(Path kit, String version) throws IOException {
+        write(kit, FLOW + "rules.md", FULL + version);
+        write(kit, ALONE + "rules.md", SHORT + version);
+        write(kit, FLOW + "copilot.md", "# Full for Copilot\n\nTake a task.\n" + version);
+        write(kit, ALONE + "copilot.md", "# Short for Copilot\n\nRead AGENTS.md.\n" + version);
+    }
+
+    private static Done apply(Path repo, String yml) throws IOException {
+        Ctx.cfg = Config.parse(yml);
+        String said = said(Setup::configApply);
+        return new Done(said, tree(repo));
+    }
+
+    private static void bothWays(Path repo) throws IOException {
+        kit(repo);
+        Done full = apply(repo, ON);
+        check("workflow on: config apply leaves AGENTS.md and Copilot's instructions, and says nothing of them: " + full.said, full.text(RULES).equals(FULL) && !full.said.contains("rules") && !full.said.contains("kept as it is")
+                && full.files.containsKey(".claude/commands/feature.md") && full.files.containsKey(".codex/agents/designer.toml"));
+        Done alone = apply(repo, OFF);
+        check("workflow off: AGENTS.md and Copilot's instructions hold the short text", alone.text(RULES).equals(SHORT) && alone.text(COPILOT).equals("# Short for Copilot\n\nRead AGENTS.md.\n"));
+        Set<String> made = made(alone);
+        check("workflow off: only what needs no story is made, and what a team added itself: " + made, made.equals(new TreeSet<>(Set.of(".claude/settings.json", ".claude/agents/checker.md", ".claude/agents/ci-fixer.md", ".claude/agents/helper.md",
+                ".claude/commands/deploy.md", ".claude/commands/fix-ci.md", ".claude/commands/ticket-check.md", ".claude/skills/java-testing/SKILL.md", ".claude/skills/ours/SKILL.md",
+                ".codex/hooks.json", ".codex/agents/checker.toml", ".codex/agents/ci-fixer.toml", ".codex/agents/helper.toml",
+                ".agents/skills/deploy/SKILL.md", ".agents/skills/fix-ci/SKILL.md", ".agents/skills/ticket-check/SKILL.md", ".agents/skills/java-testing/SKILL.md", ".agents/skills/ours/SKILL.md"))));
+        check("workflow off: no empty folder stays behind", !Files.exists(repo.resolve(".agents/skills/feature")) && !Files.exists(repo.resolve(".claude/skills/code-review")));
+        check("workflow off: config apply says what it removed: " + alone.said, alone.said.contains("- removed 20 generated file(s) of the workflow, which is off (workflow.enabled: false)\n") && alone.said.contains("(skills and /deploy, /fix-ci, /ticket-check)"));
+        boolean own = true;
+        for (String file : List.of(".claude/agents/ci-fixer.md", ".codex/agents/ci-fixer.toml")) own &= alone.text(file).contains("Fix the checks alone.") && !alone.text(file).contains("story") && alone.text(file).contains("from .agent/templates/alone;");
+        for (String file : List.of(".claude/commands/fix-ci.md", ".agents/skills/fix-ci/SKILL.md")) own &= alone.text(file).contains("Fix them alone.") && !alone.text(file).contains("orchestrator");
+        check("workflow off: the CI fixer and /fix-ci have words of their own, for Claude Code and Codex", own);
+        check("workflow off: the sources in .github stay", full.files.keySet().stream().filter(f -> f.startsWith(".github/") && !f.equals(COPILOT)).allMatch(f -> full.text(f).equals(alone.text(f))));
+        Done again = apply(repo, OFF);
+        check("workflow off: a second config apply changes nothing: " + again.said, again.files.equals(alone.files) && !again.said.contains("removed") && !again.said.contains("rules"));
+        check("workflow on again: every file is as it was", apply(repo, ON).files.equals(full.files));
+        apply(repo, OFF);
+        check("workflow.enabled: a value nobody can read brings the full files back", apply(repo, ON + "workflow:\n  enabled: flase\n").files.equals(full.files));
+        Done copilot = apply(repo, OFF.replace("copilot, claude, codex", "copilot"));
+        check("workflow off, Copilot only: it gets the short text, and no file of another tool is touched", copilot.text(RULES).equals(SHORT) && copilot.text(COPILOT).startsWith("# Short") && copilot.files.containsKey(".claude/commands/feature.md"));
+        write(repo, ".githooks/pre-commit", "#!/bin/sh\n");
+        write(repo, ".agent/bin/sdlc", "#!/bin/sh\n");
+        write(repo, ".agent/local.env.example", "TOKEN=\n");
+        Ctx.cfg = Config.parse(OFF);
+        String setup = said(() -> Setup.setup(() -> 0));
+        check("workflow off: setup makes the short files and sends nobody to a command that is not there: " + setup, tree(repo).get(RULES).equals(SHORT) && setup.contains("4. Review and merge the kit") && !setup.contains("/analyse") && !setup.contains("/feature"));
+        Ctx.cfg = Config.parse(ON);
+        String on = said(() -> Setup.setup(() -> 0));
+        check("workflow on: the last words of setup are as before: " + on, on.endsWith("\nFirst installation only:\n  4. Review and merge the kit on its own branch. A missing project profile is expected until the next step.\n"
+                + "  5. From the updated base, create a separate branch and run /analyse in Copilot Chat or Claude Code or Codex.\n  6. Review and merge the profile before starting /feature. Run doctor again.\n"));
+    }
+
+    private static Set<String> made(Done done) {
+        Set<String> out = new TreeSet<>(done.files.keySet());
+        out.removeIf(f -> !f.startsWith(".claude/") && !f.startsWith(".codex/") && !f.startsWith(".agents/"));
+        return out;
+    }
+
+    // AGENTS.md is the team's: its lines stay byte for byte, and a text of the kit it edited is not exchanged.
+    private static void teamRules(Path repo) throws IOException {
+        kit(repo);
+        for (String end : List.of("\n", "\r\n")) {
+            String mine = "\ufeff# Ours\n\n" + end, full = mine + FULL.replace("\n", end) + TEAM + "\r\nLast line, no end", ends = end.equals("\n") ? "LF" : "CRLF";
+            write(repo, RULES, full);
+            Done off = apply(repo, OFF);
+            check("workflow off: the team's own lines around the kit's text stay, line ends " + ends, off.text(RULES).equals(bytes(mine + SHORT.replace("\n", end) + TEAM + "\r\nLast line, no end")));
+            check("workflow on again: and the whole file is as the team left it, line ends " + ends, apply(repo, ON).text(RULES).equals(bytes(full)));
+        }
+        String edited = FULL.replace("- No secrets.", "- No secrets, says Ann."), named = "- AGENTS.md kept as it is: the kit's own text in it was edited, so it was not exchanged for the ";
+        write(repo, RULES, edited);
+        Done on = apply(repo, ON), off = apply(repo, OFF);
+        check("workflow on: an edited AGENTS.md is no matter: " + on.said, on.text(RULES).equals(edited) && !on.said.contains("kept as it is"));
+        check("workflow off: an AGENTS.md with an edit inside the kit's text stays and is named: " + off.said, off.text(RULES).equals(edited) && off.said.contains(named + "short one. Take that over by hand from .agent/templates/alone/rules.md\n"));
+        check("workflow off: a session is told which parts of the full text hold", session().contains("Of AGENTS.md only what the team has learned"));
+        write(repo, RULES, FULL);
+        apply(repo, OFF);
+        String words = session();
+        check("workflow off: a session hears nothing of parts where the short text stands: " + words, !words.contains("Of AGENTS.md only") && words.contains("no `task start`. People merge pull requests."));
+        String inside = SHORT.replace("- No secrets.", "- No secrets, says Ann.");
+        write(repo, RULES, inside);
+        Done back = apply(repo, ON);
+        check("workflow on again: a short text with an edit inside stays and is named: " + back.said, back.text(RULES).equals(inside) && back.said.contains(named + "full one. Take that over by hand from .agent/templates/flow/rules.md\n"));
+        Files.write(repo.resolve(RULES), new byte[] {'#', ' ', (byte) 0xe9, '\n'});
+        check("an AGENTS.md that is no UTF-8 stops nothing: with the workflow nothing is said, without it the file is named", !apply(repo, ON).said.contains("kept as it is") && apply(repo, OFF).said.contains(named));
+        Files.delete(repo.resolve(RULES));
+        check("workflow off: no AGENTS.md is made where the team has none", !apply(repo, OFF).files.containsKey(RULES));
+        if (TestRepo.linksMade(repo, "an AGENTS.md that is a link")) {
+            write(repo, "docs/rules.md", FULL);
+            TestRepo.link(repo, RULES, "docs/rules.md");
+            Done link = apply(repo, OFF);
+            check("workflow off: an AGENTS.md that is a link is left, with the file behind it: " + link.said, Files.isSymbolicLink(repo.resolve(RULES)) && link.text("docs/rules.md").equals(FULL) && link.said.contains("- AGENTS.md kept as it is"));
+            Files.delete(repo.resolve(RULES));
+            write(repo, RULES, FULL);
+            Files.move(repo.resolve(ALONE), repo.resolve("docs/alone"));
+            TestRepo.link(repo, ".agent/templates/alone", "../../docs/alone");
+            Ctx.cfg = Config.parse("stack: node\ntools: [copilot]\nworkflow:\n  enabled: false\n");
+            String refused = "";
+            try {
+                Setup.configApply();
+            } catch (UsageException e) {
+                refused = e.getMessage();
+            }
+            check("workflow off: a folder of short texts that is a link is refused, and nothing is written: " + refused, refused.startsWith(".agent/templates/alone is a link: ") && tree(repo).get(RULES).equals(FULL));
+        }
+    }
+
+    // A generated file goes only where it is as config apply makes it. Line ends are no edit.
+    private static void teamFiles(Path repo) throws IOException {
+        kit(repo);
+        Done full = apply(repo, ON);
+        String agent = ".claude/agents/designer.md", skill = ".agents/skills/code-review/SKILL.md", same = ".codex/agents/designer.toml", ours = ".claude/commands/ours.md";
+        write(repo, agent, full.text(agent) + TEAM);
+        write(repo, skill, full.text(skill) + TEAM);
+        write(repo, same, full.text(same).replace("\n", "\r\n"));
+        write(repo, ours, "Our own command.\n");
+        Done off = apply(repo, OFF);
+        check("workflow off: a generated file a person edited stays as it is", (full.text(agent) + TEAM).equals(off.text(agent)) && (full.text(skill) + TEAM).equals(off.text(skill)));
+        check("workflow off: and each is named, and no other: " + off.said, off.said.contains("- " + agent + " kept: it belongs to the workflow, which is off, but differs from what config apply makes")
+                && off.said.contains("- " + skill + " kept: ") && off.said.split(" kept: ", -1).length == 3);
+        check("workflow off: a generated file with other line ends alone goes", !off.files.containsKey(same));
+        check("workflow off: a command the kit did not make stays, and is not named", "Our own command.\n".equals(off.text(ours)) && !off.said.contains(ours));
+        check("workflow on again: a kept file is made anew, as config apply always does", apply(repo, ON).text(agent).equals(full.text(agent)));
+    }
+
+    private static void upgrade(Path repo, Path kit) throws IOException {
+        kit(repo);
+        write(repo, RULES, FULL + TEAM);
+        commit(repo, "The kit, first version");
+        apply(repo, OFF);
+        commit(repo, "Work without the workflow");
+        String next = "- New in r2.\n", copilot = "# Short for Copilot\n\nRead AGENTS.md.\n";
+        write(kit, ".agent/Sdlc.java", "class Sdlc {}\n");
+        write(kit, RULES, FULL + next);
+        write(kit, COPILOT, "# Full for Copilot\n\nTake a task.\n" + next);
+        rules(kit, next);
+        Done r2 = upgraded(repo, kit, false);
+        check("upgrade, workflow off: AGENTS.md and Copilot's instructions get the new short text, and the team's line stays: " + r2.said, r2.text(RULES).equals(SHORT + next + TEAM) && r2.text(COPILOT).equals(copilot + next));
+        check("upgrade, workflow off: the changed files are named, and no edit of the team counts as gone", r2.said.contains("changed  AGENTS.md\n") && !r2.said.contains("AGENTS.md. `git diff") && !r2.said.contains(", AGENTS.md") && !r2.said.contains("kept     "));
+        commit(repo, "r2");
+        check("upgrade --check, workflow off: the short text is up to date", upgraded(repo, kit, true).said.contains("The kit is up to date with r2."));
+        check("config apply after an upgrade: the short text stays, and the workflow on gives the new full one", apply(repo, OFF).text(RULES).equals(SHORT + next + TEAM) && apply(repo, ON).text(RULES).equals(FULL + next + TEAM));
+        write(repo, RULES, SHORT.replace("secrets", "tokens") + next);
+        commit(repo, "An edit inside the short text");
+        Done kept = after(repo, kit, OFF, "r3");
+        check("upgrade, workflow off: a short text with an edit inside is not written over, and is named: " + kept.said, kept.text(RULES).equals(SHORT.replace("secrets", "tokens") + next)
+                && kept.said.contains("kept     AGENTS.md (the kit's own text in it was edited; compare it with .agent/templates/alone/rules.md)\n"));
+        write(repo, RULES, SHORT + next + "- r3\n");
+        commit(repo, "The short text again");
+        Done on = after(repo, kit, ON, "r4");
+        check("upgrade right after the workflow was switched on: the full text, and the kit's short one is no edit of the team's: " + on.said, on.text(RULES).equals(FULL + next + "- r4\n") && !on.said.contains("own edits"));
+        Files.delete(repo.resolve(RULES));
+        commit(repo, "No rules");
+        check("upgrade, workflow off: a missing AGENTS.md comes with the short text", after(repo, kit, OFF, "r5").text(RULES).equals(SHORT + next + "- r5\n"));
+    }
+
+    // The kit's next version, whose texts end with a line of its own.
+    private static Done after(Path repo, Path kit, String yml, String version) throws IOException {
+        String more = "- New in r2.\n- " + version + "\n";
+        rules(kit, more);
+        write(kit, RULES, FULL + more);
+        Ctx.cfg = Config.parse(yml);
+        Done done = upgraded(repo, kit, false);
+        commit(repo, version);
+        return done;
+    }
+
+    private static Done upgraded(Path repo, Path kit, boolean check) throws IOException {
+        String said = said(() -> Upgrade.run(kit.toString(), "r2", check));
+        return new Done(said, tree(repo));
+    }
+
+    // The kit's own texts, as they are shipped.
+    static void texts(Path kit) throws IOException {
+        if (!Files.isRegularFile(kit.resolve(ALONE + "rules.md"))) return;
+        TestRepo.run(repos -> {
+            Path repo = repos.temp("sdlc-short-texts");
+            for (String part : List.of(".github", ".agent/templates")) copy(kit, repo, part);
+            Files.copy(kit.resolve(RULES), repo.resolve(RULES));
+            git(repo, "init", "-q", "-b", "develop");
+            Ctx.init(repo);
+            Map<String, String> shipped = tree(repo);
+            check("short texts: the full ones are the shipped AGENTS.md and Copilot's instructions, word for word", shipped.get(RULES).equals(shipped.get(FLOW + "rules.md")) && shipped.get(COPILOT).equals(shipped.get(FLOW + "copilot.md")));
+            Done off = apply(repo, OFF);
+            String rules = off.text(RULES).replace("\r\n", "\n");
+            int words = rules.trim().split("\\s+").length;
+            check("short rules: 150 to 250 words: " + words, words >= 150 && words <= 250 && rules.equals(shipped.get(ALONE + "rules.md").replace("\r\n", "\n")));
+            for (String text : List.of(rules, off.text(COPILOT))) {
+                check("short rules: no word of a step that does not hold", !Pattern.compile("(?i)\\b(stor(y|ies)|pages?|tasks?|approv\\w*|roles?|LLD|test design|Jira|Confluence|orchestrator)\\b").matcher(text).find());
+                check("short rules: the first line is not in the full text, so that an edited short text is known", !shipped.get(RULES).contains(text.lines().findFirst().orElse("")) && !shipped.get(COPILOT).contains(text.lines().findFirst().orElse("")));
+            }
+            for (String rule : List.of("Read `docs/agent/lessons.md` before coding, and `docs/agent/project-profile.md` if there is one.", "When a person tells you a rule of the team, add it to `docs/agent/lessons.md` and commit it at once",
+                    "When you fix a bug in merged code, add one line there too", "`/ticket-check` lets a fresh agent compare it with its ticket.", "Never skip or weaken checks (", "Never read or print secrets (", "Never edit guardrail or state files (",
+                    "Never work around it.", "Never merge, tag or push to protected branches: people merge.", "Before you finish, run `java .agent/Sdlc.java verify`.", "Report honestly: what changed, the exact verify result, what is not done or not verified.")) {
+                check("short rules: " + rule, rules.contains(rule));
+            }
+            Set<String> agents = names(off, ".claude/agents/", ".md"), commands = names(off, ".claude/commands/", ".md"), codex = names(off, ".codex/agents/", ".toml");
+            check("workflow off: of the kit's agents the checker and the CI fixer are made: " + agents + codex, agents.equals(Set.of("checker", "ci-fixer")) && codex.equals(agents));
+            check("workflow off: of the kit's commands /ticket-check and /fix-ci are made: " + commands, commands.equals(Set.of("ticket-check", "fix-ci")));
+            boolean free = true;
+            for (String name : List.of(".claude/agents/ci-fixer.md", ".codex/agents/ci-fixer.toml", ".claude/commands/fix-ci.md", ".agents/skills/fix-ci/SKILL.md"))
+                free &= !Pattern.compile("task start|<STORY>|<TASK>|orchestrator|review record|\\.sdlc/").matcher(off.text(name)).find();
+            check("workflow off: the CI fixer and /fix-ci name no story and no task", free);
+            String fixer = off.text(".claude/agents/ci-fixer.md"), fix = off.text(".claude/commands/fix-ci.md");
+            check("workflow off: the CI fixer mends the cause, verifies and does not push", fixer.contains("Fix the root cause, never the check, and change nothing else.") && fixer.contains("`java .agent/Sdlc.java verify`, then commit. Do not push."));
+            check("workflow off: /fix-ci has the CI fixer work on the live result, pushes, waits, and ends", fix.contains("Run `java .agent/Sdlc.java ci failures`.") && fix.contains("Start a fresh **ci-fixer** agent") && fix.contains("`java .agent/Sdlc.java ci wait`")
+                    && fix.contains("at most three times in all") && fix.contains("Never merge."));
+        });
+    }
+
+    private static Set<String> names(Done done, String folder, String suffix) {
+        Set<String> out = new TreeSet<>();
+        for (String f : done.files.keySet()) if (f.startsWith(folder)) out.add(f.substring(folder.length()).replace(suffix, ""));
+        return out;
+    }
+
+    private static void copy(Path from, Path to, String part) throws IOException {
+        for (Path f : sdlc.util.Fs.sortedFiles(from.resolve(part))) {
+            Path at = to.resolve(sdlc.util.Fs.relative(from, f));
+            sdlc.util.Fs.makeParent(at);
+            Files.copy(f, at);
+        }
+    }
+
+    private static String session() throws IOException {
+        return said(() -> Hooks.run("session-start", "{}", HookFormat.of("claude"), null));
+    }
+
+    private static String bytes(String text) {
+        return new String(text.getBytes(StandardCharsets.UTF_8), StandardCharsets.ISO_8859_1);
+    }
+
+    // Every file but git's own and the tool's logs, byte for byte.
+    private static Map<String, String> tree(Path repo) throws IOException {
+        Map<String, String> out = new TreeMap<>();
+        for (Path f : sdlc.util.Fs.sortedFiles(repo)) {
+            String rel = sdlc.util.Fs.relative(repo, f);
+            if (!rel.startsWith(".git/") && !rel.startsWith(".sdlc/")) out.put(rel, Files.readString(f, StandardCharsets.ISO_8859_1));
+        }
+        return out;
+    }
+
+    private interface Step {
+        int run() throws IOException;
+    }
+
+    private static String said(Step step) throws IOException {
+        ByteArrayOutputStream said = new ByteArrayOutputStream();
+        PrintStream out = System.out;
+        System.setOut(new PrintStream(said, true, StandardCharsets.UTF_8));
+        try {
+            step.run();
+        } finally {
+            System.setOut(out);
+        }
+        return said.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
+    }
+}
