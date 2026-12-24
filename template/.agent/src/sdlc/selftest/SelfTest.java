@@ -97,6 +97,7 @@ public final class SelfTest {
             ConfigApplyTests.run();
             UpgradeTests.run();
             LineBreakNameTests.run();
+            LineReadingTests.run();
             if (!quick) QuotedNameTests.run();
             GitNameTests.run();
             NestedGitTests.run();

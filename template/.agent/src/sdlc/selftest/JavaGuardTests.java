@@ -210,7 +210,7 @@ final class JavaGuardTests {
         for (String open : List.of("java .agent/Sdlc.java set[u]p", "java .agent/Sdlc.java mandate appr* fix-search", "java .agent/Sdlc.java tests l[o]ck PAY-1",
                 "java .agent/Sdlc.java config ap[p]ly", "for x in appr* b; do java .agent/Sdlc.java mandate $x fix-search; done", "for x in s[e]tup; do java .agent/Sdlc.java $x; done",
                 "read J <<< .agent/Sdlc.java; java $J setup", "set -- .agent/Sdlc.java; java \"$@\" setup", "sh -c 'java \"$0\" setup' .agent/Sdlc.java",
-                "echo .agent/Sdlc.java | xargs -I F java F setup", "find src -name Sdlc.java -exec java {} setup \\;",
+                "cat names.txt | xargs -I F java F setup", "find src -name Sdlc.java -exec java {} setup \\;",
                 create + " PAY-9 {x{1..9}{1..9}{1..9},--create-anyway}", "java .agent/Sdlc.java tests $SUB", "java .agent/Sdlc.java config $X",
                 "java .agent/Sdlc.java mandate %X% fix-search", "java .agent/Sdlc.java mandate !X! fix-search", "cmd /c java .agent/Sdlc.java mandate ap^prove fix-search",
                 "while read k; do " + create + " $k; done < keys.txt", "echo 'java .agent/Sdlc.java setup' | iex", "iex (gc cmd.txt -Raw)", "at -f -l now", "batch -f -l")) {

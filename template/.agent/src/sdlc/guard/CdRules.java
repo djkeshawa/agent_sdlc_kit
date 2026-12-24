@@ -9,19 +9,83 @@ import sdlc.core.Locks;
 import sdlc.util.Glob;
 
 record CdRules(Guard g) {
-    private static final Set<String> CD = Set.of("cd", "pushd", "chdir", "set-location", "sl");
+    private static final Set<String> CD = Set.of("cd", "pushd", "chdir", "set-location", "sl", "push-location");
+    private static final Set<String> PUSH = Set.of("pushd", "push-location"), POP = Set.of("popd", "pop-location");
     private static final Set<String> BEFORE_COMMAND = Set.of("{", "then", "do", "else", "elif", "if", "while", "until", "!", "builtin", "command", "time");
 
     // What only shows a file or a list of files: after a cd into a story's state folder these change nothing there.
     private static final Set<String> READERS = Set.of("cat", "head", "tail", "ls", "wc");
 
-    void follow(List<String> words, Path lineStart) {
-        if (back(words)) {
-            g.folders.returnTo(lineStart);
-            return;
+    // The folder each shell of a line is in: a cd in a subshell, in a pipe or in the background leaves the others where they are.
+    static final class Shells {
+        private record State(Path cd, Path list, Path old, List<Path> pushed) {}
+
+        private final Guard g;
+        private final boolean visits; // false: only to see where the line goes, before it is judged
+        private final List<State> outer = new ArrayList<>();
+        private Path list, old; // where the shell was when the list of commands it is in began (a && b &), and before its last cd
+        private List<Path> pushed = new ArrayList<>();
+
+        Shells(Guard g, boolean visits) {
+            this.g = g;
+            this.visits = visits;
+            list = old = g.folders.cd();
         }
-        Path to = target(words);
-        if (to != null) g.folders.enter(to);
+
+        // The signs between two commands
+        void between(String signs) {
+            for (int i = 0; i < signs.length(); i++) {
+                char c = signs.charAt(i);
+                boolean single = (i == 0 || "&|".indexOf(signs.charAt(i - 1)) < 0) && (i + 1 == signs.length() || signs.charAt(i + 1) != '&');
+                if (c == '(') {
+                    outer.add(new State(g.folders.cd(), list, old, new ArrayList<>(pushed)));
+                    list = g.folders.cd();
+                } else if (c == ')' && !outer.isEmpty()) {
+                    State s = outer.remove(outer.size() - 1);
+                    g.folders.returnTo(s.cd());
+                    list = s.list();
+                    old = s.old();
+                    pushed = s.pushed();
+                } else if (c == '&' && single) {
+                    g.folders.returnTo(list);
+                } else if (c == ';' || c == '\n') {
+                    list = g.folders.cd();
+                }
+            }
+        }
+    }
+
+    // One | before or after command n: it runs in a shell of its own
+    static boolean piped(List<String> between, int n) {
+        return PIPE.matcher(between.get(n)).find() || between.get(n + 1).matches("\\|(?!\\|)(?s:.*)");
+    }
+
+    private static final java.util.regex.Pattern PIPE = java.util.regex.Pattern.compile("(?<!\\|)\\|&?\\n*$");
+
+    void follow(List<String> words, Shells shells, boolean piped) {
+        if (piped || words.isEmpty()) return;
+        Path from = g.folders.cd();
+        int i = index(words);
+        String name = i < 0 ? words.get(0) : ShellRules.baseName(words.get(i));
+        if (back(words)) {
+            g.folders.returnTo(shells.old);
+        } else if (name.equals("dirs") && words.contains("-c")) {
+            shells.pushed.clear();
+            return;
+        } else if (POP.contains(name)) {
+            if (shells.pushed.isEmpty()) return;
+            g.folders.returnTo(shells.pushed.remove(shells.pushed.size() - 1));
+        } else if (PUSH.contains(name) && i + 1 == words.size()) { // the last two folders change places
+            if (shells.pushed.isEmpty()) return;
+            g.folders.returnTo(shells.pushed.set(shells.pushed.size() - 1, from));
+        } else {
+            Path to = target(words);
+            if (to == null) return;
+            if (PUSH.contains(name)) shells.pushed.add(from);
+            if (shells.visits) g.folders.enter(to);
+            else g.folders.returnTo(to);
+        }
+        shells.old = from;
     }
 
     private static int index(List<String> words) {

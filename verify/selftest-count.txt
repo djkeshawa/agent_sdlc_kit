@@ -184,4 +184,6 @@
 # A program that writes a file it is given is judged like > on that file, and a command behind uv run like the bare one
 # (ProgramOutputTests, 226 checks, and 10 entries of the must-pass list): 236 checks, 7372 here.
 # Git in its other spellings (GitSpellingTests): 210 refused, asked and free commands, and 12 entries of the must-pass list, 7594 here.
-7594
+# The line as the shell reads it (LineReadingTests): comments, heredocs, the folder after a cd, $PWD, find, xargs, sed and awk, with 18
+# entries of the must-pass list: 140 checks, so 7734 here.
+7734
