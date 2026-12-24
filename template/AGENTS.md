@@ -9,6 +9,10 @@ For `java .agent/Sdlc.java` commands prefer `sh .agent/bin/sdlc` on Unix or
 Read related sources together via the index. Within a role reuse unchanged observations.
 Refresh changed inputs, run every gate and keep exit codes and failures.
 
+Where `.agent/sdlc.yml` sets `workflow.enabled: false`, work in your own way. Only two parts of this
+file hold there: "What this team has learned", and the hard rules on checks, secrets, guardrail
+files, verify and honest reports. No page, story, task, approval or issue key is needed.
+
 ## The flow
 1. QE: `/test-design KEY` -> test scenarios + mind map in Confluence -> a QE lead approves in Jira.
 2. Developer: `/design KEY` -> this team's LLD in Confluence -> a tech lead approves in Jira.

@@ -274,7 +274,7 @@ final class PromptTests {
             List.of(".github/agents/checker.agent.md", "the check is no approval and no gate",
                     "Record nothing and give no verdict: your list is no approval and no gate."),
             List.of(".github/prompts/ticket-check.prompt.md", "the command needs nothing else of the workflow, and keeps its rules where it is in use",
-                    "It needs no Jira, no story, no `task start` and no approved page. Where this repository works by the flow in AGENTS.md, those rules hold: an edit needs its task. With `guard.requireTaskForCodeEdits: false` in .agent/sdlc.yml an edit needs none."),
+                    "It needs no Jira, no story, no `task start` and no approved page. Where this repository works by the flow in AGENTS.md, those rules hold: an edit needs its task. With `workflow.enabled: false` or `guard.requireTaskForCodeEdits: false` in .agent/sdlc.yml an edit needs none."),
             List.of(".github/prompts/ticket-check.prompt.md", "the ticket is a key, a file or its words; with none at hand the command asks",
                     "The ticket is what the user typed after the command: a Jira key, a file, or the ticket's words. If nothing was typed, it is the ticket of this conversation. If there is none, ask for it and wait."),
             List.of(".github/prompts/ticket-check.prompt.md", "a key that cannot be read is no ticket",

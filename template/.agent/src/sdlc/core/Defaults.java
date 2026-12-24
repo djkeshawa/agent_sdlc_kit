@@ -9,6 +9,8 @@ public final class Defaults {
             project:
               name: ""
               team: ""
+            workflow:
+              enabled: true
             jira:
               deployment: cloud
               url: ""
@@ -248,6 +250,15 @@ public final class Defaults {
             paths:
               code: [src/**, "**/src/**"]
               main: ["**/src/main/**"]
+            """;
+
+    // Under the team's own settings, above the ones for every project: nothing asks for a ticket, a page or a task.
+    static final String NO_WORKFLOW = """
+            guard:
+              requireTaskForCodeEdits: false
+            git:
+              branchPattern: ".*"
+              commitPattern: ".*"
             """;
 
     private static final String JVM_TESTS = """

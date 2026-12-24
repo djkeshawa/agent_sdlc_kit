@@ -27,9 +27,22 @@ public final class Gates implements Gate {
     @Override
     public Decision openPullRequest() {
         String story = Work.currentStory();
+        if (!Ctx.cfg.workflow()) {
+            List<String> open = changeProblems();
+            return open.isEmpty() ? Decision.allow() : Decision.deny("the change is not ready for a pull request:\n- " + String.join("\n- ", open));
+        }
         if (story.isEmpty()) return Decision.deny("no story in progress. Pull requests are opened by /feature after the task loops: java .agent/Sdlc.java status");
         List<String> missing = prProblems(story, null);
         return missing.isEmpty() ? Decision.allow() : Decision.deny("the pull request gate is not met yet:\n- " + String.join("\n- ", missing));
+    }
+
+    /** What every pull request needs, with or without the workflow: committed, the build passes, and the rules of check-pr. */
+    public static List<String> changeProblems() {
+        List<String> out = new ArrayList<>();
+        if (!Git.dirtyFiles().isEmpty()) out.add("uncommitted changes: commit or discard them");
+        if (!Verify.current()) out.add("the build was not verified for the current files (java .agent/Sdlc.java verify)");
+        out.addAll(Checks.prFailures(null, true));
+        return out;
     }
 
     public static List<String> prProblems(String story, String title) {

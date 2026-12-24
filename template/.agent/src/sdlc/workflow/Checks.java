@@ -135,7 +135,7 @@ public final class Checks {
         }
         result.check(sdlc.core.BranchRule.ok(branch), "Branch '" + branch + "' matches the naming rule", !sdlc.core.BranchRule.compiles() ? sdlc.core.BranchRule.broken()
                 : "Branch '" + branch + "' does not match the naming rule " + sdlc.core.BranchRule.pattern() + ": make a branch that matches with git switch -c <new-name>");
-        if (title != null) {
+        if (title != null && Ctx.cfg.workflow()) {
             Matcher km = Ctx.cfg.keyPattern().matcher(title);
             result.check(km.find(), "PR title '" + title + "' names a Jira issue of " + Ctx.cfg.projectKeys(),
                     "PR title '" + title + "' names no Jira issue of " + Ctx.cfg.projectKeys() + ": put the issue key in the title");

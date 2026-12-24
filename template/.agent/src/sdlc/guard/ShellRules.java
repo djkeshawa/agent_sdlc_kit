@@ -1193,6 +1193,13 @@ public final class ShellRules {
         return t.length() > 60 ? t.substring(0, 57) + "..." : t;
     }
 
+    /** The path in a file: address, as node reads it: file:x is /x, and on Windows file:///C:/x is C:/x. Another word is given back as it is. */
+    public static String fileAddress(String word, boolean windows) {
+        if (!word.matches("(?is)\\s*file:.*")) return word;
+        String path = word.replace('\\', '/').replaceFirst("(?i)^\\s*file:(//(localhost)?(?=/))?/*", "");
+        return windows && path.matches("(?s)[A-Za-z]:/.*") ? path : "/" + path;
+    }
+
     static String expandHome(String word) {
         return word.startsWith("~") ? System.getProperty("user.home") + word.substring(1) : word;
     }

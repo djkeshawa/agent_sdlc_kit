@@ -360,9 +360,8 @@ example again, corrects what is wrong, with a test, and leaves the rest.
 **When to use it.** When the code is finished and committed. In the flow above, run it before the
 review: a correction after the reviewer's APPROVE needs a new review. It also runs in a project that
 uses nothing else of the workflow, with no Jira, story, task or page. There, set
-`guard.requireTaskForCodeEdits: false`, or the guard refuses the corrections. If the kit's git hooks
-are on, a commit still needs a branch name that fits `git.branchPattern` (`bugfix/PAY-7-free-shipping`) and
-a subject that fits `git.commitPattern` and names an issue: `fix(PAY-7): ship free from 50 EUR`. If the
+[`workflow.enabled: false`](03-configuration.md#workflow-on-or-off), or the guard refuses the
+corrections and the git hooks ask for an issue key in each branch name and commit. If the
 change is on a protected branch such as `main`, the session first makes a branch from it with
 `git switch -c`, so the change comes along.
 

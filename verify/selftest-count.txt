@@ -163,4 +163,14 @@
 # The ticket check: the rules of its command and its agent, both generated for every program from sources with either line end, and
 # its steps in a project without the workflow: 49 checks. The effort of an agent in Claude Code and Codex: 14 checks,
 # so 6700 not as root and 6697 here.
-6697
+# The value of an option of java, python or node does not hide the script behind it, and a committed program still runs with its
+# options: 51 checks, so 6751 not as root and 6748 here.
+# workflow.enabled: false (AloneTests), and a new test file inside the scope run by its name (3 entries of the must-pass list):
+# 35 checks, so 6786 not as root and 6783 here.
+# What a separate tester found: links on the way to a new test, other spellings of the setting, doctor, status, config check and the
+# hooks without the workflow, more options that hide a script: 46 checks, so 6832 not as root and 6829 here.
+# Its second look: the team's own branch rule without the workflow, every value option of node 26, tests that notice a broken rule:
+# 24 checks, so 6856 not as root and 6853 here.
+# Its last points: file: addresses without a slash, nodejs, status with the team's own rule, tasks create and task finish without the
+# workflow, and the drive of a file: address on Windows: 9 checks, so 6865 not as root and 6862 here.
+6862

@@ -7,7 +7,7 @@ tools: ['agent', 'read', 'search', 'edit', 'execute']
 ---
 
 Have a fresh agent check the change on this branch against its ticket, then go through its list.
-It needs no Jira, no story, no `task start` and no approved page. Where this repository works by the flow in AGENTS.md, those rules hold: an edit needs its task. With `guard.requireTaskForCodeEdits: false` in .agent/sdlc.yml an edit needs none.
+It needs no Jira, no story, no `task start` and no approved page. Where this repository works by the flow in AGENTS.md, those rules hold: an edit needs its task. With `workflow.enabled: false` or `guard.requireTaskForCodeEdits: false` in .agent/sdlc.yml an edit needs none.
 If the guard or a git hook refuses a step and its answer names a way that needs no approval, take that way. After any other refusal report its words as they are, do not work around it, and still finish the rest of the list.
 Never make up an issue key: if a commit needs one and you know none, ask.
 If the change is on a protected branch (`git.protectedBranches`), run `git switch -c <name>` before the first edit or commit: a branch from HEAD keeps the change. The base commit stays the one of step 3.

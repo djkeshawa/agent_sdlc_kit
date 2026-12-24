@@ -95,6 +95,12 @@ public final class Config {
         Map<String, Object> merged = new LinkedHashMap<>(defaults);
         merge(merged, org);
         merge(merged, user);
+        if (!new Config(merged).workflow()) {
+            merged = new LinkedHashMap<>(defaults);
+            merge(merged, asMap(Yaml.parse(Defaults.NO_WORKFLOW), "defaults"));
+            merge(merged, org);
+            merge(merged, user);
+        }
         // the stack shown and used is the one whose preset applies, not an empty stack: of sdlc.yml that left org.yml's
         merged.put("stack", stack);
         return new Config(merged);
@@ -220,6 +226,29 @@ public final class Config {
     public boolean cloud() { return !str("jira.deployment", "cloud").toLowerCase().matches("datacenter|data-center|server|dc"); }
     public String baseBranch() { return str("delivery.baseBranch", "develop"); }
     public List<String> projectKeys() { return list("jira.projectKeys"); }
+    /** Tickets, approved pages, tasks and reviews. Only a plain no switches them off: a value nobody can read keeps every rule. */
+    public boolean workflow() { return !str("workflow.enabled", "true").matches("(?i)false|no|off"); }
+    public boolean codeNeedsTask() { return workflow() && bool("guard.requireTaskForCodeEdits", true); }
+    /** What to do on a protected branch: a name git.branchPattern takes, or the rule itself where no name is known without a ticket. */
+    public String ownBranch(String from) {
+        if (workflow()) return "git switch -c feature/<KEY>-short-name" + from;
+        if (!valid("git.branchPattern")) return "git.branchPattern in .agent/sdlc.yml is not a valid regular expression, so no name fits it until a person corrects it";
+        return plainBranch() ? "git switch -c feature/short-name" + from : "git switch -c <name>" + from + ", with a name that matches git.branchPattern " + str("git.branchPattern");
+    }
+
+    /** Without the workflow, whether a branch without an issue key may be called feature/short-name. */
+    boolean plainBranch() {
+        return !workflow() && valid("git.branchPattern") && "feature/short-name".matches(str("git.branchPattern", ".*"));
+    }
+
+    private boolean valid(String pattern) {
+        try {
+            Pattern.compile(str(pattern));
+            return true;
+        } catch (java.util.regex.PatternSyntaxException e) {
+            return false;
+        }
+    }
     public boolean reviewEachTask() { return str("loops.review.each", "story").equals("task"); }
 
     public String verifyCommand() {
@@ -277,6 +306,20 @@ public final class Config {
 
     public List<String> problems() {
         List<String> p = effortProblems();
+        boolean named = root.get("workflow") instanceof Map<?, ?> w && w.keySet().equals(java.util.Set.of("enabled")) && !root.containsKey("workflow.enabled");
+        if (!named || !str("workflow.enabled").matches("(?i)true|yes|on|false|no|off")) p.add("workflow must be written as two lines, `workflow:` and below it `  enabled: true` or `  enabled: false`;"
+                + " as it stands the workflow is " + (workflow() ? "on" : "off"));
+        if (!workflow() && bool("lanes.enabled", false)) p.add("lanes.enabled needs the workflow: with workflow.enabled: false no LLD can allow a contract change, so every one is refused");
+        if (workflow()) workflowProblems(p);
+        for (String line : list("paths.fullRoute")) if (!bracesClose(line)) p.add("paths.fullRoute: the braces of " + line + " do not match, so no file name can be compared with it");
+        if (!str("guard.unattended", "auto").matches("auto|always|never")) p.add("guard.unattended must be auto, always or never");
+        for (String re : List.of("git.branchPattern", "git.commitPattern")) {
+            if (!valid(re)) p.add(re + " is not a valid regular expression");
+        }
+        return p;
+    }
+
+    private void workflowProblems(List<String> p) {
         if (projectKeys().isEmpty()) p.add("jira.projectKeys is empty (e.g. [PAY])");
         if (str("jira.url").isBlank()) p.add("jira.url is empty");
         if (str("confluence.url").isBlank()) p.add("confluence.url is empty");
@@ -296,21 +339,11 @@ public final class Config {
         List<String> twice = small.stream().filter(t -> onePage.stream().anyMatch(t::equalsIgnoreCase)).toList();
         if (!twice.isEmpty()) p.add("gates.onePage and gates.onePageSmall both name " + twice + ": a type takes the one page always (onePage) or only while the job is small (onePageSmall)."
                 + " Take it out of one of them.");
-        for (String line : list("paths.fullRoute")) if (!bracesClose(line)) p.add("paths.fullRoute: the braces of " + line + " do not match, so no file name can be compared with it");
-        if (!str("guard.unattended", "auto").matches("auto|always|never")) p.add("guard.unattended must be auto, always or never");
         int min = num("loops.review.min", 1), max = num("loops.review.max", 3);
         if (min < 1 || max < min) p.add("loops.review: need 1 <= min <= max");
         if (!str("loops.review.each", "story").matches("story|task")) p.add("loops.review.each must be story or task");
         if (!str("delivery.qa").matches("auto|always|never")) p.add("delivery.qa must be auto, always or never");
         if (!str("loops.time.maxMinutes", "0").matches("[0-9]{1,6}")) p.add("loops.time.maxMinutes must be a whole number of minutes, 0 for no time budget");
-        for (String re : List.of("git.branchPattern", "git.commitPattern")) {
-            try {
-                java.util.regex.Pattern.compile(str(re));
-            } catch (RuntimeException e) {
-                p.add(re + " is not a valid regular expression");
-            }
-        }
-        return p;
     }
 
     private static boolean bracesClose(String glob) {

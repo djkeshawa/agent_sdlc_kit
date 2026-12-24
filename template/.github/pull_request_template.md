@@ -1,3 +1,4 @@
+<!-- With workflow.enabled: false in .agent/sdlc.yml there is no story, LLD, test design, trace or review round: leave those lines out. -->
 ## PROJ-000: <summary>
 
 **Story:** PROJ-000   **Tasks:** PROJ-001, PROJ-002

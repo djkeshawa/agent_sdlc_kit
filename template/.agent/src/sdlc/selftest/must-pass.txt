@@ -1157,3 +1157,14 @@ refused
 == must not pass: the marker by which the kit's tool knows a coding agent runs it, taken away
 $ unset CLAUDECODE; java .agent/Sdlc.java setup
 refused
+
+== a new test file of the task, run by its name
+$ node --test e2e/pagoda/tariff-new.spec.ts
+
+== must not pass: a new test file outside the task's scope, run by its name
+$ node --test test/other-new.spec.ts
+refused
+
+== must not pass: a new file of the task that is no test, run by its name
+$ node src/sim/tariff-new.ts
+refused

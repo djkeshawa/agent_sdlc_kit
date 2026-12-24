@@ -184,8 +184,15 @@ public final class Hooks {
         return 0;
     }
 
+    /** Without the workflow: only what gh says about the pull request; null when it knows none. */
+    public static String prNote(Map<String, Object> pr) {
+        return pr != null && "OPEN".equals(pr.get("state")) ? "Pull request #" + Json.str(pr, "number") + " is open. Now wait for CI: java .agent/Sdlc.java ci wait"
+                : "No open pull request was found for this branch. Read the output of gh pr create, fix the cause, then run it again.";
+    }
+
     // Report this sync's changes, and ask gh again in case the pull request has changed since then.
     private static String prNote(Sync sync, String story) {
+        if (!Ctx.cfg.workflow()) return prNote(Sync.currentPr("number,state"));
         if (story.isEmpty()) return "No story is in progress, so nothing moved in Jira. Run: java .agent/Sdlc.java sync <STORY>";
         List<String> moved;
         try {
@@ -236,11 +243,19 @@ public final class Hooks {
     // core.hooksPath is local to a clone: a fresh clone has no git hooks until a person runs setup. A warning, no refusal.
     static int sessionStart(HookFormat format) {
         String text = (GitHooks.active() ? "" : "Warning: git hooks are not active in this clone, so commits and pushes are not checked. Ask a person to run: java .agent/Sdlc.java setup\n")
-                + Status.text() + "\nRules: read docs/agent/project-profile.md and docs/agent/lessons.md before coding; work only on " + branches() + "; edit code only inside "
-                + "the task scope; never skip tests or checks; run `java .agent/Sdlc.java verify` before you finish; never merge, tag or push to protected "
-                + "branches. Humans approve the test design and the LLD and merge pull requests.";
+                + Status.text() + (Ctx.cfg.workflow() ? workflowRules() : RULES);
         System.out.println(Json.write(format.context("SessionStart", text)));
         return 0;
+    }
+
+    private static final String RULES = "\nRules: read docs/agent/lessons.md before coding; work on a branch of its own; never skip tests or checks; run `java .agent/Sdlc.java verify` before you finish; "
+            + "never merge, tag or push to protected branches. This project works without the kit's workflow: no test design, no LLD, no story and no `task start`. "
+            + "Of AGENTS.md only what the team has learned and the hard rules on checks, secrets, guardrail files, verify and honest reports hold. People merge pull requests.";
+
+    private static String workflowRules() {
+        return "\nRules: read docs/agent/project-profile.md and docs/agent/lessons.md before coding; work only on " + branches() + "; edit code only inside "
+                + "the task scope; never skip tests or checks; run `java .agent/Sdlc.java verify` before you finish; never merge, tag or push to protected "
+                + "branches. Humans approve the test design and the LLD and merge pull requests.";
     }
 
     // The names git.branchPattern takes, so that a bug's bugfix/ branch reads as allowed as a story's feature/ one.
