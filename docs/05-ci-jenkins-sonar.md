@@ -304,7 +304,10 @@ Not confirmed on a real host yet:
 5. Edit the lines marked `EDIT` in the `tests` job: the set-up step, the test command, and where
    its reports are. Every step of `tests` that runs a command, and the upload, keeps the
    condition that waits for `SDLC_IMAGE` (`!endsWith(env.SDLC_IMAGE, format(...))`); a step you
-   add copies it, and a condition of your own is joined to it with `&&`.
+   add copies it, and a condition of your own is joined to it with `&&` inside the same `${{ }}`:
+   `${{ github.event.pull_request.draft == false && !endsWith(...) }}`. With text outside the
+   braces, as in `${{ ... }} && !endsWith(...)`, or with the braces in a `|` block, whose line
+   break is such text, GitHub takes the condition as always true, and the check refuses it.
 
    | Build | Test command | Reports |
    | --- | --- | --- |
@@ -342,7 +345,8 @@ gives the same result). For the rest of the file it checks:
   and reads the note as part of the name; put the note on a line of its own. No line break but
   `\n` or `\r\n` (no carriage return alone, and no NEL, LS or PS). And no line `---` or `...`,
   also not inside a block: the check's reader drops such a line, where GitHub ends the document
-  (at the start of a line) or keeps it as a line of the block's text;
+  (at the start of a line) or keeps it as a line of the block's text. One line `---` before the
+  first key, as yamllint asks for, is allowed;
 - the file's text as written, comments too, is searched, and each name found is looked up where
   the check's reader puts it: no secret (`secrets`, in any case) anywhere, and no whole `github`
   context in a `${{ }}` (read to its end as GitHub reads it, over lines) or on an `if:` line; the
@@ -351,10 +355,10 @@ gives the same result). For the rest of the file it checks:
   in no comment, and in the report job only on that line, as its key, and in its `runs-on`; the
   pull request's text or title (`pull_request.body`, `pull_request.title`, in any case) only as
   the value of a variable of the `env:` of the workflow, of a job or of a step (not an `env:`
-  under a `with:`, a container or a service); and the event read only as the last rule below
-  allows. A name in a comment, on a line the reader drops, or in a value it reads otherwise than
-  GitHub is refused, with its line: reword the comment. The word GitHub in a comment is not such
-  a name;
+  under a `with:`, a container or a service), or in the `if:` of a job or a step; and the event
+  read only as the last rule below allows. A name in a comment, on a line the reader drops, or in
+  a value it reads otherwise than GitHub is refused, with its line: reword the comment. The word
+  GitHub in a comment is not such a name;
 - it runs on `pull_request` only, never on `pull_request_target`;
 - the token is `contents: read` and nothing more, and no job asks for more than read;
 - the workflow's `env:` holds `SDLC_IMAGE` only, pinned by a `sha256` digest, and no `defaults:`;
@@ -373,8 +377,10 @@ gives the same result). For the rest of the file it checks:
 - every action is pinned by a full commit id, with its version in a comment (`# v6`,
   `# v6.3` or `# v6.3.0`);
 - no `run:` script holds a `${{ }}` expression, and the pull request's text or title reaches a
-  step only as the value of a variable of the `env:` of the workflow, a job or a step. Anywhere
-  else (a `with:`, an `if:`, a name) an expression reads of the event only
+  step only as the value of a variable of the `env:` of the workflow, a job or a step. The `if:`
+  of a job or a step may read any value of `github.event.pull_request` by its name, as GitHub
+  only evaluates it: `github.event.pull_request.head.repo.full_name == github.repository` skips
+  forks. Anywhere else (a `with:`, a name) an expression reads of the event only
   `github.event.action`, `github.event.number`, and of `github.event.pull_request` only
   `number`, `draft`, `head.sha`, `base.sha`, `base.ref` and `labels.*.name`, by these names:
   no index (`github.event['pull_request'].title`), no `*` but in `labels.*.name`, and not the

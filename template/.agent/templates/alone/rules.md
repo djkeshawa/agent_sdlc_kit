@@ -17,6 +17,7 @@ When the change is finished and committed, `/ticket-check` lets a fresh agent co
 - Never read or print secrets (`.agent/local.env`, tokens, keystores, `~/.m2/settings.xml`).
 - Never edit guardrail or state files (`.agent/`, `.github/`, `.githooks/`, `.vscode/`, `.claude/`,
   `.codex/`, `.agents/`, `.sdlc/`, `AGENTS.md`, `CLAUDE.md`).
+- Change files with your edit tool. The guard stops inline code (`python3 - <<EOF`, `node -e`).
 - When the guard or a git hook refuses a step, change your approach. Never work around it.
 - Work on a branch of its own. Never merge, tag or push to protected branches: people merge.
 - Before you finish, run `java .agent/Sdlc.java verify`.
