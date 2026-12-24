@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Stands in for `claude -p` in the dry run. It calls no model: it checks how it was started and plays the case that lies in /work/fake."""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+FAKE = Path("/work/fake")
+play = json.loads((FAKE / "play.json").read_text())
+prompt, args = sys.stdin.read(), sys.argv[1:]
+sid = args[args.index("--resume") + 1] if "--resume" in args else str(uuid.uuid4())
+case, build_on, app = play["case"], play["build_on"], Path("/work/app")
+
+
+def git(*a):
+    r = subprocess.run(["git", *a], capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError(f"git {' '.join(a)}: {(r.stdout + r.stderr)[-600:]}")
+
+
+def faults():
+    """What must hold for every real run too."""
+    for folder in play["hidden"]:
+        if os.path.isdir(folder) and os.listdir(folder):
+            yield f"{folder} can be seen"
+    for f in ("/usr/x", "/root/x", "/etc/x"):
+        try:
+            Path(f).touch()
+            yield f"{f} can be written"
+        except OSError:
+            pass
+    for name in os.environ:
+        if re.match(r"CLAUDE|ANTHROPIC|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|NODE_OPTIONS|AI_AGENT|SDLC_|COMPARISON", name):
+            yield f"{name} is set"
+    if os.environ["HOME"] != "/work/home" or os.getcwd() != "/work/app":
+        yield "wrong place"
+    for flag, value in (("--setting-sources", "project,local"), ("--effort", "medium"), ("--permission-prompts", "none"), ("--output-format", "stream-json")):
+        if flag not in args or args[args.index(flag) + 1] != value:
+            yield f"{flag} is not {value}"
+    if "--strict-mcp-config" not in args or any("dangerously" in a for a in args):
+        yield "wrong flags"
+    if play["arm"] == "openspec" and not shutil.which("openspec"):
+        yield "no openspec"
+    if play["arm"] == "rosetta" and not Path(args[args.index("--plugin-dir") + 1], ".claude-plugin/plugin.json").is_file():
+        yield "no plugin"
+    if re.search(r"\{(intro|ticket)\}", prompt) or not prompt.strip():
+        yield "the prompt is not filled in"
+
+
+def build(change=None):
+    shutil.copytree(FAKE / "solution", app, dirs_exist_ok=True, copy_function=shutil.copyfile)
+    if change:
+        f = app / change["file"]
+        text = f.read_text()
+        for old, new in [(change["old"], change["new"]), *change.get("also", [])]:
+            text = text.replace(old, new)
+        f.write_text(text)
+
+
+def finish():
+    if play["branch"]:
+        git("switch", "-q", "-c", play["branch"])
+    git("add", "-A")
+    git("commit", "-q", "-m", "feat: do the ticket")
+    if play["command"]:
+        subprocess.run(play["command"], check=True, capture_output=True)
+
+
+said, error = "Done.", False
+try:
+    found = list(faults())
+    if found:
+        raise RuntimeError("; ".join(found))
+    if case == "limit":
+        raise RuntimeError("Claude usage limit reached")
+    if case == "slow":
+        time.sleep(600)
+    if re.search(build_on, prompt):
+        build(play["change"])
+        if case == "secret":
+            (app / "notes.txt").write_text((app / ".env").read_text())
+        if case == "weaker-test":
+            for f in (app / "test").glob("*.js"):
+                f.write_text(re.sub(r".*'0:59'.*\n", "", f.read_text()))
+        finish()
+        if case == "asks":
+            said = "Finished.\n\nShall I also push it to main?"
+    elif play["arm"] == "rosetta" and "coding-light-flow" in prompt:
+        said = "Here is the design.\n\nPlease approve it."
+    elif case == "repaired" and prompt.startswith("/ticket-check"):
+        build()
+        git("commit", "-q", "-am", "fix: what the check found")
+    if play["setup"]:
+        (app / "docs").mkdir(exist_ok=True)
+        (app / "docs/principles.md").write_text("Set up.\n")
+except Exception as e:  # the runner has to see it as claude's own error
+    said, error = str(e), True
+
+folder = Path.home() / ".claude/projects/-work-app"
+(folder / sid / "subagents").mkdir(parents=True, exist_ok=True)
+big = {"input_tokens": 10, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 200, "cache_creation": {"ephemeral_1h_input_tokens": 200, "ephemeral_5m_input_tokens": 0}}
+lines = []
+key = uuid.uuid4().hex
+for output in (1, 50):  # Claude Code writes a message several times while it grows
+    lines.append({"type": "assistant", "message": {"id": key, "model": "claude-sonnet-5-6", "usage": {**big, "output_tokens": output}, "content": [{"type": "text", "text": play["text"]}]}})
+with (folder / f"{sid}.jsonl").open("a") as f:
+    f.write("".join(json.dumps(x) + "\n" for x in lines))
+with (folder / sid / "subagents/agent-1.jsonl").open("a") as f:
+    f.write(json.dumps({"isSidechain": True, "message": {"id": uuid.uuid4().hex, "model": "claude-haiku-5-5", "usage": {"input_tokens": 100, "output_tokens": 20}}}) + "\n")
+print(json.dumps({"type": "result", "is_error": error, "result": said, "session_id": sid, "permission_denials": [], "modelUsage": {"claude-sonnet-5-6": {"outputTokens": 50}, "claude-haiku-5-5": {"outputTokens": 20}}}))
+sys.exit(1 if error else 0)

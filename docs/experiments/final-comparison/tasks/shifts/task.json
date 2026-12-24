@@ -1,0 +1,2 @@
+{"title": "Paid hours of the night shifts", "lang": "node", "kind": "ticket", "product": ["src/", "test/"],
+ "checks": ["day-shift", "break-over-six", "no-break-at-six", "clocks-forward", "clocks-back", "break-by-real-hours", "week-of-start", "iso-year", "quarter-half-up", "round-each-shift", "cancelled", "repeated-hour-start", "repeated-hour-end", "order", "input-untouched", "old-tests"]}

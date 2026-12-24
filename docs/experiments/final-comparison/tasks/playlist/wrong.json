@@ -1,0 +1,7 @@
+[
+ {"name": "minutes-not-padded", "file": "src/playlist.js", "old": "${hours}:${two(minutes)}", "new": "${hours}:${minutes}", "fails": ["an-hour", "long", "describe"]},
+ {"name": "over-an-hour-only", "file": "src/playlist.js", "old": "hours > 0 ?", "new": "seconds > 3600 ?", "fails": ["an-hour"]},
+ {"name": "sum-forgotten", "file": "src/playlist.js", "old": "sum + song.seconds", "new": "song.seconds", "fails": ["describe"]},
+ {"name": "ten-minutes-as-an-hour", "file": "src/playlist.js", "old": "hours > 0 ?", "new": "minutes > 9 ?", "fails": ["an-hour", "describe", "long", "under-an-hour"]},
+ {"name": "always-two-digits", "file": "src/playlist.js", "old": ": `${minutes}:", "new": ": `${two(minutes)}:", "fails": ["old-tests", "zero"]}
+]

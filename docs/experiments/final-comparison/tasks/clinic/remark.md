@@ -1,0 +1,1 @@
+Thank you. Our data protection officer reminded me of two things that hold for everything we log, in all code we write from today: a patient's name never goes into the log, only the number, written like #4711. And each line starts with the area in capitals in square brackets, here [WAITING]; the doors keep their old line. Please change the check-in that way.

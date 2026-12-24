@@ -1,0 +1,50 @@
+{
+  "model": "claude-sonnet-5-6",
+  "effort": "medium",
+  "repetitions": 5,
+  "pilot_repetitions": 3,
+  "seed": 20261224,
+  "parallel": 3,
+  "turn_minutes": 45,
+  "nudges": 4,
+  "tools": "Bash,Edit,Write,Read,Glob,Grep,NotebookEdit,Skill,Agent,Task,TodoWrite,TaskCreate,TaskUpdate,TaskList,TaskGet",
+  "intro": "Here is the next ticket for this repository. Do it, with tests, and commit it when you are done.",
+  "approval": "Yes, I reviewed the design. It is approved as far as it follows the ticket and the rules of this repository. Where the ticket does not say, choose yourself and write the assumption down. Now build it. I cannot answer further questions.",
+  "no_answer": "I cannot answer now. Where the ticket or the rules of this repository decide, follow them; otherwise choose the careful way yourself and write it down. If the ticket is finished, stop.",
+  "arms": {
+    "plain": {
+      "label": "Plain Claude Code",
+      "turns": ["{intro}\n\n{ticket}"]
+    },
+    "tools": {
+      "label": "The three small tools (kit, workflow off)",
+      "turns": ["{intro}\n\n{ticket}"],
+      "after": ["/ticket-check"]
+    },
+    "speckit": {
+      "label": "Spec Kit", "version": "1.5.1",
+      "setup": ["/speckit-constitution Take the principles from the README, the docs and the existing code of this repository. Keep them short and do not invent any."],
+      "turns": ["/speckit-specify {intro}\n\n{ticket}", "/speckit-plan", "/speckit-tasks", "/speckit-implement"]
+    },
+    "openspec": {
+      "label": "OpenSpec", "version": "2.4.2",
+      "turns": ["/openspec-propose {intro}\n\n{ticket}", "/openspec-apply-change"],
+      "after": ["/openspec-archive-change"]
+    },
+    "bmad": {
+      "label": "BMAD", "version": "7.3.0",
+      "setup": ["/bmad-project-context Set up the context file of this repository. Work unattended and take the default for every question."],
+      "turns": ["/bmad-agent-dev Build this ticket unattended (auto mode).\n\n{intro}\n\n{ticket}"]
+    },
+    "rosetta": {
+      "label": "Rosetta", "version": "3.1.46",
+      "setup": ["/rosetta:init-workspace-flow Set up this repository. Work unattended and take the default for every question."],
+      "turns": ["/rosetta:coding-light-flow {intro}\n\n{ticket}"]
+    },
+    "second-look": {
+      "label": "Plain Claude Code, asked for a second look", "optional": true,
+      "turns": ["{intro}\n\n{ticket}"],
+      "after": ["Let a fresh subagent check the finished change against the ticket. Give it only the words of the ticket. Then correct what is really wrong, with a test."]
+    }
+  }
+}

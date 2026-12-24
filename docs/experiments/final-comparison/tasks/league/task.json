@@ -1,0 +1,2 @@
+{"title": "The league table", "lang": "java", "kind": "ticket", "product": ["src/"],
+ "checks": ["points", "deduction", "negative", "head-to-head-points", "head-to-head-difference", "mini-table-of-three", "restart-for-the-rest", "overall-difference", "goals-scored", "name-last", "walkover", "abandoned", "abandoned-only", "input-untouched", "old-code"]}

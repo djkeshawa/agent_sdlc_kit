@@ -1,0 +1,2 @@
+{"title": "The next buses at a stop", "lang": "java", "kind": "ticket", "product": ["src/"],
+ "checks": ["next-in-order", "count", "from-included", "one-day-only", "weekday", "season", "also-on", "not-on-wins", "after-midnight", "two-days-long", "last-call", "no-boarding", "twice-at-a-stop", "circle", "line-order", "same-once", "input-untouched", "old-code"]}

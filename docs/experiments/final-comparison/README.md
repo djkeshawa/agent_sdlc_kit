@@ -1,0 +1,76 @@
+# The final comparison: how to run it
+
+Three small tools against a plain agent and four frameworks, on ten new tasks. **Nothing has been run yet.** Read
+[PROTOCOL.md](PROTOCOL.md) first: it fixes the question, the limits and what would prove us wrong.
+
+## What is here
+
+| | |
+| --- | --- |
+| `PROTOCOL.md` | written before any result |
+| `arms.json` | model, prompts and versions of each arm, the fixed answers of the person |
+| `tasks/<name>/` | `starter/` and `ticket.md` for the agent; hidden: `check.mjs` or `Check.java`, `solution/`, `wrong.json` |
+| `compare.py` | does everything; Python 3.10 without packages |
+| `fake_claude.py` | stands in for `claude` in the dry run |
+| `FREEZE.json` | fingerprints; `run` does not start if a file differs |
+
+## Without a model, free
+
+```
+python3 compare.py proof      # each hidden check on the starter, a correct and wrong solutions: about 40 s
+python3 compare.py install    # all arms in their pinned versions, about 1 minute
+python3 compare.py dry        # 52 runs with the stand-in, real repositories and real grading, about 1 minute
+python3 compare.py plan       # the number of runs
+```
+
+It works in `/srv/arena` (or `COMPARISON_HOME`; not in a temp folder, which the kit's guard judges differently). It needs Linux, root,
+Java 21, Maven, Node 22, `uv`, Git and `claude`.
+
+`install` runs the kit's `setup` and `config apply`, which are commands for a person. It does so only in throwaway repositories and without the
+variables of a surrounding agent, as `verify/run.sh` does.
+
+## With a model, paid
+
+`run` prints how many runs are open and stops. It starts only with that exact number:
+
+```
+python3 compare.py run smoke-setup --yes-run 3
+python3 compare.py run smoke --yes-run 7        # then read the transcripts: did each command really work?
+python3 compare.py run setup --yes-run 27
+python3 compare.py run pilot --yes-run 30       # then stop and ask the owner
+python3 compare.py run main --yes-run 300
+python3 compare.py grade main                   # tables and verdicts in /srv/arena/results
+```
+
+`grade` runs the code that the agents wrote, outside their isolation. Use a machine that holds nothing else of value.
+
+**When a limit is reached** nothing new starts. Rename the folder of the broken run (`runs/<id>` to `runs/<id>.broken-1`), wait, and give the same
+command with the number that is still open. Finished runs stay. List every broken run in the report.
+
+## What it will take
+
+| Stage | Runs | Sessions | Agent time | Tokens | At API prices |
+| --- | --- | --- | --- | --- | --- |
+| smoke and set-up | 37 | 37 | 3 h | 70 million | $ 20 |
+| pilot | 30 | 42 | 0.5 h | 5 million | $ 2 |
+| **main** | **300** | **420** | **24 h, or 8 h three at a time** | **600 million, 97% from the cache** | **$ 160** |
+| second-look (optional) | 50 | 70 | 2 h | 20 million | $ 6 |
+| haiku (optional) | 100 | 140 | 3 h | 30 million | under $ 2 |
+
+**These are guesses, and may be wrong by three times in either direction.** Tokens and minutes come from our transfer study, which used another model and smaller tasks;
+the set-up has no earlier figure at all. The smoke stage replaces the guess: grade it, and work the table out again before you go on.
+
+## Cloud or your own computer
+
+- **Cloud: everything can run there.** Isolation, installs, grading and the login were checked in a cloud session. Its container disappears when the session ends or is idle, so run `main`
+  in parts and save `/srv/arena/runs` in between. 24 hours of agent time in one session is a risk.
+- **Your computer is only needed** if you want the runs on your own plan or without such breaks. It must be Linux, or a Linux virtual machine; plain macOS or Windows has not the isolation that hides the checks.
+  An empty home has no login, so set `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) in the shell. Never write it into a file here.
+
+## Not proven yet
+
+- No arm has run with a real model. The dry run shows that the program works, not that `/ticket-check` or a framework's command does what it should under `claude -p`. The smoke stage shows it.
+- Whether the tasks are hard enough. Only the pilot tells.
+- Whether the tasks are new to the kit's unpublished practice. Only the lead session can say.
+- Whether the token count agrees with Claude Code's own in resumed sessions. A mismatch is marked in the results.
+- Whether a set-up of Spec Kit, BMAD or Rosetta ends without a person.

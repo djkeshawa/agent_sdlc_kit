@@ -1,0 +1,2 @@
+{"title": "Import members from a CSV file", "lang": "node", "kind": "ticket", "product": ["src/", "test/"],
+ "checks": ["adds", "header-order", "header-case", "unknown-column", "quoted", "newline-in-field", "bom-crlf", "blank-lines", "same-email", "twice-in-file", "empty-keeps", "updated-counts-changes", "name-optional-for-known", "error-lines", "error-line-after-newline", "all-or-nothing", "input-untouched", "order", "old-tests"]}
