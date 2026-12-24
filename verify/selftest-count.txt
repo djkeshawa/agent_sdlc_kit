@@ -180,4 +180,6 @@
 # The shipped texts there and back, line ends and the model line of a source, a short text of one line: 3 checks, 6942 here.
 # The check of the pull request workflow takes a team's plain edits (a skip of forks, bots or titles in an if:, a trigger on one line, a comment
 # after steps:, a first line ---) and refuses a wait with text outside its braces: 16 checks, 6958 here.
-6958
+# The files a verify stands for: tracked files and packages named build, out, dist, target or coverage, a changed build file at Stop, the pushed
+# commit against the files the build read, and no print where git gives no answer: 25 checks, 6983 here.
+6983

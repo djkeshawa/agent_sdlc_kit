@@ -12,6 +12,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Predicate;
 
 import sdlc.core.Console;
 import sdlc.core.Ctx;
@@ -26,8 +27,9 @@ import sdlc.util.Glob;
 import sdlc.util.Proc;
 
 public final class Verify {
-    private static final List<String> IGNORE = List.of(".sdlc/**", ".agent/.build/**", "**/target/**", "**/build/**", "**/.gradle/**", "**/out/**",
-            "**/node_modules/**", "**/dist/**", "**/coverage/**", "**/.next/**", ".idea/**", "**/*.log", "**/*.iml");
+    private static final List<String> IGNORE = List.of(".sdlc/**", ".agent/.build/**", "**/.gradle/**", "**/node_modules/**", "**/.next/**", ".idea/**",
+            "**/*.log", "**/*.iml");
+    private static final List<String> OUTPUT = List.of("**/target/**", "**/build/**", "**/out/**", "**/dist/**", "**/coverage/**");
 
     private Verify() {}
 
@@ -42,6 +44,8 @@ public final class Verify {
         if (!broken.isEmpty())
             return Console.TERMINAL.fail("[sdlc] VERIFY REFUSED: locked acceptance tests changed: " + broken + ". Restore them (git checkout -- <file>); QE changes and re-locks a wrong test.");
         String before = fingerprint();
+        if (before.isEmpty()) return Console.TERMINAL.fail("[sdlc] VERIFY REFUSED: git could not read all files of the project in time, so it is not known what the build reads. "
+                + "A link to a pipe or a device, or a slow disk, does this: see what `git hash-object` hangs on.");
         System.out.println("[sdlc] running: " + cmd);
         int code = Proc.shell(Ctx.root, cmd);
         if (code == 0) {
@@ -73,7 +77,8 @@ public final class Verify {
         return code;
     }
 
-    private static final String CHANGED = "[sdlc] files changed while the build ran; run verify again.";
+    private static final String CHANGED = "[sdlc] files changed while the build ran; run verify again. "
+            + "If the build itself writes them, name that path in .gitignore (files git does not track) or verify.ignore.";
     private static final int PROOF_SECONDS = 300;
 
     static boolean onePage(String story) {
@@ -211,32 +216,64 @@ public final class Verify {
 
     // Keep the raw bytes Git holds. A name that is no UTF-8, or that this locale cannot spell
     // (LANG=C), is hashed by git like any other. A name git cannot hash gets a fixed mark, so unchanged files give the same print.
+    // Empty where git gave no answer for a file (it ran out of time): no build matches that.
     public static String fingerprint() {
-        List<String> ignore = new ArrayList<>(IGNORE);
-        ignore.addAll(Ctx.cfg.list("verify.ignore"));
+        Predicate<String> output = output();
         // Keep Git's skip-worktree flag so one missing path never makes us stat the entire checkout.
         Map<byte[], Boolean> names = new TreeMap<>(Arrays::compareUnsigned);
         Proc.Raw files = Proc.raw(Ctx.root, null, 120, "git", "ls-files", "-z", "-t", "-s", "-d", "-o", "--exclude-standard");
         if (files.code() == 0) {
-            GitQuote.each(files.out(), entry -> listed(names, entry, entry[0], 2));
+            GitQuote.each(files.out(), entry -> listed(names, entry, entry[0], 2, output));
         } else {
             // The combined reply may exceed the output limit even when each individual list fits.
             // Without tags every tracked path is a possible sparse gap.
-            GitQuote.each(Proc.raw(Ctx.root, null, 120, "git", "ls-files", "-z", "-s").out(), entry -> listed(names, entry, 'S', 0));
-            GitQuote.each(Proc.raw(Ctx.root, null, 120, "git", "ls-files", "-z", "-o", "--exclude-standard").out(), name -> listed(names, name, '?', 0));
+            GitQuote.each(Proc.raw(Ctx.root, null, 120, "git", "ls-files", "-z", "-s").out(), entry -> listed(names, entry, 'S', 0, output));
+            GitQuote.each(Proc.raw(Ctx.root, null, 120, "git", "ls-files", "-z", "-o", "--exclude-standard").out(), name -> listed(names, name, '?', 0, output));
             GitQuote.each(Proc.raw(Ctx.root, null, 120, "git", "ls-files", "-z", "-d").out(), names::remove);
         }
-        var ignored = Glob.matching(ignore);
+        var ignored = ignored();
         names.keySet().removeIf(name -> ignored.test(GitQuote.name(name)));
         return names.isEmpty() ? Digests.sha256("\n") : hashes(names);
+    }
+
+    // Each is for one scan, as Glob.matching is.
+    private static Predicate<String> ignored() {
+        List<String> ignore = new ArrayList<>(IGNORE);
+        ignore.addAll(Ctx.cfg.list("verify.ignore"));
+        return Glob.matching(ignore);
+    }
+
+    // Whether a file git does not track is build output: it lies in such a folder, and not inside src/, where a package may be named build.
+    private static Predicate<String> output() {
+        Predicate<String> folder = Glob.matching(OUTPUT);
+        return name -> {
+            int src = ("/" + name).indexOf("/src/");
+            return folder.test(src < 0 ? name : name.substring(0, Math.max(0, src - 1)));
+        };
+    }
+
+    /** What a build reads: the code, and the build files and others that paths.ask names. */
+    public static List<String> sources() {
+        List<String> out = new ArrayList<>(Ctx.cfg.list("paths.code"));
+        out.addAll(Ctx.cfg.list("paths.ask"));
+        return out;
+    }
+
+    /** The files a build of the work tree reads that are not in the commit as they are on disk: changed, or never added to git. */
+    public static List<String> notIn(String commit) {
+        Predicate<String> output = output(), ignored = ignored(), source = Glob.matching(sources());
+        List<String> out = new ArrayList<>(Git.names("diff", "--name-only", "-z", "--no-renames", commit, "--"));
+        out.addAll(Git.names("ls-files", "-z", "-o", "--exclude-standard").stream().filter(output.negate()).toList());
+        return out.stream().filter(source.and(ignored.negate())).toList();
     }
 
     private static final byte[] SUBMODULE = "160000 ".getBytes(StandardCharsets.US_ASCII);
 
     // -t adds a two-byte tag. Untracked names have no stage header. A deletion follows its index entry.
-    private static void listed(Map<byte[], Boolean> names, byte[] entry, int tag, int start) {
+    private static void listed(Map<byte[], Boolean> names, byte[] entry, int tag, int start, Predicate<String> output) {
         if (tag == '?') {
-            if (entry[entry.length - 1] != '/') names.put(Arrays.copyOfRange(entry, start, entry.length), false);
+            byte[] name = Arrays.copyOfRange(entry, start, entry.length);
+            if (name[name.length - 1] != '/' && !output.test(GitQuote.name(name))) names.put(name, false);
             return;
         }
         int tab = start;
@@ -285,9 +322,9 @@ public final class Verify {
                 done++;
             }
             if (done == lines.size()) break;
-            int end = r.code() == 128 ? done + 1 : lines.size();
-            byte[] marker = r.code() == 128 ? unreadable : ("no hash (exit " + r.code() + ")\n").getBytes(StandardCharsets.US_ASCII);
-            for (; done < end; done++) digest.update(marker);
+            if (r.code() != 128) return "";
+            digest.update(unreadable);
+            done++;
         }
         return HexFormat.of().formatHex(digest.digest());
     }

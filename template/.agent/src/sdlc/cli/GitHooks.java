@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -136,7 +137,7 @@ public final class GitHooks {
 
     static int prePush(String stdin) {
         List<String> errors = new ArrayList<>();
-        boolean pushesBranch = false;
+        Set<String> commits = new LinkedHashSet<>();
         for (String line : stdin.lines().toList()) {
             String[] f = line.trim().split("\\s+");
             if (f.length < 4) continue;
@@ -149,13 +150,20 @@ public final class GitHooks {
             if (f[1].matches("0+")) errors.add("Deleting remote branch '" + branch + "' is not allowed from here.");
             else if (Ctx.cfg.isProtectedBranch(branch)) errors.add("Direct push to protected branch '" + branch + "'. Open a pull request.");
             else if (!BranchRule.ok(branch)) errors.add(BranchRule.problem(branch));
-            else pushesBranch = true;
+            else commits.add(f[1]);
         }
-        if (errors.isEmpty() && pushesBranch) {
+        if (errors.isEmpty() && !commits.isEmpty()) {
             errors.addAll(Checks.prFailures(null, false));
             if (errors.isEmpty() && !Verify.current()) {
                 System.out.println("[sdlc] the build was not verified for these files; running it now");
                 if (Verify.run() != 0) errors.add("The build failed. Fix it before pushing.");
+            }
+            // verify builds the work tree: that says nothing of a commit without a file the build read.
+            for (String commit : errors.isEmpty() ? commits : Set.<String>of()) {
+                List<String> left = Verify.notIn(commit);
+                if (!left.isEmpty()) errors.add("The build read files that are not in commit " + commit.substring(0, Math.min(9, commit.length())) + " as they are on disk: "
+                        + SafeOut.oneLine(String.join(", ", left.subList(0, Math.min(5, left.size())))) + (left.size() > 5 ? " and " + (left.size() - 5) + " more" : "")
+                        + ". Commit them, or put them aside (git stash -u) and run verify, then push again.");
             }
         }
         return report("pre-push", errors, List.of());
