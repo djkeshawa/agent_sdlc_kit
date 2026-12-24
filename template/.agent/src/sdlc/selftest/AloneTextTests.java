@@ -336,7 +336,7 @@ final class AloneTextTests {
             for (String name : List.of(".claude/agents/ci-fixer.md", ".codex/agents/ci-fixer.toml", ".claude/commands/fix-ci.md", ".agents/skills/fix-ci/SKILL.md"))
                 free &= !Pattern.compile("task start|<STORY>|<TASK>|orchestrator|review record|\\.sdlc/").matcher(off.text(name)).find();
             check("workflow off: the CI fixer and /fix-ci name no story and no task", free);
-            String fixer = off.text(".claude/agents/ci-fixer.md"), fix = off.text(".claude/commands/fix-ci.md");
+            String fixer = off.text(".claude/agents/ci-fixer.md"), fix = off.text(".claude/commands/fix-ci.md").replace("\r\n", "\n");
             check("workflow off: the CI fixer mends the cause, verifies and does not push", fixer.contains("Fix the root cause, never the check, and change nothing else.") && fixer.contains("`java .agent/Sdlc.java verify`, then commit. Do not push."));
             check("workflow off: /fix-ci has the CI fixer work on the live result, pushes, waits, and ends", fix.contains("1. Run `java .agent/Sdlc.java ci wait`.") && !fix.contains("ci failures") && fix.contains("Start a fresh **ci-fixer** agent") && fix.contains("run `git push origin HEAD` and step 1 again")
                     && fix.contains("at most three times in all") && fix.contains("Never merge."));
