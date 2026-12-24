@@ -1,6 +1,7 @@
 package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.commit;
 import static sdlc.selftest.TestRepo.write;
 
 import java.io.ByteArrayOutputStream;
@@ -17,11 +18,13 @@ import java.util.stream.Stream;
 import sdlc.cli.AgentTools;
 import sdlc.core.Ctx;
 import sdlc.core.Work;
+import sdlc.guard.Decision;
 import sdlc.mandate.Mandate;
 import sdlc.mandate.MandateCli;
 import sdlc.mandate.SelfApproval;
 import sdlc.util.Json;
 import sdlc.util.Proc;
+import sdlc.workflow.Gates;
 import sdlc.workflow.Holdout;
 import sdlc.workflow.Tasks;
 
@@ -248,6 +251,74 @@ final class PromptTests {
             List.of("AGENTS.md", "one command takes the one-page route", "`/story KEY` is that route in one session, before and after the approval:"),
             List.of("AGENTS.md", "on the one-page route a person's change request starts no designer and no implementer",
                     "On the one-page route the author does the designer's and the implementer's part itself."),
+            List.of(".github/agents/checker.agent.md", "the checker works from the ticket and a base commit, alone",
+                    "You are given a ticket (a Jira key, a file or the ticket's words) and a base commit. Do the check yourself: start no other agent and never run /ticket-check."),
+            List.of(".github/agents/checker.agent.md", "the checker reads the ticket itself, and never takes it from the change",
+                    "For a key run `java .agent/Sdlc.java jira get <KEY>`. If you cannot read the ticket, say so and stop: never take it from the change."),
+            List.of(".github/agents/checker.agent.md", "the checker reads what the repository says",
+                    "Read what this repository says too: its docs and decisions, docs/agent/project-profile.md and docs/agent/lessons.md, where they exist. A later decision can replace an earlier one: before you rely on a rule, look for a newer one on the same matter."),
+            List.of(".github/agents/checker.agent.md", "the checker does not read the author's own page or explanations",
+                    "Do not read the author's own page of the story (test design, LLD, small-story page; copies lie in .sdlc/) or the author's explanations, commit messages too: they may repeat the author's wrong reading."),
+            List.of(".github/agents/checker.agent.md", "the change is somebody else's, and the ticket decides",
+                    "Somebody else made this change: `git diff <base> HEAD`. Check whether the program does what the ticket says."),
+            List.of(".github/agents/checker.agent.md", "every sentence of the ticket gets an example in which a wrong reading shows",
+                    "Go through the ticket sentence by sentence. For each thing it asks for, run the program with a small example of your own, one in which a wrong reading would give another answer."),
+            List.of(".github/agents/checker.agent.md", "the checker does not rely on the change's tests, and changes nothing in the repository",
+                    "Do not rely on the tests that came with the change, and change nothing in the repository: put your scripts in the session's scratch folder."),
+            List.of(".github/agents/checker.agent.md", "the answer ends with a list of faults and unclear places",
+                    "End your answer with a list: one entry for each thing that the program does otherwise than the ticket says, and one for each place where the words of the ticket can be read in two ways that give another result. Say so when there is none."),
+            List.of(".github/agents/checker.agent.md", "an entry has its kind, the ticket's words, the example and its result",
+                    "An entry has its kind (fault or unclear), the words of the ticket, the example (what you ran) and what came out."),
+            List.of(".github/agents/checker.agent.md", "style, missing tests and cases outside the ticket stay out of the list",
+                    "Leave out matters of style, missing tests, and cases that the ticket says nothing about."),
+            List.of(".github/agents/checker.agent.md", "the check is no approval and no gate",
+                    "Record nothing and give no verdict: your list is no approval and no gate."),
+            List.of(".github/prompts/ticket-check.prompt.md", "the command needs nothing else of the workflow, and keeps its rules where it is in use",
+                    "It needs no Jira, no story, no `task start` and no approved page. Where this repository works by the flow in AGENTS.md, those rules hold: an edit needs its task. With `guard.requireTaskForCodeEdits: false` in .agent/sdlc.yml an edit needs none."),
+            List.of(".github/prompts/ticket-check.prompt.md", "the ticket is a key, a file or its words; with none at hand the command asks",
+                    "The ticket is what the user typed after the command: a Jira key, a file, or the ticket's words. If nothing was typed, it is the ticket of this conversation. If there is none, ask for it and wait."),
+            List.of(".github/prompts/ticket-check.prompt.md", "a key that cannot be read is no ticket",
+                    "For a key, `java .agent/Sdlc.java jira get <KEY>` must print the ticket. If it does not, ask the person for the ticket's words and wait."),
+            List.of(".github/prompts/ticket-check.prompt.md", "work that is not committed is committed by its own session only",
+                    "If this session made it, commit it. If not, say so and stop."),
+            List.of(".github/prompts/ticket-check.prompt.md", "the base is where the branch left the base branch",
+                    "The base commit: `git merge-base HEAD origin/<base>` (`delivery.baseBranch` in .agent/sdlc.yml, `develop` if it is not set)."),
+            List.of(".github/prompts/ticket-check.prompt.md", "without a base branch the base is the commit before the change",
+                    "If there is no such remote branch, or the answer is HEAD itself, take the commit before the change. Ask if that is not clear."),
+            List.of(".github/prompts/ticket-check.prompt.md", "the checker gets the ticket and the base commit, and nothing else",
+                    "Start a fresh **checker** agent as a subagent. Give it the ticket (the key, the file's path, or the words, word for word) and the base commit, and nothing else: no summary, no reasons, no hint."),
+            List.of(".github/prompts/ticket-check.prompt.md", "the session that wrote the change never checks it itself",
+                    "If no agent can be started, stop and say so: never do the check yourself in the session that wrote the change."),
+            List.of(".github/prompts/ticket-check.prompt.md", "a person who only wants the list gets it with no edit",
+                    "If the user only wants the list (\"only report\"), show it as it is and stop. Edit nothing."),
+            List.of(".github/prompts/ticket-check.prompt.md", "the checker can be wrong: each example is run again and held against the ticket and the repository",
+                    "The checker can be wrong. Go through the list one by one. Run the example yourself and compare what comes out with the words of the ticket and with what this repository says. A rule there can be out of date: look for a newer one on the same matter."),
+            List.of(".github/prompts/ticket-check.prompt.md", "a wrong program is corrected, with a test",
+                    "- The program is wrong: correct it, and add a test that would have caught it."),
+            List.of(".github/prompts/ticket-check.prompt.md", "a right program is left as it is",
+                    "- The program is right: leave it as it is."),
+            List.of(".github/prompts/ticket-check.prompt.md", "an open question goes to the ticket's author, and the program stays",
+                    "- The words of the ticket can be read in two ways, and nothing in the repository settles which one is meant: leave the program as it is, and put the question to the person who wrote the ticket at the end of your answer."),
+            List.of(".github/prompts/ticket-check.prompt.md", "nothing outside the list is changed",
+                    "Change nothing that the list does not name."),
+            List.of(".github/prompts/ticket-check.prompt.md", "the tests run with the project's command: the guard asks about a new test file run by its name",
+                    "Run all the tests with the project's own test command (such as `npm test` or `java .agent/Sdlc.java verify`), never a new test file by its name."),
+            List.of(".github/prompts/ticket-check.prompt.md", "each correction is committed with its test, and every entry gets its line",
+                    "Commit each correction with its test, and end with one line for each entry: corrected, right as it was, or a question."),
+            List.of(".github/prompts/ticket-check.prompt.md", "the way a refusal names is taken",
+                    "If the guard or a git hook refuses a step and its answer names a way that needs no approval, take that way."),
+            List.of(".github/prompts/ticket-check.prompt.md", "the session waits for the checker without a timer",
+                    "Its answer comes to you by itself: set no timer or wake-up for it."),
+            List.of(".github/prompts/ticket-check.prompt.md", "a commit never gets a made-up issue key",
+                    "Never make up an issue key: if a commit needs one and you know none, ask."),
+            List.of(".github/prompts/ticket-check.prompt.md", "a change on a protected branch gets a branch of its own from HEAD, and keeps its base commit",
+                    "If the change is on a protected branch (`git.protectedBranches`), run `git switch -c <name>` before the first edit or commit: a branch from HEAD keeps the change. The base commit stays the one of step 3."),
+            List.of(".github/prompts/ticket-check.prompt.md", "any other refusal is reported, never worked around, and does not end the list",
+                    "After any other refusal report its words as they are, do not work around it, and still finish the rest of the list."),
+            List.of(".github/agents/checker.agent.md", "a script is written with the file tool, in the folder the guard names",
+                    "Write each script with the file-writing tool, not with a shell command. If you do not know that folder, the guard's refusal names it."),
+            List.of("AGENTS.md", "the ticket check runs without the flow and approves nothing",
+                    "`/ticket-check` has a fresh agent compare a finished change with its ticket. It works without this flow and approves nothing."),
             List.of(".agent/templates/test-design.md", "the page opens with the approver's overview", OVERVIEW),
             List.of(".agent/templates/test-design.md", "a published page leaves open only what a person said to leave open",
                     "- Still open: none <!-- only a question a person said to leave open, with its default -->"),
@@ -295,13 +366,7 @@ final class PromptTests {
         check("prompts: every example starts visible to the team",
                 java.util.Arrays.stream(scenarios.split("(?m)^### TS-")).skip(1)
                         .allMatch(block -> block.lines().anyMatch(line -> line.startsWith("- Hold-out: no"))));
-        PrintStream out = System.out;
-        System.setOut(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
-        try {
-            AgentTools.apply();
-        } finally {
-            System.setOut(out);
-        }
+        quietly(AgentTools::apply);
         AgentTools.Prompt mandate = AgentTools.prompts().stream().filter(p -> p.name().equals("mandate")).findFirst().orElse(null);
         check("prompts: the kit ships /mandate, found as a prompt with its own instructions and no agent to hand over to", mandate != null
                 && mandate.agent().equals(AgentTools.OWN_INSTRUCTIONS) && mandate.argumentHint().equals("ID") && !mandate.body().isBlank());
@@ -369,7 +434,82 @@ final class PromptTests {
                 read(repo.resolve(".claude/commands/analyse.md")).contains("Use the `analyst` subagent for: $ARGUMENTS")
                         && read(repo.resolve(".agents/skills/analyse/SKILL.md")).contains("Start the `analyst` agent")
                         && read(repo.resolve(".claude/commands/feature.md")).contains("You are the orchestrator for: $ARGUMENTS"));
+        ticketCheck(kit, repo);
         return body;
+    }
+
+    // The command of the ticket check and its agent in every program, from sources with either line end (Git for Windows checks the kit out with \r\n).
+    private static void ticketCheck(Path kit, Path repo) throws IOException {
+        String agentFile = ".github/agents/checker.agent.md", promptFile = ".github/prompts/ticket-check.prompt.md";
+        String agent = read(kit.resolve(agentFile)).replace("\r\n", "\n"), prompt = read(kit.resolve(promptFile)).replace("\r\n", "\n");
+        for (String end : List.of("\n", "\r\n")) {
+            String with = end.equals("\n") ? " (LF)" : " (CRLF)";
+            write(repo, agentFile, agent.replace("\n", end));
+            write(repo, promptFile, prompt.replace("\n", end));
+            quietly(AgentTools::apply);
+            Map<String, String> agentHead = AgentTools.fields(AgentTools.frontMatter(read(repo.resolve(agentFile)))[0]), head = AgentTools.fields(AgentTools.frontMatter(read(repo.resolve(promptFile)))[0]);
+            check("ticket check: Copilot's command runs in the chat and may start an agent, edit and run commands; its agent may start none" + with,
+                    AgentTools.OWN_INSTRUCTIONS.equals(head.get("agent")) && AgentTools.listValue(head.getOrDefault("tools", "")).equals(List.of("agent", "read", "search", "edit", "execute"))
+                            && "checker".equals(agentHead.get("name")) && AgentTools.listValue(agentHead.getOrDefault("tools", "")).equals(List.of("read", "search", "edit", "execute")));
+            String instructions = AgentTools.frontMatter(agent)[1].strip() + "\n", body = AgentTools.frontMatter(prompt)[1].strip() + "\n";
+            String claude = read(repo.resolve(".claude/commands/ticket-check.md")).replace("\r\n", "\n"), codex = read(repo.resolve(".agents/skills/ticket-check/SKILL.md")).replace("\r\n", "\n");
+            check("ticket check: Claude Code's command has the whole instructions, what the user typed, and starts no agent in its own place" + with,
+                    body.length() > 1 && claude.startsWith("---\ndescription: '") && claude.contains("\nargument-hint: 'KEY | file | the ticket''s words'\n---\n")
+                            && claude.endsWith("The user typed after the command: $ARGUMENTS\n\n" + body));
+            check("ticket check: Codex's command is a skill with the whole instructions" + with,
+                    body.length() > 1 && codex.startsWith("---\nname: ticket-check\ndescription: '") && codex.contains("/ticket-check KEY | file | the ticket''s words") && codex.endsWith("-->\n" + body));
+            String md = read(repo.resolve(".claude/agents/checker.md")).replace("\r\n", "\n"), toml = read(repo.resolve(".codex/agents/checker.toml"));
+            check("ticket check: Claude Code's agent has the whole instructions and may run and write scripts, but start no agent and no skill" + with,
+                    instructions.length() > 1 && md.startsWith("---\nname: checker\n") && md.contains("\neffort: low\ntools: Read, Grep, Glob, Edit, Write, MultiEdit, Bash\n---\n") && md.endsWith("-->\n" + instructions));
+            check("ticket check: Codex's agent has the whole instructions and no read-only sandbox, which would stop its scripts" + with,
+                    toml.contains("\nname = \"checker\"\n") && toml.replace("\\r\\n", "\\n").endsWith("\ndeveloper_instructions = " + Json.write(instructions) + "\n") && !toml.contains("sandbox_mode"));
+        }
+        List<String> withEffort = new java.util.ArrayList<>();
+        for (Path f : list(repo.resolve(".claude/agents"), ".md")) if (AgentTools.fields(AgentTools.frontMatter(read(f))[0]).containsKey("effort")) withEffort.add(sdlc.util.Fs.name(f));
+        for (Path f : list(repo.resolve(".codex/agents"), ".toml")) if (read(f).contains("\nmodel_reasoning_effort = \"low\"\n")) withEffort.add(sdlc.util.Fs.name(f));
+        check("ticket check: only the checker has an effort of its own, low, in Claude Code and in Codex " + withEffort, withEffort.equals(List.of("checker.md", "checker.toml")));
+        check("ticket check: the shipped sdlc.yml shows the checker's effort", read(kit.resolve(".agent/sdlc.yml")).lines().anyMatch(l -> l.startsWith("  checker: {model: \"\", effort: low}")));
+        alone(repo);
+    }
+
+    // The steps of /ticket-check in a project that uses nothing else of the workflow: no Jira, no story, no task.
+    private static void alone(Path repo) throws IOException {
+        write(repo, "src/ship.js", "exports.ship = t => t > 50 ? 0 : 4.9;\n");
+        write(repo, "ticket.md", "Orders of 50 EUR or more ship free.\n");
+        commit(repo, "base");
+        write(repo, ".agent/sdlc.yml", "stack: node\nguard:\n  requireTaskForCodeEdits: false\n");
+        Ctx.init(repo);
+        String head = Proc.run(repo, "git", "rev-parse", "HEAD").out(), leave = "git switch -c free-shipping", save = "git commit -am \"fix(PAY-7): ship free from 50 EUR\"";
+        boolean refused = Gates.guard(null).files.checkEdit(List.of("src/ship.js")).denied(), allowed = Gates.guard(null).shell.check(leave).kind() == Decision.Kind.ALLOW;
+        Proc.run(repo, "git", "switch", "-q", "-c", "free-shipping");
+        check("ticket check: a change on a protected branch: the guard refuses the correction there, lets git switch -c take the change along, and then the edit and the commit",
+                refused && allowed && Proc.run(repo, "git", "rev-parse", "HEAD").out().equals(head) && Gates.guard(null).files.checkEdit(List.of("src/ship.js")).kind() == Decision.Kind.ALLOW
+                        && Gates.guard(null).shell.check(save).kind() == Decision.Kind.ALLOW);
+        for (boolean needed : List.of(true, false)) {
+            write(repo, ".agent/sdlc.yml", "stack: node\n" + (needed ? "" : "guard:\n  requireTaskForCodeEdits: false\n"));
+            Ctx.init(repo);
+            var files = Gates.guard(null).files;
+            check("ticket check: a correction and its test " + (needed ? "need a task where the workflow is in use" : "need no task with guard.requireTaskForCodeEdits: false"),
+                    files.checkEdit(List.of("src/ship.js")).denied() == needed && files.checkEdit(List.of("test/ship.test.js")).denied() == needed);
+        }
+        List<String> stopped = Stream.of("git status --porcelain", "git merge-base HEAD origin/develop", "git rev-parse HEAD~1", "git diff 1a2b3c4 HEAD", "java .agent/Sdlc.java jira get PAY-42",
+                "npm test", "git add src/ship.js test/ship.test.js && git commit -m \"fix(PAY-42): ship free from 50 EUR\"")
+                .filter(c -> Gates.guard(null).shell.check(c).kind() != Decision.Kind.ALLOW).toList();
+        check("ticket check: the guard lets the commands of the check run with no story and no task " + stopped, stopped.isEmpty());
+    }
+
+    private interface Step {
+        void run() throws IOException;
+    }
+
+    private static void quietly(Step step) throws IOException {
+        PrintStream out = System.out;
+        System.setOut(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+        try {
+            step.run();
+        } finally {
+            System.setOut(out);
+        }
     }
 
     // /story runs in the session the user typed it in, as /feature does: a subagent could not start the reviewer.
@@ -397,7 +537,7 @@ final class PromptTests {
         for (Path f : list(kit.resolve(".github/agents"), ".agent.md")) {
             String name = sdlc.util.Fs.name(f).replace(".agent.md", "");
             check("prompts: " + name + " has a model setting in the defaults and in the shipped sdlc.yml",
-                    defaults.contains(name + ": {model: \"\"}") && shipped.stream().anyMatch(l -> l.startsWith("  " + name + ": {model: \"\"}")));
+                    defaults.stream().anyMatch(l -> l.startsWith(name + ": {model: \"\"")) && shipped.stream().anyMatch(l -> l.startsWith("  " + name + ": {model: \"\"")));
         }
     }
 

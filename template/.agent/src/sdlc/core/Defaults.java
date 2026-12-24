@@ -102,6 +102,7 @@ public final class Defaults {
               implementer: {model: ""}
               author: {model: ""}
               reviewer: {model: ""}
+              checker: {model: "", effort: low}
               qa-verifier: {model: ""}
               ci-fixer: {model: ""}
               architect: {model: ""}

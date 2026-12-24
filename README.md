@@ -155,9 +155,10 @@ agent_sdlc_kit/
     ├── .github/
     │   ├── copilot-instructions.md, instructions/   <- rules every agent reads
     │   ├── agents/                <- orchestrator, analyst, qe-designer, designer, implementer, author,
-    │   │                             reviewer, qa-verifier, ci-fixer, architect, impact-analyst, eval-runner
+    │   │                             reviewer, checker, qa-verifier, ci-fixer, architect, impact-analyst,
+    │   │                             eval-runner
     │   ├── prompts/               <- /analyse, /story, /test-design, /design, /feature, /review, /fix-ci,
-    │   │                             /solution, /eval-scoping, /mandate
+    │   │                             /ticket-check, /solution, /eval-scoping, /mandate
     │   ├── skills/                <- Java standards, testing, code review, Sonar fixes, Jira/Confluence
     │   ├── hooks/guardrails.json  <- Copilot agent hooks -> the tool
     │   │                             (Claude Code and Codex: `config apply` generates .claude/, .codex/, .agents/)
