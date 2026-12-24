@@ -65,8 +65,12 @@ final class Asserts {
     }
 
     /** The line with the temp folder of this system for /tmp/, which Windows does not have. */
-    static String inTemp(String line) throws java.io.IOException {
+    static String inTemp(String line) {
         if (java.io.File.separatorChar == '/') return line;
-        return line.replace("/tmp/", java.nio.file.Path.of(System.getProperty("java.io.tmpdir")).toRealPath().toString().replace('\\', '/') + "/");
+        try {
+            return line.replace("/tmp/", java.nio.file.Path.of(System.getProperty("java.io.tmpdir")).toRealPath().toString().replace('\\', '/') + "/");
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
     }
 }
