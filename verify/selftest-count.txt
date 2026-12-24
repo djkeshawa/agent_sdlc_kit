@@ -186,4 +186,5 @@
 # Glued options, python3 -W, coverage and go run -tags before such a file, and one test file in a copy of the project: 12 checks, 7097 here.
 # The git settings of another repository, and seven entries of the must-pass list: 68 checks, 7165 here.
 # The COPY . . of a Dockerfile in a here-document: 1 check, 7166 here.
-7166
+# A target Windows has no path for: 1 check, 7167 here.
+7167
