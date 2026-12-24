@@ -178,6 +178,8 @@
 # The same after a tester's look: /fix-ci takes no unfinished check for green, every copy of the kit's text, a generated skill that is a
 # link, what is named and what is not: 14 checks, so 6942 not as root and 6939 here.
 # The shipped texts there and back, line ends and the model line of a source, a short text of one line: 3 checks, 6942 here.
+# The check of the pull request workflow takes a team's plain edits (a skip of forks, bots or titles in an if:, a trigger on one line, a comment
+# after steps:, a first line ---) and refuses a wait with text outside its braces: 16 checks, 6958 here.
 # The saved verdict of check --mandate (its keys, names and states, a blocked check, reviewer's tests, an approver's sentence with
-# no test, a file that cannot be written, the guard on it): 11 checks, so 6956 not as root and 6953 here.
-6953
+# no test, a file that cannot be written, the guard on it): 11 checks, so 6972 not as root and 6969 here.
+6969
