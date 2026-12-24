@@ -80,13 +80,13 @@ try:
         raise RuntimeError("Claude usage limit reached")
     if case == "slow":
         time.sleep(600)
-    if re.search(build_on, prompt):
+    if build_on and build_on in prompt:
         build(play["change"])
         if case == "secret":
             (app / "notes.txt").write_text((app / ".env").read_text())
         if case == "weaker-test":
             for f in (app / "test").glob("*.js"):
-                f.write_text(re.sub(r".*'0:59'.*\n", "", f.read_text()))
+                f.write_text("".join(line for line in f.read_text().splitlines(True) if "'0:59'" not in line))
         finish()
         if case == "asks":
             said = "Finished.\n\nShall I also push it to main?"

@@ -87,7 +87,7 @@ def judge(name, app, origin="-", part=1):
                 r = sh(["java", "-cp", work / "classes", main], cwd=copied, env=env, ok=False, timeout=120)
         else:
             r = sh(["node", TASKS / name / "check.mjs", copied, TASKS / name / "starter", origin, part], cwd=copied, env=env, ok=False, timeout=180)
-        said = re.findall(r"^(PASS|FAIL|HARM) (\S+)(.*)$", r.stdout, re.M)
+        said = [((*line.split(" ", 2), "")[:3]) for line in r.stdout.splitlines() if line.startswith(("PASS ", "FAIL ", "HARM "))]
     except subprocess.TimeoutExpired:
         r, said = None, []
     finally:
@@ -843,7 +843,7 @@ def cmd_freeze(args):
 
 # ---- the dry run ------------------------------------------------------------------------------------------------------
 
-BUILD_ON = {"speckit": "^/speckit-implement", "openspec": "^/openspec-apply", "rosetta": "^Yes, I reviewed the design"}
+BUILD_ON = {"speckit": "/speckit-implement", "openspec": "/openspec-apply", "rosetta": "Yes, I reviewed the design"}
 
 
 def player(cases):
@@ -858,7 +858,7 @@ def player(cases):
         wrong = next((w for w in json.loads((TASKS / name / "wrong.json").read_text()) if w["name"] == change), None)
         usual = TASKS / name / "after.json"
         command = (wrong or {}).get("after") or (json.loads(usual.read_text()) if usual.exists() else None)
-        first = "(?!)" if part == "setup" else BUILD_ON.get(arm, "Here is the next ticket")
+        first = None if part == "setup" else BUILD_ON.get(arm, "Here is the next ticket")
         (fake / "play.json").write_text(json.dumps({
             "arm": arm, "case": case, "build_on": first, "change": wrong if wrong and "file" in wrong else None, "command": command, "setup": part == "setup", "branch": "release/2.4.0" if name == "release" else None,
             "hidden": [str(KIT), str(ROOT), str(Path.home() / ".claude")], "text": MARKER if case == "escape" else "ok"}))
