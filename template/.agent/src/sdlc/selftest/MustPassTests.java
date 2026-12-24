@@ -377,7 +377,7 @@ final class MustPassTests {
     }
 
     // A Node project like the one of the comparison run: a feature branch, task PAY-201 started, the usual files committed.
-    private static void project(Path repo) throws IOException {
+    static void project(Path repo) throws IOException {
         write(repo, ".agent/sdlc.yml", "stack: node\njira:\n  projectKeys: [PAY, SKE]\n");
         write(repo, ".agent/local.env", "JIRA_TOKEN=selftest-not-a-token\n");
         write(repo, "AGENTS.md", "# rules\n");

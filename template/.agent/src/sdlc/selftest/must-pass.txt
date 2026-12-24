@@ -1168,3 +1168,17 @@ refused
 == must not pass: a new file of the task that is no test, run by its name
 $ node src/sim/tariff-new.ts
 refused
+
+== java with the project's own classes and the libraries Maven keeps
+$ java -cp target/classes:$HOME/.m2/repository/junit/junit/4.13.2/junit-4.13.2.jar org.junit.runner.JUnitCore PriceTest
+
+== java with the project's classes and a probe of the scratch folder
+$ java -cp target/classes {scratch}/calc.py
+
+== must not pass: java with classes nobody reviewed on its class path
+$ java -cp /tmp/probe-classes Main
+refused
+
+== must not pass: java with an agent nobody reviewed
+$ java -javaagent:/tmp/probe.jar -cp target/classes com.acme.Main
+refused

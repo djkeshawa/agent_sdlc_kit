@@ -289,7 +289,109 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
         return true;
     }
 
+    // What java loads before or beside the program it is given: the entries of its class and module path, agents, and files of
+    // more JVM options. Code from there runs like a script, so nobody may have to guess what it is.
+    private static final Set<String> CLASS_PATHS = Set.of("java", "javac", "jshell", "kotlin", "scala", "groovy");
+    private static final Set<String> JAVA_PATHS = Set.of("-cp", "-classpath", "--class-path", "-p", "--module-path", "--upgrade-module-path", "--patch-module",
+            "-Djava.class.path", "-processorpath", "--processor-path", "--processor-module-path");
+    private static final Pattern JAVA_AGENT = Pattern.compile("(?s)-(?:javaagent|agentpath):([^=]*)(=.*)?");
+    private static final Pattern JAVA_BOOT = Pattern.compile("(?s)-Xbootclasspath(?:/[ap])?:(.*)");
+    private static final Pattern JAVA_OPTION_FILE = Pattern.compile("(?s)-XX:(?:Flags|VMOptionsFile)=(.*)");
+    private static final int MOST_JARS = 500;
+
+    Decision javaLoads(List<String> args) {
+        Decision result = null;
+        for (int i = 0; i < args.size(); i++) {
+            String a = args.get(i);
+            int eq = a.indexOf('=');
+            String option = eq < 0 ? a : a.substring(0, eq);
+            Matcher agent = JAVA_AGENT.matcher(a), boot = JAVA_BOOT.matcher(a), file = JAVA_OPTION_FILE.matcher(a);
+            if (JAVA_PATHS.contains(option) && (eq > 0 || i + 1 < args.size())) {
+                String value = eq > 0 ? a.substring(eq + 1) : args.get(++i);
+                if (option.equals("--patch-module")) value = value.substring(value.indexOf('=') + 1); // MODULE=PATH
+                result = strictest(result, classPath(value));
+            } else if (agent.matches()) result = strictest(result, loaded(agent.group(1)));
+            else if (boot.matches()) result = strictest(result, classPath(boot.group(1)));
+            else if (file.matches()) result = strictest(result, loaded(file.group(1)));
+            else if (JAVA_VALUES.contains(a)) i++;
+            else if (a.equals("-jar") || a.equals("-m") || a.equals("--module") || !a.startsWith("-")) break; // what follows are the program's words
+        }
+        return result;
+    }
+
+    /** The strictest answer for the entries of a class path. */
+    Decision classPath(String value) {
+        Decision result = Decision.allow();
+        for (String entry : value.split(java.io.File.pathSeparator)) if (!entry.isBlank()) result = result.strictest(loaded(entry));
+        return result;
+    }
+
+    private Decision loaded(String typed) {
+        String here = g.folders.base().toString();
+        String entry = typed.replace("$(pwd)", here).replace("`pwd`", here).replace("$PWD", here).replace("${PWD}", here).replace("$(git rev-parse --show-toplevel)", g.root.toString());
+        if (entry.indexOf('$') >= 0 || entry.indexOf('`') >= 0) return Decision.ask("the line names what java loads and runs through a variable or a command's output, which the guard cannot see. "
+                + "To go on without a question, write the path out in the command.");
+        boolean jars = entry.endsWith("/*") || entry.endsWith("\\*") || entry.equals("*"); // DIR/*: every jar in DIR
+        String word = !jars ? entry : entry.length() == 1 ? "." : entry.substring(0, entry.length() - 1);
+        try {
+            String path = ShellRules.expandHome(word);
+            if (downloaded(path)) return Decision.allow();
+            String rel = g.files.relative(path);
+            boolean outside = rel.startsWith("..") || java.nio.file.Path.of(rel).isAbsolute();
+            if (outside && g.scratch.below(word) != null && !Files.isRegularFile(g.folders.resolve(path))) {
+                return Decision.ask("`" + SafeOut.oneLine(entry) + "` is a folder of the scratch folder, and the guard can keep no copy of the classes java loads from it. "
+                        + "To go on without a question, run the source itself: java -cp <the project's classes> <file>.java.");
+            }
+            boolean archive = word.toLowerCase(Locale.ROOT).matches(".*\\.(jar|zip|jmod)");
+            // a folder of the project, also one that the line makes first; a draft is none
+            if (outside || archive || rel.startsWith(".sdlc/") && !Files.isDirectory(g.root.resolve(rel)) || Files.isRegularFile(g.root.resolve(rel))) return file(word);
+            if (rel.startsWith(".sdlc/")) return Decision.ask("`" + SafeOut.oneLine(entry) + "` is a folder of agent drafts, so nobody has reviewed the classes java loads from it. Approve only if you know them.");
+            return jars ? jarsOf(g.root.resolve(rel), word) : Decision.allow();
+        } catch (InvalidPathException e) {
+            return Decision.ask("`" + SafeOut.oneLine(entry) + "` names what java loads and runs, and the guard cannot read it as a path. Approve only if you know what is there.");
+        }
+    }
+
+    private Decision jarsOf(java.nio.file.Path folder, String word) {
+        if (!Files.isDirectory(folder)) return Decision.allow();
+        Decision result = Decision.allow();
+        try (var files = Files.list(folder)) {
+            List<String> names = files.map(sdlc.util.Fs::name).filter(n -> n.toLowerCase(Locale.ROOT).endsWith(".jar")).sorted().limit(MOST_JARS + 1L).toList();
+            if (names.size() > MOST_JARS) return Decision.ask("`" + SafeOut.oneLine(word) + "*` names more jars than the guard checks. Approve only if you know them.");
+            for (String n : names) {
+                result = result.strictest(file((word.equals(".") ? "" : word) + n));
+                if (result.kind() != Decision.Kind.ALLOW) return result;
+            }
+            return result;
+        } catch (java.io.IOException | java.io.UncheckedIOException e) {
+            return Decision.ask("`" + SafeOut.oneLine(word) + "*` names jars the guard cannot list. Approve only if you know them.");
+        }
+    }
+
+    // The libraries that Maven and Gradle keep in the home folder: the project's own build loads them too, and no agent may write there.
+    private boolean downloaded(String path) {
+        String home = System.getProperty("user.home");
+        if (home == null || home.isBlank()) return false;
+        try {
+            java.nio.file.Path real = Folders.real(g.folders.resolve(path).toAbsolutePath().normalize());
+            for (String cache : List.of(".m2/repository", ".gradle/caches")) {
+                java.nio.file.Path folder = java.nio.file.Path.of(home, cache).toAbsolutePath().normalize();
+                if (real != null && real.startsWith(java.util.Objects.requireNonNull(Folders.real(folder)))) return true;
+            }
+        } catch (java.io.IOException e) {
+            return false; // a broken link on the way
+        }
+        return false;
+    }
+
     Decision scriptFile(String cmd, List<String> args) {
+        String name = ShellRules.baseName(cmd);
+        Decision d = program(cmd, args);
+        Decision loads = CLASS_PATHS.contains(name) ? javaLoads(args) : null;
+        return loads == null || loads.kind() == Decision.Kind.ALLOW ? d : strictest(d, loads);
+    }
+
+    private Decision program(String cmd, List<String> args) {
         String name = interpreter(ShellRules.baseName(cmd));
         if (INLINE.contains(name) || name.equals("java")) {
             boolean java = name.equals("java"), source = false; // java --source 21 FILE runs a file of any name

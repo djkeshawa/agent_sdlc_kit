@@ -54,6 +54,9 @@ public final class EnvRules {
         }
         String build = buildEnvProblem(g.cfg, name, value);
         if (build != null) return Decision.deny(build);
+        // CLASSPATH=/tmp/x java Main, JDK_JAVA_OPTIONS='-cp /tmp/x' java Main: java loads the code from there as with -cp
+        Decision loads = name.equals("CLASSPATH") ? g.shell.classPath(value) : JVM_VAR.matcher(name).matches() ? g.shell.javaLoads(SPACES.splitAsStream(value.trim()).toList()) : null;
+        if (loads != null && loads.kind() != Decision.Kind.ALLOW) return loads;
         if (PROXY_VAR.matcher(name).matches() && !value.isBlank()) {
             return Decision.ask("`" + name + "` sends the tools' network traffic through `" + ShellRules.brief(value) + "`. Approve only if that is your company's proxy.");
         }
