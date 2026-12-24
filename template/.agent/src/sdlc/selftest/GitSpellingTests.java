@@ -93,7 +93,7 @@ final class GitSpellingTests {
     }
 
     private static void each(String what, List<String> commands, Path repo, Decision.Kind want) {
-        for (String command : commands) expect("git, " + what + ": " + command, decide(command, repo), want);
+        for (String command : commands) expect("git, " + what + ": " + command, decide(want == Decision.Kind.ALLOW ? Asserts.inTemp(command) : command, repo), want);
     }
 
     private static Decision decide(String command, Path repo) {
