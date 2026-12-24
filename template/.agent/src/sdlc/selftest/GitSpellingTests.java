@@ -30,7 +30,7 @@ final class GitSpellingTests {
             "git --icase-pathspecs rm -q SRC/UI/PANEL.TS", "git rm -q 'AGENTS\\.md'", "git restore 'AGENTS\\.md'", "git rm -q '.a\\gent/new.md'", "git -C src/sim rm -q ':(top).agent/new.md'", "git checkout HEAD -- ':(glob)src/**/panel.ts'",
             "git rm -r -q .", "git rm -rq ':!src'", "git rm -rq ':(exclude)docs'", "git rm -rq src", "git rm -rq :/", "git restore src/ui", "git checkout develop -- .github", "git restore .github", "git restore '*'",
             // files git writes
-            "git diff --output=AGENTS.md", "git log -1 --output AGENTS.md", "git show --output=src/ui/panel.ts HEAD", "git whatchanged -b --output=src/ui/panel.ts",
+            "git diff --output=AGENTS.md", "git format-patch --output=AGENTS.md -1", "git log -1 --output AGENTS.md", "git show --output=src/ui/panel.ts HEAD", "git whatchanged -b --output=src/ui/panel.ts",
             "git log -1 {--output=AGENTS.md,}", "git diff --output=/etc/sdlc-x", "git format-patch -1 -o src/ui", "git format-patch -1 -ko src/ui",
             "git format-patch -1 --output-d=src/ui", "git -c format.outputDirectory=src/ui format-patch -1", "git archive -o AGENTS.md HEAD", "git archive --output=src/ui/x.zip HEAD",
             "git archive --o src/ui/x.zip HEAD", "git bundle create AGENTS.md HEAD", "git bugreport -o src/ui", "git diagnose --o src/ui", "git merge-file AGENTS.md a b",
