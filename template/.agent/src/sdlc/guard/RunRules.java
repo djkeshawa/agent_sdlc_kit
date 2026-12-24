@@ -339,7 +339,7 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
             String path = ShellRules.expandHome(word);
             if (downloaded(path)) return Decision.allow();
             String rel = g.files.relative(path);
-            boolean outside = rel.startsWith("..") || java.nio.file.Path.of(rel).isAbsolute();
+            boolean outside = outside(rel);
             if (outside && g.scratch.below(word) != null && !Files.isRegularFile(g.folders.resolve(path))) {
                 return Decision.ask("`" + SafeOut.oneLine(entry) + "` is a folder of the scratch folder, and the guard can keep no copy of the classes java loads from it. "
                         + "To go on without a question, run the source itself: java -cp <the project's classes> <file>.java.");
@@ -428,6 +428,11 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
             return null;
         }
         return programFile(cmd);
+    }
+
+    // Read from the text: Windows has no folder of the repository on another drive, and takes /tmp/x for a path without its drive.
+    public static boolean outside(String rel) {
+        return rel.matches("(?s)(\\.\\.|/|[A-Za-z]:).*");
     }
 
     /** A program named with a path, whatever its name is: null when it may run. */
