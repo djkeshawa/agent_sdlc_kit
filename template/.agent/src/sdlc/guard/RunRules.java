@@ -322,7 +322,7 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
     /** The strictest answer for the entries of a class path. */
     Decision classPath(String value) {
         Decision result = Decision.allow();
-        for (String entry : value.split(java.io.File.pathSeparator)) if (!entry.isBlank()) result = result.strictest(loaded(entry));
+        for (String entry : Guard.classPathEntries(value, sdlc.util.Proc.WINDOWS)) if (!entry.isBlank()) result = result.strictest(loaded(entry));
         return result;
     }
 
