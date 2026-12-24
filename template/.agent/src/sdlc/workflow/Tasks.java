@@ -121,6 +121,7 @@ public final class Tasks {
 
     // anyway: create a task again although an earlier create may have worked (--create-anyway, after a person checked Jira).
     public int create(String story, boolean anyway) {
+        if (!Ctx.cfg.workflow()) return w.console.fail(NONE);
         Approvals.Route route = w.approvals.route(story);
         if (route.unchecked()) return w.console.fail("Tasks NOT created. " + route.note());
         if (!route.note().isEmpty()) w.console.err(route.note());
@@ -317,6 +318,7 @@ public final class Tasks {
     }
 
     public int finish() {
+        if (!Ctx.cfg.workflow()) return w.console.done(NONE);
         Map<String, Object> c = Work.current();
         String task = Work.str(c.get("task"));
         if (task.isBlank()) throw new UsageException("No task is active, so task finish has nothing to close. Start one with: java .agent/Sdlc.java task start <TASK>");

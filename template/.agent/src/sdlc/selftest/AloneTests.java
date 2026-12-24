@@ -55,6 +55,8 @@ final class AloneTests {
             String rule = "a name that matches git.branchPattern ^(feat|fix)/[a-z-]+$", ownHook = said(() -> GitHooks.run("pre-commit", new String[0], ""));
             check("no workflow, and the team's own branch rule: the way on names that rule, and no name it refuses: " + edit("src/label.js").reason() + ownHook,
                     edit("src/label.js").reason().endsWith("git switch -c <name> origin/develop, with " + rule) && ownHook.contains(rule) && !ownHook.contains("feature/") && !ownHook.contains("KEY"));
+            String shown = said(Status::run);
+            check("no workflow, and the team's own branch rule: status names that rule: " + shown, shown.contains("that matches git.branchPattern ^(feat|fix)/[a-z-]+$)") && !shown.contains("short-name"));
             Ctx.cfg = free;
             check("no workflow: a protected branch is still refused, and the way on names no ticket", edit("src/label.js").denied() && edit("src/label.js").reason().contains("git switch -c feature/short-name origin/develop"));
             git(repo, "switch", "-q", "-c", "one-label");
@@ -86,7 +88,7 @@ final class AloneTests {
         for (String no : List.of("False", "no", "off", "\"false\"")) check("workflow.enabled: " + no + " switches it off", Config.parse("workflow:\n  enabled: " + no + "\n").problems().isEmpty());
         check("no workflow: guard.requireTaskForCodeEdits: true asks for no task, as there are none", !Config.parse(OFF + "guard:\n  requireTaskForCodeEdits: true\n").codeNeedsTask());
         check("no workflow: a broken branch or commit rule is still named", Config.parse(OFF + "git:\n  branchPattern: \"(\"\n  commitPattern: \"(\"\n").problems().size() == 2
-                && Config.parse(OFF + "git:\n  branchPattern: \"(\"\n").ownBranch("").endsWith("with a name that matches git.branchPattern ("));
+                && Config.parse(OFF + "git:\n  branchPattern: \"(\"\n").ownBranch("").contains("until a person corrects it"));
         check("no workflow: lanes, which need an LLD, are named", Config.parse(OFF + "lanes:\n  enabled: true\n").problems().stream().anyMatch(p -> p.startsWith("lanes.enabled needs the workflow")));
         check("workflow.enabled: on unless switched off", Config.parse("stack: node\n").workflow() && Config.parse("stack: node\n").problems().stream().anyMatch(p -> p.startsWith("jira.url")));
     }
@@ -202,6 +204,7 @@ final class AloneTests {
         Fakes.Recorder told = new Fakes.Recorder();
         var none = new sdlc.workflow.Workflow(null, null, told);
         int start = none.tasks.start("PAY-2"), list = none.tasks.list("PAY-1");
+        check("no workflow: tasks create is refused, and task finish ends, with the same words", none.tasks.create("PAY-1") != 0 && none.tasks.finish() == 0 && told.err.remove(1).equals(told.err.get(0)) && told.out.remove(1).equals(told.out.get(0)));
         check("no workflow: task start is refused and tasks list ends, both with the way to work", start != 0 && list == 0 && told.err.size() == 1 && told.out.size() == 1
                 && told.err.get(0).contains("works without tasks") && told.out.get(0).contains("works without tasks"));
         String status = said(Status::run);

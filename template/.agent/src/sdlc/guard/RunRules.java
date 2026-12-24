@@ -234,8 +234,9 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
                 ? inline(name) : null;
     }
 
-    // python3.12 is python3
+    // python3.12 is python3; nodejs is node's name on Debian
     private static String interpreter(String name) {
+        if (name.equals("nodejs")) return "node";
         return name.startsWith("python") && name.matches("python[0-9.]+") ? "python3" : name;
     }
 
@@ -306,7 +307,7 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
                 if (LOADS.contains(option) && (eq > 0 || i + 1 < args.size())) {
                     String v = eq > 0 ? a.substring(eq + 1) : args.get(++i);
                     if (v.matches("(?is)\\s*data:.*")) return inline(name);
-                    v = v.replaceFirst("(?i)^\\s*file:(//(localhost)?(?=/))?", "");
+                    if (v.matches("(?is)\\s*file:.*")) v = "/" + v.replace('\\', '/').replaceFirst("(?i)^\\s*file:(//(localhost)?(?=/))?/*", ""); // file:x is /x
                     Decision d = LOADS_PATH.contains(option) || v.startsWith(".") || v.startsWith("/") || v.startsWith("~") ? unlessAllowed(file(v)) : null;
                     if (d != null) return d;
                     continue;

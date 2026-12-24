@@ -345,6 +345,7 @@ final class WorkflowTests {
             check("fake repo: alias expands to a force push", guard.shell.check("git pf origin x").denied());
             check("fake repo: committed script runs, new script asks", guard.shell.check("python3 tools/gen.py").kind() == Decision.Kind.ALLOW
                     && guard.shell.check("python3 new.py").kind() == Decision.Kind.ASK);
+            String repoPath = tmp.toString().replace('\\', '/').replaceFirst("^/", "");
             for (String hidden : List.of("java new/A.java", "java -cp lib new/A.java", "java -classpath lib/a.jar new/A.java", "java --class-path lib new/A.java", "java --class-path=lib new/A.java",
                     "java -p mods new/A.java", "java --module-path mods -cp lib new/A.java", "java --add-modules java.sql new/A.java", "java --add-opens java.base/java.lang=ALL-UNNAMED new/A.java",
                     "java --add-exports a/b=c new/A.java", "java --limit-modules java.base new/A.java", "java --enable-native-access ALL-UNNAMED new/A.java", "java --source 21 new/A.java",
@@ -352,7 +353,8 @@ final class WorkflowTests {
                     "env java -cp lib new/A.java", "sh -c 'java -cp lib new/A.java'", "python3 new.py -m x", "python3 -W tools/gen.py new.py", "python3 -X dev new.py", "node new/a.js -m",
                     "node --env-file tools/plain.txt new/a.js", "node -C tools new/a.js", "node --test-reporter tools/r.js new/a.js", "node --import=./new/a.mjs tools/b.js", "node --env-file new/plain.txt tools/b.js",
                     "node --test-reporter ./new/r.js tools/b.js", "node --env-file-if-exists new/plain.txt tools/b.js", "node --watch-path tools new/a.js", "node --title tools new/a.js",
-                    "node --import file:///x/new/a.mjs tools/b.js", "node --import=data:text/javascript,1 tools/b.js", "node --test --test-global-setup=new/a.mjs tools/b.js", "node --experimental-config-file=new/c.json tools/b.js",
+                    "node --import file:///x/new/a.mjs tools/b.js", "node --import=data:text/javascript,1 tools/b.js", "node --test --test-global-setup=new/a.mjs tools/b.js", "node --openssl-config=new/o.cnf tools/b.js", "node --experimental-package-map=new/m.json tools/b.js",
+                    "node --import file:x/new/a.mjs tools/b.js", "node --import 'file:\\x/new/a.mjs' tools/b.js", "node --cpu-prof-dir tools/b.js new/a.js", "nodejs -C tools new/a.js", "node --experimental-config-file=new/c.json tools/b.js",
                     "node --env-file-if-exists=new/plain.txt tools/b.js", "node --test-concurrency tools/b.js new/a.js", "node --test-timeout tools/b.js new/a.js", "node --report-directory tools new/a.js",
                     "node --trace-event-categories tools/b.js new/a.js", "node --test_skip_pattern tools/b.js new/a.js", "node --icu-data-dir tools new/a.js", "node --openssl-config new/o.cnf tools/b.js",
                     "node --test_global_setup=./new/a.mjs tools/b.js", "node --experimental_loader=./new/a.mjs tools/b.js", "node --import FILE:///x/new/a.mjs tools/b.js", "node --import file://localhost/x/new/a.mjs tools/b.js",
@@ -366,7 +368,7 @@ final class WorkflowTests {
                     "java --module-path mods --module a new/A.java", "java -cp lib -jar tools/a.jar new/A.java", "java --source 21 tools/A.java", "java -Xmx1g -version", "python3 -m pytest new/test_a.py -m slow",
                     "python3 tools/gen.py -m x", "python3 -W ignore tools/gen.py new.py", "python3 -X dev -m pytest", "node --env-file tools/plain.txt tools/b.js new/a.txt", "node --require ts-node/register tools/b.js",
                     "node --require=ts-node/register tools/b.js", "node --import=tsx tools/b.js", "node --test-reporter spec tools/b.js", "python3 -um http.server", "python3 -Bm pytest", "node --test-shard 1/2 --test-reporter-destination 1 tools/b.js", "python3 -Im venv new", "python3 -uW ignore tools/gen.py", "node --test-concurrency 4 tools/b.js",
-                    "node --import file:tools/r.mjs tools/b.js")) {
+                    "node --import file:///" + repoPath + "/tools/r.mjs tools/b.js")) {
                 Decision d = guard.shell.check(plain);
                 check("fake repo: a committed program runs with its options: " + plain + (d.kind() == Decision.Kind.ALLOW ? "" : ": " + d.reason()), d.kind() == Decision.Kind.ALLOW);
             }

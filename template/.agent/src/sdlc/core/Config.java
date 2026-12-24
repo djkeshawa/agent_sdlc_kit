@@ -232,14 +232,20 @@ public final class Config {
     /** What to do on a protected branch: a name git.branchPattern takes, or the rule itself where no name is known without a ticket. */
     public String ownBranch(String from) {
         if (workflow()) return "git switch -c feature/<KEY>-short-name" + from;
+        if (!valid("git.branchPattern")) return "git.branchPattern in .agent/sdlc.yml is not a valid regular expression, so no name fits it until a person corrects it";
         return plainBranch() ? "git switch -c feature/short-name" + from : "git switch -c <name>" + from + ", with a name that matches git.branchPattern " + str("git.branchPattern");
     }
 
     /** Without the workflow, whether a branch without an issue key may be called feature/short-name. */
     boolean plainBranch() {
+        return !workflow() && valid("git.branchPattern") && "feature/short-name".matches(str("git.branchPattern", ".*"));
+    }
+
+    private boolean valid(String pattern) {
         try {
-            return !workflow() && "feature/short-name".matches(str("git.branchPattern", ".*"));
-        } catch (java.util.regex.PatternSyntaxException e) { // config check names it
+            Pattern.compile(str(pattern));
+            return true;
+        } catch (java.util.regex.PatternSyntaxException e) {
             return false;
         }
     }
@@ -308,11 +314,7 @@ public final class Config {
         for (String line : list("paths.fullRoute")) if (!bracesClose(line)) p.add("paths.fullRoute: the braces of " + line + " do not match, so no file name can be compared with it");
         if (!str("guard.unattended", "auto").matches("auto|always|never")) p.add("guard.unattended must be auto, always or never");
         for (String re : List.of("git.branchPattern", "git.commitPattern")) {
-            try {
-                java.util.regex.Pattern.compile(str(re));
-            } catch (RuntimeException e) {
-                p.add(re + " is not a valid regular expression");
-            }
+            if (!valid(re)) p.add(re + " is not a valid regular expression");
         }
         return p;
     }
