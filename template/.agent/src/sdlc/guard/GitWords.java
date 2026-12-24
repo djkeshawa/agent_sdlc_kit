@@ -181,7 +181,7 @@ record GitWords(Path root, String sub, List<String> args, String folder, List<St
     // archive, format-patch and the reports, the bundle, the file merge-file and checkout-index write.
     List<String> outputs() {
         List<String> out = new ArrayList<>();
-        if (DIFFS.contains(sub)) out.addAll(values((char) 0, "", "--output", 8));
+        if (DIFFS.contains(sub) || sub.equals("format-patch")) out.addAll(values((char) 0, "", "--output", 8));
         switch (sub) {
             case "archive" -> out.addAll(values('o', "", "--output", 3));
             case "format-patch" -> {
