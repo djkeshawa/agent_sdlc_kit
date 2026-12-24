@@ -82,6 +82,7 @@ public final class SelfTest {
             if (!quick) VitestStartTests.run();
             SettingsTests.run();
             HookTests.run();
+            AloneTests.run();
             ConfigApplyTests.run();
             UpgradeTests.run();
             LineBreakNameTests.run();

@@ -165,4 +165,6 @@
 # so 6700 not as root and 6697 here.
 # The value of an option of java, python or node does not hide the script behind it, and a committed program still runs with its
 # options: 51 checks, so 6751 not as root and 6748 here.
-6748
+# workflow.enabled: false (AloneTests), and a new test file inside the scope run by its name (3 entries of the must-pass list):
+# 35 checks, so 6786 not as root and 6783 here.
+6783

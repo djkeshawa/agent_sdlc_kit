@@ -19,6 +19,13 @@ project:
   team: payments                  # {team} in the LLD title; tells the agents whose LLD is "ours"
 
 # ---------------------------------------------------------------------------------------
+# The workflow: test design, LLD, approvals, tasks, reviews. false = only the guard, the checks,
+# /ticket-check and the team's lessons file; Jira and Confluence below are then not needed.
+# ---------------------------------------------------------------------------------------
+workflow:
+  enabled: true
+
+# ---------------------------------------------------------------------------------------
 # Jira
 # ---------------------------------------------------------------------------------------
 jira:

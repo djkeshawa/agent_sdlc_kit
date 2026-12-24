@@ -53,6 +53,7 @@ public final class GitHooks {
         List<String> warnings = new ArrayList<>();
         String branch = Git.branch();
         if (Ctx.cfg.isProtectedBranch(branch)) errors.add("You are on protected branch '" + branch + "'. " + (!BranchRule.compiles() ? BranchRule.broken()
+                : !Ctx.cfg.workflow() ? "Commit on a branch of its own: git switch -c " + Ctx.cfg.branchExample()
                 : "Commit on a branch of its own: git switch -c feature/<KEY>-short-name for a story, chore/<KEY>-short-name for other work (such as adding the kit)"));
         else if (!branch.isEmpty() && !BranchRule.ok(branch)) errors.add(BranchRule.problem(branch));
         Map<String, List<String>> added = Git.addedLines(Git.patch("--cached"));
@@ -127,7 +128,7 @@ public final class GitHooks {
             List<String> keys = Ctx.cfg.projectKeys();
             String example = "feat(" + (keys.isEmpty() ? "PROJ" : keys.get(0)) + "-123): add refund endpoint";
             errors.add("Commit subject '" + first + "' " + (example.matches(pattern) ? "must look like:  " + example : "must match git.commitPattern " + pattern));
-        } else if (!Ctx.cfg.keyPattern().matcher(first).find()) {
+        } else if (Ctx.cfg.workflow() && !Ctx.cfg.keyPattern().matcher(first).find()) {
             errors.add("Commit subject must name an issue of project(s) " + Ctx.cfg.projectKeys());
         }
         return report("commit-msg", errors, List.of());

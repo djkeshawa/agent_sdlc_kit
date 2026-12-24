@@ -236,11 +236,19 @@ public final class Hooks {
     // core.hooksPath is local to a clone: a fresh clone has no git hooks until a person runs setup. A warning, no refusal.
     static int sessionStart(HookFormat format) {
         String text = (GitHooks.active() ? "" : "Warning: git hooks are not active in this clone, so commits and pushes are not checked. Ask a person to run: java .agent/Sdlc.java setup\n")
-                + Status.text() + "\nRules: read docs/agent/project-profile.md and docs/agent/lessons.md before coding; work only on " + branches() + "; edit code only inside "
-                + "the task scope; never skip tests or checks; run `java .agent/Sdlc.java verify` before you finish; never merge, tag or push to protected "
-                + "branches. Humans approve the test design and the LLD and merge pull requests.";
+                + Status.text() + (Ctx.cfg.workflow() ? workflowRules() : RULES);
         System.out.println(Json.write(format.context("SessionStart", text)));
         return 0;
+    }
+
+    private static final String RULES = "\nRules: read docs/agent/lessons.md before coding; work on a branch of its own; never skip tests or checks; run `java .agent/Sdlc.java verify` before you finish; "
+            + "never merge, tag or push to protected branches. This project works without the kit's workflow: no test design, no LLD, no story and no `task start`. "
+            + "What AGENTS.md says about them does not apply; the rest of it does. People merge pull requests.";
+
+    private static String workflowRules() {
+        return "\nRules: read docs/agent/project-profile.md and docs/agent/lessons.md before coding; work only on " + branches() + "; edit code only inside "
+                + "the task scope; never skip tests or checks; run `java .agent/Sdlc.java verify` before you finish; never merge, tag or push to protected "
+                + "branches. Humans approve the test design and the LLD and merge pull requests.";
     }
 
     // The names git.branchPattern takes, so that a bug's bugfix/ branch reads as allowed as a story's feature/ one.

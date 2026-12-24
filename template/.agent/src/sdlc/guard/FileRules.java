@@ -469,7 +469,7 @@ public final class FileRules {
             if (isProtected(rel, locks)) return Decision.deny("`" + rel + "` is a guardrail or state file. Only a human changes it (CODEOWNERS review), or the sdlc tool itself.");
             if (Glob.any(g.cfg.list("paths.agentWritable"), rel)) continue;
             if (g.cfg.isProtectedBranch(branch)) {
-                return Decision.deny("you are on protected branch `" + branch + "`. Create a feature branch first: git switch -c feature/<KEY>-short-name origin/" + g.cfg.baseBranch());
+                return Decision.deny("you are on protected branch `" + branch + "`. Create a feature branch first: git switch -c " + g.cfg.branchExample() + " origin/" + g.cfg.baseBranch());
             }
             result = result.strictest(scope(rel));
             if (result.denied()) return result;
@@ -481,7 +481,7 @@ public final class FileRules {
         Work.Task task = g.task();
         boolean ask = Glob.any(g.cfg.list("paths.ask"), rel);
         if (!Glob.any(g.cfg.list("paths.doc"), rel)) {
-            if (task == null && Glob.any(g.cfg.list("paths.code"), rel) && g.cfg.bool("guard.requireTaskForCodeEdits", true)) {
+            if (task == null && Glob.any(g.cfg.list("paths.code"), rel) && g.cfg.codeNeedsTask()) {
                 return Decision.deny("no active task on branch `" + (g.branch().isEmpty() ? "(detached)" : g.branch()) + "`. Run java .agent/Sdlc.java tasks list <KEY>, then java .agent/Sdlc.java task start <TASK-KEY>."
                         + " With no tasks, tasks list names the next step. A yes in the chat does not open an edit.");
             }

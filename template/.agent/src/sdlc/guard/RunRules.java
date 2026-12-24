@@ -326,13 +326,24 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
             why = "has a line break or a control character in its name (shown as ?)";
         } else {
             if (Files.isDirectory(g.root.resolve(rel)) || ShellRules.BUILD_OUTPUT.matcher(rel).matches() && !rel.startsWith(".sdlc/")) return Decision.allow();
-            Work.Task task = g.task();
             if (rel.startsWith(".sdlc/")) why = "is an agent draft";
-            else if (!g.repo.inHead(rel)) why = "is not a committed file of this repository";
-            else if (g.repo.changedSinceHead(rel) && (task == null || !Glob.any(task.scope(), rel))) why = "was changed outside the task scope";
+            else if (!g.repo.inHead(rel)) {
+                if (inScope(rel) && isTest(rel)) return Decision.allow(); // the project's own test command runs it without a question
+                why = "is not a committed file of this repository";
+            } else if (g.repo.changedSinceHead(rel) && !inScope(rel)) why = "was changed outside the task scope";
             else return Decision.allow();
         }
         return Decision.ask("`" + SafeOut.oneLine(word) + "` " + why + ", so nobody has reviewed what it runs (it could read secrets or edit files the guard protects). Approve only if you read it." + g.scratch.wayOn());
+    }
+
+    // What the agent may edit now: the files of its task, or the project's code where no workflow gives out tasks.
+    private boolean inScope(String rel) {
+        Work.Task task = g.task();
+        return task != null ? Glob.any(task.scope(), rel) : !g.cfg.workflow() && Glob.any(g.cfg.list("paths.code"), rel);
+    }
+
+    private boolean isTest(String rel) {
+        return g.cfg.list("tests.codeExtensions").contains(rel.substring(rel.lastIndexOf('.') + 1)) && !Files.isSymbolicLink(g.root.resolve(rel)) && Glob.any(g.cfg.list("paths.test"), rel);
     }
 
     Decision packageRunner(ShellCommand c) {

@@ -79,6 +79,24 @@ no line break at its end.
 | `project.name` | | `{project}` in page titles |
 | `project.team` | | `{team}` in the LLD title; tells agents which LLD is "ours" |
 
+## Workflow on or off
+
+`workflow.enabled` (default `true`). With `false` the kit is a set of small tools around an agent that
+works in its own way: the guard, the checks before a commit and a pull request, `/ticket-check` and
+`docs/agent/lessons.md`. A value that is neither yes nor no keeps the workflow on, and `config check`
+names it.
+
+| | `true` | `false` |
+| --- | --- | --- |
+| Editing code | needs `task start`, inside the task's scope | on any branch that is not protected; `paths.ask` still asks |
+| `gh pr create` | needs the story's reviews, QA and pages | needs what every change needs: all committed, `verify` passed for these files, and the rules of `check-pr` (no secret, no test switched off, tests with main code, locks and contracts) |
+| Running a changed code file or a new test file by its name | when the task's scope covers it | when it is under `paths.code`; a new file must also be a test (`paths.test`, `tests.codeExtensions`) |
+| Branch names, commit subjects, PR titles | must name an issue | free, unless you set `git.branchPattern` or `git.commitPattern` yourself |
+| `jira.*`, `confluence.*` | needed | not needed |
+| A story or task left open in `.sdlc/` | in force | ignored |
+
+Protected branches, credentials, guardrail files, dangerous commands and skipped tests are refused in both.
+
 ## Jira
 
 | Key | Default | Meaning |
@@ -231,7 +249,7 @@ string: `| TS-01 | src/refund/policy.test.ts#refuses a refund after day 30 |`.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `guard.requireTaskForCodeEdits` | `true` | code edits need `task start` |
+| `guard.requireTaskForCodeEdits` | `true` | code edits need `task start`. To do without tasks altogether, set [`workflow.enabled: false`](#workflow-on-or-off) |
 | `guard.minScopeDepth` | Java `4`, Node `2` | folders a task scope must name before its first wildcard: `src/main/java/com/**` passes, `src/main/java/**` and `**/src/**` are refused by `tasks create` |
 | `guard.maxFileKb` | `1024` | larger files are refused at commit |
 | `guard.maxStopBlocks` | `3` | how often the Stop hook sends an agent back to run `verify` before giving the turn to you |

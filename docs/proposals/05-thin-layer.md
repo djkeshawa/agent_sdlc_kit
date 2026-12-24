@@ -7,7 +7,7 @@ down are the first sketch. None of them is built, and nothing here plans them an
 | Tool | What it is for | State |
 | --- | --- | --- |
 | Shared rules file | A rule that a person said once is kept in the next session, on every computer | In the kit: `docs/agent/lessons.md` and its section in `AGENTS.md` |
-| Guard | A hard stop for what cannot be undone | In the kit. Not free of the workflow yet, see below |
+| Guard | A hard stop for what cannot be undone | In the kit. Works without the workflow since `workflow.enabled: false`, see below |
 | Ticket check | A fresh agent compares the finished change with the ticket, and the author repairs what is wrong | `/ticket-check` |
 
 ## What decided it
@@ -40,17 +40,20 @@ harm: it followed a decision that a newer one had replaced, and made a right par
 
 ## How far the guard stands alone
 
-The code of the guard uses nothing of the workflow. Its behaviour does, in four places, seen in a project with
-no story and no task:
+The code of the guard uses nothing of the workflow. Its behaviour did, in five places. One setting,
+`workflow.enabled: false`, now changes them together
+([docs/03](../03-configuration.md#workflow-on-or-off)):
 
-| Where | Today | Alone |
+| Where | With the workflow | Without it |
 | --- | --- | --- |
-| Editing code | Refused without a task | `guard.requireTaskForCodeEdits: false` switches this off |
-| `gh pr create` | Refused without a story, with no switch | It should ask only for what holds for every change: committed, tests pass, no secret, no disabled test |
-| A new test file run by its name | Needs a person's approval when no task covers it. In 2 of 26 trial runs the agent stopped there | A new test in the project's test folder should run as it does inside a task |
-| First words of a session, `AGENTS.md` | Speak of designs, approvals and tasks | A short text for a project without the workflow |
+| Editing code | Refused without a task | Free on a branch of its own |
+| `gh pr create` | Refused without a story and its reviews | Asks only for what holds for every change: committed, `verify` passed, no secret, no disabled test |
+| A new test file run by its name | Runs inside the task's scope | Runs in the project's test folders |
+| Branch names and commit subjects | Must name an issue | Free, unless the team sets a rule |
+| First words of a session | Designs, approvals and tasks | A short text |
 
-Next: one setting that switches the workflow off as a whole, so that these four follow from it.
+Still open: `AGENTS.md` is as long as before and says at its top which parts hold, and `config apply` still
+makes the agents and commands of the whole workflow.
 
 ---
 
