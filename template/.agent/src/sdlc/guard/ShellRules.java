@@ -582,7 +582,8 @@ public final class ShellRules {
             } else if (left > 1 && WRAPPERS.contains(baseName(w))) {
                 // A wrapper named with a path is a file like any other.
                 Decision file = w.contains("/") || w.contains("\\") ? run.scriptFile(w, List.of()) : null;
-                return wrapped(baseName(w), raw.subList(at + 1, raw.size())).strictest(question).strictest(file);
+                Decision own = TRACERS.contains(baseName(w)) ? write.targets(ShellCommand.read(raw, at, write)) : null; // strace -o FILE
+                return wrapped(baseName(w), raw.subList(at + 1, raw.size())).strictest(question).strictest(file).strictest(own);
             } else break;
         }
         if (at == raw.size()) return question;
@@ -593,9 +594,28 @@ public final class ShellRules {
             if (secret != null) return secret;
         }
         ShellCommand command = ShellCommand.read(raw, at, write);
-        question = question.strictest(write.unknownTarget(command)).strictest(code.check(command));
+        question = question.strictest(write.unknownTarget(command)).strictest(code.check(command)).strictest(inside(command));
         Decision first = firstRule(command);
         return first == null ? question : first.strictest(question);
+    }
+
+    private static final Set<String> TRACERS = Set.of("strace", "ltrace", "time");
+
+    // uv run CMD, npx CMD, cmake -E chdir DIR CMD: the command inside is judged as it is when it stands alone.
+    private Decision inside(ShellCommand c) {
+        OutputRules.Inner inner = OutputRules.inner(c.name(), c.args());
+        if (inner == null || inner.words().isEmpty()) return null;
+        Path before = g.folders.cd();
+        try {
+            if (inner.folder() != null) g.folders.enter(g.folders.resolve(expandHome(inner.folder())).normalize());
+        } catch (RuntimeException e) {
+            return null; // no name of a folder: the program fails
+        }
+        try {
+            return wrapped("", inner.words());
+        } finally {
+            g.folders.returnTo(before);
+        }
     }
 
     // First matching rule wins, including an explicit allow. A question about an unknown write still applies above.

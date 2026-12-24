@@ -181,4 +181,6 @@
 # What java loads beside its program (class path, agents, CLASSPATH), and four entries of the must-pass list: 58 checks, 7000 here.
 # A file nobody reviewed that a build or test tool is told to run, programs named by a variable, and three entries of the must-pass list: 68 checks, 7068 here.
 # Another repository's git settings in the work tree, by edit, copy, move, clone and init, and files hidden from git status: 61 checks and 7 of the must-pass list, 7136 here.
-7136
+# A program that writes a file it is given is judged like > on that file, and a command behind uv run like the bare one
+# (ProgramOutputTests, 226 checks, and 10 entries of the must-pass list): 236 checks, 7372 here.
+7372
