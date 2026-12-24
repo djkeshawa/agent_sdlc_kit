@@ -8,7 +8,7 @@ first the common ones, then the preset for your `stack`. After editing:
 
 ```bash
 java .agent/Sdlc.java config check     # validates and prints the effective key settings
-java .agent/Sdlc.java config apply     # only after changing agents.* or mcp.*
+java .agent/Sdlc.java config apply     # only after changing agents.*, mcp.* or workflow.enabled
 ```
 
 **Replace or extend a list.** Setting a list replaces the default. To add to it, end the key
@@ -96,6 +96,39 @@ names it. `config check` also says whether the workflow is on. `lanes.enabled` n
 | A story or task left open in `.sdlc/` | in force | ignored |
 
 Protected branches, credentials, guardrail files, dangerous commands and skipped tests are refused in both.
+
+**After you change the switch, run `java .agent/Sdlc.java config apply`** and commit what it changed.
+Your coding agent then reads and finds only what holds:
+
+| | `true` | `false` |
+| --- | --- | --- |
+| `AGENTS.md`, `.github/copilot-instructions.md` | the full text | a short one (`.agent/templates/alone/`): the team's lessons, the hard rules, `/ticket-check` |
+| Agents for Claude Code and Codex | all | `checker` and `ci-fixer` |
+| Commands for Claude Code and Codex | all | `/ticket-check` and `/fix-ci`. The CI fixer has its own words here, with no task and no story |
+| Skills | all | without `jira-confluence` and `code-review` |
+
+Agents, prompts and skills that your team added in `.github` stay, except a prompt that starts an
+agent of the workflow. Switching back to `true` and running `config apply` gives every file as it was.
+
+- **Your own lines in `AGENTS.md` stay.** Only the kit's text in it is exchanged, as one piece. Where
+  that text does not stand word for word, the file stays as it is, and `config apply` says so.
+- **`upgrade` keeps them too**, with `false`: it brings the new short text and leaves your lines around it.
+  One exception: the first upgrade into a kit with these short texts still runs the older kit's code,
+  which puts the kit's `AGENTS.md` in place of yours. Take your lines back from git that once
+  (`git restore -p --source=HEAD -- AGENTS.md`), before `config apply`.
+- **Your edits in `.github` to `ci-fixer` or `fix-ci` do not show** with `false`, as both are then made
+  from `.agent/templates/alone/`. `config apply` names an edited one once an `upgrade` has recorded
+  what the kit shipped; before that it cannot tell.
+- **A prompt of yours with no `agent:` line is left out** and named, as it goes to the orchestrator.
+- **Copilot reads its agents and prompts from `.github` itself**, the source of all the others. They
+  stay there, so Copilot still lists the commands of the workflow.
+
+`config apply` removes a generated file only if it is as it would make it now. It lists the others, which
+a person may have edited, or an older kit made. To clear that list:
+
+- A file with somebody's edits: move them where they belong, then delete the file.
+- Nobody's edits in any of them: set `workflow.enabled: true`, run `config apply`, set it to `false`,
+  run `config apply`. This writes over the files, then removes them.
 
 ## Jira
 

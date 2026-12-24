@@ -173,4 +173,9 @@
 # 24 checks, so 6856 not as root and 6853 here.
 # Its last points: file: addresses without a slash, nodejs, status with the team's own rule, tasks create and task finish without the
 # workflow, and the drive of a file: address on Windows: 9 checks, so 6865 not as root and 6862 here.
-6862
+# workflow.enabled: false after config apply (AloneTextTests): the short text of AGENTS.md, only the agents and commands that need no story,
+# both ways of the switch, a person's edits, upgrade and the kit's own texts: 63 checks, so 6928 not as root and 6925 here.
+# The same after a tester's look: /fix-ci takes no unfinished check for green, every copy of the kit's text, a generated skill that is a
+# link, what is named and what is not: 14 checks, so 6942 not as root and 6939 here.
+# The shipped texts there and back, line ends and the model line of a source, a short text of one line: 3 checks, 6942 here.
+6942

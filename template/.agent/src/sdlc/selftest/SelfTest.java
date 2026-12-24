@@ -17,6 +17,14 @@ public final class SelfTest {
         return run(false, false);
     }
 
+    /** For every git the tests start: after a commit git may run its maintenance in the background (on macOS it does), which makes
+     *  and removes files below .git while a test reads or removes the folder. After the settings the caller's own environment has. */
+    private static java.util.Map<String, String> noMaintenance(String count) {
+        int n = count == null || !count.matches("\\d{1,4}") ? 0 : Integer.parseInt(count);
+        return java.util.Map.of("GIT_CONFIG_COUNT", "" + (n + 2), "GIT_CONFIG_KEY_" + n, "maintenance.auto", "GIT_CONFIG_VALUE_" + n, "false",
+                "GIT_CONFIG_KEY_" + (n + 1), "gc.auto", "GIT_CONFIG_VALUE_" + (n + 1), "0");
+    }
+
     /** quick: without the test classes that run `sdlc check` on scratch repositories. They are nine tenths of the time (each run
      *  of the check starts about forty git processes, and they run it some thousand times) and test nothing of the machine that
      *  the others do not: `setup` runs the quick ones, `selftest` all, `selftest --quick` the quick ones.
@@ -29,6 +37,8 @@ public final class SelfTest {
         java.util.Map<String, String> savedEnv = sdlc.core.AgentRun.useEnv(java.util.Map.of());
         Path savedRoot = Ctx.root;
         Config savedCfg = Ctx.cfg;
+        java.util.Map<String, String> quiet = noMaintenance(System.getenv("GIT_CONFIG_COUNT"));
+        Proc.ENV.putAll(quiet);
         Path tmp = Files.createTempDirectory("sdlc-selftest").toRealPath();
         try {
             Files.createDirectories(tmp.resolve(".agent"));
@@ -83,6 +93,7 @@ public final class SelfTest {
             SettingsTests.run();
             HookTests.run();
             AloneTests.run();
+            AloneTextTests.run();
             ConfigApplyTests.run();
             UpgradeTests.run();
             LineBreakNameTests.run();
@@ -93,11 +104,13 @@ public final class SelfTest {
             AgentRunTests.run();
             TimeBudgetTests.run();
             if (kitTexts) PromptTests.run(savedRoot);
+            if (kitTexts) AloneTextTests.texts(savedRoot);
             PrWorkflowTests.run(savedRoot);
         } finally {
             Ctx.root = savedRoot;
             Ctx.cfg = savedCfg;
             sdlc.core.AgentRun.useEnv(savedEnv);
+            Proc.ENV.keySet().removeAll(quiet.keySet());
             delete(tmp);
         }
         int failed = Asserts.failed;

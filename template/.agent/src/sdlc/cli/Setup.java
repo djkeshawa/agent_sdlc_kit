@@ -74,9 +74,12 @@ public final class Setup {
                   3. Run java .agent/Sdlc.java doctor and test the hooks in each agent you use (setup guide, step 8).
 
                 First installation only:
+                """ + (Ctx.cfg.workflow() ? """
                   4. Review and merge the kit on its own branch. A missing project profile is expected until the next step.
                   5. From the updated base, create a separate branch and run /analyse in %s.
-                  6. Review and merge the profile before starting /feature. Run doctor again.""".formatted(chats()));
+                  6. Review and merge the profile before starting /feature. Run doctor again.\
+                """.formatted(chats())
+                : "  4. Review and merge the kit on its own branch. The workflow is off, so nothing else is needed."));
         return self;
     }
 
