@@ -186,10 +186,11 @@
 # Glued options, python3 -W, coverage and go run -tags before such a file, and one test file in a copy of the project: 12 checks, 7097 here.
 # The git settings of another repository, and seven entries of the must-pass list: 68 checks, 7165 here.
 # The COPY . . of a Dockerfile in a here-document: 1 check, 7166 here.
-# A program that writes a file it is given is judged like > on that file, and a command behind uv run like the bare one (ProgramOutputTests), with 10 entries of the must-pass list: 236 checks, 7402 here.
-# Values of the options of uv run and others, a build into an existing folder, tools behind pnpm and yarn, glued -oFILE, and very many programs in one line: 56 checks, 7458 here.
-# Git in its other spellings (GitSpellingTests), with 12 entries of the must-pass list: 222 checks, 7680 here.
-# git format-patch --output: 1 check, 7681 here.
-# The line as the shell reads it (LineReadingTests): comments, heredocs, the folder after a cd, $PWD, find, xargs, sed and awk, with 18 entries of the must-pass list: 140 checks, 7821 here.
-# Quoted here-documents as plain text, a # beside a bracket, the ) of a case, popd -n and long find lines, with 6 entries of the must-pass list: 93 checks, 7914 here.
-7914
+# A target Windows has no path for: 1 check, 7167 here.
+# A program that writes a file it is given is judged like > on that file, and a command behind uv run like the bare one (ProgramOutputTests), with 10 entries of the must-pass list: 236 checks, 7403 here.
+# Values of the options of uv run and others, a build into an existing folder, tools behind pnpm and yarn, glued -oFILE, and very many programs in one line: 56 checks, 7459 here.
+# Git in its other spellings (GitSpellingTests), with 12 entries of the must-pass list: 222 checks, 7681 here.
+# git format-patch --output: 1 check, 7682 here.
+# The line as the shell reads it (LineReadingTests): comments, heredocs, the folder after a cd, $PWD, find, xargs, sed and awk, with 18 entries of the must-pass list: 140 checks, 7822 here.
+# Quoted here-documents as plain text, a # beside a bracket, the ) of a case, popd -n and long find lines, with 6 entries of the must-pass list: 93 checks, 7915 here.
+7915
