@@ -155,8 +155,13 @@ class H(BaseHTTPRequestHandler):
             # open: so many more checks that have not ended; gate: another answer of SonarQube than the round's ("" for a 404, "html" for a login page); report: "html" for a login page
             # in place of Jenkins' test report
             S["ci_open"], S["ci_gate"], S["ci_report"] = data.get("open", 0), data.get("gate"), data.get("report")
-            S["ci_heads"] = []
+            S["ci_heads"], S["gh_views"] = [], 0
             return self.send({})
+        if path == "/__gh/views":
+            S["gh_views"] = S.get("gh_views", 0) + 1
+            return self.send({"n": S["gh_views"]})
+        if path == "/__gh/pr" and "number" in q:
+            return self.send(next((p for p in S["prs"].values() if str(p["number"]) == q["number"]), {}))
         if path == "/__gh/pr":
             if m == "POST":
                 S["prs"][data["branch"]] = {"number": 1, "url": "https://github.test/acme/payments/pull/1", "state": "OPEN", "title": data["title"], "headRefOid": data["head"], "isDraft": False}

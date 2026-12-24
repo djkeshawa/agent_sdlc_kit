@@ -624,7 +624,18 @@ code, out = sdlc("ci", "failures")
 code2, out2 = sdlc("ci", "wait")
 check("ci failures and ci wait: green checks of another commit than the local HEAD are not green, and no round", code == code2 == 2 and "GREEN" not in out + out2
       and all("the checks are of commit 0123456, not of your local HEAD" in o for o in (out, out2)) and not (PROJ / ".sdlc/PAY-100/inbox/ci-round-1.md").exists(), out + out2)
+for sub in ("failures", "wait"):
+    code, out = sdlc("ci", sub, "--pr", "1")
+    check("ci %s --pr: green checks of another commit than the local HEAD are not green, and that commit is named" % sub, code == 2 and "GREEN" not in out
+          and "# CI result for PR #1 at 0123456" in out and "the checks are of commit 0123456, not of your local HEAD" in out, out)
+ENV["FAKE_GH_HEAD"] = git("rev-parse", "HEAD")[1].strip() + "," + "0123456789" * 4
+admin("/__admin/ci", {"round": 2})
+code, out = sdlc("ci", "wait")
+check("ci wait: a push during the wait is not green for the commit before it, and no round", code == 2 and "GREEN" not in out and "PR #1 has moved to commit 0123456 during the wait" in out
+      and "the checks are of commit 0123456, not of your local HEAD" in out and not (PROJ / ".sdlc/PAY-100/inbox/ci-round-1.md").exists(), out)
 del ENV["FAKE_GH_HEAD"]
+code, out = sdlc("ci", "failures", "--pr", "9")
+check("ci failures --pr: a number without a pull request is told in the words of gh", code == 3 and "Could not resolve to a PullRequest with the number of 9" in out and "RESULT" not in out, out)
 ENV["FAKE_GH_LOGGED_OUT"] = "1"
 for sub in ("failures", "wait"):
     code, out = sdlc("ci", sub)

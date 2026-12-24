@@ -228,7 +228,11 @@ public final class Config {
     /** The server to read, "" where there is none: the example addresses that .agent/sdlc.yml was once shipped with are none. */
     private String ciUrl(String path) {
         String url = sdlc.util.Fs.stripTrailingSlashes(str(path));
-        return url.matches("(?i)https?://(jenkins|sonar)\\.yourcompany\\.com([:/].*)?") ? "" : url;
+        return example(url) ? "" : url;
+    }
+
+    public static boolean example(String url) {
+        return url.matches("(?i)https?://(jenkins|sonar)\\.yourcompany\\.com([:/].*)?");
     }
 
     public String stack() { return str("stack", "java-maven"); }

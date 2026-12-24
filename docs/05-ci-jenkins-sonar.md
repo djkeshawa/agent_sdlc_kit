@@ -10,7 +10,7 @@ kit, the advisory report on a pull request; it does nothing until you set it up 
 
 | Source | Call | Used for |
 | --- | --- | --- |
-| GitHub | `gh pr view`, `gh pr checks <pr> --json name,state,bucket,link,description` | which checks ran on the PR, pending / pass / fail |
+| GitHub | `gh pr view --json number,headRefOid`, `gh pr checks <pr> --json name,state,bucket,link,description` | which checks ran on the PR, pending / pass / fail |
 | Jenkins | `<build>/testReport/api/json`, `<build>/consoleText` (with `JENKINS_USER` / `JENKINS_TOKEN`) | failed tests with their error, the first failing stage, the error lines of the log |
 | SonarQube | `api/qualitygates/project_status`, `api/issues/search`, `api/measures/component_tree` with `pullRequest=<n>` (`SONAR_TOKEN`; none for public SonarQube Cloud projects) | failed gate conditions, new issues with file and line, files with uncovered new lines |
 

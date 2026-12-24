@@ -29,11 +29,22 @@ public final class Ci {
 
     public record Check(String name, String bucket, String link, String description) {}
 
-    /** The pull request, and the commit its checks are of ("" where that is not known). */
+    /** The pull request, and the commit its checks are of ("" where gh does not say). */
     public record Pr(String number, String head) {}
 
-    static List<Check> checks(String pr) {
-        Proc p = Proc.run(Ctx.root, "gh", "pr", "checks", pr, "--json", "name,state,bucket,link,description");
+    /** The GitHub CLI; the self tests pass their own. */
+    public interface Gh {
+        Proc run(String... args);
+    }
+
+    private static Proc gh(String... args) {
+        List<String> cmd = new ArrayList<>(List.of("gh"));
+        cmd.addAll(List.of(args));
+        return Proc.run(Ctx.root, cmd.toArray(String[]::new));
+    }
+
+    private static List<Check> checks(String pr, Gh gh) {
+        Proc p = gh.run("pr", "checks", pr, "--json", "name,state,bucket,link,description");
         if (p.out().isBlank()) {
             if (p.err().contains("no checks")) return List.of();
             throw new UsageException("gh pr checks failed: " + p.err().trim() + " (is gh installed and logged in? gh 2.40+ needed for --json)");
@@ -43,18 +54,28 @@ public final class Ci {
         return out;
     }
 
-    static Pr pr(Map<String, String> opt) {
-        if (opt.containsKey("pr")) return new Pr(opt.get("pr"), "");
-        Map<String, Object> pr = Sync.pr();
-        if (pr == null) {
-            String why = Proc.run(Ctx.root, "gh", "pr", "view", "--json", "number").err().trim();
-            throw new UsageException(why.contains("no pull requests found") ? "no pull request for branch " + Git.branch() + " (pass --pr <number>)" : "gh pr view failed: " + why + " (is gh installed and logged in?)");
+    private static Pr pr(Map<String, String> opt, Gh gh) {
+        Pr pr = view(opt.getOrDefault("pr", ""), gh);
+        if (!pr.head().isEmpty() && !pr.head().equals(Git.head())) {
+            System.err.println("[sdlc] WARNING the PR head (" + shortId(pr.head()) + ") is not your local HEAD (" + Git.shortHead() + "): push first, or the checks are for an older commit.");
         }
-        String head = Json.str(pr, "headRefOid");
-        if (!head.isBlank() && !Git.head().equals(head)) {
-            System.err.println("[sdlc] WARNING the PR head (" + head.substring(0, 7) + ") is not your local HEAD (" + Git.shortHead() + "): push first, or the checks are for an older commit.");
+        return pr;
+    }
+
+    // The pull request as it is now; without a number, the one of this branch.
+    private static Pr view(String number, Gh gh) {
+        String fields = "number,headRefOid";
+        Proc p = number.isBlank() ? gh.run("pr", "view", "--json", fields) : gh.run("pr", "view", number, "--json", fields);
+        String why = p.err().trim();
+        if (p.ok()) {
+            try {
+                Object pr = Json.parse(p.out());
+                if (!Json.str(pr, "number").isBlank()) return new Pr(Json.str(pr, "number"), Json.str(pr, "headRefOid").trim());
+            } catch (RuntimeException e) {
+                why = e.getMessage();
+            }
         }
-        return new Pr(Json.str(pr, "number"), head);
+        throw new UsageException(why.contains("no pull requests found") ? "no pull request for branch " + Git.branch() + " (pass --pr <number>)" : "gh pr view failed: " + why + " (is gh installed and logged in?)");
     }
 
     // A state this tool does not know counts as open: it is no pass.
@@ -63,43 +84,66 @@ public final class Ci {
     }
 
     public static int waitFor(IssueTracker issues, Map<String, String> opt) throws InterruptedException {
-        Pr seen = pr(opt);
-        String pr = seen.number();
+        return waitFor(issues, opt, Ci::gh, Math.max(10, Ctx.cfg.num("ci.pollSeconds", 30)) * 1000L);
+    }
+
+    public static int waitFor(IssueTracker issues, Map<String, String> opt, Gh gh, long pollMillis) throws InterruptedException {
         long deadline = System.currentTimeMillis() + Ctx.cfg.num("ci.waitMinutes", 60) * 60_000L;
-        int poll = Math.max(10, Ctx.cfg.num("ci.pollSeconds", 30));
+        Pr seen = pr(opt, gh);
+        String pr = seen.number();
         System.out.println("Waiting for the checks of PR #" + pr + " (up to " + Ctx.cfg.num("ci.waitMinutes", 60) + " min) ...");
         int empty = 0;
         while (true) {
-            List<Check> cs = checks(pr);
+            List<Check> cs = checks(pr, gh);
             long pending = open(cs);
+            String left = "Still " + pending + " check(s) pending";
             if (cs.isEmpty()) empty++;
-            if (!cs.isEmpty() && pending == 0) return digest(issues, seen, cs, true);
+            if (!cs.isEmpty() && pending == 0) {
+                // The checks are of the commit seen before them only when it is the head after them too.
+                Pr now = view(pr, gh);
+                if (now.head().isEmpty() || now.head().equals(seen.head())) return digest(issues, now, cs, true);
+                left = "PR #" + pr + " has moved to commit " + shortId(now.head());
+                System.out.println(left + " during the wait: waiting for the checks of that commit ...");
+                seen = now;
+                empty = 0;
+            }
             if (cs.isEmpty() && empty > 10) {
-                System.err.println("No checks reported on PR #" + pr + " after " + empty * poll + " s. Is Jenkins building pull requests?");
+                System.err.println("No checks reported on PR #" + pr + " after " + empty * pollMillis / 1000 + " s. Is Jenkins building pull requests?");
                 return 2;
             }
             if (System.currentTimeMillis() > deadline) {
-                System.err.println("Still " + pending + " check(s) pending after the wait limit (ci.waitMinutes). Run again later: java .agent/Sdlc.java ci wait");
+                System.err.println(left + " after the wait limit (ci.waitMinutes). Run again later: java .agent/Sdlc.java ci wait");
                 return 2;
             }
-            Thread.sleep(poll * 1000L);
+            Thread.sleep(pollMillis);
         }
     }
 
     public static int failures(IssueTracker issues, Map<String, String> opt) {
-        Pr pr = pr(opt);
-        return digest(issues, pr, checks(pr.number()), false);
+        return failures(issues, opt, Ci::gh);
+    }
+
+    public static int failures(IssueTracker issues, Map<String, String> opt, Gh gh) {
+        Pr seen = pr(opt, gh);
+        for (int read = 0; read < 2; read++) {
+            List<Check> cs = checks(seen.number(), gh);
+            Pr now = view(seen.number(), gh);
+            if (now.head().isEmpty() || now.head().equals(seen.head())) return digest(issues, now, cs, false);
+            seen = now;
+        }
+        System.out.println("RESULT: NOT KNOWN - PR #" + seen.number() + " moved to another commit each time its checks were read. Wait for them: java .agent/Sdlc.java ci wait");
+        return 2;
     }
 
     public static int status(IssueTracker issues, Map<String, String> opt) {
-        for (Check c : checks(pr(opt).number())) System.out.printf("%-8s %-40s %s%n", c.bucket(), c.name(), c.link());
+        for (Check c : checks(pr(opt, Ci::gh).number(), Ci::gh)) System.out.printf("%-8s %-40s %s%n", c.bucket(), c.name(), c.link());
         return 0;
     }
 
     public static int digest(IssueTracker issues, Pr seen, List<Check> cs, boolean record) {
-        String pr = seen.number(), local = Git.head(), of = seen.head().isBlank() ? local : seen.head();
+        String pr = seen.number(), local = Git.head(), of = seen.head();
         List<Check> failed = cs.stream().filter(c -> c.bucket().equals("fail") || c.bucket().equals("cancel")).toList();
-        StringBuilder sb = new StringBuilder("# CI result for PR #" + pr + " at " + shortId(of) + "\n\n");
+        StringBuilder sb = new StringBuilder("# CI result for PR #" + pr + " at " + (of.isEmpty() ? "an unknown commit" : shortId(of)) + "\n\n");
         for (Check c : cs) sb.append("- ").append(c.bucket().toUpperCase(Locale.ROOT)).append(" ").append(c.name()).append(c.link().isBlank() ? "" : " - " + c.link()).append('\n');
         List<String[]> mistakes = new ArrayList<>();
         for (Check c : failed) {
@@ -111,13 +155,14 @@ public final class Ci {
         boolean gateHolds = sonar(pr, sb, mistakes);
         long open = open(cs);
         boolean red = !failed.isEmpty() || mistakes.stream().anyMatch(m -> m[0].equals("sonar-gate"));
-        boolean ofHead = of.equals(local);
+        boolean ofHead = !of.isEmpty() && of.equals(local);
         boolean green = !red && ofHead && !cs.isEmpty() && open == 0 && gateHolds;
         String wait = "java .agent/Sdlc.java ci wait";
         sb.append("\nRESULT: ");
         if (green) sb.append("GREEN");
         else if (red) sb.append("FAILED - fix the causes above (never the checks), ").append(Ctx.cfg.workflow() ? "get the fix reviewed, " : "").append("then push.")
                 .append(open == 0 ? "" : " " + open + " check(s) have not ended yet and may fail too.");
+        else if (of.isEmpty()) sb.append("NOT KNOWN - gh does not say which commit the checks are of (no headRefOid in gh pr view). Update gh, then run: ").append(wait);
         else if (!ofHead) sb.append("NOT KNOWN - the checks are of commit ").append(shortId(of)).append(", not of your local HEAD ").append(shortId(local))
                 .append(". Push first (or pull, where the pull request is ahead), then run: ").append(wait);
         else if (cs.isEmpty()) sb.append("NOT KNOWN - no check is reported on PR #").append(pr).append(", so nothing says that it is green. Wait for the checks: ").append(wait);
@@ -125,7 +170,8 @@ public final class Ci {
         else sb.append("NOT KNOWN - no check failed, but SonarQube's quality gate could not be read, or has not passed (see above). No SonarQube, or an edition without pull request analysis: a person must set ci.sonar.url to \"\" in .agent/sdlc.yml. Else make it readable, then run: ").append(wait);
         sb.append('\n');
         String story = Work.currentStory();
-        if (record && (green || red) && !story.isEmpty()) {
+        if (record && red && of.isEmpty()) sb.append("\n(Not recorded: a CI round belongs to a commit, and gh does not say which one these checks are of.)\n");
+        else if (record && (green || red) && !story.isEmpty()) {
             Map<String, Object> state = Work.state(story);
             List<Object> rounds = Work.list(state, "ci");
             Mistakes log = new Mistakes(story, of);
