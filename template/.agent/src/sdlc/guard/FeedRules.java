@@ -474,7 +474,7 @@ record FeedRules(Guard g, ShellRules shell) {
             for (String a : args) {
                 List<Path> hits = FileRules.isGlob(a) ? g.files.expandGlob(ShellRules.expandHome(a)) : null;
                 if (hits != null) hits.forEach(h -> add.accept(h, h.toString()));
-                else if (a.indexOf('$') < 0) add.accept(g.folders.resolve(ShellRules.expandHome(a)).normalize(), a);
+                else if (a.indexOf('$') < 0) add.accept(g.folders.standIn(ShellRules.expandHome(a)).normalize(), a);
             }
         } else if (program.equals("git") && !args.isEmpty() && args.get(0).equals("ls-files")) {
             List<String> specs = args.stream().skip(1).filter(a -> !Set.of("-z", "-c", "--cached", "--").contains(a)).toList();
