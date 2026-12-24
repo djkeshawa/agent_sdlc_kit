@@ -13,6 +13,7 @@ import java.util.Map;
 
 import sdlc.cli.Hooks;
 import sdlc.guard.Decision;
+import sdlc.guard.Guard;
 
 // Code that a program loads by an option or a variable runs like a script the line names: java -cp DIR Main ran any class of DIR
 // without a question.
@@ -84,5 +85,7 @@ final class LoadedCodeTests {
         }
         if (File.separatorChar == '/') free(repo, "java -cp target/classes " + pad + "/Probe.java");
         check("loaded code: the fixture's class file is there", Files.exists(Path.of(out, "Evil.class")));
+        check("loaded code: the entries of a class path, a drive's : apart", Guard.classPathEntries("a/b:C:\\x\\y.jar;D:/z:/tmp/e", true).equals(List.of("a/b", "C:\\x\\y.jar", "D:/z", "/tmp/e"))
+                && Guard.classPathEntries("a:/tmp/e", false).equals(List.of("a", "/tmp/e")));
     }
 }
