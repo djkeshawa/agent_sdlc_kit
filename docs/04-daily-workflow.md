@@ -339,6 +339,13 @@ The ci-fixer adds the missing tests; the push is refused until the reviewer appr
 commit and `verify` passed for it; the next round is green. After `loops.ci.max` failed rounds
 pushes are refused and a human takes over.
 
+`ci failures` prints the same digest at once, without waiting and without recording a round. Both end
+with one of three results: `RESULT: GREEN` (exit code 0) only when at least one check was reported, all
+have ended, none failed, and SonarQube's gate passed where one is configured; `RESULT: FAILED` (1); and
+`RESULT: NOT KNOWN` (2), which is neither: checks have not ended, none is reported, or SonarQube's gate
+could not be read. It is no round either. `ci wait` also exits with 2, without that line, when checks
+are still open or missing at its limit, and both exit with 3 when `gh` finds no pull request or fails.
+
 **The report.** `sdlc retro PAY-9` lists every mistake found and fixed (review findings, CI
 failures, Sonar conditions), the loop counts, every hook refusal and every question nobody could answer; `--comment` posts it on the
 story.

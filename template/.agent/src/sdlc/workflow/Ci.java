@@ -43,12 +43,20 @@ public final class Ci {
     static String prNumber(Map<String, String> opt) {
         if (opt.containsKey("pr")) return opt.get("pr");
         Map<String, Object> pr = Sync.pr();
-        if (pr == null) throw new UsageException("no pull request for branch " + Git.branch() + " (pass --pr <number>)");
+        if (pr == null) {
+            String why = Proc.run(Ctx.root, "gh", "pr", "view", "--json", "number").err().trim();
+            throw new UsageException(why.contains("no pull requests found") ? "no pull request for branch " + Git.branch() + " (pass --pr <number>)" : "gh pr view failed: " + why + " (is gh installed and logged in?)");
+        }
         String head = String.valueOf(pr.get("headRefOid"));
         if (!head.isBlank() && !head.equals("null") && !Git.head().equals(head)) {
             System.err.println("[sdlc] WARNING the PR head (" + head.substring(0, 7) + ") is not your local HEAD (" + Git.shortHead() + "): push first, or the checks are for an older commit.");
         }
         return Json.str(pr, "number");
+    }
+
+    // A state this tool does not know counts as open: it is no pass.
+    private static long open(List<Check> cs) {
+        return cs.stream().filter(c -> !List.of("pass", "skipping", "fail", "cancel").contains(c.bucket())).count();
     }
 
     public static int waitFor(IssueTracker issues, Map<String, String> opt) throws InterruptedException {
@@ -59,7 +67,7 @@ public final class Ci {
         int empty = 0;
         while (true) {
             List<Check> cs = checks(pr);
-            long pending = cs.stream().filter(c -> c.bucket().equals("pending")).count();
+            long pending = open(cs);
             if (cs.isEmpty()) empty++;
             if (!cs.isEmpty() && pending == 0) return digest(issues, pr, cs, true);
             if (cs.isEmpty() && empty > 10) {
@@ -96,11 +104,21 @@ public final class Ci {
             if (isJenkins(c.link())) jenkins(c, sb, mistakes);
             else mistakes.add(new String[] {"ci", "check", c.name(), c.name() + " failed: " + c.description()});
         }
-        sonar(pr, sb, mistakes);
-        boolean green = failed.isEmpty() && mistakes.stream().noneMatch(m -> m[0].equals("sonar-gate"));
-        sb.append("\n").append(green ? "RESULT: GREEN" : "RESULT: FAILED - fix the causes above (never the checks), get the fix reviewed, then push.").append('\n');
+        boolean gateHolds = sonar(pr, sb, mistakes);
+        long open = open(cs);
+        boolean red = !failed.isEmpty() || mistakes.stream().anyMatch(m -> m[0].equals("sonar-gate"));
+        boolean green = !red && !cs.isEmpty() && open == 0 && gateHolds;
+        String wait = "java .agent/Sdlc.java ci wait";
+        sb.append("\nRESULT: ");
+        if (green) sb.append("GREEN");
+        else if (red) sb.append("FAILED - fix the causes above (never the checks), ").append(Ctx.cfg.workflow() ? "get the fix reviewed, " : "").append("then push.")
+                .append(open == 0 ? "" : " " + open + " check(s) have not ended yet and may fail too.");
+        else if (cs.isEmpty()) sb.append("NOT KNOWN - no check is reported on PR #").append(pr).append(", so nothing says that it is green. Wait for the checks: ").append(wait);
+        else if (open > 0) sb.append("NOT KNOWN - ").append(open).append(" of ").append(cs.size()).append(" check(s) have not ended, and none has failed so far. Wait for them: ").append(wait);
+        else sb.append("NOT KNOWN - no check failed, but SonarQube gave no passed quality gate (see above). Once it can be read, run: ").append(wait);
+        sb.append('\n');
         String story = Work.currentStory();
-        if (record && !story.isEmpty()) {
+        if (record && (green || red) && !story.isEmpty()) {
             Map<String, Object> state = Work.state(story);
             List<Object> rounds = Work.list(state, "ci");
             Mistakes log = new Mistakes(story);
@@ -128,7 +146,7 @@ public final class Ci {
             }
         }
         System.out.println(sb);
-        return green ? 0 : 1;
+        return green ? 0 : red ? 1 : 2;
     }
 
     private static boolean isJenkins(String link) {
@@ -240,16 +258,19 @@ public final class Ci {
         return colon < 0 ? component : component.substring(colon + 1);
     }
 
-    private static void sonar(String pr, StringBuilder sb, List<String[]> mistakes) {
+    // Whether the quality gate passed, or no SonarQube is configured. A failed gate is among the mistakes; one that could not be read is not.
+    private static boolean sonar(String pr, StringBuilder sb, List<String[]> mistakes) {
         String url = Fs.stripTrailingSlashes(Ctx.cfg.str("ci.sonar.url"));
         String key = Ctx.cfg.str("ci.sonar.projectKey");
         String token = Ctx.secret("SONAR_TOKEN", "");
-        if (url.isBlank() || key.isBlank()) return;
+        if (url.isBlank() || key.isBlank()) return true;
+        boolean passed = false;
         String auth = token.isBlank() ? null : Http.basic(token, "");
         String project = Http.enc(key) + "&pullRequest=" + Http.enc(pr);
         try {
             Object gate = Http.json("GET", url + "/api/qualitygates/project_status?projectKey=" + project, auth, null);
             String status = Json.str(gate, "projectStatus.status");
+            passed = status.equals("OK") || status.equals("WARN");
             sb.append("\n## SonarQube quality gate: ").append(status).append("\n\n");
             for (Object c : Json.list(Json.at(gate, "projectStatus.conditions"))) {
                 if (!Json.str(c, "status").equals("ERROR")) continue;
@@ -289,5 +310,6 @@ public final class Ci {
         } catch (Http.ApiException e) {
             sb.append("\n(SonarQube: ").append(e.getMessage()).append(token.isBlank() ? " Private project? Set SONAR_TOKEN in .agent/local.env." : "").append(")\n");
         }
+        return passed;
     }
 }

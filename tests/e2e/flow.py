@@ -602,6 +602,31 @@ check("after gh pr create: the hook names the open PR and each ticket it moved",
 out = hook("run_in_terminal", {"command": 'gh pr create --base develop --title "PAY-100: Refunds for paid orders"'}, event="post-tool-use")
 check("gh pr create again: the hook says Jira was already up to date", "Pull request #1 is open. Jira was already up to date." in out and "->" not in out, out)
 
+# ci failures says GREEN only of checks that were reported, have all ended and did not fail, with SonarQube's gate read
+for what, ci, code_wanted, said in (("no check at all", {"round": 0}, 2, "RESULT: NOT KNOWN - no check is reported on PR #1"),
+                                    ("two checks open", {"round": 2, "open": 2}, 2, "RESULT: NOT KNOWN - 2 of 4 check(s) have not ended"),
+                                    ("a failed check and one open", {"round": 1, "open": 1}, 1, "then push. 1 check(s) have not ended yet"),
+                                    ("no analysis in SonarQube", {"round": 2, "gate": ""}, 2, "RESULT: NOT KNOWN - no check failed, but"),
+                                    ("a SonarQube gate with no result", {"round": 2, "gate": "NONE"}, 2, "RESULT: NOT KNOWN - no check failed, but")):
+    admin("/__admin/ci", ci)
+    code, out = sdlc("ci", "failures")
+    check("ci failures: %s is not green" % what, code == code_wanted and "GREEN" not in out and said in out, out)
+code, out = sdlc("ci", "wait")
+check("ci wait: a SonarQube gate with no result is not green, and no round", code == 2 and "GREEN" not in out and not (PROJ / ".sdlc/PAY-100/inbox/ci-round-1.md").exists(), out)
+admin("/__admin/ci", {"round": 2})
+code, out = sdlc("ci", "failures")
+check("ci failures: green once every check has passed", code == 0 and "RESULT: GREEN" in out, out)
+ENV["FAKE_GH_LOGGED_OUT"] = "1"
+for sub in ("failures", "wait"):
+    code, out = sdlc("ci", sub)
+    check("ci %s: a gh that is not logged in is named, not a missing pull request" % sub, code == 3 and "gh auth login" in out and "no pull request" not in out and "GREEN" not in out, out)
+del ENV["FAKE_GH_LOGGED_OUT"]
+git("switch", "-q", "-c", "feature/PAY-100-none")
+code, out = sdlc("ci", "failures")
+check("ci failures: a branch without a pull request is told so", code == 3 and "no pull request for branch feature/PAY-100-none" in out, out)
+git("switch", "-q", "feature/PAY-100-refunds")
+git("branch", "-q", "-D", "feature/PAY-100-none")
+
 admin("/__admin/ci", {"round": 1})
 code, out = sdlc("ci", "wait", "--pr", "1")
 inbox = PROJ / ".sdlc/PAY-100/inbox/ci-round-1.md"

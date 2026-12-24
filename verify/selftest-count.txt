@@ -178,4 +178,6 @@
 # The same after a tester's look: /fix-ci takes no unfinished check for green, every copy of the kit's text, a generated skill that is a
 # link, what is named and what is not: 14 checks, so 6942 not as root and 6939 here.
 # The shipped texts there and back, line ends and the model line of a source, a short text of one line: 3 checks, 6942 here.
-6942
+# ci failures and ci wait say GREEN only of checks that were reported, have all ended and did not fail, with SonarQube's gate read:
+# 10 checks, so 6955 not as root and 6952 here.
+6952

@@ -125,6 +125,8 @@ def host_api(rest):
 
 
 args = sys.argv[1:]
+if os.environ.get("FAKE_GH_LOGGED_OUT"):
+    fail("To get started with GitHub CLI, please run:  gh auth login", 4)
 if args[:1] == ["api"] and ("graphql" in args[1:] or any(HOST_PATH.match(a) for a in args[1:])):
     host_api(args[1:])
 branch = git("rev-parse", "--abbrev-ref", "HEAD")

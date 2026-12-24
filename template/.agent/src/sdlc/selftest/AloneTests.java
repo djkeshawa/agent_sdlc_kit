@@ -24,6 +24,7 @@ import sdlc.core.Ctx;
 import sdlc.core.Trusted;
 import sdlc.guard.Decision;
 import sdlc.workflow.Checks;
+import sdlc.workflow.Ci;
 import sdlc.workflow.Gates;
 import sdlc.workflow.Verify;
 
@@ -214,6 +215,8 @@ final class AloneTests {
         check("no workflow: after gh pr create the note speaks of the pull request only: " + after, after.contains("No open pull request was found for this branch. Read the output") && !after.contains("Jira") && !after.contains("STORY"));
         var open = Hooks.prNote(Map.of("number", "7", "state", "OPEN"));
         check("no workflow: an open pull request is named, and the next step is its CI: " + open, open.equals("Pull request #7 is open. Now wait for CI: java .agent/Sdlc.java ci wait"));
+        String red = said(() -> Ci.digest(null, "7", List.of(new Ci.Check("build", "fail", "", "compile error")), false));
+        check("no workflow: a failed CI result asks for no review: " + red, red.contains("RESULT: FAILED - fix the causes above (never the checks), then push."));
         Fakes.Recorder told = new Fakes.Recorder();
         var none = new sdlc.workflow.Workflow(null, null, told);
         int start = none.tasks.start("PAY-2"), list = none.tasks.list("PAY-1");

@@ -111,7 +111,8 @@ Refusals are logged in `.sdlc/logs/guard-decisions.jsonl`; Jira/Confluence write
 | Symptom | Cause and fix |
 | --- | --- |
 | `No checks reported on PR` | Jenkins does not build PRs or does not report status to GitHub ([docs/05](05-ci-jenkins-sonar.md)). |
-| `gh pr checks failed` | `gh` older than 2.40 or not logged in: `gh auth status`. |
+| `gh pr checks failed` / `gh pr view failed` | `gh` older than 2.40 or not logged in: `gh auth status`. |
+| `RESULT: NOT KNOWN` | The checks are not known to be green: some have not ended, none is reported, or SonarQube's quality gate could not be read. For the first two run `sdlc ci wait`. For SonarQube the line above names the cause; without SonarQube, or with a Community Build, leave `ci.sonar.url` empty. |
 | Digest says "Set JENKINS_USER and JENKINS_TOKEN" | Add a Jenkins API token to `local.env` to see failed tests and log lines. |
 | `(SonarQube: 401 ...)` | `SONAR_TOKEN` missing or expired, or the project is private. |
 | Every PR fails the Sonar gate on coverage | No coverage report: JaCoCo for Maven ([docs/05](05-ci-jenkins-sonar.md#54-maven-quality-plugins)); for Node run tests with coverage to `coverage/lcov.info` and set `sonar.javascript.lcov.reportPaths` ([docs/05](05-ci-jenkins-sonar.md#55-node--typescript-quality-setup)). |

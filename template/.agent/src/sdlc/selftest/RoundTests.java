@@ -618,6 +618,7 @@ final class RoundTests {
         Fakes.Tracker jira = new Fakes.Tracker();
         List<Ci.Check> red = List.of(new Ci.Check("build", "fail", "", "compile error"));
         List<Ci.Check> green = List.of(new Ci.Check("build", "pass", "", ""));
+        notKnown(jira, red.get(0), green.get(0));
         String out = capture(() -> Ci.digest(jira, "1", red, true));
         check("rounds: a failed CI round is recorded", code == 1 && ciRounds().size() == 1 && out.contains("CI round 1"));
         out = capture(() -> Ci.digest(jira, "1", red, true));
@@ -630,6 +631,28 @@ final class RoundTests {
         commit(repo, "fix(PROJ-8): ci fix");
         out = capture(() -> Ci.digest(jira, "1", red, true));
         check("rounds: a failed CI round for a new commit is recorded", code == 1 && ciRounds().size() == 3 && failed(ciRounds(), "result", "failed") == 2);
+    }
+
+    // GREEN is said only of checks that were reported, have all ended and did not fail; what is not known is neither green nor a failed round.
+    private static void notKnown(Fakes.Tracker jira, Ci.Check red, Ci.Check green) {
+        Ci.Check running = new Ci.Check("jenkins", "pending", "https://ci.x.com/job/svc/job/PR-1/5/display/redirect", ""), odd = new Ci.Check("lint", "", "", "");
+        String wait = "java .agent/Sdlc.java ci wait";
+        for (boolean record : new boolean[] {false, true}) {
+            String how = record ? "ci wait" : "ci failures", out = capture(() -> Ci.digest(jira, "1", List.of(green, running, odd), record));
+            check(how + ": checks that have not ended are not green, and are counted: " + out, code == 2 && !out.contains("GREEN") && out.contains("RESULT: NOT KNOWN - 2 of 3 check(s) have not ended") && out.contains(wait));
+            out = capture(() -> Ci.digest(jira, "1", List.of(), record));
+            check(how + ": no check at all is not green: " + out, code == 2 && !out.contains("GREEN") && out.contains("RESULT: NOT KNOWN - no check is reported") && out.contains(wait));
+            Config saved = Ctx.cfg;
+            Ctx.cfg = Config.parse("stack: java-maven\nci:\n  sonar: {url: \"http://127.0.0.1:1\", projectKey: x}\n");
+            out = capture(() -> Ci.digest(jira, "1", List.of(green), record));
+            Ctx.cfg = saved;
+            check(how + ": a SonarQube that cannot be read is not green: " + out, code == 2 && !out.contains("GREEN") && out.contains("RESULT: NOT KNOWN - ") && out.contains("cannot reach 127.0.0.1") && out.contains(wait));
+        }
+        check("rounds: a result that is not known is no CI round", ciRounds().isEmpty() && jira.comments.isEmpty());
+        String out = capture(() -> Ci.digest(jira, "1", List.of(red, running), false));
+        check("ci failures: a failed check beside one that has not ended is FAILED, and the open one is counted: " + out, code == 1 && out.contains("RESULT: FAILED - fix the causes above (never the checks), get the fix reviewed, then push. 1 check(s) have not ended yet"));
+        out = capture(() -> Ci.digest(jira, "1", List.of(green, new Ci.Check("docs", "skipping", "", "")), false));
+        check("ci failures: checks that passed or were skipped are green", code == 0 && out.contains("RESULT: GREEN"));
     }
 
     private static String review(Path repo, String task, String verdict, String sha, String body) throws IOException {

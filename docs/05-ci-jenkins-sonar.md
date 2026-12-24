@@ -115,7 +115,8 @@ kit can read failed builds; without it the digest says "open the build" and link
 
 - **Edition.** PR analysis needs SonarQube **Developer Edition or higher, or SonarQube Cloud**.
   Community Build analyses one branch only; then the gate judges `develop` after the merge, which
-  is weaker, and the CI loop sees only Jenkins.
+  is weaker, and the CI loop sees only Jenkins: leave `ci.sonar.url` empty there, or no result is ever
+  `GREEN`, because the pull request has no gate to read (it ends as `NOT KNOWN`).
 - **New code.** Project Settings -> New Code -> **Reference branch: develop**, so "new code"
   means what the PR changes.
 - **Quality gate** on new code: coverage < 80% fails, duplicated lines > 3% fails,
