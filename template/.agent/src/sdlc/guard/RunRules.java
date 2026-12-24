@@ -1,7 +1,9 @@
 package sdlc.guard;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -322,7 +324,7 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
     /** The strictest answer for the entries of a class path. */
     Decision classPath(String value) {
         Decision result = Decision.allow();
-        for (String entry : value.split(java.io.File.pathSeparator)) if (!entry.isBlank()) result = result.strictest(loaded(entry));
+        for (String entry : Guard.classPathEntries(value, sdlc.util.Proc.WINDOWS)) if (!entry.isBlank()) result = result.strictest(loaded(entry));
         return result;
     }
 
@@ -434,10 +436,21 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
         if (cmd.contains("/") || cmd.contains("\\")) {
             String path = ShellRules.expandHome(cmd).replace('\\', '/');
             boolean temp = path.startsWith("/tmp/") || path.startsWith("/var/tmp/") || path.startsWith("/dev/shm/")
-                    || path.startsWith(System.getProperty("java.io.tmpdir").replace('\\', '/'));
+                    || inTempFolder(path);
             if (!g.files.relative(path).startsWith("..") || temp || SCRIPT_FILE.matcher(path).matches()) return unlessAllowed(file(cmd));
         }
         return null;
+    }
+
+    // By either name of the folder: RUNNER~1 is runneradmin on Windows, and /var is /private/var on a Mac.
+    private static boolean inTempFolder(String path) {
+        Path temp = Path.of(System.getProperty("java.io.tmpdir"));
+        if (path.startsWith(temp.toString().replace('\\', '/'))) return true;
+        try {
+            return path.startsWith(temp.toRealPath().toString().replace('\\', '/'));
+        } catch (IOException e) {
+            return false; // no such folder
+        }
     }
 
     private static Decision unlessAllowed(Decision d) {

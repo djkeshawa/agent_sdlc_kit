@@ -2,6 +2,7 @@ package sdlc.guard;
 
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,8 +24,9 @@ record CodeFiles(Guard g, ShellRules shell, RunRules run) {
     private static final Pattern MAKE_FILE = Pattern.compile("(?s)-[bBdeikLnpqrRsStvw]*f(.*)");
     private static final Set<String> MAKES = Set.of("make", "gmake");
     // tools that are handed a file as a plain word
-    private static final Set<String> PYTEST = Set.of("pytest", "py.test"), RUNNERS = Set.of("npx", "pnpx", "bunx");
+    private static final Set<String> PYTEST = Set.of("pytest", "py.test", "unittest"), RUNNERS = Set.of("npx", "pnpx", "bunx");
     private static final Pattern PYTHON_RUNS = Pattern.compile("cProfile|profile|trace|pdb"); // python3 -m cProfile FILE is python3 FILE
+    private static final Set<String> GO_VALUE = Set.of("-tags", "-mod", "-modfile", "-overlay", "-ldflags", "-gcflags", "-asmflags", "-exec", "-p", "-C", "-pkgdir", "-toolexec");
     // make CC=/tmp/x, RUSTC=/tmp/x cargo build: the tool runs the program the variable names
     private static final Pattern PROGRAM = Pattern.compile("JAVACMD|RUSTC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|CC|CXX|MAKEFILES|(?i:npm_config_script_shell)");
 
@@ -39,11 +41,18 @@ record CodeFiles(Guard g, ShellRules shell, RunRules run) {
             args = args.subList(at + 1, args.size());
         }
         if (name.matches("python[0-9.]*|py")) {
-            int m = args.indexOf("-m");
-            if (m < 0 || m + 1 >= args.size() || args.subList(0, m).stream().anyMatch(a -> !a.startsWith("-"))) return null;
+            int m = 0;
+            while (m < args.size() && args.get(m).startsWith("-") && !args.get(m).equals("-m")) m += args.get(m).matches("-[WX]") ? 2 : 1;
+            if (m + 1 >= args.size() || !args.get(m).equals("-m")) return null;
             name = args.get(m + 1);
             args = args.subList(m + 2, args.size());
             if (PYTHON_RUNS.matcher(name).matches()) return firstPlain(args, ".py", true);
+        }
+        if (name.equals("coverage") && !args.isEmpty() && args.get(0).equals("run")) { // coverage run FILE, coverage run -m pytest FILE
+            int m = args.indexOf("-m");
+            if (m < 0 || m + 1 >= args.size()) return firstPlain(args.subList(1, args.size()), ".py", true);
+            name = args.get(m + 1);
+            args = args.subList(m + 2, args.size());
         }
         Decision result = PYTEST.contains(name) ? everyPlain(args, ".py") : name.equals("jshell") ? everyPlain(args, "") : null;
         if (name.equals("go") && !args.isEmpty() && args.get(0).equals("run")) result = firstPlain(args.subList(1, args.size()), ".go", false);
@@ -54,6 +63,7 @@ record CodeFiles(Guard g, ShellRules shell, RunRules run) {
             Matcher glued = MAKE_FILE.matcher(a);
             String file = eq > 0 && options.contains(a.substring(0, eq)) ? a.substring(eq + 1)
                     : options.contains(a) && i + 1 < args.size() ? args.get(++i)
+                    : a.matches("(?s)-[A-Za-z][^=]*[/\\\\].*") && options.contains(a.substring(0, 2)) ? a.substring(2) // mvn -f/tmp/pom.xml; mvn -fae is another option
                     : MAKES.contains(name) && glued.matches() ? glued.group(1).isEmpty() ? i + 1 < args.size() ? args.get(++i) : null : glued.group(1) : null;
             if (file != null) result = stricter(result, named(file));
             else if (MAKES.contains(name) && ShellRules.ASSIGNMENT.matcher(a).matches()) result = stricter(result, variable(a.substring(0, a.indexOf('=')), a.substring(a.indexOf('=') + 1)));
@@ -66,7 +76,10 @@ record CodeFiles(Guard g, ShellRules shell, RunRules run) {
         if (value.isBlank() || value.indexOf('$') >= 0 || value.indexOf('`') >= 0) return null;
         // git writes its trace to the file with this full path, and a TLS library the keys of each connection
         if (name.startsWith("GIT_TRACE") && value.matches("(?s)[/~].*") || name.equals("SSLKEYLOGFILE")) return shell.written(value);
-        if (name.equals("JAVA_HOME")) return run.programFile(value.replaceFirst("[/\\\\]+$", "") + "/bin/java");
+        if (name.equals("JAVA_HOME")) {
+            String java = value.replaceFirst("[/\\\\]+$", "") + "/bin/java";
+            return java.startsWith("..") ? run.file(java) : run.programFile(java);
+        }
         if (!PROGRAM.matcher(name).matches()) return null;
         String program = value.strip().split("\\s+")[0];
         return run.programFile(program);
@@ -82,7 +95,12 @@ record CodeFiles(Guard g, ShellRules shell, RunRules run) {
     }
 
     private Decision firstPlain(List<String> args, String end, boolean script) {
-        for (String a : args) {
+        for (int i = 0; i < args.size(); i++) {
+            String a = args.get(i);
+            if (!script && GO_VALUE.contains(a)) {
+                i++;
+                continue;
+            }
             if (!a.startsWith("-") && a.endsWith(end)) return script ? run.file(a) : named(a);
             if (!a.startsWith("-") && !script) return null; // go run ./cmd/x FILE: what follows are the program's words
         }
@@ -93,6 +111,7 @@ record CodeFiles(Guard g, ShellRules shell, RunRules run) {
         if (word.isEmpty() || word.equals("-") || word.indexOf('$') >= 0 || word.indexOf('`') >= 0) return null;
         try {
             String path = ShellRules.expandHome(word), rel = g.files.relative(path);
+            if (rel.startsWith("..") && !word.startsWith("..") && !Path.of(path).isAbsolute()) return null; // cd COPY && pytest tests/test_x.py
             if (!rel.startsWith("..") && !rel.startsWith(".sdlc/") || Files.isDirectory(g.folders.resolve(path))) return null;
             return run.file(word);
         } catch (InvalidPathException e) {
