@@ -335,7 +335,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
             found = gitPaths(git, targets);
         } else if (Set.of("apply", "am").contains(git.sub()) && git.folder() != null) {
             Path cd = g.folders.cd();
-            if (!git.folder().isEmpty()) g.folders.enter(g.folders.resolve(git.folder()).normalize());
+            if (!git.folder().isEmpty()) g.folders.enter(g.folders.standIn(git.folder()).normalize());
             found = patch("git", git.applied(), List.of());
             g.folders.returnTo(cd);
         }
@@ -366,7 +366,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
             for (String p : new LinkedHashSet<>(List.of(s.path(), s.path().replaceAll("\\\\(.)", "$1")))) {
                 String t = git.path(s, p);
                 if (t == null || t.indexOf('$') >= 0) continue;
-                if (word.equals(either) && !s.magic() && !Files.exists(g.folders.resolve(t))) {
+                if (word.equals(either) && !s.magic() && !Files.exists(g.folders.standIn(t))) {
                     ask |= !git.folder().isEmpty(); // a branch, or a file that is gone: git knows
                     continue;
                 }
