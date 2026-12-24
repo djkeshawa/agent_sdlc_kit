@@ -31,7 +31,7 @@ import sdlc.workflow.Verify;
 final class AloneTests {
     private AloneTests() {}
 
-    private static final String OFF = "stack: node\nworkflow:\n  enabled: false\n", BUILD = "build:\n  verify: exit 0\n", CREATE = "gh pr create --base develop --title 'Print one label'";
+    private static final String OFF = "stack: node\nworkflow:\n  enabled: false\n", BUILD = "build:\n  verify: exit 0\n  verifyWindows: exit 0\n", CREATE = "gh pr create --base develop --title 'Print one label'";
 
     static void run() throws IOException {
         var env = Trusted.env;
