@@ -48,6 +48,11 @@ public final class Guard {
         return task;
     }
 
+    // The id of the agent's session, as the hook got it: refusals then name the scratch folder of that session.
+    public void session(Object id) {
+        scratch.session(id);
+    }
+
     // The scripts of the agent's scratch folder that the last check let run: their text is saved below `folder`.
     public java.util.List<java.util.Map<String, String>> keepScratchRuns(Path folder) {
         return scratch.keep(folder);

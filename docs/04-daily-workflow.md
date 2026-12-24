@@ -7,10 +7,12 @@ The portable form is `java .agent/Sdlc.java`. A bug or a task that
 changes code takes the same flow, small: the test design is the scenario that fails today plus
 what must stay true, and the LLD is one task.
 
-**A bug on the one-page route.** With `gates.onePage: [Bug]` (the template's setting, see
+## The one-page route
+
+**A bug.** With `gates.onePage: [Bug]` (the template's setting, see
 [docs/03](03-configuration.md)) a ticket whose Jira type is Bug skips the test design:
 `sdlc approval check KEY test-design` answers `NOT NEEDED:` and names `.agent/templates/bugfix.md`.
-`/design KEY` writes that one page (the cause, the scenario that fails today with its expected
+`/story KEY` writes that one page (the cause, the scenario that fails today with its expected
 result, what must stay true, one task), asks its open questions before the first publish, and
 publishes it as the ticket's LLD. A tech lead approves it, and that is the ticket's only approval:
 no QE approval, and no QA round from test design scenarios. The person reads one short page in
@@ -24,6 +26,52 @@ that passes on both sides is no proof, new or old, and neither is a change with 
 refuses. Where a test could not be judged or no runner here runs a test file, `status` and
 `check-pr` print a WARN line, the agent copies it into the pull request's body, and a person checks
 the test. To switch the route off, set `onePage: []`.
+
+**A small story.** With `gates.onePageSmall: [Story]` (the template's setting)
+a story may take one page too, but only while it is small: exactly one task, and no API contract,
+security, build or database file. The tool decides this, not the agent. Start with
+`sdlc approval check KEY test-design`:
+
+- `NOT NEEDED:` means the story can be small. `/story KEY` writes one page from
+  `.agent/templates/small-story.md`: the goal in the story's own words, what it does with exact
+  values, what must stay true, one task. A tech lead approves it, and that is the only approval.
+- Any other answer names the reason, for example `task T1 may change pom.xml (paths.ask)`. The story
+  then takes the full route below, as it does when it has a test design already, uses its parent's
+  LLD, or belongs to a solution design.
+- `NOT CHECKED:` means that Jira or Confluence did not answer. That is not the full route: try again.
+
+The tool looks again when the page is published, when `tasks create` runs, and before the pull
+request, and again before each fix that is pushed to an open pull request. Those last looks read the
+real change, so a security file that was moved late is found as well. The tool knows such files by
+their names only ([the list](03-configuration.md)); a security rule in a file with an ordinary name is
+for the approver and the reviewer to see:
+
+    PAY-9 took the one-page route as a small story, but its change touches openapi/orders.yaml (paths.fullRoute). ...
+
+If the story turned out bigger, that is no fault: run `/test-design PAY-9`, have it approved, and run
+`sdlc tasks create PAY-9` again. The story is then on the full route and the refusal is gone. The proof
+is the same as for a bug: `verify` wants a test that fails before the change and passes after it. A new
+test often does not compile on the old code. That is no proof, so you get a WARN line and a person
+checks the test. To switch the route off, set `onePageSmall: []`.
+
+**One command, one author.** `/story KEY` is all a developer types for such a ticket, once before
+the approval and once after it:
+
+1. `/story PAY-9` reads the ticket and the code, asks its open questions, publishes the page and stops.
+2. The tech lead posts the approval line, as for any page.
+3. `/story PAY-9` again makes the branch and the task, writes a test that fails, then the code, and
+   runs `verify`. A separate reviewer, who gets only the story key, checks the result. The author
+   fixes what the reviewer proved. Then it opens the pull request and waits for CI. You merge.
+
+The author works in your session, so it does not read the ticket and the code again for each step.
+If it finds later that its approved page is wrong (say the page expects 4.90 where the ticket's rule
+gives 4.95), it corrects the page, publishes it again and stops for a new approval. It does not write
+a test against the wrong value. When a person changes the page later, also after the pull request is
+open, get the new version approved and type `/story PAY-9` again: it changes the test and the code
+for the new page and has them reviewed again. When a review stops with findings, `sdlc status` names
+the report that holds them, so a new session finds them too. For a ticket that needs the full route,
+`/story` says so, names the next command and stops. `/design KEY` and then `/feature KEY` still work
+for a one-page ticket, with more agents.
 
 ## Before you start
 
@@ -171,6 +219,7 @@ The report ends in `VERDICT:` and `REVIEWED_COMMIT:`.
 `sdlc review record PAY-9` records it as a round of every started or approved task.
 `sdlc review record` refuses a report for another commit than HEAD, an APPROVE with BLOCKING
 findings, a BLOCKING finding without `repro:` (a finding blocks only when it was reproduced),
+a BLOCKING finding that cites no criterion, scenario or defect class (see below),
 uncommitted changes, a copy of the previous round's report, a second round on the commit the
 round before it reviewed (commit the fix first; with `loops.review.min: 2` the one confirmation
 round after an approval may review the same commit), and rounds past `loops.review.max`. When a
@@ -190,6 +239,49 @@ REVIEWED_COMMIT: 56fdcaa
 
 The implementer fixes it (after `task start` of the task whose paths hold the file), and the
 reviewer approves round 2.
+
+**What may block.** A BLOCKING finding says what is broken. After `cites` it names one of these:
+
+- an acceptance criterion: `cites criterion 2`
+- a scenario of the test design: `cites TS-02`
+- a defect class (correctness, security, data loss, regression, performance): `cites correctness`
+
+A rule id may stand beside it (`cites correctness, JV-07`). A rule about design or style alone is
+advice, so the tool refuses this finding, says how to correct it, and no round is used up:
+
+```
+- [BLOCKING] F1 src/Refund.java:12 - the name says nothing - cites P-03 - repro: ...
+```
+
+When the tool cannot tell what is cited (`cites the approved LLD`), it records the report and
+prints a `WARNING`.
+
+**When the review loop stops.** After each round the tool compares the recorded rounds. It stops
+the loop and hands over to a person when:
+
+- **a blocking finding comes back.** Same file and same cited scenario, criterion or rule as in an
+  earlier round. Other words or another line number do not hide it. When the file or the citation
+  is another one, the reviewer writes `SAME CLASS AS round 1` right after the finding's number
+  (or after its place and a dash), and that stops it too.
+- **the number of blocking findings does not fall** from one round to the next: 2 then 2, or 1 then 1,
+  even when they are other findings. A finding written twice in one report (`F1` in the text and
+  again under `FINDINGS:`, for the same file and line) counts once.
+- **all rounds are used** (`loops.review.max`, 3 by default).
+
+An approval ends the loop. The rounds before it are not compared with those after it, but they still
+count for `loops.review.max`.
+
+```
+STOP: PAY-10 cannot go on: the blocking finding of round 1 in src/Refund.java (TS-02) is back in round 2. Show a person the findings and ask what to do. Commit their answer as one new line in docs/agent/review-decisions/PAY-9.md, not starting with # (that is a heading): it allows one more round. Start no implementer run: hand over to the human.
+```
+
+`status` shows the same line. `review record`, `task start` of that task and the start of another
+implementer are refused. The person says what to do: accept the finding, or fix it in a certain way.
+Their answer is one line in `docs/agent/review-decisions/<STORY>.md`. Once it is committed, one more
+round may run, but never more than `loops.review.max`. Only a new line counts: a heading (a line
+that starts with `#`), a comment, a moved line or other white space does not. When all rounds are
+used, a person raises `loops.review.max` or finishes the work. A stop and a decision approve
+nothing: the pull request gate stays closed until a review approves.
 
 **The time budget.** With `loops.time.maxMinutes` set (say 120), the story's first `task start`
 starts its clock, and `status`, `task start`, `task finish` and `tasks list` show where it stands,
@@ -217,6 +309,14 @@ HEAD (if required), nothing is uncommitted, the build is verified for these exac
 PR policy passes (branch name, commit subjects, tests with main changes, no usual switch that
 turns a test off on the added test lines, no secrets, scenario links checked, no changed code outside the tasks' paths).
 
+The gate also looks at the LLD. When `docs publish` made a newer version than the one the tasks
+came from, it refuses until a person approved that version and `tasks create` took it. The last
+review of every task must then be newer than that: a page that says 50 EUR is not met by code
+that was reviewed against 100 EUR. If the code is right for the new page as it is, the reviewer may
+review the same commit again. With a pull request open, an agent's push waits for the same.
+A page edited by hand in Confluence is seen by `check-pr` on your machine, which reads the live
+page, and by `task start`. If Confluence does not answer, `check-pr` prints a WARN line.
+
 ```
 PR gate: READY
 ```
@@ -240,7 +340,7 @@ commit and `verify` passed for it; the next round is green. After `loops.ci.max`
 pushes are refused and a human takes over.
 
 **The report.** `sdlc retro PAY-9` lists every mistake found and fixed (review findings, CI
-failures, Sonar conditions), the loop counts and every hook refusal; `--comment` posts it on the
+failures, Sonar conditions), the loop counts, every hook refusal and every question nobody could answer; `--comment` posts it on the
 story.
 
 ## 4. Human: review and merge
@@ -248,6 +348,61 @@ story.
 Review the PR like any other (the template lists what to check), with CODEOWNERS for guardrail
 files. Merge when Jenkins and SonarQube are green. `sdlc sync` then comments "merged" on the
 story; moving tickets to Done stays with you unless `jira.agentMayClose: true`.
+
+## The ticket check
+
+`/ticket-check [KEY | file | the ticket's words]` asks one question: does the program do what the
+ticket says? A fresh agent, the `checker`, gets only the ticket and the commit the change started
+from. It takes the ticket sentence by sentence and runs small examples of its own. It does not read
+the author's page or reasons, which may repeat the author's misreading. Then your session runs each
+example again, corrects what is wrong, with a test, and leaves the rest.
+
+**When to use it.** When the code is finished and committed. In the flow above, run it before the
+review: a correction after the reviewer's APPROVE needs a new review. It also runs in a project that
+uses nothing else of the workflow, with no Jira, story, task or page. There, set
+[`workflow.enabled: false`](03-configuration.md#workflow-on-or-off), or the guard refuses the
+corrections and the git hooks ask for an issue key in each branch name and commit. If the
+change is on a protected branch such as `main`, the session first makes a branch from it with
+`git switch -c`, so the change comes along. After `config apply` such a project has only two
+commands in Claude Code and Codex: this one, and `/fix-ci`, which mends the failed CI checks of the
+branch's pull request, pushes and waits for CI again.
+
+**An example.** The ticket: "Orders of 50 EUR or more ship free, others pay 4.90. A voucher takes
+10 % off the order." The code says `total > 50`, and its own test tries 60 EUR, so it passes.
+`/ticket-check ticket.md` gives this list:
+
+    1. fault: "Orders of 50 EUR or more ship free". Ran shipping(50): got 4.90, the ticket says 0.
+    2. unclear: "Orders of 50 EUR or more". An order of 52 EUR with a voucher comes to 46.80 EUR.
+       Free if 50 is meant before the voucher, 4.90 if after it. Ran it: got 4.90.
+
+The session changes `>` to `>=` and adds a test with 50 EUR. Nothing in the repository settles the
+second entry, so the code stays as it is and the question goes to the person who wrote the ticket:
+
+    1. corrected
+    2. a question: does the 50 EUR count before or after the voucher?
+
+For the list alone, with no edit, add "only report".
+
+**What it is not.** It is no approval and no gate, it records nothing, and it replaces neither the
+reviewer nor QA. An empty list is no proof that the change is right.
+
+**Measured** on Haiku 5.5, on small practice tasks. At the default effort of Claude Code the check
+named 60 of 61 planted bugs and 9 of 11 real mistakes, and the author then repaired all 60 and
+spoiled none of 6 right changes. At low effort it named 61 of 61 planted bugs, saw a fault in 1 of
+15 right changes (2 at the default), and took a median of 61 seconds in place of 96. So the checker
+runs at low effort in Claude Code and Codex; `agents.checker.effort` changes it
+([docs/03](03-configuration.md)). For Copilot the kit sets no effort.
+
+Agents also built whole changes, which were then checked and repaired. Of 30 small changes on three
+practice tasks, 24 were right before the check and all 30 after it. Of 20 changes on four other
+tasks, 19 were right before and 19 after: the check did not find the one mistake. It spoiled none of
+the 50. Check and repair together take about as long again as building the change (on the first three
+tasks the median was about 1.2 times the building time).
+
+The command itself was tried in projects with the kit installed and the guard on, on planted bugs. With
+its present wording it repaired 23 of 23 on one task and left 5 of 5 right changes right. In the 36 runs
+before that it had repaired 29 of 30, and one run also made a right part wrong: it followed a decision
+that a newer one had replaced. So read the corrections like any other change.
 
 ## Useful commands
 
@@ -258,7 +413,7 @@ story; moving tickets to Done stays with you unless `jira.agentMayClose: true`.
 | `sdlc approval check KEY test-design\|lld` | approved? if not, why, and the line to post |
 | `sdlc tasks list STORY` | tasks with status and review rounds |
 | `sdlc trace STORY` | Check scenario references, showing manual, external and inapplicable cases separately. |
-| `sdlc check-pr --title "..."` | the PR policy, locally |
+| `sdlc check-pr --title "..."` | the PR policy, locally, and whether the LLD in Confluence is still the one the tasks came from |
 | `sdlc ci status` / `ci failures` | the PR's checks / the digest without recording a round |
 | `sdlc sync` | move Jira tickets to match the work |
 | `sdlc retro STORY [--comment]` | mistakes, loops, refusals |

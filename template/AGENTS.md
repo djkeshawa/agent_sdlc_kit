@@ -9,20 +9,27 @@ For `java .agent/Sdlc.java` commands prefer `sh .agent/bin/sdlc` on Unix or
 Read related sources together via the index. Within a role reuse unchanged observations.
 Refresh changed inputs, run every gate and keep exit codes and failures.
 
+Where `.agent/sdlc.yml` sets `workflow.enabled: false`, work in your own way. Only two parts of this
+file hold there: "What this team has learned", and the hard rules on checks, secrets, guardrail
+files, verify and honest reports. No page, story, task, approval or issue key is needed.
+
 ## The flow
 1. QE: `/test-design KEY` -> test scenarios + mind map in Confluence -> a QE lead approves in Jira.
 2. Developer: `/design KEY` -> this team's LLD in Confluence -> a tech lead approves in Jira.
 3. Developer: `/feature STORY` -> Jira sub-tasks from the approved LLD -> per task: implement
-   (test-first) -> verify; then one blind review of the story (1..5 rounds) -> QA -> PR -> CI auto-fix loop.
+   (test-first) -> verify; then one blind review of the story (1..3 rounds) -> QA -> PR -> CI auto-fix loop.
 4. Humans merge. Agents never approve, merge, tag or push to protected branches.
 
 Every Jira ticket that changes code (story, bug, task) takes this flow. A bug takes it small: the
 test design is the scenario that fails today plus what must stay true; the LLD is one task. When
 `java .agent/Sdlc.java approval check KEY test-design` answers `NOT NEEDED:`, the ticket takes one
-page in place of the two: do what that answer says.
+page in place of the two: do what that answer says. `/story KEY` is that route in one session, before
+and after the approval: one author writes the page, the test and the code, and another agent reviews.
 `java .agent/Sdlc.java docs find KEY` shows which pages the ticket has; with none, start at step 1.
 Publishing a draft needs no go-ahead from a person: their approval is the gate. `/mandate ID` is
 no step of this flow and opens no code edit: run it only when a person asks for one. Never write `failsIf`.
+`/ticket-check` has a fresh agent compare a finished change with its ticket. It works without this
+flow and approves nothing.
 
 Assign manual checks to the blind reviewer unless the request or policy requires a person.
 Report observations and limits. All approval rules still apply.
@@ -60,6 +67,7 @@ Read `docs/agent/lessons.md` before coding. On the story branch it needs no task
 ## When a person reviews the work
 The session receiving a change request in chat or on a PR owns it. Follow step 4b in
 `.github/agents/orchestrator.agent.md`. Subagents do only their assigned job and report the rest.
+On the one-page route the author does the designer's and the implementer's part itself.
 1. Commit explicit team rules first. For changes within scope and consistent with approved pages,
    run `task start` and implement (under /feature, start an implementer).
 2. For code or tests outside scope or conflicting with approved pages, have the designer publish

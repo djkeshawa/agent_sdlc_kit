@@ -74,9 +74,12 @@ public final class Setup {
                   3. Run java .agent/Sdlc.java doctor and test the hooks in each agent you use (setup guide, step 8).
 
                 First installation only:
+                """ + (Ctx.cfg.workflow() ? """
                   4. Review and merge the kit on its own branch. A missing project profile is expected until the next step.
                   5. From the updated base, create a separate branch and run /analyse in %s.
-                  6. Review and merge the profile before starting /feature. Run doctor again.""".formatted(chats()));
+                  6. Review and merge the profile before starting /feature. Run doctor again.\
+                """.formatted(chats())
+                : "  4. Review and merge the kit on its own branch. The workflow is off, so nothing else is needed."));
         return self;
     }
 
@@ -139,8 +142,9 @@ public final class Setup {
         if (Files.exists(kit)) System.out.println("Kit: " + sdlc.core.Store.read(kit).getOrDefault("version", "?") + " (sdlc upgrade)");
         System.out.println("Jira: " + Ctx.cfg.str("jira.url") + " " + Ctx.cfg.projectKeys() + " (" + (Ctx.cfg.cloud() ? "cloud" : "data center") + ")");
         System.out.println("Confluence: " + Ctx.cfg.str("confluence.url") + " search " + Ctx.cfg.list("confluence.searchSpaces"));
-        System.out.println("Gates: test design " + Ctx.cfg.str("gates.testDesign") + ", LLD " + Ctx.cfg.str("gates.lld"));
-        System.out.println("Loops: review " + Ctx.cfg.num("loops.review.min", 1) + ".." + Ctx.cfg.num("loops.review.max", 5) + " per " + (Ctx.cfg.reviewEachTask() ? "task" : "story") + ", QA max " + Ctx.cfg.num("loops.qa.max", 3) + ", CI max " + Ctx.cfg.num("loops.ci.max", 3));
+        System.out.println("Workflow: " + (Ctx.cfg.workflow() ? "on" : "off (workflow.enabled: false): only the guard, the checks, /ticket-check and " + LESSONS));
+        if (Ctx.cfg.workflow()) System.out.println("Gates: test design " + Ctx.cfg.str("gates.testDesign") + ", LLD " + Ctx.cfg.str("gates.lld"));
+        if (Ctx.cfg.workflow()) System.out.println("Loops: review " + Ctx.cfg.num("loops.review.min", 1) + ".." + Ctx.cfg.num("loops.review.max", 3) + " per " + (Ctx.cfg.reviewEachTask() ? "task" : "story") + ", QA max " + Ctx.cfg.num("loops.qa.max", 3) + ", CI max " + Ctx.cfg.num("loops.ci.max", 3));
         problems.forEach(p -> System.out.println("PROBLEM " + p));
         System.out.println(problems.isEmpty() ? "Configuration OK." : problems.size() + " problem(s).");
         return problems.isEmpty() ? 0 : 1;
@@ -283,11 +287,14 @@ public final class Setup {
             Path settings = Ctx.root.resolve(t[1]);
             if (Files.exists(settings)) bad += line(t[2] + " hooks up to date", hooksCurrent(settings, t[0]), "run: java .agent/Sdlc.java config apply");
         }
-        bad += check("Jira login", issues::login);
-        bad += check("Confluence", () -> {
-            wiki.ping();
-            return "reachable";
-        });
+        boolean workflow = Ctx.cfg.workflow();
+        if (workflow) {
+            bad += check("Jira login", issues::login);
+            bad += check("Confluence", () -> {
+                wiki.ping();
+                return "reachable";
+            });
+        } else line("Jira, Confluence and the project profile are not needed (workflow.enabled: false)", true, "");
         if (!Ctx.cfg.str("ci.jenkins.url").isBlank()) {
             if (Ctx.secret("JENKINS_TOKEN", "").isBlank()) line("Jenkins API token", false, "set JENKINS_USER and JENKINS_TOKEN in .agent/local.env to read failed builds");
             else bad += check("Jenkins", () -> {
@@ -303,7 +310,7 @@ public final class Setup {
                 return "token valid";
             });
         }
-        bad += line("project profile (" + Ctx.cfg.str("analyse.output") + ")", Files.exists(Ctx.root.resolve(Ctx.cfg.str("analyse.output"))), "after merging the kit, run /analyse in " + chats() + " on a separate branch and merge the profile before /feature");
+        if (workflow) bad += line("project profile (" + Ctx.cfg.str("analyse.output") + ")", Files.exists(Ctx.root.resolve(Ctx.cfg.str("analyse.output"))), "after merging the kit, run /analyse in " + chats() + " on a separate branch and merge the profile before /feature");
         System.out.println(bad == 0 ? "\nAll good." : "\n" + bad + " problem(s). See the troubleshooting guide.");
         return bad == 0 ? 0 : 1;
     }

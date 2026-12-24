@@ -164,6 +164,41 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
         return Decision.ask("`" + name + "` runs, later, the commands piped or typed into it (or written in the file after -f); the guard cannot see them. Approve only if you know what they are.");
     }
 
+    // The options whose value is the next word. That word is not the program, so the search for the program goes on behind it.
+    private static final Set<String> JAVA_VALUES = Set.of("-cp", "-classpath", "--class-path", "-p", "--module-path", "--upgrade-module-path", "--add-modules", "--limit-modules",
+            "--add-exports", "--add-opens", "--add-reads", "--patch-module", "--enable-native-access", "--source");
+    // -W, -X and -m also stand at the end of a bundle: -uW ignore, -um http.server
+    private static final Pattern PYTHON_VALUE = Pattern.compile("-[bBdEiIOPqRsStuvx]*[WX]"), PYTHON_MODULE = Pattern.compile("-[bBdEiIOPqRsStuvx]*m");
+    // Each option of `node --help` (26) that was seen to take the next word, but those in LOADS.
+    private static final Set<String> NODE_VALUES = Set.of("""
+            -C --conditions --cpu-prof-dir --cpu-prof-interval --cpu-prof-name --debug-port --diagnostic-dir --disable-proto --disable-warning --dns-result-order
+            --experimental-test-isolation --experimental-test-tag-filter --heap-prof-dir --heap-prof-interval --heap-prof-name --heapsnapshot-near-heap-limit --heapsnapshot-signal
+            --icu-data-dir --input-type --inspect-port --inspect-publish-uid --localstorage-file --max-http-header-size --max-old-space-size-percentage
+            --network-family-autoselection-attempt-timeout --redirect-warnings --report-dir --report-directory --report-filename --report-signal --secure-heap --secure-heap-min
+            --test-concurrency --test-coverage-branches --test-coverage-exclude --test-coverage-functions --test-coverage-include --test-coverage-lines --test-isolation
+            --test-name-pattern --test-random-seed --test-reporter-destination --test-rerun-failures --test-shard --test-skip-pattern --test-timeout --title --tls-cipher-list
+            --tls-keylog --trace-event-categories --trace-event-file-pattern --trace-require-module --unhandled-rejections --use-largepages --v8-pool-size --watch-kill-signal
+            --watch-path""".split("\\s+"));
+    // Their value is code that runs before the program, or a file that can name such code (NODE_OPTIONS in an --env-file).
+    private static final Set<String> LOADS = Set.of("-r", "--require", "--import", "--loader", "--experimental-loader", "--test-reporter", "--test-global-setup",
+            "--env-file", "--env-file-if-exists", "--experimental-config-file", "--experimental-package-map", "--openssl-config");
+    private static final Set<String> LOADS_PATH = Set.of("--test-global-setup", "--env-file", "--env-file-if-exists", "--experimental-config-file", "--experimental-package-map", "--openssl-config"); // never the name of a package
+
+    private static boolean takesNextWord(String name, String option) {
+        return switch (name) {
+            case "java" -> JAVA_VALUES.contains(option);
+            case "python", "python3" -> PYTHON_VALUE.matcher(option).matches() || option.equals("--check-hash-based-pycs");
+            case "node" -> NODE_VALUES.contains(option);
+            default -> false;
+        };
+    }
+
+    // node reads --test_global_setup=x as --test-global-setup=x
+    private static String dashes(String option) {
+        int eq = option.indexOf('=');
+        return eq < 0 ? option.replace('_', '-') : option.substring(0, eq).replace('_', '-') + option.substring(eq);
+    }
+
     // java @FILE reads options, the program and its words from FILE, up to the program: after the program (a .java or .jar file,
     // the main class, the module after -m) @x is a word of the program.
     private static Decision javaArgFile(List<String> args) {
@@ -171,7 +206,7 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
             String a = args.get(k);
             if (a.startsWith("@")) return Decision.ask("`java " + sdlc.util.SafeOut.oneLine(a) + "` reads the program to run and its words from a file; the guard cannot see them. "
                     + "Approve only if you know what the file holds. To go on without a question, write them out.");
-            if (Set.of("-cp", "-classpath", "--class-path", "-p", "--module-path", "--upgrade-module-path", "--add-modules", "--source", "--enable-native-access").contains(a)) k++;
+            if (JAVA_VALUES.contains(a)) k++;
             else if (a.equals("-jar") || a.equals("-m") || a.equals("--module") || !a.startsWith("-")) return null;
         }
         return null;
@@ -199,8 +234,9 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
                 ? inline(name) : null;
     }
 
-    // python3.12 is python3
+    // python3.12 is python3; nodejs is node's name on Debian
     private static String interpreter(String name) {
+        if (name.equals("nodejs")) return "node";
         return name.startsWith("python") && name.matches("python[0-9.]+") ? "python3" : name;
     }
 
@@ -218,9 +254,10 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
         return true;
     }
 
-    private static Decision inline(String name) {
+    private Decision inline(String name) {
+        String way = g.scratch.wayOn();
         return Decision.ask("`" + name + "` runs inline code the guard cannot check (it could write files outside the task or read secrets). Approve only if you read the code."
-                + " With Claude Code: write the code to a file in the session's scratch folder and run that file; the guard keeps a copy of it.");
+                + (way.isEmpty() ? " With Claude Code: write the code to a file in the session's scratch folder and run that file; the guard keeps a copy of it." : way));
     }
 
     // One line of JavaScript that can only compute and print: every name in it is on the list below, so it reaches no file, no
@@ -255,26 +292,34 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
     Decision scriptFile(String cmd, List<String> args) {
         String name = interpreter(ShellRules.baseName(cmd));
         if (INLINE.contains(name) || name.equals("java")) {
-            boolean module = args.contains("-m");
+            boolean java = name.equals("java"), source = false; // java --source 21 FILE runs a file of any name
             for (int i = 0; i < args.size(); i++) {
                 String a = args.get(i);
-                if (Set.of("-r", "--require", "--import", "--loader", "-jar").contains(a) && i + 1 < args.size()) {
-                    String v = args.get(++i);
-                    if (a.equals("-jar") || v.startsWith(".") || v.startsWith("/") || v.startsWith("~")) {
-                        Decision d = file(v);
-                        if (d.kind() != Decision.Kind.ALLOW) return d;
-                    }
-                    if (a.equals("-jar")) return null;
+                if (a.startsWith("--") && name.equals("node")) a = dashes(a);
+                source |= java && (a.equals("--source") || a.startsWith("--source="));
+                if (takesNextWord(name, a)) {
+                    i++;
+                    continue;
+                }
+                if (a.equals("-jar")) return i + 1 < args.size() ? unlessAllowed(file(args.get(i + 1))) : null;
+                int eq = a.startsWith("--") ? a.indexOf('=') : -1;
+                String option = eq < 0 ? a : a.substring(0, eq);
+                if (LOADS.contains(option) && (eq > 0 || i + 1 < args.size())) {
+                    String v = eq > 0 ? a.substring(eq + 1) : args.get(++i);
+                    if (v.matches("(?is)\\s*data:.*")) return inline(name);
+                    v = ShellRules.fileAddress(v, sdlc.util.Proc.WINDOWS);
+                    Decision d = LOADS_PATH.contains(option) || v.matches("(?s)([./~]|[A-Za-z]:[/\\\\]).*") ? unlessAllowed(file(v)) : null;
+                    if (d != null) return d;
                     continue;
                 }
                 if (a.equals("-")) return inline(name); // python3 - <<'EOF': the code comes on the line itself
+                if (java && a.equals("-m") || name.startsWith("python") && PYTHON_MODULE.matcher(a).matches()) return null; // a module: what follows are its words
                 if (a.startsWith("-")) continue;
-                if (module) return null;
                 boolean runner = name.equals("deno") || name.equals("bun");
                 if (runner && i == 0 && Set.of("run", "test", "x").contains(a)) continue;
-                if (name.equals("java") && !a.endsWith(".java")) return null;
+                if (java && !source && !a.endsWith(".java")) return null;
                 if (runner && !(a.contains("/") || a.contains("."))) return null;
-                return unlessAllowed(file(a));
+                return unlessAllowed(file(a, java || runner || name.equals("node")));
             }
             return null;
         }
@@ -293,6 +338,11 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
     }
 
     Decision file(String word) {
+        return file(word, false);
+    }
+
+    // test: the program is one that runs the project's tests, so a new test file needs no question: the project's own test command runs it as well.
+    private Decision file(String word, boolean test) {
         String rel = g.files.relative(ShellRules.expandHome(word));
         String why;
         if (rel.startsWith("..")) {
@@ -303,13 +353,24 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
             why = "has a line break or a control character in its name (shown as ?)";
         } else {
             if (Files.isDirectory(g.root.resolve(rel)) || ShellRules.BUILD_OUTPUT.matcher(rel).matches() && !rel.startsWith(".sdlc/")) return Decision.allow();
-            Work.Task task = g.task();
             if (rel.startsWith(".sdlc/")) why = "is an agent draft";
-            else if (!g.repo.inHead(rel)) why = "is not a committed file of this repository";
-            else if (g.repo.changedSinceHead(rel) && (task == null || !Glob.any(task.scope(), rel))) why = "was changed outside the task scope";
+            else if (!g.repo.inHead(rel)) {
+                if (test && inScope(rel) && isTest(rel) && g.files.writeTargets(ShellRules.expandHome(word)).size() == 1) return Decision.allow(); // one name: no link on the way
+                why = "is not a committed file of this repository";
+            } else if (g.repo.changedSinceHead(rel) && !inScope(rel)) why = g.cfg.workflow() ? "was changed outside the task scope" : "was changed since the last commit";
             else return Decision.allow();
         }
-        return Decision.ask("`" + SafeOut.oneLine(word) + "` " + why + ", so nobody has reviewed what it runs (it could read secrets or edit files the guard protects). Approve only if you read it.");
+        return Decision.ask("`" + SafeOut.oneLine(word) + "` " + why + ", so nobody has reviewed what it runs (it could read secrets or edit files the guard protects). Approve only if you read it." + g.scratch.wayOn());
+    }
+
+    // What the agent may edit now: the files of its task, or the project's code where no workflow gives out tasks.
+    private boolean inScope(String rel) {
+        Work.Task task = g.task();
+        return task != null ? Glob.any(task.scope(), rel) : !g.cfg.workflow() && Glob.any(g.cfg.list("paths.code"), rel);
+    }
+
+    private boolean isTest(String rel) {
+        return g.cfg.list("tests.codeExtensions").contains(rel.substring(rel.lastIndexOf('.') + 1)) && Glob.any(g.cfg.list("paths.test"), rel);
     }
 
     Decision packageRunner(ShellCommand c) {

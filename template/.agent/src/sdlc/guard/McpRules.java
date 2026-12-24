@@ -65,7 +65,8 @@ public final class McpRules {
 
     public Decision subagent(String tool, Map<String, Object> args) {
         String lower = tool.toLowerCase(Locale.ROOT);
-        if (!lower.contains("subagent") && !lower.equals("agent") && !lower.equals("task")) return null;
+        // Codex 0.179 names its tool "collaborationspawn_agent" to a hook: the tool's group and its name in one word.
+        if (!lower.contains("subagent") && !(lower.endsWith("spawn_agent") && !isExternal(tool)) && !lower.equals("agent") && !lower.equals("task")) return null;
         String text = Json.write(args).toLowerCase(Locale.ROOT);
         if (text.contains("implementer") || text.contains("ci-fixer")) return g.gate.anotherFixRound();
         return Decision.allow();

@@ -24,6 +24,7 @@ public final class Status {
         }
         if (!BranchRule.compiles()) sb.append('\n').append(BranchRule.broken());
         sb.append("\nStack: ").append(Ctx.cfg.stack());
+        if (!Ctx.cfg.workflow()) return sb.toString();
         if (story.isEmpty()) {
             sb.append("\nStory: none. Code edits are blocked until a task is started (java .agent/Sdlc.java task start <TASK>).");
             return sb.toString();
@@ -53,6 +54,10 @@ public final class Status {
         var gate = story.isEmpty() ? null : Gates.readiness(story, null);
         boolean verified = gate == null ? Verify.current() : gate.build().current();
         System.out.println("Build verified for the current files: " + (verified ? "yes" : "no (java .agent/Sdlc.java verify)"));
+        if (!Ctx.cfg.workflow()) {
+            var open = Gates.changeProblems();
+            System.out.println(open.isEmpty() ? "Pull request: READY" : "Pull request: not ready\n  - " + String.join("\n  - ", open));
+        }
         if (gate != null) {
             var problems = gate.problems();
             System.out.println(problems.isEmpty() ? "PR gate: READY" : "PR gate: not ready\n  - " + String.join("\n  - ", problems));

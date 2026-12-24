@@ -37,13 +37,12 @@ jobs:
     needs: changes
     strategy:
       fail-fast: false
-      # Java 17 and 21 on Linux; the other systems on 21 only. A fault of the Java version shows on Linux,
-      # a fault of the system shows on 21: the two cells left out cost an hour a run and showed neither.
+      # Java 17 and 21 on Linux; the other systems on 21 only (macOS in the job `macos`). A fault of the Java version
+      # shows on Linux, a fault of the system shows on 21: the two cells left out cost an hour a run and showed neither.
       matrix:
         include:
           - {os: ubuntu-latest, java: '17'}
           - {os: ubuntu-latest, java: '21'}
-          - {os: macos-latest, java: '21'}
           - {os: windows-latest, java: '21'}
     runs-on: ${{ matrix.os }}
     steps:
@@ -71,7 +70,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -83,4 +82,57 @@ jobs:
         with:
           python-version: '3.12'
       - name: End-to-end flow against mock services
+        run: python3 tests/e2e/run.py
+
+  # Everything that needs macOS, in one job: GitHub is short of macOS runners, and each job is one more that may never get
+  # one. A step with !cancelled() starts a part of its own, so a red part does not hide the results of the next ones.
+  macos:
+    needs: changes
+    if: ${{ !cancelled() }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build the bundle
+        run: sh packaging/build.sh
+      - name: Check the pilot runtime after extraction
+        shell: bash
+        run: |
+          python3 -I packaging/pilot.py --bundle
+          dest="$RUNNER_TEMP/extracted pilot"
+          unzip -q dist/sdlc-pilot-*.zip -d "$dest"
+          launchers=("$dest"/sdlc-pilot-*/sdlc-pilot)
+          "${launchers[0]}" demo
+      - name: Smoke test
+        env:
+          SMOKE_REQUIRE_TLS: '1'
+          SKIP_DOCKER: '1'
+        run: sh packaging/smoke.sh dist/sdlc-macos-arm64
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sdlc-macos-arm64
+          path: dist/sdlc-macos-arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+      - name: Self test
+        if: ${{ !cancelled() }}
+        # all of them, too, when the job `changes` failed and gave no answer
+        env:
+          QUICK: ${{ needs.changes.outputs.all == 'false' && '--quick' || '' }}
+        run: |
+          mkdir "$RUNNER_TEMP/repo"
+          cp -R template/. "$RUNNER_TEMP/repo/"
+          git -C "$RUNNER_TEMP/repo" init -q -b develop
+          cd "$RUNNER_TEMP/repo"
+          # shellcheck disable=SC2086  # empty, or the one flag
+          java .agent/Sdlc.java selftest --kit-texts $QUICK
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        if: ${{ !cancelled() }}
+        with:
+          python-version: '3.12'
+      - name: End-to-end flow against mock services
+        if: ${{ !cancelled() }}
         run: python3 tests/e2e/run.py

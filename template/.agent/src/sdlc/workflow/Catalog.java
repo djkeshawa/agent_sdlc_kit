@@ -63,6 +63,11 @@ public final class Catalog {
         return c;
     }
 
+    // The catalog file of this repository alone, without the copies of other repositories.
+    static Catalog own() {
+        return parse(Files.isRegularFile(file()) ? read(file()) : "");
+    }
+
     private static String read(Path f) {
         try {
             return Files.readString(f);

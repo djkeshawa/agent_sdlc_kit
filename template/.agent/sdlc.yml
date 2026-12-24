@@ -19,6 +19,13 @@ project:
   team: payments                  # {team} in the LLD title; tells the agents whose LLD is "ours"
 
 # ---------------------------------------------------------------------------------------
+# The workflow: test design, LLD, approvals, tasks, reviews. false = only the guard, the checks,
+# /ticket-check and the team's lessons file; Jira and Confluence below are then not needed.
+# ---------------------------------------------------------------------------------------
+workflow:
+  enabled: true
+
+# ---------------------------------------------------------------------------------------
 # Jira
 # ---------------------------------------------------------------------------------------
 jira:
@@ -113,6 +120,12 @@ gates:
   # approved by a tech lead, and no test design, so no QE approval. Names as `jira get KEY` prints under Type.
   # Needs lld: required. [] = every ticket takes the full route.
   onePage: [Bug]
+  # Types that take one page (.agent/templates/small-story.md) only while the job is small: one task, no API
+  # contract, security, build or database file (paths.fullRoute, paths.ask, the contracts of catalog-info.yaml)
+  # and no solution design. The tool knows these files by their names only. It decides from the page and again
+  # from the real change; anything bigger needs the test design. A type stands in one of the two lists.
+  # [] = no story takes the short route.
+  onePageSmall: [Story]
   approvers:                      # Cloud: account ids, Data Center: usernames. Empty = any human.
     testDesign: []
     lld: []
@@ -121,7 +134,7 @@ gates:
   allowSelfApproval: false        # true = the person who published a page may approve it (a team of one)
 
 loops:
-  review: {min: 1, max: 5, each: story}  # implementer <-> blind reviewer rounds per task; each: story = one review of the whole story after its last task, task = a review after each task
+  review: {min: 1, max: 3, each: story}  # implementer <-> blind reviewer rounds per task (it also stops when a round makes no progress); each: story = one review of the whole story after its last task, task = a review after each task
   qa: {max: 3}                    # failed QA rounds before handing back to a human
   ci: {max: 3}                    # failed CI rounds (Jenkins / Sonar) before handing back
   time: {maxMinutes: 0}           # time budget per story in minutes (wall clock from its first task start); 0 = none
@@ -140,7 +153,8 @@ tools: [copilot]                  # e.g. [copilot, claude, codex]
 # ---------------------------------------------------------------------------------------
 # Agent models per step. Use the names your Copilot model picker shows, e.g.
 # "Claude Sonnet 4.5 (copilot)". Empty = whatever the picker has selected.
-# Tip: give the reviewer a different model family than the implementer.
+# effort (Claude Code and Codex, not Copilot): low, medium, high, xhigh or max; empty = the program's own.
+# Tip: give the reviewer a different model family than the implementer and the author.
 # Run `java .agent/Sdlc.java config apply` after changing these.
 # ---------------------------------------------------------------------------------------
 agents:
@@ -149,7 +163,9 @@ agents:
   qe-designer: {model: ""}
   designer: {model: ""}
   implementer: {model: ""}
+  author: {model: ""}            # /story: writes the page and the code of a one-page ticket
   reviewer: {model: ""}
+  checker: {model: "", effort: low}   # /ticket-check: a fresh agent that compares a change with its ticket
   qa-verifier: {model: ""}
   ci-fixer: {model: ""}
   architect: {model: ""}
@@ -166,6 +182,7 @@ agents:
 # paths:
 #   protected+: [docs/legal/**]
 #   ask+: ["**/openapi/*.yaml"]
+#   fullRoute+: ["**/payments/ledger/**"]   # a story that touches these is never small (gates.onePageSmall)
 # git:
 #   branchPattern: "^(feature|bugfix)/[A-Z]+-[0-9]+-.+$"
 # mcp:

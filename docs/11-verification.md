@@ -357,7 +357,8 @@ What these attacks do not show:
 | Workflow | Layers | On |
 | --- | --- | --- |
 | `verify.yml` | 1, 2, 3 on Java 17 and 21; 4 with the count and coverage floors; 6 (Gradle 9.9.2 set up on the runner, so `gradle.py` runs it there, not in a container) | Linux |
-| `selftest.yml` | 4 without coverage, 5 | Linux, macOS, Windows (the flow: Linux and macOS) |
+| `selftest.yml` | 4 without coverage, 5; 7 for the macOS bundle (no image: macOS has no Docker there) | Linux, macOS, Windows (the flow: Linux and macOS). All that runs on macOS is one job, `macos`, as GitHub is short of macOS runners |
+| `package.yml` | 7: the Linux bundle; the image, its smoke test and the attacks on the report on a pull request | Linux |
 
 **What runs when (since 2026-12-10).** The slow tests run where a change can reach them:
 
@@ -371,7 +372,6 @@ What these attacks do not show:
   commands, the integrations, the self tests, the documents, the packaging, the other workflows). Its Maven shapes run in
   four jobs side by side (`VERIFY_MAVEN_PART=K/4`, by the shapes' names), Gradle in one, Vitest and the conformance cases in one.
 - The flow (layer 5) and the image's smoke test run the quick self tests; the bundle's smoke test runs all of them.
-| `package.yml` | 7: the bundle on Linux and macOS; the image, its smoke test and the attacks on the report on a pull request on Linux (macOS has no Docker there) | Linux and macOS |
 
 ## Standalone pilot compatibility
 

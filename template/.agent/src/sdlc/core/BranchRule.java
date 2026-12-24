@@ -52,6 +52,7 @@ public final class BranchRule {
     /** The names the rule takes for a story's branch; with no story, for any ticket as feature/<KEY>-short-name, never a key that looks real. */
     public static String formsFor(String story) {
         if (!story.isEmpty()) return forms(story);
+        if (Ctx.cfg.plainBranch()) return "feature/short-name";
         String key = sampleKey();
         return forms(key).replace(key, "<KEY>");
     }

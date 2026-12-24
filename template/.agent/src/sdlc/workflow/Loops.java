@@ -20,13 +20,14 @@ import sdlc.core.UsageException;
 import sdlc.core.Work;
 import sdlc.util.Digests;
 import sdlc.util.Json;
+import sdlc.util.Proc;
 
 public final class Loops {
     private static final Pattern VERDICT = Pattern.compile("(?m)^\\s*VERDICT:\\s*([A-Z_]+)");
     private static final Pattern COMMIT = Pattern.compile("(?m)^\\s*REVIEWED_COMMIT:\\s*([0-9a-fA-F]{7,40})");
-    private static final Pattern FINDING = Pattern.compile("(?m)^\\s*-\\s*\\[(BLOCKING|ADVISORY)\\]\\s*(.+)$");
+    private static final Pattern FINDING = Pattern.compile("(?m)^\\s*[-*+]\\s*[*_`]*\\[(BLOCKING|ADVISORY)\\][*_`:\\s]*(.+)$");
     private static final Pattern CITES = Pattern.compile("(?i)cites\\s+([A-Za-z]+-?[0-9]*|[a-z][a-z -]+?)(?:\\s+-|\\s*$|,)");
-    private static final Pattern LOCATION = Pattern.compile("([\\w./\\\\-]+\\.[A-Za-z]+(?::\\d+)?)");
+    private static final Pattern LOCATION = Pattern.compile("(?<![\\w./\\\\-])([\\w./\\\\-]+\\.[A-Za-z]+(?::\\d+)?)");
     private static final Pattern REPRO = Pattern.compile("(?i)repro:\\s*\\S.*?->\\s*\\S"); // a command, an arrow, what it printed
     private static final Pattern CASE = Pattern.compile("(?m)^\\h*-\\h*(TS-[0-9]+)\\h+(PASS|FAIL|SKIPPED)\\b\\h*-?\\h*(.*)$");
 
@@ -38,10 +39,9 @@ public final class Loops {
         Map<String, Object> state = Work.state(story);
         List<Review> covered = covered(story, state, key);
         if (covered.isEmpty()) return refuse("no task of " + story + " is started or approved, so a review of the story covers nothing. Start a task first (java .agent/Sdlc.java task start <TASK>).");
-        int max = Ctx.cfg.num("loops.review.max", 5);
         for (Review review : covered) {
-            if (review.history.size() >= max && !Gates.lastApproved(review.history))
-                return Console.TERMINAL.fail("REFUSED: " + review.key + " already used all " + max + " review rounds. Hand over to the human (java .agent/Sdlc.java retro " + story + ").");
+            String stop = stopRefusal(story, review.key, review.history);
+            if (!stop.isEmpty()) return Console.TERMINAL.fail(stop);
         }
         String text = Files.readString(report);
         String verdict = match(VERDICT, text);
@@ -58,20 +58,28 @@ public final class Loops {
             Map<String, Object> previous = Gates.last(review.history);
             // One round on the commit approved in the round before it is the confirmation round that loops.review.min asks for.
             boolean confirmation = "APPROVE".equals(previous.get("verdict")) && review.history.size() < min;
-            if (sameCommit(previous, reviewed) && !confirmation) {
+            // Nor is one that reads a page newer than the round before it: the change may be right for it as it is.
+            if (sameCommit(previous, reviewed) && !confirmation && DesignPage.changedAfter(state, previous) == null) {
                 return refuse("REVIEWED_COMMIT (" + commit + ") is the same commit as review round " + review.history.size() + " of " + review.key + " (" + previous.get("commit")
                         + "). A new round reviews a new commit: commit the fix first, then review again. If a person decided the finding and no code changes,"
-                        + " the commit is their decision, one line in docs/agent/review-decisions/" + story + ".md. This report did not use up a round.");
+                        + " the commit is their decision, one line in " + decisions(story) + ". This report did not use up a round.");
             }
         }
         List<String> dirty = Git.dirtyFiles().stream().filter(f -> !f.startsWith(".sdlc/")).map(sdlc.util.SafeOut::oneLine).toList();
         if (!dirty.isEmpty()) return refuse("the working tree has uncommitted changes " + dirty + ". A review covers committed code only (and the reviewer never edits code).");
         List<String> blocking = FINDING.matcher(text).results().filter(f -> f.group(1).equals("BLOCKING")).map(f -> f.group(2).trim()).toList();
-        if (approved && !blocking.isEmpty()) return refuse("APPROVE with " + blocking.size() + " BLOCKING finding(s) is contradictory");
+        int found = Findings.count(blocking);
+        if (approved && !blocking.isEmpty()) return refuse("APPROVE with " + found + " BLOCKING finding(s) is contradictory");
         List<String> unproven = blocking.stream().filter(b -> !REPRO.matcher(b).find()).map(sdlc.util.SafeOut::oneLine).toList();
         if (!unproven.isEmpty()) {
             return refuse("a finding blocks only when it was reproduced, and these BLOCKING findings name no reproduction: " + String.join("; ", unproven)
                     + ". Add `repro: <command> -> <what it printed>` to each, or mark it ADVISORY.");
+        }
+        List<String> uncited = citing(blocking, Findings.Citation.NONE);
+        if (!uncited.isEmpty()) {
+            return refuse("a finding blocks only when it cites an acceptance criterion, a test scenario (TS-..) or a defect class (correctness, security, data loss, regression, performance)."
+                    + " A rule about design or style alone is advice. These BLOCKING findings cite none of them: " + String.join("; ", uncited)
+                    + ". Add what is broken on the finding's own line, for example `cites TS-02` or `cites correctness, JV-07`, or mark it ADVISORY. This report did not use up a round.");
         }
         String sha = Digests.sha256(text);
         int last = 0, fewest = Integer.MAX_VALUE;
@@ -87,7 +95,8 @@ public final class Loops {
         List<String> rounds = new ArrayList<>();
         for (Review review : covered) {
             int round = review.history.size() + 1;
-            review.history.add(Store.map("round", round, "commit", log.commit, "commitId", log.head, "verdict", verdict, "blocking", blocking.size(), "file", filed,
+            review.history.add(Store.map("round", round, "commit", log.commit, "commitId", log.head, "verdict", verdict, "blocking", found,
+                    "findings", blocking.stream().flatMap(b -> Findings.keys(b).stream()).distinct().toList(), "sameClass", blocking.stream().anyMatch(Findings::sameClass), "file", filed,
                     "sha256", sha, "at", at));
             rounds.add(review.key + " (round " + round + ")");
             review.task.put("status", approved ? "approved" : "started");
@@ -97,12 +106,77 @@ public final class Loops {
         int fixed = approved ? log.reviewed(covered.stream().map(Review::key).toList(), ofStory) : 0;
         Work.save(story, state);
         String what = ofStory ? "the review of " + story + " as a round of " + String.join(", ", rounds) : "review round " + last + " of " + key;
-        System.out.println("Recorded " + what + ": " + verdict + " (" + blocking.size() + " blocking finding(s)" + (fixed > 0 ? ", " + fixed + " earlier mistake(s) marked fixed" : "") + ").");
-        if (approved && fewest < min) System.out.println("Minimum is " + min + " rounds: run a confirmation round (implementer re-checks, then review again).");
-        else if (!approved) System.out.println(last >= max ? "That was the last allowed round: hand over to the human." : blocking.stream().anyMatch(b -> b.contains("SAME CLASS AS round"))
-                ? "A finding is of the same class as an earlier round's: start no implementer run, stop and ask a person. Rounds left: " + (max - last) + "."
-                : "Send the blocking findings to the implementer. Rounds left: " + (max - last) + ".");
+        System.out.println("Recorded " + what + ": " + verdict + " (" + found + " blocking finding(s)" + (fixed > 0 ? ", " + fixed + " earlier mistake(s) marked fixed" : "") + ").");
+        List<String> unclear = citing(blocking, Findings.Citation.UNCLEAR);
+        if (!unclear.isEmpty()) System.out.println("WARNING: recorded, but it is unclear what these BLOCKING findings cite: " + String.join("; ", unclear)
+                + ". Next time write `cites <criterion, TS-.. or defect class>`.");
+        if (approved && fewest < min) System.out.println("Minimum is " + min + " rounds: run a confirmation round (check the change again, then review again).");
+        else if (!approved) {
+            Review stopped = covered.stream().filter(r -> !stop(story, r.history).isEmpty()).findFirst().orElse(null);
+            System.out.println(stopped == null ? "The blocking findings go to the one who wrote the change (implementer or author), then review again. Rounds left: " + (Ctx.cfg.num("loops.review.max", 3) - last) + "."
+                    : "STOP: " + stopped.key + " " + stop(story, stopped.history) + " Fix nothing more: hand over to the human.");
+        }
         return 0;
+    }
+
+    /**
+     * Why the review loop of a task stops and a person says what comes next; empty while it may go on. The recorded rounds decide it, not an
+     * agent: all rounds are used, or the loop makes no progress. A stop approves nothing: the pull request gate still asks for an approving review.
+     */
+    static String stop(String story, List<Object> rounds) {
+        if (rounds.isEmpty() || Gates.lastApproved(rounds)) return "";
+        int max = Ctx.cfg.num("loops.review.max", 3);
+        if (rounds.size() >= max) return "cannot go on: " + rounds.size() + " review round(s) recorded, loops.review.max is " + max
+                + ". Only a person can go on: raise loops.review.max in .agent/sdlc.yml, or finish the work and open the pull request.";
+        String why = noProgress(rounds);
+        if (why.isEmpty() || decided(story, Gates.last(rounds))) return "";
+        return "cannot go on: " + why + ". Show a person the findings and ask what to do. Commit their answer as one new line in " + decisions(story)
+                + ", not starting with # (that is a heading): it allows one more round.";
+    }
+
+    static String stopRefusal(String story, String task, List<Object> rounds) {
+        String stop = stop(story, rounds);
+        return stop.isEmpty() ? "" : "REFUSED: " + task + " " + stop + " Hand over to the human (java .agent/Sdlc.java retro " + story + ").";
+    }
+
+    // An approval ends a loop: the rounds before it are not compared with those after it. Only the reviewer's own mark reaches back further.
+    private static String noProgress(List<Object> rounds) {
+        int now = rounds.size();
+        Map<String, Object> last = Gates.last(rounds);
+        if (Boolean.TRUE.equals(last.get("sameClass"))) return "round " + now + " marks a finding SAME CLASS AS one of an earlier round";
+        List<String> found = Work.strings(last.get("findings"));
+        for (int round = now - 1; round > 0; round--) {
+            Map<String, Object> earlier = Json.obj(rounds.get(round - 1));
+            if ("APPROVE".equals(earlier.get("verdict"))) break;
+            for (String key : Work.strings(earlier.get("findings"))) {
+                if (found.contains(key)) return "the blocking finding of round " + round + " in " + key.replace(" ", " (") + ") is back in round " + now;
+            }
+            if (round == now - 1 && earlier.get("blocking") instanceof Number before && last.get("blocking") instanceof Number after && after.intValue() >= before.intValue())
+                return "the number of blocking findings does not fall (round " + round + ": " + before.intValue() + ", round " + now + ": " + after.intValue() + ")";
+        }
+        return "";
+    }
+
+    private static String decisions(String story) {
+        return "docs/agent/review-decisions/" + story + ".md";
+    }
+
+    // A person decided: the story's decisions hold a line that they did not hold at the reviewed commit. Moved lines, other white space,
+    // headings, comments and lines without a letter or digit decide nothing. No tool can check whose words they are: a tech lead reads them in the pull request.
+    private static boolean decided(String story, Map<String, Object> round) {
+        String id = Json.str(round, "commitId"), seen = commitId(id.isEmpty() ? Json.str(round, "commit") : id);
+        if (seen.isEmpty()) return false;
+        return !decisionLines(story, seen).containsAll(decisionLines(story, "HEAD"));
+    }
+
+    private static List<String> decisionLines(String story, String commit) {
+        Proc file = Proc.run(Ctx.root, "git", "cat-file", "blob", commit + ":./" + decisions(story));
+        return !file.ok() ? List.of() : file.out().replaceAll("(?s)<!--.*?(?:-->|\\z)", " ").lines().map(line -> line.replaceAll("[\\s\\h]+", " ").strip())
+                .filter(line -> !line.startsWith("#") && line.codePoints().anyMatch(Character::isLetterOrDigit)).toList();
+    }
+
+    private static List<String> citing(List<String> findings, Findings.Citation how) {
+        return findings.stream().filter(f -> Findings.citation(f) == how).map(sdlc.util.SafeOut::oneLine).toList();
     }
 
     private record Review(String key, Map<String, Object> task, List<Object> history) {}

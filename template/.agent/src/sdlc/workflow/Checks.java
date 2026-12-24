@@ -77,6 +77,13 @@ public final class Checks {
         return prPolicy(title, withTrace, declaredStory, true);
     }
 
+    /** As check-pr runs it: it also reads the design page from Confluence. The gates run before each push and pull request of an agent and ask no server. */
+    public static Result prPolicy(Workflow w, String title, String declaredStory) {
+        Result r = prPolicy(title, true, declaredStory);
+        DesignPage.live(w, r);
+        return r;
+    }
+
     // The gates check the build themselves and use only failures. Don't hash the tree for a discarded warning.
     public static List<String> prFailures(String title, boolean withTrace) {
         return prPolicy(title, withTrace, "", false).fails();
@@ -128,7 +135,7 @@ public final class Checks {
         }
         result.check(sdlc.core.BranchRule.ok(branch), "Branch '" + branch + "' matches the naming rule", !sdlc.core.BranchRule.compiles() ? sdlc.core.BranchRule.broken()
                 : "Branch '" + branch + "' does not match the naming rule " + sdlc.core.BranchRule.pattern() + ": make a branch that matches with git switch -c <new-name>");
-        if (title != null) {
+        if (title != null && Ctx.cfg.workflow()) {
             Matcher km = Ctx.cfg.keyPattern().matcher(title);
             result.check(km.find(), "PR title '" + title + "' names a Jira issue of " + Ctx.cfg.projectKeys(),
                     "PR title '" + title + "' names no Jira issue of " + Ctx.cfg.projectKeys() + ": put the issue key in the title");
@@ -247,6 +254,13 @@ public final class Checks {
         if (!guardrails.isEmpty()) warns.add(guardrails.size() + " guardrail file(s) changed (CODEOWNERS review required)");
         String unproved = proofWarning && Verify.onePage(story) ? Verify.proof(story).warning() : null;
         if (unproved != null) warns.add(unproved);
+        // The gates ask for this themselves, whatever a CI variable says.
+        if (proofWarning && SmallStory.isSmall(story)) {
+            String outgrown = SmallStory.refusal(story);
+            result.check(outgrown == null, "The change of " + story + " is still a small story's: no file of it is named like an " + SmallStory.LIMITS, outgrown);
+        }
+        String newer = proofWarning && !story.isEmpty() ? DesignPage.newer(story, Work.state(story)) : null;
+        if (newer != null) fails.add(newer);
         if (withTrace && !story.isEmpty()) {
             List<String> trace = Trace.problems(story);
             result.check(trace.isEmpty(), "Scenario links checked for " + story + " (references only, no test execution)", "Test scenarios of " + story + "'s tasks do not link to an existing test: "

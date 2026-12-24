@@ -121,9 +121,11 @@ public final class Tasks {
 
     // anyway: create a task again although an earlier create may have worked (--create-anyway, after a person checked Jira).
     public int create(String story, boolean anyway) {
+        if (!Ctx.cfg.workflow()) return w.console.fail(NONE);
         Approvals.Route route = w.approvals.route(story);
+        if (route.unchecked()) return w.console.fail("Tasks NOT created. " + route.note());
         if (!route.note().isEmpty()) w.console.err(route.note());
-        if (route.onePage()) w.console.out(story + " is a " + route.type() + ": it takes the one-page route (gates.onePage), so no test design is needed.");
+        if (route.onePage()) w.console.out(story + " is a " + (route.small() ? "small " : "") + route.type() + ": it takes the one-page route (" + route.setting() + "), so no test design is needed.");
         boolean required = !route.onePage() && Ctx.cfg.str("gates.testDesign", "required").equals("required");
         var tests = required ? w.approvals.gate(story, "testDesign") : null;
         var design = w.approvals.gate(story, "lld", route);
@@ -133,7 +135,8 @@ public final class Tasks {
         Wiki.Page page = design.page();
         Map<String, Object> block = blockStorage(page.storage());
         var tasks = tasksById(block);
-        if (route.onePage() && (tasks.size() != 1 || !page.equals(w.wiki.page(lld.id())))) return w.console.fail("Tasks NOT created: the LLD of " + story + " changed while they were made. Run tasks create " + story + " again.");
+        boolean outgrown = route.onePage() && route.small() && SmallStory.outgrown(story, List.copyOf(tasks.values())) != null;
+        if (route.onePage() && (outgrown || tasks.size() != 1 || !page.equals(w.wiki.page(lld.id())))) return w.console.fail("Tasks NOT created: the LLD of " + story + " changed while they were made. Run tasks create " + story + " again.");
         String lane = "";
         if (Lanes.enabled()) {
             List<List<String>> scopes = tasks.values().stream().map(t -> Work.strings(t.get("scope"))).toList();
@@ -147,8 +150,11 @@ public final class Tasks {
         }
         Map<String, Object> state = Work.state(story);
         if (!lane.isEmpty()) state.put("lane", lane);
-        state.put("lld", Store.map("key", lld.key(), "id", page.id(), "version", page.version(), "hash", Approvals.hash(page.storage()), "url", page.url()));
+        String newPage = DesignPage.changedBy(state, page);
+        state.put("lld", DesignPage.taken(state, lld, page, w.clock.instant()));
         state.put("route", route.onePage() ? "one-page" : "full");
+        state.remove(SmallStory.STATE);
+        if (route.onePage() && route.small()) state.put(SmallStory.STATE, true);
         String scenarios = tests != null ? Markdown.toMarkdown(tests.page().storage())
                 : route.onePage() ? "" : w.docs.testDesign(story, "QA scenarios");
         state.put("qaScenarios", qaScenarios(scenarios));
@@ -182,6 +188,7 @@ public final class Tasks {
         }
         Work.save(story, state);
         Work.setCurrent(story, "");
+        if (!newPage.isEmpty()) w.console.out(newPage);
         return w.console.done("\n" + tasks.size() + " task(s) for " + story + " from LLD v" + page.version() + (lane.isEmpty() ? "" : ", lane " + lane) + ". Start one with: java .agent/Sdlc.java task start <TASK-KEY>");
     }
 
@@ -204,7 +211,10 @@ public final class Tasks {
         return out;
     }
 
+    private static final String NONE = "This project works without tasks (workflow.enabled: false in .agent/sdlc.yml): edit on a branch of its own, then run java .agent/Sdlc.java verify.";
+
     public int start(String taskKey) {
+        if (!Ctx.cfg.workflow()) return w.console.fail(NONE);
         String story = storyOf(taskKey);
         if (story == null) throw new UsageException(taskKey + " is not a task of any story here. Run: java .agent/Sdlc.java tasks create <STORY>");
         String branch = Git.branch();
@@ -222,6 +232,8 @@ public final class Tasks {
                 return w.console.fail("The LLD changed since the tasks were created (now v" + now.version() + "). Get it re-approved and run: java .agent/Sdlc.java tasks create " + story);
         }
         Map<String, Object> t = Work.taskState(state, taskKey);
+        String stop = Loops.stopRefusal(story, taskKey, Work.list(t, "reviews"));
+        if (!stop.isEmpty()) return w.console.fail(stop);
         // With one review for the whole story, after its last task, a dependency that is started is enough; with a review per task it must be approved.
         List<String> ready = Ctx.cfg.reviewEachTask() ? List.of("approved") : List.of("started", "approved");
         // Read each task at most once, stopping at the first unmet dependency in the requested order.
@@ -306,6 +318,7 @@ public final class Tasks {
     }
 
     public int finish() {
+        if (!Ctx.cfg.workflow()) return w.console.done(NONE);
         Map<String, Object> c = Work.current();
         String task = Work.str(c.get("task"));
         if (task.isBlank()) throw new UsageException("No task is active, so task finish has nothing to close. Start one with: java .agent/Sdlc.java task start <TASK>");
@@ -317,6 +330,7 @@ public final class Tasks {
     }
 
     public int list(String story) {
+        if (!Ctx.cfg.workflow()) return w.console.done(NONE);
         if (story.isBlank()) story = Work.currentStory();
         if (story.isBlank()) throw new UsageException("usage: sdlc tasks list <STORY>");
         Map<String, Object> state = Work.state(story);

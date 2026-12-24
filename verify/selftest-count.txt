@@ -137,6 +137,47 @@
 # A mutation command that changes the files does not certify the build.
 # A mutation command that changes nothing certifies the build. The floor had stayed about 80 below the
 # count since the two branches were joined: 6169 not as root, so the floor is 6166.
-# Then 11 of the saved verdict of check --mandate (its keys, names and states, a blocked check, reviewer's tests, an
-# approver's sentence with no test, a file that cannot be written, the guard on it): the floor is 6177.
-6177
+# A blocking finding cites a criterion, a scenario or a defect class: 10 refused, 18 recorded, 1 on the rounds used.
+# The review loop stops when a finding comes back or their number does not fall: 24 on recorded rounds, 2 on task start.
+# One finding written twice, new decision lines only, every covered task, rule ids of all skills, long base64 text: 30 on rounds, 1 on the skills.
+# One number for findings in several places, the forms of the SAME CLASS AS mark, comments and dashes that decide nothing: 25 on rounds.
+# A place of more than one word before the mark, a comment never closed, decisions in other letters: 11 on rounds.
+# A refusal of unreviewed code names the session's scratch folder, and what it says to do works: 14 checks, 6183
+# not as root, so the floor is 6180.
+# A question of the guard when nobody is there is a refusal with its reason, in each hook format and for each value of
+# guard.unattended, and retro lists it: 59 checks.
+# In Codex a question is a refusal, a patch is judged by its file names and not as commands, and a guard that fails blocks
+# the call: 38 checks.
+# A small story on the one-page route: the limits of its page and of its real change, and every way back to the full route.
+# The author of the one-page route: its rules, its length, its command in the session, and a model setting for every agent.
+# A small story: names of limit files, a push to an open pull request, spaces that cannot be seen, submodules and braces.
+# The three lines above, joined with main: 6280 there, and 90, 40 and 29 more, are 6439 not as root, so the floor is 6436.
+# Count since the rules on review rounds and those on unanswered questions were joined: 6399 as root, which is the floor.
+# Codex's name for starting an agent counts against the round limit: 5 checks.
+# The rules on review rounds joined with the one-page route: 6566 not as root, so the floor is 6563.
+# A new version of the design page: approved, taken by tasks create and reviewed before a pull request or a push to one: 51 checks,
+# so 6617 not as root and 6614 here.
+# An outage is not the full route, the next step at publish, spaces on Data Center, braces of paths.fullRoute, the author's file: 15 checks,
+# so 6632 not as root and 6629 here.
+# A changed page is read by a review of every task, a mark in the same version is no change, a brace never closed: 5 checks.
+# The ticket check: the rules of its command and its agent, both generated for every program from sources with either line end, and
+# its steps in a project without the workflow: 49 checks. The effort of an agent in Claude Code and Codex: 14 checks,
+# so 6700 not as root and 6697 here.
+# The value of an option of java, python or node does not hide the script behind it, and a committed program still runs with its
+# options: 51 checks, so 6751 not as root and 6748 here.
+# workflow.enabled: false (AloneTests), and a new test file inside the scope run by its name (3 entries of the must-pass list):
+# 35 checks, so 6786 not as root and 6783 here.
+# What a separate tester found: links on the way to a new test, other spellings of the setting, doctor, status, config check and the
+# hooks without the workflow, more options that hide a script: 46 checks, so 6832 not as root and 6829 here.
+# Its second look: the team's own branch rule without the workflow, every value option of node 26, tests that notice a broken rule:
+# 24 checks, so 6856 not as root and 6853 here.
+# Its last points: file: addresses without a slash, nodejs, status with the team's own rule, tasks create and task finish without the
+# workflow, and the drive of a file: address on Windows: 9 checks, so 6865 not as root and 6862 here.
+# workflow.enabled: false after config apply (AloneTextTests): the short text of AGENTS.md, only the agents and commands that need no story,
+# both ways of the switch, a person's edits, upgrade and the kit's own texts: 63 checks, so 6928 not as root and 6925 here.
+# The same after a tester's look: /fix-ci takes no unfinished check for green, every copy of the kit's text, a generated skill that is a
+# link, what is named and what is not: 14 checks, so 6942 not as root and 6939 here.
+# The shipped texts there and back, line ends and the model line of a source, a short text of one line: 3 checks, 6942 here.
+# The saved verdict of check --mandate (its keys, names and states, a blocked check, reviewer's tests, an approver's sentence with
+# no test, a file that cannot be written, the guard on it): 11 checks, so 6956 not as root and 6953 here.
+6953

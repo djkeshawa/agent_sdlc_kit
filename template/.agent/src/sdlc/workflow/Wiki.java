@@ -13,6 +13,9 @@ public interface Wiki {
 
     Ref byTitle(String space, String title);
 
+    /** Whether the space is there and this account may see it. */
+    boolean visible(String space);
+
     Page publish(String space, String parentId, String title, String storage);
 
     void attach(String pageId, String fileName, byte[] data, String mime);

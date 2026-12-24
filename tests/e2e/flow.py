@@ -21,11 +21,12 @@ PROJ, ORIGIN = WORK / "payments", WORK / "origin.git"
 # Nothing of the caller's shell that names a repository, a site, a login or a proxy may reach git, the tool or
 # the fake gh: git obeys GIT_DIR (the flow would commit into that repository), the tool lets JIRA_*,
 # CONFLUENCE_*, JENKINS_* and SONAR_* win over .agent/local.env (it would talk to that site, not to the mock),
-# and the tool and urllib send even 127.0.0.1 through a *_proxy. Nor the base branch of a pull request build.
+# and the tool and urllib send even 127.0.0.1 through a *_proxy. Nor the base branch of a pull request build. Nor CI,
+# which tells the guard that nobody is there to answer: the flow plays a person who is.
 # Taken out of os.environ itself, so that this process's own requests to the mock and the files it runs in its
 # namespace (vitest.py, multi.py, prreport.py) get the same environment, also when this file is started by hand.
 for _name in [k for k in os.environ if re.match(r"(?i)(GIT_|JIRA_|CONFLUENCE_|JENKINS_|SONAR_|\w*_PROXY$)", k)
-              or k in ("SDLC_BASE_BRANCH", "GITHUB_BASE_REF", "CHANGE_TARGET")]:
+              or k in ("SDLC_BASE_BRANCH", "GITHUB_BASE_REF", "CHANGE_TARGET", "CI")]:
     del os.environ[_name]
 ENV = dict(os.environ, PATH=str(HERE / "bin") + os.pathsep + os.environ["PATH"], MOCK_PORT=PORT,
            GIT_AUTHOR_NAME="Dev", GIT_AUTHOR_EMAIL="dev@acme.test", GIT_COMMITTER_NAME="Dev", GIT_COMMITTER_EMAIL="dev@acme.test")
@@ -448,6 +449,10 @@ check("hook cwd in a subfolder: relative guardrail write refused",
 agent_write(".sdlc/PAY-100/drafts/x.sh", "echo hi\n")
 check("running an agent draft script needs approval", bash("sh .sdlc/PAY-100/drafts/x.sh")[0] == "ask")
 check("running an uncommitted script needs approval", bash("python3 notes.py")[0] == "ask")
+r = subprocess.run(["sh", ".agent/bin/sdlc", "hook", "pre-tool-use", "--for", "claude"], cwd=PROJ, env=dict(ENV, CI="true"), capture_output=True, text=True,
+                   input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 notes.py"}, "cwd": str(PROJ)}))
+check("the same question with CI=true, where nobody can answer, is refused with its reason",
+      r.returncode == 2 and '"permissionDecision":"deny"' in r.stdout and "nobody is there to give it (CI=true)" in r.stderr and "notes.py" in r.stderr, r.stdout + r.stderr)
 check("committed build script still runs freely", bash("sh build.sh")[0] == "allow" and bash("java tools/Build.java")[0] == "allow")
 check("npx of a package that is not installed needs approval", bash("npx some-random-pkg")[0] == "ask")
 os.symlink(PROJ / "src/main/java/com/acme/payments/App.java", PROJ / ".sdlc/PAY-100/drafts/app.java")
@@ -652,6 +657,10 @@ write(".agent/sdlc.yml", RULES)
 check("the valid sdlc.yml put back: status runs again", sdlc("status")[0] == 0)
 
 exec((HERE / "bugroute.py").read_text())
+
+exec((HERE / "smallroute.py").read_text())
+
+exec((HERE / "authorroute.py").read_text())
 
 exec((HERE / "vitest.py").read_text())
 

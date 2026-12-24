@@ -8,7 +8,7 @@ first the common ones, then the preset for your `stack`. After editing:
 
 ```bash
 java .agent/Sdlc.java config check     # validates and prints the effective key settings
-java .agent/Sdlc.java config apply     # only after changing agents.*.model or mcp.*
+java .agent/Sdlc.java config apply     # only after changing agents.*, mcp.* or workflow.enabled
 ```
 
 **Replace or extend a list.** Setting a list replaces the default. To add to it, end the key
@@ -79,6 +79,57 @@ no line break at its end.
 | `project.name` | | `{project}` in page titles |
 | `project.team` | | `{team}` in the LLD title; tells agents which LLD is "ours" |
 
+## Workflow on or off
+
+`workflow.enabled` (default `true`). With `false` the kit is a set of small tools around an agent that
+works in its own way: the guard, the checks before a commit and a pull request, `/ticket-check` and
+`docs/agent/lessons.md`. A value that is neither yes nor no keeps the workflow on, and `config check`
+names it. `config check` also says whether the workflow is on. `lanes.enabled` needs the workflow.
+
+| | `true` | `false` |
+| --- | --- | --- |
+| Editing code | needs `task start`, inside the task's scope | on any branch that is not protected; `paths.ask` still asks |
+| `gh pr create` | needs the story's reviews, QA and pages | needs what every change needs: all committed, `verify` passed for these files, and the rules of `check-pr` (no secret, no test switched off, tests with main code, locks and contracts) |
+| Running a changed code file or a new test file by its name | when the task's scope covers it | when it is under `paths.code`; a new file must also be a test (`paths.test`, `tests.codeExtensions`) |
+| Branch names, commit subjects, PR titles | must name an issue | free, unless you set `git.branchPattern` or `git.commitPattern` yourself |
+| `jira.*`, `confluence.*`, the project profile | needed | not needed, `doctor` does not look at them |
+| A story or task left open in `.sdlc/` | in force | ignored |
+
+Protected branches, credentials, guardrail files, dangerous commands and skipped tests are refused in both.
+
+**After you change the switch, run `java .agent/Sdlc.java config apply`** and commit what it changed.
+Your coding agent then reads and finds only what holds:
+
+| | `true` | `false` |
+| --- | --- | --- |
+| `AGENTS.md`, `.github/copilot-instructions.md` | the full text | a short one (`.agent/templates/alone/`): the team's lessons, the hard rules, `/ticket-check` |
+| Agents for Claude Code and Codex | all | `checker` and `ci-fixer` |
+| Commands for Claude Code and Codex | all | `/ticket-check` and `/fix-ci`. The CI fixer has its own words here, with no task and no story |
+| Skills | all | without `jira-confluence` and `code-review` |
+
+Agents, prompts and skills that your team added in `.github` stay, except a prompt that starts an
+agent of the workflow. Switching back to `true` and running `config apply` gives every file as it was.
+
+- **Your own lines in `AGENTS.md` stay.** Only the kit's text in it is exchanged, as one piece. Where
+  that text does not stand word for word, the file stays as it is, and `config apply` says so.
+- **`upgrade` keeps them too**, with `false`: it brings the new short text and leaves your lines around it.
+  One exception: the first upgrade into a kit with these short texts still runs the older kit's code,
+  which puts the kit's `AGENTS.md` in place of yours. Take your lines back from git that once
+  (`git restore -p --source=HEAD -- AGENTS.md`), before `config apply`.
+- **Your edits in `.github` to `ci-fixer` or `fix-ci` do not show** with `false`, as both are then made
+  from `.agent/templates/alone/`. `config apply` names an edited one once an `upgrade` has recorded
+  what the kit shipped; before that it cannot tell.
+- **A prompt of yours with no `agent:` line is left out** and named, as it goes to the orchestrator.
+- **Copilot reads its agents and prompts from `.github` itself**, the source of all the others. They
+  stay there, so Copilot still lists the commands of the workflow.
+
+`config apply` removes a generated file only if it is as it would make it now. It lists the others, which
+a person may have edited, or an older kit made. To clear that list:
+
+- A file with somebody's edits: move them where they belong, then delete the file.
+- Nobody's edits in any of them: set `workflow.enabled: true`, run `config apply`, set it to `false`,
+  run `config apply`. This writes over the files, then removes them.
+
 ## Jira
 
 | Key | Default | Meaning |
@@ -131,8 +182,9 @@ no line break at its end.
 | `gates.approvers.testDesign` / `.lld` / `.solution` | `[]` | who may approve (Cloud account ids, DC usernames); empty = any human. For another team's LLD (`feature status`) the list is not applied: that team's own config holds it |
 | `gates.botAccounts` | `[]` | accounts whose comments never count as approval (put the tool's bot here) |
 | `gates.onePage` | `[]`; the template sets `[Bug]` | issue types that take the one-page route, named as `jira get KEY` prints them under Type. The tool reads the type from Jira, so an agent cannot choose the route. Such a ticket needs no test design: one page from `.agent/templates/bugfix.md` (the cause, the scenario that fails today, what must stay true, one task), published as its own LLD and approved by a tech lead, is its only approval. The page must be the ticket's own (a parent's LLD does not count) and hold exactly one task; with more tasks the test design is needed as for a story. The team gives up the QE approval of these tickets and the QA round from test design scenarios (`delivery.qa: auto` then asks for no QA; `always` still asks for a QA round, which has no scenarios from a test design); it gets one page to read. For such a ticket `verify` also runs the change's tests once before and once after it (the engine of `sdlc check`, with the Maven, Gradle and Vitest runners), against `delivery.baseBranch` (or `SDLC_BASE_BRANCH`; `GITHUB_BASE_REF` and `CHANGE_TARGET` do not count here). The base is that branch as fetched from origin (`refs/remotes/origin/<branch>`); a local branch, also one named `origin/<branch>`, never counts, and with none fetched the gate refuses until `git fetch origin`. The pull request gate opens when a test of the change fails before it and passes after it, the file of that test is still there, unchanged since `verify` ran it, and the base it was measured against is the one the gate would measure against now; else it refuses until `verify` runs again. The measure reads git with replace refs off (`GIT_NO_REPLACE_OBJECTS`). Where a test could not be judged, no runner here runs a test file, or the engine failed, `status` and `check-pr` print a WARN line instead and nothing is refused. In every other case the gate refuses: new tests or tests that were there before pass on both sides, the tests are skipped, or the change has no test. It also refuses when the measure stopped for a reason a person can repair, such as a base branch to fetch; run `verify` again after it. Needs `gates.lld: required` (`config check` refuses it otherwise). `[]` switches it off |
+| `gates.onePageSmall` | `[]`; the template sets `[Story]` | issue types that take the one-page route only while the job is small. The tool decides, never the agent. A story is small while all of this holds: its own LLD has exactly one task; no path of that task can touch a file of `paths.fullRoute` or `paths.ask`, or a contract file of `catalog-info.yaml`; no solution design governs it; and the team has not chosen the full route already (a test design of the story or of a parent, a parent's LLD the story uses, or tasks made on the full route). When Jira or Confluence does not answer one of these questions, the route is not known: `approval check KEY test-design` says `NOT CHECKED:` and to try again, and `tasks create` makes nothing. The story takes the full route when a question cannot be answered for a reason a new try does not mend. That includes a space of `confluence.publish` or `confluence.searchSpaces` that is not found or that the account may not see: the sentence names the space. For a small story `approval check KEY test-design` answers `NOT NEEDED:` and names `.agent/templates/small-story.md`; for any other the tool prints one sentence with the reason and the file. A scope counts as touching such a file when it names one, there or not yet, and when it takes one that is in the repository: `services/**` is too broad where `services/a/pom.xml` exists. A wildcard that could only take such a file later, as `src/main/java/com/acme/sec*/**`, is judged by the files that exist, and again by the real change. A scope whose braces spell out more than 2000 names is not known to be small. The tool decides again at `docs publish` and at `tasks create`. At the end `check-pr`, `status` and the pull request gate, and each push of an agent once the pull request is open, hold the real change against the base branch to the same limits: added, edited and deleted files, and both names of a moved one. A hit refuses and names the file. The way out is an approved test design (`/test-design KEY`), then `tasks create KEY`: the story is then on the full route and the refusal is gone. Where `gates.testDesign` is not `required`, the way out is a page that names the file in its task's scope, published and approved again, then `tasks create KEY`. A small story also gives the proof described under `gates.onePage`: a test that fails before the change and passes after it. A new test that does not compile or load on the old code could not be judged: it gives a WARN line for a person, never a proof. `check-pr` in CI has no story state, so it does not know that a story was small; the gate on the developer's machine does. Needs `gates.lld: required`, and `config check` refuses a type that stands in both lists. `[]` switches it off |
 | `gates.allowSelfApproval` | `false` | `false` = the account that saved the page version cannot approve it (four eyes). With a shared bot token the page author is the bot, so this only bites when people publish with their own token |
-| `loops.review.min` / `.max` | `1` / `5` | review rounds per task; the PR gate needs `min` with the last one APPROVE; past `max` the tool refuses and hands over. With `min: 2` an approval needs one more round, which may review the same commit |
+| `loops.review.min` / `.max` | `1` / `3` | review rounds per task; the PR gate needs `min` with the last one APPROVE; past `max` the tool refuses and hands over. A value in your own `sdlc.yml` stays as it is; with a `min` above 3, set `max` too. The loop also stops before `max` when it makes no progress: a blocking finding comes back, or their number does not fall ([docs/04](04-daily-workflow.md), "When the review loop stops"). That stop has no setting. With `min: 2` an approval needs one more round, which may review the same commit |
 | `loops.review.each` | `story` | `story` = one blind review of the whole story after its last task, recorded with `review record <STORY>` as a round of every started or approved task; a task may start once the tasks it depends on are started. `task` = a review after each task, recorded with `review record <TASK>`; a task starts once the tasks it depends on are approved |
 | `loops.qa.max` | `3` | failed QA rounds before handing over |
 | `loops.ci.max` | `3` | failed CI rounds before pushes are refused and a human takes over |
@@ -158,6 +210,7 @@ no line break at its end.
 | --- | --- | --- |
 | `tools` | `[copilot]` | the coding agents used here: `copilot`, `claude`, `codex`. `config apply` generates the Claude Code (`.claude/`, `CLAUDE.md`) and Codex (`.codex/`, `.agents/skills/`) setups from `.github` |
 | `agents.<name>.model` | `""` | Copilot only: model name as the Copilot picker shows it, e.g. `Claude Sonnet 4.5 (copilot)`; comma-separated = fallbacks; empty = the picker's choice. Run `config apply` |
+| `agents.<name>.effort` | `low` for `checker`, else `""` | how long the agent thinks: `low`, `medium`, `high`, `xhigh` or `max` (not every model has every level); empty = the program's own setting. `config apply` writes it as `effort` for Claude Code and as `model_reasoning_effort` for Codex, and refuses any other value, with every value of `tools`, before it writes anything, as `config check` does. `<name>` is the name of the agent's file, as for the model. It writes nothing for Copilot: there, add VS Code's own line `reasoning-effort: low` to `.github/agents/<name>.agent.md` by hand if you want it |
 | `mcp.servers.atlassian` / `github` / `sonarqube` | `true` | which read-only MCP servers `config apply` writes to `.vscode/mcp.json` |
 | `mcp.allowWrites` | `false` | `true` stops refusing MCP write tools (not recommended) |
 | `mcp.serverHints` | `[mcp, atlassian, jira, ...]` | words that identify external MCP tools by name |
@@ -182,6 +235,7 @@ no line break at its end.
 | `paths.main` / `paths.test` | Java: `**/src/main/**` / `**/src/test/**`, `**/src/it/**`, `**/src/integrationTest/**` | main vs test code (tests-with-changes, disabled-test checks) |
 | `paths.ask` | Java: `pom.xml`, `.mvn/**`, `mvnw*`, DB migrations, checkstyle/spotbugs configs, `lombok.config` | edits need a human click (build, dependencies, schema) |
 | `paths.doc` | `docs/**`, `README.md`, `CHANGELOG.md` | always editable (outside protected paths) |
+| `paths.fullRoute` | security: folders such as `security`, `auth`, `authn`, `iam`, `identity`, `oidc`, and names with `authenticat`, `authoriz`, `jwt`, `oauth`, `saml`, `password`, `permission`, `credential`, `Login`, `csrf`, `crypto`, `encrypt`, `passport`, `keycloak`, `ApiKey`, or with `Auth`, `SSO`, `OIDC`, `ACL`, `RBAC`, `CORS`, `SignIn`, `RoleGuard` as a word of its own (`BasicAuthFilter`, `useAuth.ts`, `role.guard.ts`), and `middleware.ts`. Database: `*.sql`, `*.prisma`, `migrations`, `drizzle`, `db/changelog`, `knexfile.*`. Build files that `paths.ask` does not name: `gradle.properties`, Gradle scripts, `buildSrc`, lock files, `pnpm-workspace.yaml`, `Dockerfile`, `docker-compose*`, `Jenkinsfile`, `Makefile`, `next.config.*`. API contracts: names with `openapi`, `asyncapi`, `swagger`, and `*.proto`, `*.graphql`, `*.avsc`, `*.wsdl`, `*.xsd` | a story that touches one of these is never small (`gates.onePageSmall`). **Files are recognised by their names, nothing else**: a security rule in `Pricing.java` is not seen, so the approver of the page looks for it. `Author.java`, `authors.ts`, `AssignInvoice.java` and `ParoleGuardian.java` are left alone. `config check` names a line whose braces do not match. `Token` and `Session` as bare words are not in the list, as ordinary code uses them too often: add them if they mean security in your code. The lines are read in order. A line that starts with `!` takes files out again, and a line below it can take them back: `!docs/**` stands above the contracts, so a text about security under `docs/` does not count and `docs/openapi.yaml` does. A line in small letters takes any letter case. `paths.ask` and the contract files of `catalog-info.yaml` count as well, and `!` takes none of them out. Add yours with `fullRoute+:`, for example `["**/*Token*", "!**/legacy/**"]` |
 | `trace.dir` | `docs/test-links` | where `<STORY>.md` links scenarios to tests |
 | `verify.ignore` | `[]` | extra globs left out of the "verified for these files" fingerprint |
 | `analyse.output` | `docs/agent/project-profile.md` | the analyst's output |
@@ -228,11 +282,25 @@ string: `| TS-01 | src/refund/policy.test.ts#refuses a refund after day 30 |`.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `guard.requireTaskForCodeEdits` | `true` | code edits need `task start` |
+| `guard.requireTaskForCodeEdits` | `true` | code edits need `task start`. To do without tasks altogether, set [`workflow.enabled: false`](#workflow-on-or-off) |
 | `guard.minScopeDepth` | Java `4`, Node `2` | folders a task scope must name before its first wildcard: `src/main/java/com/**` passes, `src/main/java/**` and `**/src/**` are refused by `tasks create` |
 | `guard.maxFileKb` | `1024` | larger files are refused at commit |
 | `guard.maxStopBlocks` | `3` | how often the Stop hook sends an agent back to run `verify` before giving the turn to you |
+| `guard.unattended` | `auto` | what happens to a question of the guard ("ask"). `always` = nobody is there: every question is a refusal with its reason. `never` = a person is always there: every question stays a question (not in Codex, which cannot ask: [docs/06](06-guardrails-reference.md#a-question-when-nobody-is-there)). `auto` = the tool looks for a sign that nobody is there, see below |
 | `guard.allowPlainHttp` | `false` | `true` lets the tool send tokens to an `http://` server (Jira, Confluence, Jenkins, SonarQube) that is not this machine; leave it off unless a server inside your network has no https |
+
+**When is nobody there?** With `auto` the guard takes one of these two signs:
+
+- `CI=true` in the environment the agent was started in. GitHub Actions
+  always sets it; on another build server, look whether it is set.
+- `permission_mode` is `dontAsk` in what Claude Code sends to the hook. In that mode Claude Code
+  shows no question to anyone.
+
+With no sign, a question stays a question. **A plain `claude -p`, `codex exec` or `copilot -p` gives
+no documented sign.** Start it with `CI=true`, or set `guard.unattended: always`. The setting can only
+make an answer stricter: it never allows anything. A wrong word
+counts as `always`. Agents cannot edit it: `.agent/sdlc.yml` is a guardrail file (commit your change,
+as git can put back the committed file), and a variable the agent sets in its own command does not reach the hook.
 
 ## Environment variables (`.agent/local.env` or the environment)
 

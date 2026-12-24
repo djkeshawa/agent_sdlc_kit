@@ -9,6 +9,8 @@ public final class Defaults {
             project:
               name: ""
               team: ""
+            workflow:
+              enabled: true
             jira:
               deployment: cloud
               url: ""
@@ -71,6 +73,7 @@ public final class Defaults {
               lld: required
               solution: required
               onePage: []
+              onePageSmall: []
               approvers:
                 testDesign: []
                 lld: []
@@ -80,7 +83,7 @@ public final class Defaults {
             loops:
               review:
                 min: 1
-                max: 5
+                max: 3
                 each: story
               qa:
                 max: 3
@@ -99,7 +102,9 @@ public final class Defaults {
               qe-designer: {model: ""}
               designer: {model: ""}
               implementer: {model: ""}
+              author: {model: ""}
               reviewer: {model: ""}
+              checker: {model: "", effort: low}
               qa-verifier: {model: ""}
               ci-fixer: {model: ""}
               architect: {model: ""}
@@ -121,6 +126,7 @@ public final class Defaults {
               minScopeDepth: 2
               maxFileKb: 1024
               maxStopBlocks: 3
+              unattended: auto
               allowPlainHttp: false
             paths:
               protected:
@@ -202,6 +208,31 @@ public final class Defaults {
               hidden:
                 - ".sdlc/hidden/**"
               doc: [docs/**, README.md, CHANGELOG.md]
+              # Read in order: "!" takes files out again, and a line below can take them back. A line in small letters takes any letter case.
+              fullRoute:
+                - "**/{security,auth,authentication,authorization,authn,authz,iam,identity,oauth,oidc,sso,saml,rbac,acl,signin,sign-in,sign_in}/**"
+                - "**/*{security,authenticat,authoriz,authoris,oauth,nextauth,jwt,saml,passport,password,permission,credential,csrf,encrypt,decrypt,crypto,keycloak,apikey,api-key,api_key}*"
+                - "**/*{Login,login,LOGIN}*"
+                # Short words, only where a new word or no letter follows: BasicAuthFilter, useAuth.ts and authUtils.ts, never Author or authors.
+                # AssignInvoice and ParoleGuardian hold signIn and roleGuard, and are no such names.
+                - "**/*{Auth,Authn,Authz,Sso,Acl,Rbac,Iam,Cors,Oidc,SignIn,Signin,RoleGuard,RolesGuard}{A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W,X,Y,Z,0,1,2,3,4,5,6,7,8,9,.,-,_}*"
+                - "**/{auth,authn,authz,sso,acl,rbac,iam,cors,oidc,signIn,signin,sign-in,sign_in,roleGuard,rolesGuard,role.guard,roles.guard,role-guard,roles-guard,SSO,ACL,RBAC,IAM,CORS,OIDC}{A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W,X,Y,Z,0,1,2,3,4,5,6,7,8,9,.,-,_}*"
+                - "**/*{.,-,_}{auth,authn,authz,sso,acl,rbac,iam,cors,oidc,signin,sign-in,sign_in,role.guard,roles.guard,role-guard,roles-guard}{A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W,X,Y,Z,0,1,2,3,4,5,6,7,8,9,.,-,_}*"
+                - "**/*{a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x,y,z,0,1,2,3,4,5,6,7,8,9}{SSO,ACL,RBAC,IAM,CORS,OIDC}{A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W,X,Y,Z,0,1,2,3,4,5,6,7,8,9,.,-,_}*"
+                - "**/{AUTH,*.AUTH,*-AUTH,*_AUTH}{0,1,2,3,4,5,6,7,8,9,.,-,_}*"
+                - "**/{*Auth,*.auth,*-auth,*_auth}/**"
+                - "**/middleware.{ts,js,mjs,cjs,tsx,jsx}"
+                - "**/*.{sql,prisma}"
+                - "**/{migration,migrations,drizzle}/**"
+                - "**/db/changelog/**"
+                - "**/{knexfile,drizzle.config}.*"
+                - "**/{gradle.properties,gradle.lockfile,pnpm-workspace.yaml,package-lock.json,npm-shrinkwrap.json,yarn.lock,pnpm-lock.yaml,bun.lock,bun.lockb}"
+                - "**/*.{gradle,gradle.kts,versions.toml}"
+                - "**/{buildSrc,.mvn}/**"
+                - "**/{dockerfile,dockerfile.*,*.dockerfile,docker-compose*,compose.yml,compose.yaml,jenkinsfile,jenkinsfile.*,*.jenkinsfile,makefile,gnumakefile,next.config.*}"
+                - "!docs/**"
+                - "**/*{openapi,asyncapi,swagger}*"
+                - "**/*.{proto,graphql,graphqls,gql,avsc,wsdl,xsd}"
             build:
               preCommit: ""
               preCommitWindows: ""
@@ -219,6 +250,15 @@ public final class Defaults {
             paths:
               code: [src/**, "**/src/**"]
               main: ["**/src/main/**"]
+            """;
+
+    // Under the team's own settings, above the ones for every project: nothing asks for a ticket, a page or a task.
+    static final String NO_WORKFLOW = """
+            guard:
+              requireTaskForCodeEdits: false
+            git:
+              branchPattern: ".*"
+              commitPattern: ".*"
             """;
 
     private static final String JVM_TESTS = """

@@ -90,9 +90,10 @@ docker build -f packaging/Dockerfile -t sdlc .
 ```
 
 `build.sh` makes a bundle for the machine it runs on only; jlink cannot build a runtime for
-another operating system from here. CI (`.github/workflows/package.yml`) builds Linux x64 on
-Ubuntu and macOS arm64 on a macOS runner, builds the image, runs the smoke test, and keeps the
-bundles as workflow artifacts. It publishes nothing.
+another operating system from here. CI builds Linux x64 and the image on Ubuntu
+(`.github/workflows/package.yml`) and macOS arm64 on a macOS runner (the job `macos` of
+`.github/workflows/selftest.yml`), runs the smoke test, and keeps the bundles as workflow
+artifacts. It publishes nothing.
 
 ## What is in it
 

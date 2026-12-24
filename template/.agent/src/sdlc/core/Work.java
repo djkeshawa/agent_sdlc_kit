@@ -32,7 +32,9 @@ public final class Work {
         return Store.read(Ctx.work("current.json"));
     }
 
+    /** The story in progress. Without the workflow there is none, also when an older one was left open. */
     public static String currentStory() {
+        if (!Ctx.cfg.workflow()) return "";
         return String.valueOf(current().getOrDefault("story", ""));
     }
 
@@ -77,6 +79,7 @@ public final class Work {
     }
 
     public static Task currentTask() {
+        if (!Ctx.cfg.workflow()) return null;
         Map<String, Object> c = current();
         String story = String.valueOf(c.getOrDefault("story", ""));
         String key = String.valueOf(c.getOrDefault("task", ""));

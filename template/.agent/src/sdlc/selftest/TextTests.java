@@ -71,7 +71,7 @@ final class TextTests {
                 .equals("{\"additionalContext\":\"x\",\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"x\"}}"));
         check("strict and copilot deny shape", Json.write(HookFormat.STRICT.permission("deny", "r")).equals("{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"r\"}}")
                 && Json.write(HookFormat.COPILOT.permission("ask", "r")).startsWith("{\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"r\",\"hookSpecificOutput\":{"));
-        check("strict and copilot stop shape", Json.write(HookFormat.STRICT.block("r")).equals("{\"decision\":\"block\",\"reason\":\"r\"}")
+        check("strict and copilot stop shape", Json.write(HookFormat.STRICT.block("r")).equals("{\"decision\":\"block\",\"reason\":\"r\"}") && Json.write(HookFormat.of("codex").block("r")).equals("{\"decision\":\"block\",\"reason\":\"r\"}")
                 && Json.write(HookFormat.COPILOT.block("r")).contains("\"hookSpecificOutput\":{\"hookEventName\":\"Stop\""));
         Guard one = Gates.guard(null), two = Gates.guard(null);
         one.shell.check("cd src && ls");

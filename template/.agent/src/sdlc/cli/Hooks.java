@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import sdlc.core.AgentRun;
 import sdlc.core.BranchRule;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
@@ -66,6 +67,7 @@ public final class Hooks {
         String tool = toolName(input);
         Map<String, Object> args = toolArgs(input);
         Guard guard = guard(args, shellFolder(input));
+        guard.session(input.getOrDefault("session_id", input.get("sessionId")));
         Decision d = decide(guard, tool, args);
         // a script of the agent's scratch folder that may run (or that a person may approve): its text is kept, so what ran can be
         // read. A script whose copy cannot be kept does not run unasked.
@@ -77,15 +79,27 @@ public final class Hooks {
             }
         }
         if (d.kind() == Decision.Kind.ALLOW && kept.isEmpty()) return 0;
+        // the logs call a question nobody could answer UNANSWERED, with the question as its reason; the agent gets a refusal
+        Decision answer = d.kind() == Decision.Kind.ASK ? unanswered(d, AgentRun.nobodyThere(input.get("permission_mode")), format) : d;
+        String decision = answer == d ? d.kind().name() : "UNANSWERED";
         String story = Work.currentStory(), branch = Git.branch();
         if (d.kind() != Decision.Kind.ALLOW) {
-            Store.log("guard-decisions", Store.map("tool", tool, "decision", d.kind().name(), "reason", d.reason(), "story", story, "branch", branch));
+            Store.log("guard-decisions", Store.map("tool", tool, "decision", decision, "reason", d.reason(), "story", story, "branch", branch));
         }
         for (Map<String, String> k : kept) {
             Store.log("scratch-runs", Store.map("file", k.get("file"), "sha256", k.get("sha256"), "copy", k.containsKey("problem") ? "not kept: " + k.get("problem") : k.get("copy"),
-                    "decision", d.kind().name(), "story", story, "branch", branch));
+                    "decision", decision, "story", story, "branch", branch));
         }
-        return emit(d, format);
+        return emit(answer, format);
+    }
+
+    // The question itself while a person can answer it. guard.unattended: never does not change what Codex can do.
+    private static Decision unanswered(Decision question, String nobody, HookFormat format) {
+        if (nobody == null && format.asks()) return question;
+        String why = nobody != null ? "nobody is there to give it (" + nobody + ")" : "the agent's program cannot ask for it (Codex runs a call that a hook asks about)";
+        String open = nobody != null ? "go on without it and report it to the person as an open point." : "ask the person to do this step themselves, outside the agent, or go on without it and report it as an open point.";
+        return Decision.deny("this needs a person's approval, and " + why + ". The question was: " + question.reason()
+                + " Agent: if the question names a way that needs no approval, take that way. Else do not try this again: " + open);
     }
 
     public static Decision decide(String tool, Map<String, Object> args) {
@@ -109,6 +123,11 @@ public final class Hooks {
         Object command = args.get("command");
         if (command instanceof List<?> argv) command = ShellWords.join(argv.stream().map(String::valueOf).toList());
         if (command instanceof String cmd) {
+            // Codex sends a file edit as {"command": "*** Begin Patch..."}: only its file names count, as for any edit. Its lines are text, not commands.
+            if (tool.equals("apply_patch") && FileRules.isPatch(cmd)) {
+                List<String> patched = FileRules.paths(Map.of("input", cmd));
+                return patched.isEmpty() ? new Decision(Decision.Kind.ASK, "this patch names no file the guard can read. Approve only if every file it changes is inside the task scope.") : guard.files.checkEdit(patched);
+            }
             Decision d = guard.shell.check(cmd, tool.equals("Bash"));
             if (d.denied() || !cmd.contains("*** ")) return d;
             List<String> patched = FileRules.paths(Map.of("input", cmd));
@@ -165,8 +184,15 @@ public final class Hooks {
         return 0;
     }
 
+    /** Without the workflow: only what gh says about the pull request; null when it knows none. */
+    public static String prNote(Map<String, Object> pr) {
+        return pr != null && "OPEN".equals(pr.get("state")) ? "Pull request #" + Json.str(pr, "number") + " is open. Now wait for CI: java .agent/Sdlc.java ci wait"
+                : "No open pull request was found for this branch. Read the output of gh pr create, fix the cause, then run it again.";
+    }
+
     // Report this sync's changes, and ask gh again in case the pull request has changed since then.
     private static String prNote(Sync sync, String story) {
+        if (!Ctx.cfg.workflow()) return prNote(Sync.currentPr("number,state"));
         if (story.isEmpty()) return "No story is in progress, so nothing moved in Jira. Run: java .agent/Sdlc.java sync <STORY>";
         List<String> moved;
         try {
@@ -217,11 +243,20 @@ public final class Hooks {
     // core.hooksPath is local to a clone: a fresh clone has no git hooks until a person runs setup. A warning, no refusal.
     static int sessionStart(HookFormat format) {
         String text = (GitHooks.active() ? "" : "Warning: git hooks are not active in this clone, so commits and pushes are not checked. Ask a person to run: java .agent/Sdlc.java setup\n")
-                + Status.text() + "\nRules: read docs/agent/project-profile.md and docs/agent/lessons.md before coding; work only on " + branches() + "; edit code only inside "
-                + "the task scope; never skip tests or checks; run `java .agent/Sdlc.java verify` before you finish; never merge, tag or push to protected "
-                + "branches. Humans approve the test design and the LLD and merge pull requests.";
+                + Status.text() + (Ctx.cfg.workflow() ? workflowRules() : RULES + (RulesText.isShort("AGENTS.md") ? "" : FULL_TEXT) + " People merge pull requests.");
         System.out.println(Json.write(format.context("SessionStart", text)));
         return 0;
+    }
+
+    private static final String RULES = "\nRules: read docs/agent/lessons.md before coding; work on a branch of its own; never skip tests or checks; run `java .agent/Sdlc.java verify` before you finish; "
+            + "never merge, tag or push to protected branches. This project works without the kit's workflow: no test design, no LLD, no story and no `task start`.";
+    // Where config apply has not put the short text into AGENTS.md
+    private static final String FULL_TEXT = " Of AGENTS.md only what the team has learned and the hard rules on checks, secrets, guardrail files, verify and honest reports hold.";
+
+    private static String workflowRules() {
+        return "\nRules: read docs/agent/project-profile.md and docs/agent/lessons.md before coding; work only on " + branches() + "; edit code only inside "
+                + "the task scope; never skip tests or checks; run `java .agent/Sdlc.java verify` before you finish; never merge, tag or push to protected "
+                + "branches. Humans approve the test design and the LLD and merge pull requests.";
     }
 
     // The names git.branchPattern takes, so that a bug's bugfix/ branch reads as allowed as a story's feature/ one.
