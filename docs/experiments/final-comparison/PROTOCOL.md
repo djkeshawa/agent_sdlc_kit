@@ -24,6 +24,7 @@ This is the kit with its workflow switched off.
 | `rosetta` | Rosetta 3.1.46 | `/rosetta:coding-light-flow` |
 | `second-look` (optional) | plain, then one sentence that asks for a fresh subagent's check | the ticket, then the sentence |
 
+- The kit is the `template/` folder with Git tree `8528ad0`, which includes PR 85. `install` writes the tree it used to `versions.json`. A newer kit needs a note here before the first run.
 - The frameworks have their newest stable version, not the older ones of our earlier studies. That is fairer to them.
 - Spec Kit, BMAD and Rosetta ask for a set-up once per repository. They get it, one per task. Its cost is reported apart.
 - `second-look` answers a question that the six arms cannot: is it the kit's command that helps, or any second look? Without it,
