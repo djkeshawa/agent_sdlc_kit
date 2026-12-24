@@ -163,4 +163,6 @@
 # The ticket check: the rules of its command and its agent, both generated for every program from sources with either line end, and
 # its steps in a project without the workflow: 49 checks. The effort of an agent in Claude Code and Codex: 14 checks,
 # so 6700 not as root and 6697 here.
-6697
+# The value of an option of java, python or node does not hide the script behind it, and a committed program still runs with its
+# options: 51 checks, so 6751 not as root and 6748 here.
+6748

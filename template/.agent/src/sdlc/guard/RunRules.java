@@ -164,6 +164,23 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
         return Decision.ask("`" + name + "` runs, later, the commands piped or typed into it (or written in the file after -f); the guard cannot see them. Approve only if you know what they are.");
     }
 
+    // The options whose value is the next word. That word is not the program, so the search for the program goes on behind it.
+    private static final Set<String> JAVA_VALUES = Set.of("-cp", "-classpath", "--class-path", "-p", "--module-path", "--upgrade-module-path", "--add-modules", "--limit-modules",
+            "--add-exports", "--add-opens", "--add-reads", "--patch-module", "--enable-native-access", "--source");
+    private static final Set<String> PYTHON_VALUES = Set.of("-W", "-X", "--check-hash-based-pycs");
+    private static final Set<String> NODE_VALUES = Set.of("-C", "--conditions", "--input-type", "--test-name-pattern", "--test-reporter-destination", "--title", "--watch-path");
+    // Their value is code that runs before the program, or a file that can name such code (NODE_OPTIONS in an --env-file).
+    private static final Set<String> LOADS = Set.of("-r", "--require", "--import", "--loader", "--experimental-loader", "--test-reporter", "--env-file", "--env-file-if-exists");
+
+    private static boolean takesNextWord(String name, String option) {
+        return switch (name) {
+            case "java" -> JAVA_VALUES.contains(option);
+            case "python", "python3" -> PYTHON_VALUES.contains(option);
+            case "node" -> NODE_VALUES.contains(option);
+            default -> false;
+        };
+    }
+
     // java @FILE reads options, the program and its words from FILE, up to the program: after the program (a .java or .jar file,
     // the main class, the module after -m) @x is a word of the program.
     private static Decision javaArgFile(List<String> args) {
@@ -171,7 +188,7 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
             String a = args.get(k);
             if (a.startsWith("@")) return Decision.ask("`java " + sdlc.util.SafeOut.oneLine(a) + "` reads the program to run and its words from a file; the guard cannot see them. "
                     + "Approve only if you know what the file holds. To go on without a question, write them out.");
-            if (Set.of("-cp", "-classpath", "--class-path", "-p", "--module-path", "--upgrade-module-path", "--add-modules", "--source", "--enable-native-access").contains(a)) k++;
+            if (JAVA_VALUES.contains(a)) k++;
             else if (a.equals("-jar") || a.equals("-m") || a.equals("--module") || !a.startsWith("-")) return null;
         }
         return null;
@@ -256,24 +273,29 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
     Decision scriptFile(String cmd, List<String> args) {
         String name = interpreter(ShellRules.baseName(cmd));
         if (INLINE.contains(name) || name.equals("java")) {
-            boolean module = args.contains("-m");
+            boolean java = name.equals("java"), source = false; // java --source 21 FILE runs a file of any name
             for (int i = 0; i < args.size(); i++) {
                 String a = args.get(i);
-                if (Set.of("-r", "--require", "--import", "--loader", "-jar").contains(a) && i + 1 < args.size()) {
-                    String v = args.get(++i);
-                    if (a.equals("-jar") || v.startsWith(".") || v.startsWith("/") || v.startsWith("~")) {
-                        Decision d = file(v);
-                        if (d.kind() != Decision.Kind.ALLOW) return d;
-                    }
-                    if (a.equals("-jar")) return null;
+                source |= java && (a.equals("--source") || a.startsWith("--source="));
+                if (takesNextWord(name, a)) {
+                    i++;
+                    continue;
+                }
+                if (a.equals("-jar")) return i + 1 < args.size() ? unlessAllowed(file(args.get(i + 1))) : null;
+                int eq = a.startsWith("--") ? a.indexOf('=') : -1;
+                String option = eq < 0 ? a : a.substring(0, eq);
+                if (LOADS.contains(option) && (eq > 0 || i + 1 < args.size())) {
+                    String v = eq > 0 ? a.substring(eq + 1) : args.get(++i);
+                    Decision d = option.startsWith("--env-file") || v.startsWith(".") || v.startsWith("/") || v.startsWith("~") ? unlessAllowed(file(v)) : null;
+                    if (d != null) return d;
                     continue;
                 }
                 if (a.equals("-")) return inline(name); // python3 - <<'EOF': the code comes on the line itself
+                if ((java || name.startsWith("python")) && a.equals("-m")) return null; // a module: what follows are its words
                 if (a.startsWith("-")) continue;
-                if (module) return null;
                 boolean runner = name.equals("deno") || name.equals("bun");
                 if (runner && i == 0 && Set.of("run", "test", "x").contains(a)) continue;
-                if (name.equals("java") && !a.endsWith(".java")) return null;
+                if (java && !source && !a.endsWith(".java")) return null;
                 if (runner && !(a.contains("/") || a.contains("."))) return null;
                 return unlessAllowed(file(a));
             }
