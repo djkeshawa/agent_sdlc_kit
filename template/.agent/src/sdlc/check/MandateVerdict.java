@@ -20,6 +20,7 @@ import sdlc.check.JUnitXml.Status;
 import sdlc.check.Runner.FileRun;
 import sdlc.check.Witness.Kind;
 import sdlc.core.Ctx;
+import sdlc.core.UsageException;
 import sdlc.mandate.Mandate;
 import sdlc.mandate.SelfApproval;
 
@@ -29,6 +30,11 @@ record MandateVerdict(Mandate mandate, Change change, List<Runner> runners, int 
 
         State(String word) {
             this.word = word;
+        }
+
+        // Of two results of tests that ran or should have: one that does not hold decides, then one that could not be checked.
+        State and(State other) {
+            return this == VIOLATED || other == VIOLATED ? VIOLATED : this == SATISFIED ? other : this;
         }
     }
 
@@ -112,9 +118,17 @@ record MandateVerdict(Mandate mandate, Change change, List<Runner> runners, int 
                 out.println("ACCEPTANCE | NOT RUN | The mandate did not clear the build for testing.");
                 return saved.save(1);
             }
-            boolean passed = suite.check(change, runners, timeout, out);
-            saved.acceptance(passed ? State.SATISFIED : State.VIOLATED);
-            if (!passed) failed = true;
+            State state;
+            try {
+                state = suite.run(change, runners, timeout, out).state();
+            } catch (RuntimeException | Error e) {
+                // The verdict is printed: without its line an older one of the same text and tree would stay the newest.
+                saved.acceptance(State.UNKNOWN);
+                saved.save(UsageException.EXIT);
+                throw e;
+            }
+            saved.acceptance(state);
+            if (state != State.SATISFIED) failed = true;
         }
         return saved.save(failed ? 1 : 0);
     }

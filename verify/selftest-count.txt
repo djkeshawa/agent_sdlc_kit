@@ -180,4 +180,6 @@
 # The shipped texts there and back, line ends and the model line of a source, a short text of one line: 3 checks, 6942 here.
 # The saved verdict of check --mandate (its keys, names and states, a blocked check, reviewer's tests, an approver's sentence with
 # no test, a file that cannot be written, the guard on it): 11 checks, so 6956 not as root and 6953 here.
-6953
+# The same after a tester's look: a line also when the reviewer's tests could not be run, incomplete ones as unknown, what a line never
+# holds, a line that was cut off: 15 checks, so 6971 not as root and 6968 here.
+6968

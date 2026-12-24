@@ -124,7 +124,11 @@ final class Acceptance {
         }
     }
 
-    record Result(boolean passed, Acceptance suite, Map<Runner, List<String>> groups, Map<String, Runner.FileRun> observed) {}
+    record Result(MandateVerdict.State state, Acceptance suite, Map<Runner, List<String>> groups, Map<String, Runner.FileRun> observed) {
+        boolean passed() {
+            return state == MandateVerdict.State.SATISFIED;
+        }
+    }
 
     boolean check(Change change, List<Runner> runners, int timeout, PrintStream out) {
         return run(change, runners, timeout, out).passed();
@@ -135,7 +139,7 @@ final class Acceptance {
             var groups = prepare(copy, runners);
             Map<String, Runner.FileRun> observed = new LinkedHashMap<>();
             Map<String, Long> initialTiming = new LinkedHashMap<>();
-            boolean passed = true;
+            var all = MandateVerdict.State.SATISFIED;
             for (var group : groups.entrySet()) {
                 String only = groups.size() == 1 && group.getValue().size() == 1 ? group.getValue().get(0) : null;
                 boolean timed = plan != null && only != null && plan.times(only);
@@ -150,7 +154,7 @@ final class Acceptance {
                     }
                     if (!strict || state == MandateVerdict.State.SATISFIED) observed.put(file, run);
                     boolean ok = state == MandateVerdict.State.SATISFIED;
-                    passed &= ok;
+                    all = all.and(state);
                     String result = ok ? "PASS" : state == MandateVerdict.State.VIOLATED ? "FAIL" : "INCOMPLETE";
                     out.println("ACCEPTANCE | " + result + " | " + SafeOut.oneLine(file));
                     if (run == null) continue;
@@ -160,9 +164,9 @@ final class Acceptance {
                     }
                 }
             }
-            if (plan != null) passed &= plan.report(observed, initialTiming,
-                    (r, fault, bound) -> replay(change, runners, r, fault, bound), timeout, out);
-            return new Result(passed, this, groups, observed);
+            if (plan != null) all = all.and(plan.report(observed, initialTiming,
+                    (r, fault, bound) -> replay(change, runners, r, fault, bound), timeout, out));
+            return new Result(all, this, groups, observed);
         } catch (IOException e) {
             throw new UsageException("Cannot prepare acceptance tests: " + e.getMessage());
         }

@@ -13,6 +13,7 @@ import java.util.Set;
 
 import sdlc.check.JUnitXml.Case;
 import sdlc.check.JUnitXml.Status;
+import sdlc.check.MandateVerdict.State;
 import sdlc.check.Runner.FileRun;
 import sdlc.core.UsageException;
 
@@ -177,12 +178,12 @@ public final class ReviewPlanTest {
                 "the caller may be pending, and the intervening edits must stay unchanged");
     }
 
-    private static void verdict(ReviewPlan p, FileRun clean, ReviewPlan.Replay replay, boolean pass, String expected) {
+    private static void verdict(ReviewPlan p, FileRun clean, ReviewPlan.Replay replay, State state, String expected) {
         var log = new ByteArrayOutputStream();
         var output = new PrintStream(log, false, StandardCharsets.UTF_8);
-        boolean result = p.report(Map.of(FILE, clean), Map.of(), replay, 900, output);
+        State result = p.report(Map.of(FILE, clean), Map.of(), replay, 900, output);
         String actual = log.toString(StandardCharsets.UTF_8);
-        check(result == pass && actual.contains(expected), expected + " (" + actual.strip() + ")");
+        check(result == state && actual.contains(expected), expected + " (" + actual.strip() + ")");
     }
 
     public static void main(String[] args) throws Exception {
@@ -218,11 +219,11 @@ public final class ReviewPlanTest {
             check(ReviewPlan.detection(selected, fault).equals("INCONCLUSIVE"), "unrelated or missing result cannot detect");
         }
         ReviewPlan.Replay unused = (req, fault, timeout) -> { throw new AssertionError("unexpected rerun"); };
-        verdict(plan(BODY.replace("\"limit\"", "\"missing\"")), clean, unused, false, "not found");
-        verdict(plan(BODY), FileRun.reported(List.of(limit, limit), null), unused, false, "duplicate case");
-        verdict(plan(BODY), FileRun.reported(List.of(observed("limit", Status.SKIPPED, "")), null), unused, false, "INCOMPLETE");
-        verdict(plan("{\"file\":\"price.test.js\"}"), clean, unused, true, "PASS");
-        verdict(plan(BODY), clean, (req, fault, timeout) -> new ReviewPlan.Sample(clean, 0, null), false, "SURVIVED");
+        verdict(plan(BODY.replace("\"limit\"", "\"missing\"")), clean, unused, State.UNKNOWN, "not found");
+        verdict(plan(BODY), FileRun.reported(List.of(limit, limit), null), unused, State.UNKNOWN, "duplicate case");
+        verdict(plan(BODY), FileRun.reported(List.of(observed("limit", Status.SKIPPED, "")), null), unused, State.UNKNOWN, "INCOMPLETE");
+        verdict(plan("{\"file\":\"price.test.js\"}"), clean, unused, State.SATISFIED, "PASS");
+        verdict(plan(BODY), clean, (req, fault, timeout) -> new ReviewPlan.Sample(clean, 0, null), State.VIOLATED, "SURVIVED");
         for (int budget : List.of(9, 10, 11)) {
             ReviewPlan timed = plan("{\"file\":\"price.test.js\",\"medianBudgetMs\":" + budget + "}");
             long[] samples = {900_000_000L, 10_000_000L, 1_000_000L};
@@ -230,7 +231,7 @@ public final class ReviewPlanTest {
             verdict(timed, clean, (req, fault, timeout) -> {
                 check(fault == null && timeout == 120, "isolated bounded timing call");
                 return new ReviewPlan.Sample(clean, samples[count[0]++], null);
-            }, budget >= 10, "median 10.000 ms / " + budget + " ms (3 samples)");
+            }, budget >= 10 ? State.SATISFIED : State.VIOLATED, "median 10.000 ms / " + budget + " ms (3 samples)");
             check(count[0] == 3, "uses three samples");
         }
         int[] calls = {0};
@@ -238,7 +239,7 @@ public final class ReviewPlanTest {
         check(reused.report(Map.of(FILE, clean), Map.of(FILE, 10_000_000L), (req, fault, timeout) -> {
             calls[0]++;
             return new ReviewPlan.Sample(clean, 10_000_000L, null);
-        }, 900, System.out) && calls[0] == 2, "reuses a clean initial single-file sample");
+        }, 900, System.out) == State.SATISFIED && calls[0] == 2, "reuses a clean initial single-file sample");
         var joined = FileRun.reported(List.of(new Case("a#b", "c", Status.PASSED, "", ""),
                 new Case("a", "b#c", Status.PASSED, "", "")), null);
         var shared = ReviewPlan.parse("""
@@ -248,12 +249,12 @@ public final class ReviewPlanTest {
                 """, Set.of(FILE));
         calls[0] = 0;
         var results = new ByteArrayOutputStream();
-        boolean passed = shared.report(Map.of(FILE, joined), Map.of(), (req, fault, timeout) -> {
+        State state = shared.report(Map.of(FILE, joined), Map.of(), (req, fault, timeout) -> {
             calls[0]++;
             return new ReviewPlan.Sample(joined, 10_000_000L, null);
         }, 900, new PrintStream(results, false, StandardCharsets.UTF_8));
         String text = results.toString(StandardCharsets.UTF_8);
-        check(!passed && calls[0] == 3 && text.contains("FAIL | ORD-1") && text.contains("PASS | ORD-2"),
+        check(state == State.VIOLATED && calls[0] == 3 && text.contains("FAIL | ORD-1") && text.contains("PASS | ORD-2"),
                 "same timing samples, separate case identities and budgets");
         strictAndPlanning(clean);
         if (!sdlc.util.Proc.WINDOWS) links();
