@@ -167,4 +167,6 @@
 # options: 51 checks, so 6751 not as root and 6748 here.
 # workflow.enabled: false (AloneTests), and a new test file inside the scope run by its name (3 entries of the must-pass list):
 # 35 checks, so 6786 not as root and 6783 here.
-6783
+# What a separate tester found: links on the way to a new test, other spellings of the setting, doctor, status, config check and the
+# hooks without the workflow, more options that hide a script: 46 checks, so 6832 not as root and 6829 here.
+6829

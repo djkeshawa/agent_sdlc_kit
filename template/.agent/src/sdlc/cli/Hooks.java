@@ -186,6 +186,11 @@ public final class Hooks {
 
     // Report this sync's changes, and ask gh again in case the pull request has changed since then.
     private static String prNote(Sync sync, String story) {
+        if (!Ctx.cfg.workflow()) {
+            Map<String, Object> pr = Sync.currentPr("number,state");
+            return pr != null && "OPEN".equals(pr.get("state")) ? "Pull request #" + Json.str(pr, "number") + " is open. Now wait for CI: java .agent/Sdlc.java ci wait"
+                    : "No open pull request was found for this branch. Read the output of gh pr create, fix the cause, then run it again.";
+        }
         if (story.isEmpty()) return "No story is in progress, so nothing moved in Jira. Run: java .agent/Sdlc.java sync <STORY>";
         List<String> moved;
         try {
@@ -243,7 +248,7 @@ public final class Hooks {
 
     private static final String RULES = "\nRules: read docs/agent/lessons.md before coding; work on a branch of its own; never skip tests or checks; run `java .agent/Sdlc.java verify` before you finish; "
             + "never merge, tag or push to protected branches. This project works without the kit's workflow: no test design, no LLD, no story and no `task start`. "
-            + "What AGENTS.md says about them does not apply; the rest of it does. People merge pull requests.";
+            + "Of AGENTS.md only what the team has learned and the hard rules on checks, secrets, guardrail files, verify and honest reports hold. People merge pull requests.";
 
     private static String workflowRules() {
         return "\nRules: read docs/agent/project-profile.md and docs/agent/lessons.md before coding; work only on " + branches() + "; edit code only inside "

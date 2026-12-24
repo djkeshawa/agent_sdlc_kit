@@ -167,15 +167,19 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
     // The options whose value is the next word. That word is not the program, so the search for the program goes on behind it.
     private static final Set<String> JAVA_VALUES = Set.of("-cp", "-classpath", "--class-path", "-p", "--module-path", "--upgrade-module-path", "--add-modules", "--limit-modules",
             "--add-exports", "--add-opens", "--add-reads", "--patch-module", "--enable-native-access", "--source");
-    private static final Set<String> PYTHON_VALUES = Set.of("-W", "-X", "--check-hash-based-pycs");
-    private static final Set<String> NODE_VALUES = Set.of("-C", "--conditions", "--input-type", "--test-name-pattern", "--test-reporter-destination", "--title", "--watch-path");
+    // -W, -X and -m also stand at the end of a bundle: -uW ignore, -um http.server
+    private static final Pattern PYTHON_VALUE = Pattern.compile("-[bBdEiIOPqsSuvx]*[WX]"), PYTHON_MODULE = Pattern.compile("-[bBdEiIOPqsSuvx]*m");
+    private static final Set<String> NODE_VALUES = Set.of("-C", "--conditions", "--diagnostic-dir", "--disable-warning", "--input-type", "--redirect-warnings", "--report-dir", "--report-directory",
+            "--test-concurrency", "--test-name-pattern", "--test-reporter-destination", "--test-timeout", "--title", "--tls-keylog", "--watch-path");
     // Their value is code that runs before the program, or a file that can name such code (NODE_OPTIONS in an --env-file).
-    private static final Set<String> LOADS = Set.of("-r", "--require", "--import", "--loader", "--experimental-loader", "--test-reporter", "--env-file", "--env-file-if-exists");
+    private static final Set<String> LOADS = Set.of("-r", "--require", "--import", "--loader", "--experimental-loader", "--test-reporter", "--test-global-setup",
+            "--env-file", "--env-file-if-exists", "--experimental-config-file");
+    private static final Set<String> LOADS_PATH = Set.of("--test-global-setup", "--env-file", "--env-file-if-exists", "--experimental-config-file"); // never the name of a package
 
     private static boolean takesNextWord(String name, String option) {
         return switch (name) {
             case "java" -> JAVA_VALUES.contains(option);
-            case "python", "python3" -> PYTHON_VALUES.contains(option);
+            case "python", "python3" -> PYTHON_VALUE.matcher(option).matches() || option.equals("--check-hash-based-pycs");
             case "node" -> NODE_VALUES.contains(option);
             default -> false;
         };
@@ -286,18 +290,20 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
                 String option = eq < 0 ? a : a.substring(0, eq);
                 if (LOADS.contains(option) && (eq > 0 || i + 1 < args.size())) {
                     String v = eq > 0 ? a.substring(eq + 1) : args.get(++i);
-                    Decision d = option.startsWith("--env-file") || v.startsWith(".") || v.startsWith("/") || v.startsWith("~") ? unlessAllowed(file(v)) : null;
+                    if (v.startsWith("data:")) return inline(name);
+                    if (v.startsWith("file:")) v = v.replaceFirst("^file:(//)?", "");
+                    Decision d = LOADS_PATH.contains(option) || v.startsWith(".") || v.startsWith("/") || v.startsWith("~") ? unlessAllowed(file(v)) : null;
                     if (d != null) return d;
                     continue;
                 }
                 if (a.equals("-")) return inline(name); // python3 - <<'EOF': the code comes on the line itself
-                if ((java || name.startsWith("python")) && a.equals("-m")) return null; // a module: what follows are its words
+                if (java && a.equals("-m") || name.startsWith("python") && PYTHON_MODULE.matcher(a).matches()) return null; // a module: what follows are its words
                 if (a.startsWith("-")) continue;
                 boolean runner = name.equals("deno") || name.equals("bun");
                 if (runner && i == 0 && Set.of("run", "test", "x").contains(a)) continue;
                 if (java && !source && !a.endsWith(".java")) return null;
                 if (runner && !(a.contains("/") || a.contains("."))) return null;
-                return unlessAllowed(file(a));
+                return unlessAllowed(file(a, java || runner || name.equals("node")));
             }
             return null;
         }
@@ -316,6 +322,11 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
     }
 
     Decision file(String word) {
+        return file(word, false);
+    }
+
+    // test: the program is one that runs the project's tests, so a new test file needs no question: the project's own test command runs it as well.
+    private Decision file(String word, boolean test) {
         String rel = g.files.relative(ShellRules.expandHome(word));
         String why;
         if (rel.startsWith("..")) {
@@ -328,9 +339,9 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
             if (Files.isDirectory(g.root.resolve(rel)) || ShellRules.BUILD_OUTPUT.matcher(rel).matches() && !rel.startsWith(".sdlc/")) return Decision.allow();
             if (rel.startsWith(".sdlc/")) why = "is an agent draft";
             else if (!g.repo.inHead(rel)) {
-                if (inScope(rel) && isTest(rel)) return Decision.allow(); // the project's own test command runs it without a question
+                if (test && inScope(rel) && isTest(rel) && g.files.writeTargets(ShellRules.expandHome(word)).size() == 1) return Decision.allow(); // one name: no link on the way
                 why = "is not a committed file of this repository";
-            } else if (g.repo.changedSinceHead(rel) && !inScope(rel)) why = "was changed outside the task scope";
+            } else if (g.repo.changedSinceHead(rel) && !inScope(rel)) why = g.cfg.workflow() ? "was changed outside the task scope" : "was changed since the last commit";
             else return Decision.allow();
         }
         return Decision.ask("`" + SafeOut.oneLine(word) + "` " + why + ", so nobody has reviewed what it runs (it could read secrets or edit files the guard protects). Approve only if you read it." + g.scratch.wayOn());
@@ -343,7 +354,7 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
     }
 
     private boolean isTest(String rel) {
-        return g.cfg.list("tests.codeExtensions").contains(rel.substring(rel.lastIndexOf('.') + 1)) && !Files.isSymbolicLink(g.root.resolve(rel)) && Glob.any(g.cfg.list("paths.test"), rel);
+        return g.cfg.list("tests.codeExtensions").contains(rel.substring(rel.lastIndexOf('.') + 1)) && Glob.any(g.cfg.list("paths.test"), rel);
     }
 
     Decision packageRunner(ShellCommand c) {

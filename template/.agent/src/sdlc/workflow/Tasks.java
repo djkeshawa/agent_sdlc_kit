@@ -211,6 +211,7 @@ public final class Tasks {
     }
 
     public int start(String taskKey) {
+        if (!Ctx.cfg.workflow()) return w.console.fail("This project works without tasks (workflow.enabled: false in .agent/sdlc.yml): edit on a branch of its own, then run java .agent/Sdlc.java verify.");
         String story = storyOf(taskKey);
         if (story == null) throw new UsageException(taskKey + " is not a task of any story here. Run: java .agent/Sdlc.java tasks create <STORY>");
         String branch = Git.branch();

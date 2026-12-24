@@ -351,14 +351,18 @@ final class WorkflowTests {
                     "java --source 21 new/a", "java --source=21 new/a", "java -cp lib -jar new/a.jar", "java -cp lib @new/args", "java --add-opens a/b=c @new/args", "java new/A.java -m", "java -cp tools/B.java new/A.java",
                     "env java -cp lib new/A.java", "sh -c 'java -cp lib new/A.java'", "python3 new.py -m x", "python3 -W tools/gen.py new.py", "python3 -X dev new.py", "node new/a.js -m",
                     "node --env-file tools/plain.txt new/a.js", "node -C tools new/a.js", "node --test-reporter tools/r.js new/a.js", "node --import=./new/a.mjs tools/b.js", "node --env-file new/plain.txt tools/b.js",
-                    "node --test-reporter ./new/r.js tools/b.js", "node --require=./new/a.js tools/b.js",
+                    "node --test-reporter ./new/r.js tools/b.js", "node --env-file-if-exists new/plain.txt tools/b.js", "node --watch-path tools new/a.js", "node --title tools new/a.js",
+                    "node --import file:///x/new/a.mjs tools/b.js", "node --import=data:text/javascript,1 tools/b.js", "node --test --test-global-setup=new/a.mjs", "node --experimental-config-file=new/c.json",
+                    "node --disable-warning tools/b.js new/a.js", "node --redirect-warnings tools/w new/a.js", "node --diagnostic-dir tools new/a.js", "node --report-dir tools new/a.js", "node --tls-keylog tools/k new/a.js",
+                    "python3 -uW tools/gen.py new.py", "python3 -BX dev new.py", "node --require=./new/a.js tools/b.js",
                     "node --experimental-loader ./new/a.mjs tools/b.js")) {
                 check("fake repo: the value of an option does not hide the new script behind it: " + hidden, guard.shell.check(hidden).kind() == Decision.Kind.ASK);
             }
             for (String plain : List.of("java tools/A.java new/a.txt", "java -cp lib tools/A.java new/a.txt", "java -cp target/classes com.acme.Main new/A.java", "java -p mods -m a/com.acme.Main new/A.java",
                     "java --module-path mods --module a new/A.java", "java -cp lib -jar tools/a.jar new/A.java", "java --source 21 tools/A.java", "java -Xmx1g -version", "python3 -m pytest new/test_a.py -m slow",
                     "python3 tools/gen.py -m x", "python3 -W ignore tools/gen.py new.py", "python3 -X dev -m pytest", "node --env-file tools/plain.txt tools/b.js new/a.txt", "node --require ts-node/register tools/b.js",
-                    "node --require=ts-node/register tools/b.js", "node --import=tsx tools/b.js", "node --test-reporter spec tools/b.js")) {
+                    "node --require=ts-node/register tools/b.js", "node --import=tsx tools/b.js", "node --test-reporter spec tools/b.js", "python3 -um http.server", "python3 -Im venv new", "python3 -uW ignore tools/gen.py", "node --test-concurrency 4 tools/b.js",
+                    "node --import file:tools/r.mjs tools/b.js")) {
                 Decision d = guard.shell.check(plain);
                 check("fake repo: a committed program runs with its options: " + plain + (d.kind() == Decision.Kind.ALLOW ? "" : ": " + d.reason()), d.kind() == Decision.Kind.ALLOW);
             }

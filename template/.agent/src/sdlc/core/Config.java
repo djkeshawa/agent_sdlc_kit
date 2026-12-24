@@ -230,7 +230,14 @@ public final class Config {
     public boolean workflow() { return !str("workflow.enabled", "true").matches("(?i)false|no|off"); }
     public boolean codeNeedsTask() { return workflow() && bool("guard.requireTaskForCodeEdits", true); }
     /** A branch name for a hint. */
-    public String branchExample() { return workflow() ? "feature/<KEY>-short-name" : "feature/short-name"; }
+    public String branchExample() {
+        String plain = "feature/short-name";
+        try {
+            if (!workflow() && plain.matches(str("git.branchPattern", ".*"))) return plain;
+        } catch (java.util.regex.PatternSyntaxException e) { // config check names it
+        }
+        return "feature/<KEY>-short-name";
+    }
     public boolean reviewEachTask() { return str("loops.review.each", "story").equals("task"); }
 
     public String verifyCommand() {
@@ -288,7 +295,10 @@ public final class Config {
 
     public List<String> problems() {
         List<String> p = effortProblems();
-        if (!str("workflow.enabled", "true").matches("(?i)true|yes|on|false|no|off")) p.add("workflow.enabled must be true or false; until then the workflow is on");
+        boolean named = root.get("workflow") instanceof Map<?, ?> w && w.keySet().equals(java.util.Set.of("enabled")) && !root.containsKey("workflow.enabled");
+        if (!named || !str("workflow.enabled").matches("(?i)true|yes|on|false|no|off")) p.add("workflow must be written as two lines, `workflow:` and below it `  enabled: true` or `  enabled: false`;"
+                + " as it stands the workflow is " + (workflow() ? "on" : "off"));
+        if (!workflow() && bool("lanes.enabled", false)) p.add("lanes.enabled needs the workflow: with workflow.enabled: false no LLD can allow a contract change, so every one is refused");
         if (workflow()) workflowProblems(p);
         for (String line : list("paths.fullRoute")) if (!bracesClose(line)) p.add("paths.fullRoute: the braces of " + line + " do not match, so no file name can be compared with it");
         if (!str("guard.unattended", "auto").matches("auto|always|never")) p.add("guard.unattended must be auto, always or never");

@@ -16,8 +16,11 @@ import java.util.List;
 import sdlc.cli.GitHooks;
 import sdlc.cli.HookFormat;
 import sdlc.cli.Hooks;
+import sdlc.cli.Setup;
+import sdlc.cli.Status;
 import sdlc.core.Config;
 import sdlc.core.Ctx;
+import sdlc.core.Trusted;
 import sdlc.guard.Decision;
 import sdlc.workflow.Checks;
 import sdlc.workflow.Gates;
@@ -44,6 +47,8 @@ final class AloneTests {
             git(repo, "push", "-q", "origin", "develop");
             git(repo, "fetch", "-q", "origin");
             Ctx.init(repo);
+            String first = said(() -> hook(repo, "session-start", ""));
+            check("no workflow: the first words of a session on a protected branch name a branch without a key: " + first, first.contains("PROTECTED - before editing, create a branch named like feature/short-name)") && !first.contains("KEY"));
             check("no workflow: a protected branch is still refused, and the way on names no ticket", edit("src/label.js").denied() && edit("src/label.js").reason().contains("git switch -c feature/short-name origin/develop"));
             git(repo, "switch", "-q", "-c", "one-label");
             write(repo, ".sdlc/current.json", "{\"story\":\"PAY-1\",\"task\":\"PAY-2\",\"branch\":\"one-label\"}");
@@ -53,6 +58,8 @@ final class AloneTests {
             commits(repo);
             pullRequest(repo);
             session(repo);
+            commands(repo);
+            judgedByBase(repo);
         });
     }
 
@@ -63,7 +70,17 @@ final class AloneTests {
         check("no workflow: the team's own commit rule stays", own.str("git.commitPattern").equals("^[a-z]+: .+") && own.str("git.branchPattern").equals(".*"));
         check("no workflow: org.yml can switch it off, and sdlc.yml on again", !Config.parseLayers("workflow:\n  enabled: false\n", "stack: node\n").workflow()
                 && Config.parseLayers("workflow:\n  enabled: false\n", "workflow:\n  enabled: true\n").str("git.commitPattern").contains("[A-Z]"));
-        check("workflow.enabled: a value nobody can read keeps the workflow on and is named", odd.workflow() && odd.codeNeedsTask() && odd.problems().stream().anyMatch(p -> p.startsWith("workflow.enabled must be true or false")));
+        check("workflow.enabled: a value nobody can read keeps the workflow on and is named", odd.workflow() && odd.codeNeedsTask() && odd.problems().stream().anyMatch(p -> p.startsWith("workflow must be written as two lines")));
+        for (String wrong : List.of("workflow: false\n", "workflow.enabled: false\n", "workflow:\n  enable: false\n", "workflow:\n  Enabled: false\n", "workflow:\n  enabled:\n", "workflow:\n  enabled: \"\"\n", "workflow:\n  enabled: [false]\n")) {
+            Config c = Config.parse(wrong);
+            check("workflow.enabled written another way keeps the workflow on, and config check says so: " + wrong.strip().replaceAll("\\s+", " "),
+                    c.workflow() && c.problems().stream().anyMatch(p -> p.startsWith("workflow must be written as two lines") && p.endsWith("the workflow is on")));
+        }
+        for (String no : List.of("False", "no", "off", "\"false\"")) check("workflow.enabled: " + no + " switches it off", Config.parse("workflow:\n  enabled: " + no + "\n").problems().isEmpty());
+        check("no workflow: guard.requireTaskForCodeEdits: true asks for no task, as there are none", !Config.parse(OFF + "guard:\n  requireTaskForCodeEdits: true\n").codeNeedsTask());
+        check("no workflow: a broken branch or commit rule is still named", Config.parse(OFF + "git:\n  branchPattern: \"(\"\n  commitPattern: \"(\"\n").problems().size() == 2
+                && Config.parse(OFF + "git:\n  branchPattern: \"(\"\n").branchExample().contains("<KEY>"));
+        check("no workflow: lanes, which need an LLD, are named", Config.parse(OFF + "lanes:\n  enabled: true\n").problems().stream().anyMatch(p -> p.startsWith("lanes.enabled needs the workflow")));
         check("workflow.enabled: on unless switched off", Config.parse("stack: node\n").workflow() && Config.parse("stack: node\n").problems().stream().anyMatch(p -> p.startsWith("jira.url")));
     }
 
@@ -90,16 +107,20 @@ final class AloneTests {
             Decision d = shell(free);
             check("no workflow: runs without a question: " + free + ": " + d.reason(), d.kind() == Decision.Kind.ALLOW);
         }
-        for (String asks : List.of("node src/fresh.js", "sh test/seed.sh", "node .sdlc/x.test.js", "node ../test/label.test.js")) {
+        for (String asks : List.of("node src/fresh.js", "sh test/seed.sh", "sh test/label.test.js", "perl test/label.test.js", "source test/label.test.js", "node .sdlc/x.test.js", "node ../test/label.test.js")) {
             check("no workflow: a script nobody has reviewed still asks: " + asks, shell(asks).kind() == Decision.Kind.ASK);
         }
         if (TestRepo.linksMade(repo, "a test file that is a link")) {
             TestRepo.link(repo, "test/link.test.js", "../src/fresh.js");
             check("no workflow: a new test file that is a link asks", shell("node test/link.test.js").kind() == Decision.Kind.ASK);
             Files.delete(repo.resolve("test/link.test.js"));
+            TestRepo.link(repo, "test/drafts", "../.sdlc/PAY-1");
+            write(repo, ".sdlc/PAY-1/d.test.js", "\n");
+            check("no workflow: a new test behind a folder that is a link asks", shell("node test/drafts/d.test.js").kind() == Decision.Kind.ASK);
+            Files.delete(repo.resolve("test/drafts"));
         }
         write(repo, "tools/print.sh", "echo changed\n");
-        check("no workflow: a changed script outside the code asks", shell("sh tools/print.sh").kind() == Decision.Kind.ASK);
+        check("no workflow: a changed script outside the code asks, with no word of a task", shell("sh tools/print.sh").kind() == Decision.Kind.ASK && !shell("sh tools/print.sh").reason().contains("task"));
         write(repo, "tools/print.sh", "echo print\n");
         Files.delete(repo.resolve("test/seed.sh"));
         Files.delete(repo.resolve("src/fresh.js"));
@@ -150,17 +171,73 @@ final class AloneTests {
     }
 
     private static void session(Path repo) throws IOException {
-        ByteArrayOutputStream said = new ByteArrayOutputStream();
-        PrintStream out = System.out;
-        System.setOut(new PrintStream(said, true, StandardCharsets.UTF_8));
-        try {
-            Hooks.run("session-start", "{\"cwd\":" + sdlc.util.Json.quote(repo.toString()) + "}", HookFormat.of("claude"), null);
-        } finally {
-            System.setOut(out);
-        }
-        String text = said.toString(StandardCharsets.UTF_8);
+        String text = said(() -> hook(repo, "session-start", ""));
         check("no workflow: the first words of a session ask for no task and no approval: " + text, text.contains("works without the kit's workflow") && text.contains("docs/agent/lessons.md")
                 && text.contains("Sdlc.java verify") && !text.contains("blocked") && !text.contains("PAY-1") && !text.contains("Humans approve") && !text.contains("task scope"));
+    }
+
+    private static int hook(Path repo, String name, String more) {
+        return Hooks.run(name, "{\"cwd\":" + sdlc.util.Json.quote(repo.toString()) + more + "}", HookFormat.of("claude"), null);
+    }
+
+    // What a person or an agent reads from the tool's own commands: no way that leads to Jira, a story or a task.
+    private static void commands(Path repo) throws IOException {
+        String after = said(() -> hook(repo, "post-tool-use", ",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"gh pr create --title x\"}"));
+        check("no workflow: after gh pr create the note speaks of the pull request only: " + after, after.contains("No open pull request was found for this branch. Read the output") && !after.contains("Jira") && !after.contains("STORY"));
+        String status = said(Status::run);
+        check("no workflow: status names what a pull request still needs: " + status, status.contains("Pull request: not ready\n  - ") && status.contains("without test changes") && !status.contains("Story"));
+        git(repo, "reset", "-q", "--hard", "origin/develop");
+        quietly(Verify::run);
+        check("no workflow: status says when a pull request can be opened", said(Status::run).contains("Pull request: READY"));
+        String config = said(Setup::configCheck);
+        check("config check says that the workflow is off, and nothing of its gates: " + config, config.contains("\nWorkflow: off (workflow.enabled: false)") && !config.contains("Gates:") && config.contains("Configuration OK."));
+        String doctor = said(() -> Setup.doctor(null, null));
+        check("no workflow: doctor looks at no Jira, Confluence or project profile: " + doctor, doctor.contains("not needed (workflow.enabled: false)") && !doctor.contains("FAIL  Jira") && !doctor.contains("FAIL  Confluence")
+                && !doctor.contains("FAIL  project profile"));
+        git(repo, "switch", "-q", "develop");
+        String hint = said(() -> GitHooks.run("pre-commit", new String[0], ""));
+        check("no workflow: the pre-commit hook on a protected branch names a branch without a key: " + hint, hint.contains("protected branch 'develop'") && hint.contains("git switch -c feature/short-name") && !hint.contains("KEY"));
+        git(repo, "switch", "-q", "one-label");
+        Config saved = Ctx.cfg;
+        Ctx.cfg = Config.parse("stack: node\n");
+        check("config check says that the workflow is on", said(Setup::configCheck).contains("\nWorkflow: on\nGates: "));
+        Ctx.cfg = saved;
+    }
+
+    // A pull request that switches the workflow off is judged by the base branch, where it is on.
+    private static void judgedByBase(Path repo) throws IOException {
+        git(repo, "switch", "-q", "develop");
+        write(repo, ".agent/sdlc.yml", "stack: node\n" + BUILD);
+        commit(repo, "Switch the workflow on");
+        git(repo, "push", "-q", "origin", "develop");
+        git(repo, "fetch", "-q", "origin");
+        git(repo, "switch", "-q", "-c", "loose");
+        write(repo, ".agent/sdlc.yml", OFF + BUILD);
+        commit(repo, "Switch the workflow off");
+        Ctx.init(repo);
+        var env = Trusted.env;
+        try {
+            Trusted.env = name -> name.equals("CI") ? "true" : name.equals("GITHUB_BASE_REF") ? "develop" : "";
+            List<String> fails = Checks.prPolicy("No key", true).fails();
+            check("a pull request that switches the workflow off is judged with it on: " + fails, fails.stream().anyMatch(f -> f.contains("does not match the naming rule")) && fails.stream().anyMatch(f -> f.contains("names no Jira issue"))
+                    && fails.stream().anyMatch(f -> f.contains("commit subjects do not follow")));
+        } finally {
+            Trusted.env = env;
+        }
+    }
+
+    private static String said(Step step) throws IOException {
+        ByteArrayOutputStream said = new ByteArrayOutputStream();
+        PrintStream out = System.out, err = System.err, both = new PrintStream(said, true, StandardCharsets.UTF_8);
+        System.setOut(both);
+        System.setErr(both);
+        try {
+            step.run();
+        } finally {
+            System.setOut(out);
+            System.setErr(err);
+        }
+        return said.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
     }
 
     private interface Step {

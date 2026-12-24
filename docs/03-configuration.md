@@ -84,7 +84,7 @@ no line break at its end.
 `workflow.enabled` (default `true`). With `false` the kit is a set of small tools around an agent that
 works in its own way: the guard, the checks before a commit and a pull request, `/ticket-check` and
 `docs/agent/lessons.md`. A value that is neither yes nor no keeps the workflow on, and `config check`
-names it.
+names it. `config check` also says whether the workflow is on. `lanes.enabled` needs the workflow.
 
 | | `true` | `false` |
 | --- | --- | --- |
@@ -92,7 +92,7 @@ names it.
 | `gh pr create` | needs the story's reviews, QA and pages | needs what every change needs: all committed, `verify` passed for these files, and the rules of `check-pr` (no secret, no test switched off, tests with main code, locks and contracts) |
 | Running a changed code file or a new test file by its name | when the task's scope covers it | when it is under `paths.code`; a new file must also be a test (`paths.test`, `tests.codeExtensions`) |
 | Branch names, commit subjects, PR titles | must name an issue | free, unless you set `git.branchPattern` or `git.commitPattern` yourself |
-| `jira.*`, `confluence.*` | needed | not needed |
+| `jira.*`, `confluence.*`, the project profile | needed | not needed, `doctor` does not look at them |
 | A story or task left open in `.sdlc/` | in force | ignored |
 
 Protected branches, credentials, guardrail files, dangerous commands and skipped tests are refused in both.
