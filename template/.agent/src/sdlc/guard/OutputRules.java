@@ -235,7 +235,7 @@ record OutputRules(Guard g, Set<String> inputFiles) {
     }
 
     private Path path(String word) {
-        return g.folders.resolve(ShellRules.expandHome(word)).normalize();
+        return g.folders.standIn(ShellRules.expandHome(word)).normalize();
     }
 
     private boolean folder(String word) {
