@@ -453,6 +453,11 @@ r = subprocess.run(["sh", ".agent/bin/sdlc", "hook", "pre-tool-use", "--for", "c
                    input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 notes.py"}, "cwd": str(PROJ)}))
 check("the same question with CI=true, where nobody can answer, is refused with its reason",
       r.returncode == 2 and '"permissionDecision":"deny"' in r.stdout and "nobody is there to give it (CI=true)" in r.stderr and "notes.py" in r.stderr, r.stdout + r.stderr)
+for lang in ("C", "xx_XX.UTF-8"):  # the second is a locale that this computer does not have, as in many containers
+    said = [json.loads((subprocess.run(["sh", ".agent/bin/sdlc", "hook", "pre-tool-use", "--for", "claude"], cwd=PROJ, env=dict(ENV, LC_ALL=lang), capture_output=True, text=True, encoding="utf-8",
+                                      input=json.dumps({"tool_name": "Bash", "tool_input": {"command": f"echo x > {PROJ}/{to}"}, "cwd": str(PROJ)})).stdout.splitlines() or ["{}"])[0])
+            .get("hookSpecificOutput", {}).get("permissionDecision", "allow") for to in (".agent/\u00fc.txt", "target/\u00fc.txt")]
+    check(f"LC_ALL={lang}: a name with an umlaut is refused in a guardrail folder and allowed in the build output", said == ["deny", "allow"], str(said))
 check("committed build script still runs freely", bash("sh build.sh")[0] == "allow" and bash("java tools/Build.java")[0] == "allow")
 check("npx of a package that is not installed needs approval", bash("npx some-random-pkg")[0] == "ask")
 os.symlink(PROJ / "src/main/java/com/acme/payments/App.java", PROJ / ".sdlc/PAY-100/drafts/app.java")

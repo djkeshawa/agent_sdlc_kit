@@ -8,5 +8,11 @@ while [ -h "$self" ]; do
   esac
 done
 home=$(CDPATH='' cd -- "$(dirname -- "$self")/.." && pwd -P)
+# In the C locale Java on Linux can name no file beyond ASCII, so the guard could not tell where a path with an umlaut leads.
+if [ -d /proc/self ]; then
+  case $(locale charmap 2>/dev/null) in
+    ANSI_X3.4-1968 | US-ASCII | ASCII | '') LC_ALL=C.UTF-8 && export LC_ALL ;;
+  esac
+fi
 exec "$home/runtime/bin/java" -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Djava.awt.headless=true \
   -jar "$home/lib/sdlc.jar" "$@"
