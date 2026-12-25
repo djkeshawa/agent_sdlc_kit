@@ -193,4 +193,9 @@
 # The entries of a class path on Windows, where a drive has a : of its own: 1 check, 7101 here.
 # A file nobody reviewed that a build or test tool is told to run, programs named by a variable, and three entries of the must-pass list: 68 checks, 7169 here.
 # Glued options, python3 -W, coverage and go run -tags before such a file, and one test file in a copy of the project: 12 checks, 7181 here.
-7181
+# The options of java and javac in any order, behind a variable and over a link; classes in the scratch folder, build output and system jars
+# without a question, and two more ordinary commands: 38 checks, 7139 here.
+# Joined: 7219 here.
+# Builds in a scratch copy with something before them on the line, a JDK or compiler with a fallback, and more spellings of make, python3 -m
+# and npx: 25 checks, and two more ordinary commands: 27 checks, 7246 here.
+7246

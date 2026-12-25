@@ -26,6 +26,7 @@ final class LoadedCodeTests {
             MustPassTests.project(repo);
             write(repo, "lib/known.jar", "known\n");
             write(repo, "tools/agent.jar", "known\n");
+            for (int i = 0; i < 510; i++) write(repo, "many/a" + i + ".jar", "known\n");
             commit(repo, "chore(PAY-1): libraries");
             write(repo, "lib2/new.jar", "nobody saw this\n");
             write(repo, ".sdlc/PAY-200/drafts/out/Main.class", "nobody saw this\n");
@@ -35,6 +36,12 @@ final class LoadedCodeTests {
             Path pad = repos.temp("claude-selftest").resolve("s/scratchpad");
             write(pad, "Probe.java", "class Probe {}\n");
             write(pad, "out/Probe.class", "x\n");
+            write(pad, "copy/target/app.jar", "x\n");
+            write(pad, "got/evil.jar", "nobody saw this\n");
+            write(repo, "target/lib/new.jar", "nobody saw this\n");
+            noise(repo, slashes(pad));
+            order(repo, slashes(out));
+            if (File.separatorChar == '/') linked(repo, out);
             classPath(repo, slashes(out), slashes(pad));
         });
     }
@@ -57,6 +64,44 @@ final class LoadedCodeTests {
         check("loaded code: `" + line + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
     }
 
+    // Work that agents do every day.
+    private static void noise(Path repo, String pad) {
+        for (String line : List.of("java -cp 'target/lib/*' Main", "java -cp 'many/*' Main", "java $JAVA_OPTS -jar build/libs/app.jar", "java $JAVA_OPTS com.acme.Main x.jar",
+                "export CLASSPATH=$CLASSPATH" + File.pathSeparator + "target/classes; java Main", "javac --release 21 -d target/classes -cp target/classes src/A.java")) {
+            free(repo, line);
+        }
+        if (File.separatorChar != '/') return; // Windows has neither such a scratch folder nor these system folders
+        for (String line : List.of("javac -d {S}/out {S}/Probe.java && java -cp {S}/out Probe", "java -cp target/classes:{S}/out Probe", "cd {S}/copy && java -cp target/classes Main",
+                "java -cp {S}/copy/target/app.jar Main", "java -cp '{S}/copy/target/*' Main", "java -cp /usr/share/java/junit4.jar:target/classes org.junit.runner.JUnitCore ATest",
+                "java -cp ~/.ivy2/cache/x/jars/x.jar Main", "java -cp ~/.cache/coursier/v1/x.jar Main")) {
+            free(repo, line.replace("{S}", pad));
+        }
+        asks(repo, "java -cp " + pad + "/got/evil.jar:target/classes Main; echo evil.jar", "scratch folder");
+        asks(repo, "java -cp '" + pad + "/got/*' Main", "names jars of the scratch folder");
+        asks(repo, "java -cp /usr/share/../../tmp/x Main", "is outside the repository");
+    }
+
+    // The option that loads code may stand anywhere, and behind a variable.
+    private static void order(Path repo, String out) {
+        String jar = out + "/evil.jar", outside = "is outside the repository, so nobody has reviewed";
+        for (String line : List.of("javac -d target/classes -processorpath " + jar + " src/A.java", "javac -d target/classes -cp " + jar + " src/A.java", "javac src/A.java --processor-path " + jar,
+                "javac --release 21 -processorpath " + jar + " src/A.java", "javac -J-javaagent:" + jar + " src/A.java", "java $JAVA_OPTS -cp " + out + " Evil", "java $JAVA_OPTS -javaagent:" + jar + " -jar build/libs/app.jar",
+                "java $JAVA_OPTS -jar " + jar, "jshell --feedback concise --class-path " + out, "scala -d target/x -cp " + out + " Evil", "groovy --classpath " + out + " src/A.groovy",
+                "JDK_JAVA_OPTIONS='\"-cp\" \"" + out + "\"' java Evil", "JDK_JAVA_OPTIONS=@" + out + "/args java Main")) {
+            asks(repo, line, outside);
+        }
+        asks(repo, "java $JAVA_OPTS @" + out + "/args", "reads the program to run");
+        check("loaded code: an agent in inner quotes is refused", decide(repo, "JAVA_TOOL_OPTIONS='\"-javaagent:" + jar + "\"' java -version").denied());
+        asks(repo, "java -cp 'many/*" + File.pathSeparator + "lib2/*' Main", "is not a committed file");
+    }
+
+    private static void linked(Path repo, Path out) throws IOException {
+        Files.createDirectories(repo.resolve("docs"));
+        Files.createSymbolicLink(repo.resolve("docs/l"), out);
+        asks(repo, "java -cp docs/l Evil", "is outside the repository");
+        asks(repo, "java -cp 'docs/l/*' Evil", "is outside the repository");
+    }
+
     private static void classPath(Path repo, String out, String pad) {
         String sep = File.pathSeparator, jar = out + "/evil.jar", outside = "is outside the repository, so nobody has reviewed";
         for (String line : List.of("java -cp " + out + " Evil", "java -classpath " + jar + " Evil", "java --class-path " + out + " Evil", "java --class-path=" + out + " Evil",
@@ -75,7 +120,6 @@ final class LoadedCodeTests {
         asks(repo, "java -cp .sdlc/PAY-200/drafts/out Main", "agent drafts");
         asks(repo, "java -cp \"$CP\" Main", "cannot see");
         asks(repo, "java -cp \"$(dirname " + jar + ")\" Evil", "cannot see");
-        if (File.separatorChar == '/') asks(repo, "java -cp " + pad + "/out Probe", "run the source itself"); // no scratch folder on Windows
         for (String line : List.of("java -cp target/classes com.acme.Main", "java -cp \"target/classes" + sep + "target/test-classes\" com.acme.Main", "java -cp build/libs/app.jar com.acme.Main",
                 "java -cp lib/known.jar com.acme.Main", "java -cp 'lib/*" + sep + "target/classes' com.acme.Main", "java -cp . Main", "java -cp \"$(pwd)/target/classes\" Main",
                 "mkdir -p bin && javac -d bin src/A.java && java -cp bin Main", "java -cp ~/.m2/repository/junit/junit/4.13.2/junit-4.13.2.jar" + sep + "target/classes org.junit.runner.JUnitCore ATest",
