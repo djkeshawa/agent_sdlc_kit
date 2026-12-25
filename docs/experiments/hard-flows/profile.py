@@ -19,8 +19,6 @@ def settings(lang, text):
     substitutions = [
         ("stack: java-maven", "stack: " + ("node" if lang == "js" else "java-maven")),
         ("https://yourcompany.atlassian.net", "http://127.0.0.1:1"),
-        ("https://jenkins.yourcompany.com", "http://127.0.0.1:1"),
-        ("https://sonar.yourcompany.com", "http://127.0.0.1:1"),
         ("    testDesign: []\n    lld: []\n    solution: []\n  botAccounts: []",
          "    testDesign: [qe-lead-1]\n    lld: [tech-lead-1]\n    solution: [architect-1]\n  botAccounts: [bot-1]"),
         ("tools: [copilot] ", "tools: [copilot, codex] "),
