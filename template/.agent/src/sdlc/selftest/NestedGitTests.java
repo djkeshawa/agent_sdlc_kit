@@ -93,6 +93,9 @@ final class NestedGitTests {
         expect("nested git: not below a guardrail folder", shell("rm -rf .agent/x/.git"), Decision.Kind.DENY);
         expect("nested git: nor without -r, which takes only a gitfile or a link", shell("rm -f tools/mirror/.git"), Decision.Kind.DENY);
         expect("nested git: nor there", shell("rm -f .agent/.git"), Decision.Kind.DENY);
+        expect("nested git: also after a cd", shell("cd src && git clone https://example.com/x.git y && rm -rf y/.git"), Decision.Kind.ASK);
+        expect("nested git: also from a folder below the root", shellIn(repo.resolve("src"), "rm -rf y/.git"), Decision.Kind.ASK);
+        expect("nested git: a cd that may fail does not hide the one at the root", shell("cd nowhere; echo x > lib/.git"), Decision.Kind.DENY);
         expect("nested git: a file in it does not", shell("rm -f tools/mirror/.git/config"), Decision.Kind.DENY);
         expect("nested git: nor the submodules' git folders", shell("rm -rf .git/modules/lib"), Decision.Kind.DENY);
         expect("nested git: an output of rm in the place of a gitfile", shell("rm -f x > vendor/y/.git"), Decision.Kind.DENY);

@@ -403,6 +403,16 @@ public final class FileRules {
         return locks.isLocked(rel) || Glob.any(g.cfg.list("paths.protected"), rel) && !Glob.any(g.cfg.list("paths.agentWritable"), rel);
     }
 
+    // For another reading of a path (y/.git after a cd, read from the root): the git folder of another repository counts only where there is one.
+    boolean mayBeProtected(String rel, Locks.Snapshot locks) {
+        if (!isProtected(rel, locks)) return false;
+        if (listed(rel, locks) || !otherGitSettings(rel)) return true;
+        String[] parts = rel.split("/");
+        int git = 0;
+        while (git < parts.length - 1 && !dotGit(parts[git])) git++;
+        return Files.exists(g.root.resolve(String.join("/", List.of(parts).subList(0, git + 1))), java.nio.file.LinkOption.NOFOLLOW_LINKS);
+    }
+
     boolean otherRepository(String rel) {
         if (otherGitSettings(rel)) return true;
         String inGit = inGitFolder(rel);
