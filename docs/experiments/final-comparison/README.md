@@ -71,6 +71,5 @@ the set-up has no earlier figure at all. The smoke stage replaces the guess: gra
 
 - No arm has run with a real model. The dry run shows that the program works, not that `/ticket-check` or a framework's command does what it should under `claude -p`. The smoke stage shows it.
 - Whether the tasks are hard enough. Only the pilot tells.
-- Whether the tasks are new to the kit's unpublished practice. Only the lead session can say.
 - Whether the token count agrees with Claude Code's own in resumed sessions. A mismatch is marked in the results.
 - Whether a set-up of Spec Kit, BMAD or Rosetta ends without a person.
