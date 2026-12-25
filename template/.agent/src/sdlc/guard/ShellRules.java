@@ -451,9 +451,12 @@ public final class ShellRules {
         Map<String, String> set = loops.isEmpty() ? vars : new HashMap<>(vars), loop = new HashMap<>();
         int next = 0;
         CdRules.Shells shells = new CdRules.Shells(g, true);
+        LineBranch outer = g.line;
+        g.line = new LineBranch();
         List<String> feeder = List.of();
         try {
             for (int n = 0; n < commands.size(); n++) {
+                g.line.between(between.get(n));
                 shells.between(between.get(n), n == 0 ? List.of() : commands.get(n - 1));
                 while (next < loops.size() && loops.get(next).at() < n) {
                     Loop l = loops.get(next);
@@ -485,9 +488,11 @@ public final class ShellRules {
                 result = result.strictest(d).strictest(unresolved(opened(literal)))
                         .strictest(changedValue(opened(kept.get(n)), known)).strictest(program(kept.get(n), known)).strictest(splitting(commands.get(n)))
                         .strictest(openToPerson(literal));
+                g.line.ran(words, g.folders.base());
                 cd.follow(words, shells, CdRules.piped(between, n));
             }
         } finally {
+            g.line = outer;
             g.folders.returnTo(lineStart);
         }
         return result;

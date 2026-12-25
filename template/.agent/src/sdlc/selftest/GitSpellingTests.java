@@ -19,6 +19,22 @@ final class GitSpellingTests {
 
     private GitSpellingTests() {}
 
+    private static final List<String> MAKES_ITS_BRANCH = List.of(
+            "git switch -c feature/PAY-202-x && git add -A && git commit -m 'feat: x'", "git checkout -b feature/PAY-202-x && git commit -am 'feat: x'", "git switch -q -c feature/PAY-202-x origin/develop &&\n  git commit -m x",
+            "git status && git switch --create feature/PAY-202-x && npm test && git commit -m x", "git fetch origin; git switch -c feature/PAY-202-x && git commit -m x && git push -u origin feature/PAY-202-x",
+            "git switch feature/PAY-202-x && git commit -m x", "git switch -c feature/PAY-202-x 2>&1 && git -c core.quotepath=off commit -m x", "git switch -c feature/PAY-202-x && git merge develop",
+            "git switch -c feature/PAY-202-x && git commit -m \"$(cat <<'EOF'\nfeat: the day clock\n\nIt splits a time; and a day | an hour.\nEOF\n)\"");
+
+    // The switch may have failed, may not have run, was in another repository, or was not the last one
+    private static final List<String> STAYS_ON_MAIN = List.of(
+            "git commit -m x", "git commit -m x && git switch -c feature/x", "git switch -c feature/x; git commit -m x", "git switch -c feature/x\ngit commit -m x", "git switch -c feature/x || git commit -m x",
+            "git switch -c feature/x | cat && git commit -m x", "git switch -c feature/x & git commit -m x", "true || git switch -c feature/x && git commit -m x", "git switch -c feature/x && git add -A; git commit -m x",
+            "! git switch -c feature/x && git commit -m x", "git switch -c feature/x && git switch main && git commit -m x", "git switch -c feature/x && git checkout main && git commit -m x",
+            "git switch -c feature/x && git switch - && git commit -m x", "git switch -c feature/x && sh -c 'git switch main' && git commit -m x", "git switch -c main && git commit -m x", "git switch -C main && git commit -m x",
+            "git switch -c feature/x && git -C . commit -m x", "git -C ../other switch -c feature/x && git commit -m x", "cd ../other && git switch -c feature/x && cd - && git commit -m x", "git checkout docs && git commit -m x",
+            "git switch -c \"$B\" && git commit -m x", "git switch --detach feature/x && git commit -m x", "echo git switch -c feature/x && git commit -m x", "(git switch -c feature/x) && git commit -m x",
+            "git switch -c feature/x && git push origin main", "git switch -c feature/x && git commit --no-verify -m x");
+
     private static final List<String> DENIED = List.of(
             // the plain spellings
             "git rm -q AGENTS.md", "git rm src/ui/panel.ts",
@@ -113,6 +129,11 @@ final class GitSpellingTests {
             TestRepo.git(other, "init", "-q");
             TestRepo.git(other, "add", "AGENTS.md");
             check("git: a file of the same name in another repository is free", decide("git -C " + other + " rm -r -q '*.md'", repo).kind() == Decision.Kind.ALLOW);
+            TestRepo.git(repo, "switch", "-q", "-c", "main");
+            each("on main, a line that makes its branch", MAKES_ITS_BRANCH, repo, Decision.Kind.ALLOW);
+            each("on main, a line that may still commit there", STAYS_ON_MAIN, repo, Decision.Kind.DENY);
+            TestRepo.git(repo, "switch", "-q", "-c", "feature/PAY-202-line");
+            each("on a feature branch, a line that goes to main", List.of("git switch main && git commit -m x", "git switch -q main && git merge feature/PAY-202-line"), repo, Decision.Kind.DENY);
         });
     }
 

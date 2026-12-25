@@ -40,7 +40,9 @@ record GitRules(Guard g) {
         if (Set.of("rm", "checkout", "restore").contains(sub) && words.has("--pathspec-from-file", 13) || sub.equals("checkout-index") && words.has("--stdin", 4)) {
             return Decision.ask("names the files to change in another file or in its input, which the guard does not read. Name them on the command line.");
         }
-        String branch = g.branch();
+        // git -C and --git-dir name another repository than the one the line switched
+        String switched = args.subList(0, i).stream().allMatch(a -> a.equals("-c") || !a.startsWith("-")) ? g.line.in(g.folders.base()) : null;
+        String branch = switched == null ? g.branch() : switched;
         boolean onProtected = g.cfg.isProtectedBranch(branch);
         String first = rest.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("");
         return switch (sub) {
