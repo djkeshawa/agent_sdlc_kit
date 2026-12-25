@@ -222,6 +222,19 @@ public final class Config {
         return sdlc.util.Fs.stripTrailingSlashes(url);
     }
 
+    public String jenkinsUrl() { return ciUrl("ci.jenkins.url"); }
+    public String sonarUrl() { return ciUrl("ci.sonar.url"); }
+
+    /** The server to read, "" where there is none: the example addresses that .agent/sdlc.yml was once shipped with are none. */
+    private String ciUrl(String path) {
+        String url = sdlc.util.Fs.stripTrailingSlashes(str(path));
+        return example(url) ? "" : url;
+    }
+
+    public static boolean example(String url) {
+        return url.matches("(?i)https?://(jenkins|sonar)\\.yourcompany\\.com([:/].*)?");
+    }
+
     public String stack() { return str("stack", "java-maven"); }
     public boolean cloud() { return !str("jira.deployment", "cloud").toLowerCase().matches("datacenter|data-center|server|dc"); }
     public String baseBranch() { return str("delivery.baseBranch", "develop"); }

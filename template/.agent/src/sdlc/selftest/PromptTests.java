@@ -245,7 +245,10 @@ final class PromptTests {
             List.of(".github/agents/author.agent.md", "the pull request says what a person still has to check",
                     "outcome, evidence, advisories, each `WARN` line as it is."),
             List.of(".github/agents/author.agent.md", "a CI fix is reviewed before its push",
-                    "Red: fix the cause like a finding, push after the review."),
+                    "Red: fix it like a finding, push after review."),
+            List.of(".github/agents/author.agent.md", "a CI result that is not known is no green one", "`NOT KNOWN` is not green: follow it once. If it stays, stop and report."),
+            List.of(".github/agents/orchestrator.agent.md", "a CI result that is not known is no green one",
+                    "`NOT KNOWN` is not green: do what its line says once. If it stays, stop and tell the person."),
             List.of(".github/agents/author.agent.md", "the author never merges",
                     "Never merge."),
             List.of("AGENTS.md", "one command takes the one-page route", "`/story KEY` is that route in one session, before and after the approval:"),
@@ -534,6 +537,8 @@ final class PromptTests {
         check("prompts: the author's file has at most 450 words (" + words + ")", words > 1 && words <= 450);
         // Git for Windows checks the kit out with \r\n.
         List<String> defaults = read(kit.resolve(".agent/src/sdlc/core/Defaults.java")).lines().map(String::strip).toList(), shipped = read(kit.resolve(".agent/sdlc.yml")).lines().toList();
+        var settings = sdlc.core.Config.parse(String.join("\n", shipped));
+        check("prompts: the shipped sdlc.yml names no Jenkins and no SonarQube until a team writes its own in", settings.str("ci.jenkins.url").isEmpty() && settings.str("ci.sonar.url").isEmpty());
         for (Path f : list(kit.resolve(".github/agents"), ".agent.md")) {
             String name = sdlc.util.Fs.name(f).replace(".agent.md", "");
             check("prompts: " + name + " has a model setting in the defaults and in the shipped sdlc.yml",
