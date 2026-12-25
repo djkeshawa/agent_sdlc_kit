@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -15,6 +16,7 @@ import sdlc.core.BranchRule;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.core.Locks;
+import sdlc.core.UsageException;
 import sdlc.guard.FileRules;
 import sdlc.util.Glob;
 import sdlc.util.Proc;
@@ -136,7 +138,7 @@ public final class GitHooks {
 
     static int prePush(String stdin) {
         List<String> errors = new ArrayList<>();
-        boolean pushesBranch = false;
+        Set<String> commits = new LinkedHashSet<>();
         for (String line : stdin.lines().toList()) {
             String[] f = line.trim().split("\\s+");
             if (f.length < 4) continue;
@@ -149,16 +151,45 @@ public final class GitHooks {
             if (f[1].matches("0+")) errors.add("Deleting remote branch '" + branch + "' is not allowed from here.");
             else if (Ctx.cfg.isProtectedBranch(branch)) errors.add("Direct push to protected branch '" + branch + "'. Open a pull request.");
             else if (!BranchRule.ok(branch)) errors.add(BranchRule.problem(branch));
-            else pushesBranch = true;
+            else commits.add(f[1]);
         }
-        if (errors.isEmpty() && pushesBranch) {
+        if (errors.isEmpty() && !commits.isEmpty()) {
             errors.addAll(Checks.prFailures(null, false));
             if (errors.isEmpty() && !Verify.current()) {
                 System.out.println("[sdlc] the build was not verified for these files; running it now");
                 if (Verify.run() != 0) errors.add("The build failed. Fix it before pushing.");
             }
+            // verify builds the work tree: that says nothing of a commit without a file the build read.
+            for (String commit : errors.isEmpty() ? commits : Set.<String>of()) {
+                String problem = notBuilt(commit);
+                if (problem != null) errors.add(problem);
+            }
         }
         return report("pre-push", errors, List.of());
+    }
+
+    // Why the build says nothing of a commit; null where it read that commit's files.
+    private static String notBuilt(String commit) {
+        String id = "commit " + commit.substring(0, Math.min(9, commit.length()));
+        Verify.NotIn left;
+        try {
+            left = Verify.notIn(commit);
+        } catch (UsageException e) {
+            return "It is not known whether the build read the files of " + id + ": " + SafeOut.oneLine(e.getMessage()) + ". Repair that, then push again.";
+        }
+        if (!left.changed().isEmpty() && !commit.equals(Git.head()))
+            return "The build ran on the files that are checked out, not on " + id + ", which differs in " + some(left.changed())
+                    + ". Switch to its branch (or check the commit out), run verify there and push it from there.";
+        List<String> all = new ArrayList<>(left.changed());
+        all.addAll(left.untracked());
+        if (all.isEmpty()) return null;
+        return "The build read files that are not in " + id + " as they are on disk: " + some(all) + ". Commit them, or put them aside (git stash -u) and run verify, then push again."
+                + (left.untracked().isEmpty() ? "" : " If a file git does not track, such as " + SafeOut.oneLine(left.untracked().get(0))
+                + ", does not belong in git, name it in .gitignore (or verify.ignore).");
+    }
+
+    private static String some(List<String> files) {
+        return SafeOut.oneLine(String.join(", ", files.subList(0, Math.min(5, files.size())))) + (files.size() > 5 ? " and " + (files.size() - 5) + " more" : "");
     }
 
     private static int report(String hook, List<String> errors, List<String> warnings) {

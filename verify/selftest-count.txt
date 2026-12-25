@@ -194,4 +194,8 @@
 # The same after a tester's look: a line also when the reviewer's tests could not be run, incomplete ones as unknown, what a line never
 # holds, a line that was cut off: 15 checks, so 6987 not as root and 6984 here.
 # Joined with the 84 checks of ci failures and ci wait: 7071 not as root and 7068 here.
-7068
+# The files a verify stands for: tracked files and packages named build, out, dist, target or coverage, a changed build file at Stop, the pushed
+# commit against the files the build read, and no print where git gives no answer: 25 checks, 7093 here.
+# The same after a tester's look: a commit that is not checked out, .gitignore as a way on only for a file git does not track, several commits in
+# one push, a file moved out of src/, a git that gives no list or no comparison, and empty prints: 14 checks, so 7110 not as root and 7107 here.
+7107
