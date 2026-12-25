@@ -296,7 +296,6 @@ def main():
                          ("      space: QE\n      parentId: \"\"", "      space: %s\n      parentId: \"%s\"" % (space, folder)),
                          ("      space: PAYDEV\n      parentId: \"\"", "      space: %s\n      parentId: \"%s\"" % (space, folder)),
                          ("      space: ARCH\n      parentId: \"\"", "      space: %s\n      parentId: \"%s\"" % (space, folder)),
-                         ("url: https://jenkins.yourcompany.com", "url: \"\""), ("url: https://sonar.yourcompany.com", "url: \"\""),
                          ("    testDesign: []\n    lld: []\n", approvers), ("  botAccounts: []", "  botAccounts: [\"%s\"]" % bot.id)]:
             if old not in yml:
                 stop("the template's sdlc.yml has no line '%s': live.py must follow the template" % old.strip())
