@@ -230,4 +230,5 @@
 # Joined with a nested git folder after a cd and outputs beside a work tree: 8237 here.
 # Joined with three checks on a cd out of the project: 8240 here.
 # Joined with names in brackets outside the project: 8246 here.
-8246
+# Joined with the part below: 8247 here.
+8247
