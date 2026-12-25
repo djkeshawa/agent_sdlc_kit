@@ -93,6 +93,7 @@ final class GitSpellingTests {
             TestRepo.git(repo, "branch", "other");
             TestRepo.git(repo, "reset", "-q", "HEAD~1");
             java.nio.file.Files.delete(repo.resolve(".github/workflows/ci.yml"));
+            java.nio.file.Files.delete(repo.resolve(".github/workflows")); // an empty folder would be refused for itself
             each("refused", List.of("git checkout other -- .github", "git restore --source other .github", "git restore -s other -- .github/workflows"), repo, Decision.Kind.DENY);
             each("free", List.of("git checkout other -- docs"), repo, Decision.Kind.ALLOW);
             // a patch behind < is read like one that is named
