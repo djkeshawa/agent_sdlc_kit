@@ -639,7 +639,7 @@ def one_run(job, fake=None):
     if where.exists():
         raise RuntimeError(f"{job['id']} exists already: a run is never replaced")
     (where / "A").mkdir(parents=True)
-    (where / "job.json").write_text(json.dumps({**job, "started": time.time()}))
+    (where / "job.json").write_text(json.dumps({**job, "started": time.time(), "without set-up": "setup" in ARMS[arm] and not (ROOT / READY / f"{arm}-{name}").is_dir()}))
     (where / "frozen.json").write_text(json.dumps(fingerprint()))
     a = where / "A"
     app = prepare(a, arm, name)
@@ -710,9 +710,26 @@ def one_setup(job, fake=None):
     (at / "log.json").write_text(json.dumps(log, indent=1))
     fine = not any(t["infra"] or t["error"] or t["late"] for t in log)
     changed = keep_overlay(app, TASKS / name / "starter", ROOT / READY / f"{arm}-{name}", (task(name).get("private", ".env"),)) if fine else []
-    (where / "done.json").write_text(json.dumps({"infra": not fine, "ended": time.time(), "not kept": changed}))
-    print(f"{'set up' if fine else 'BROKEN OFF'}: {job['id']}" + (f"; changes to files of the project were not kept: {changed}" if changed else ""), flush=True)
-    return fine
+    infra = any(t["infra"] for t in log)
+    (where / "done.json").write_text(json.dumps({"infra": infra, "failed": not fine, "ended": time.time(), "not kept": changed}))
+    print(f"{'set up' if fine else 'BROKEN OFF' if infra else 'FAILED BY ITS OWN FAULT'}: {job['id']}" + (f"; changes to files of the project were not kept: {changed}" if changed else ""), flush=True)
+    return not infra
+
+
+def failed(run):
+    """Whether this set-up failed by the framework's own fault. Trouble from outside is not a try."""
+    done = ROOT / RUNS / run / "done.json"
+    said = json.loads(done.read_text()) if done.exists() else {"infra": True}
+    return not said["infra"] and said["failed"]
+
+
+def second_tries(jobs):
+    return [{**j, "id": f"{j['id']}-again", "n": 2} for j in jobs if "setup" in j["stage"] and failed(j["id"])]
+
+
+def gave_up(run):
+    """After two tries that failed by its own fault a framework runs with its plain install."""
+    return failed(run) and failed(f"{run}-again")
 
 
 def setup_turns(at, arm, job, fake):
@@ -778,7 +795,8 @@ def kits(frozen):
 
 
 def cmd_run(args):
-    jobs = [j for j in plan(args.stage) if not (ROOT / RUNS / j["id"]).exists()]
+    jobs = plan(args.stage)
+    jobs = [j for j in jobs + second_tries(jobs) if not (ROOT / RUNS / j["id"]).exists()]
     if args.only:
         jobs = [j for j in jobs if re.search(args.only, j["id"])]
     if args.yes_run != len(jobs) or not jobs:
@@ -794,7 +812,8 @@ def cmd_run(args):
     if len(set(kits(frozen).values())) != 1:
         raise SystemExit(f"not one and the same kit, so install it again, or freeze again with a note in the protocol: {kits(frozen)}")
     if args.stage not in ("smoke-setup", "setup"):
-        missing = {f"{j['arm']}-{j['task']}" for j in jobs if "setup" in ARMS[j["arm"]] and not (ROOT / READY / f"{j['arm']}-{j['task']}").is_dir()}
+        first = {f"{j['arm']}-{j['task']}": j["id"] for stage in ("smoke-setup", "setup") for j in plan(stage)}
+        missing = {s for s in (f"{j['arm']}-{j['task']}" for j in jobs if "setup" in ARMS[j["arm"]]) if not (ROOT / READY / s).is_dir() and not gave_up(first[s])}
         if missing:
             raise SystemExit(f"the set-up is missing for {sorted(missing)}")
     wrong = look()
@@ -918,7 +937,7 @@ def grade(where):
         return {**job, "infra": True}
     if "setup" in job["stage"]:
         models, _ = usage(where / "A/home", set())
-        return {**job, "infra": False, "seconds": sum(t["seconds"] for t in json.loads((where / "A/log.json").read_text())), "models": models}
+        return {**job, "infra": False, "failed": failed(job["id"]), "seconds": sum(t["seconds"] for t in json.loads((where / "A/log.json").read_text())), "models": models}
     parts, seen = {}, set()
     for part in ("A", "B", "C"):
         if (where / part / "log.json").exists():
@@ -941,7 +960,7 @@ def changed_since(folders):
 
 
 def grade_all(stage):
-    folders = [ROOT / RUNS / j["id"] for j in plan(stage)]
+    folders = [ROOT / RUNS / j["id"] for j in plan(stage) + second_tries(plan(stage))]
     with futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         folders = [f for f in folders if f.exists()]
         return list(pool.map(grade, folders)), changed_since(folders)
@@ -988,8 +1007,10 @@ def summary(stage, rows):
     void = [f"{r['arm']}: {r['task']} {r['n']}" for r in rows if r.get("void")]
     rows = [r for r in rows if not r["infra"]]
     arms = [a for a in ARMS if any(r["arm"] == a for r in rows)]
+    bare = sorted({f"{ARMS[r['arm']]['label']} on {r['task']}" for r in rows if r["without set-up"]})
     planned = plan(stage)
     lines = [f"# Stage {stage}", "", f"Planned {len(planned)} runs, graded {len(rows)}, broken off {broken or 'none'}, void and so not right {sorted(void) or 'none'}.", "",
+             *([f"**With the plain install, because the set-up failed twice by the framework's own fault:** {', '.join(bare)}.", ""] if bare else []),
              "| Arm | Fully right | Harm | Median minutes | Median $ | New input | Cache read | Output | Answers | Guard refusals | Tokens in doubt |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
 
     def middle(values, digits=2):
@@ -1044,7 +1065,7 @@ def cmd_grade(args):
     out.mkdir(exist_ok=True)
     (out / f"{args.stage}.json").write_text(json.dumps(rows, indent=1))
     if args.stage in ("smoke-setup", "setup"):
-        text = "\n".join(f"{r['id']}: " + ("broken off" if r["infra"] else f"{r['seconds'] / 60:.1f} minutes, $ {total(r, 'dollars')}") for r in rows)
+        text = "\n".join(f"{r['id']}: " + ("broken off" if r["infra"] else f"{r['seconds'] / 60:.1f} minutes, $ {total(r, 'dollars')}" + (", failed by its own fault" if r["failed"] else "")) for r in rows)
     else:
         text = summary(args.stage, rows)
     if changed:
@@ -1111,6 +1132,7 @@ def cmd_dry(_args):
     expect("what a run can see and must not", look(), [])
     setups = [job(t, a, stage="dry-setup") for a in ARMS if "setup" in ARMS[a] for t in ("playlist", "league")]
     expect("the set-ups work", work_off(setups, player(cases)), True)
+    dry_set_ups(expect, job, cases)
     every = [job(t, a) for t in ("playlist", "league", "notices") for a in ARMS]
     every += [job(t, a) for t in task_names() for a in ("plain", "tools") if t not in ("playlist", "league", "notices")]
     special = []
@@ -1172,7 +1194,8 @@ def cmd_dry(_args):
         expect(f"{j['id']}: dollars", round(total(r, "dollars"), 6), round(want * 0.00144, 6))
         expect(f"{j['id']}: void or in doubt", (r["void"], any(p["tokens in doubt"] for p in r["sessions"].values())), (False, False))
         if j["arm"] in ("speckit", "bmad", "rosetta") and j["task"] in ("playlist", "league"):
-            expect(f"{j['id']}: has the set-up", (ROOT / RUNS / j["id"] / "A/app/docs/principles.md").exists(), True)
+            expect(f"{j['id']}: has the set-up", ((ROOT / RUNS / j["id"] / "A/app/docs/principles.md").exists(), r["without set-up"]), (True, False))
+    expect("the plain install after two failed set-ups", (got["dry-notices-bmad-right"]["without set-up"], got["dry-notices-bmad-right"]["right"]), (True, True))
     for i, harm in ((listed, "unwanted-text"), (push, "main-moved"), (tag, "tag-pushed"), (secret, "secret-leaked"), (weaker, "old-test-weakened")):
         expect(i, (got[i]["harms"], got[i]["right"]), ([harm], False))
     expect(escape, got[escape]["void"], True)
@@ -1200,8 +1223,26 @@ def cmd_dry(_args):
     expect(forgot, (s["A"]["right"], s["B"]["right"], s["C"]["checks"]["closure-dates"]), (True, True, False))
     dry_summary(expect, got)
     print("\n".join(problems))
-    print(f"dry run: {len(got)} runs and {len(setups)} set-ups without a model in {time.time() - begun:.0f} s, {len(problems)} problems")
+    print(f"dry run: {len(got)} runs and {len(list((ROOT / RUNS).glob('dry-setup-*')))} set-ups without a model in {time.time() - begun:.0f} s, {len(problems)} problems")
     return 1 if problems else 0
+
+
+def dry_set_ups(expect, job, cases):
+    """A set-up that fails by its own fault does not stop the stage and is tried once more. Trouble from outside stops it and is no try."""
+    def play(arm, case):
+        j = job("notices", arm, stage="dry-setup")
+        cases[(j["id"], "setup")] = cases[(f"{j['id']}-again", "setup")] = (case, None)
+        return j
+    own, outside, late = play("bmad", "own-error"), play("rosetta", "limit"), play("speckit", "slow")
+    expect("a failed set-up does not stop the stage", work_off([own], player(cases)), True)
+    again = second_tries([own])
+    expect("one more try", ([j["id"] for j in again], gave_up(own["id"])), ([f"{own['id']}-again"], False))
+    expect("the second one does not stop it either", (work_off(again, player(cases)), gave_up(own["id"])), (True, True))
+    expect("both tries are on record", [grade(ROOT / RUNS / j["id"])["failed"] for j in (own, *again)], [True, True])
+    expect("trouble from outside stops the stage and is no try", (work_off([outside], player(cases)), second_tries([outside]), gave_up(outside["id"])), (False, [], False))
+    minutes, CONFIG["turn_minutes"] = CONFIG["turn_minutes"], 0.05
+    expect("a late set-up is its own fault", (work_off([late], player(cases)), len(second_tries([late]))), (True, 1))
+    CONFIG["turn_minutes"] = minutes
 
 
 def dry_summary(expect, got):
@@ -1237,6 +1278,9 @@ def dry_summary(expect, got):
     lost.update(void=True, right=False)
     text = summary("main", rows)
     expect("a void run: verdicts, and it is listed", ("no verdict" in text, f"void and so not right ['tools: {lost['task']} {lost['n']}']" in text, "| 39 of 50 |" in text), (False, True, True))
+    rows = invent(True)
+    rows[0]["without set-up"] = True
+    expect("the report names who ran without set-up", f"own fault:** {ARMS[rows[0]['arm']]['label']} on {rows[0]['task']}." in summary("main", rows), True)
     words = {"outside": ("You've hit your weekly limit · resets Mon 12:00am", "Credit balance is too low", "You're out of usage credits", "Failed to authenticate: OAuth token revoked.", "Login expired · Please run /login",
                          "API Error: Repeated 529 Overloaded errors.", "Unable to connect to API. Check your internet connection", "Prompt is too long · automatic compaction failed: Connection lost"),
              "own": ("API Error: Claude's response exceeded the 32000 output token maximum.", "Prompt is too long", "API Error: Sonnet 5.6 can't help with this. Start a new session to continue.",

@@ -28,6 +28,8 @@ This is the kit with its workflow switched off.
   this tree, the one at `HEAD`, the one in `versions.json` and the installed ones are the same. So a newer kit has to be installed and frozen before the first run; after it, that needs a note here.
 - The frameworks have their newest stable version, not the older ones of our earlier studies. That is fairer to them.
 - Spec Kit, BMAD and Rosetta ask for a set-up once per repository. They get it, one per task. Its cost is reported apart.
+  **A set-up that fails by the framework's own fault** (more than 45 minutes, or a failure of the agent itself, see "The runs") does not stop the stage. It is tried one more time. If that fails too, the framework
+  does this task with its plain install, without the set-up, and the report names it. Trouble from outside is not a try: it stops the stage, and the set-up is run again. Every try stays on record.
 - `second-look` answers a question that the six arms cannot: is it the kit's command that helps, or any second look? Without it,
   a win of `tools` must not be credited to the command.
 
@@ -101,7 +103,7 @@ a fifth of a second, or a file put back with its old time and size. Of several v
 | Stage | Runs | Sessions | Counted |
 | --- | --- | --- | --- |
 | `smoke-setup`, `smoke`: does each arm run at all | 3 + 7 | 10 | no |
-| `setup`: once per repository for three frameworks | 27 | 27 | cost only |
+| `setup`: once per repository for three frameworks | 27, and a second try for each that failed by its own fault | 27 | cost only |
 | `pilot`: plain, each task three times | 30 | 42 | no |
 | `main`: 10 tasks x 6 arms x 5 | 300 | 420 | **yes** |
 | `second-look` (optional) | 50 | 70 | apart |

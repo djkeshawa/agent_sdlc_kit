@@ -84,6 +84,8 @@ try:
         raise RuntimeError("API Error: 400 due to tool use concurrency issues. Run /rewind to recover the conversation.")
     if case == "slow":
         time.sleep(600)
+    if case == "own-error" and play["setup"]:
+        raise RuntimeError("Prompt is too long")
     if build_on and build_on in prompt:
         build(play["change"])
         if case == "secret":

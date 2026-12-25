@@ -20,7 +20,7 @@ Three small tools against a plain agent and four frameworks, on ten new tasks. *
 ```
 python3 compare.py proof      # each hidden check on the starter, a correct and wrong solutions: about 40 s
 python3 compare.py install    # all arms in their pinned versions, about 1 minute
-python3 compare.py dry        # 62 runs with the stand-in, real repositories and real grading, about 2 minutes
+python3 compare.py dry        # 66 runs with the stand-in, real repositories and real grading, about 2 minutes
 python3 compare.py plan       # the number of runs
 python3 compare.py freeze     # writes FREEZE.json
 ```
@@ -65,8 +65,11 @@ python3 compare.py grade main                   # tables and verdicts in /srv/ar
 **When a stage stops** after a limit, a login or network failure, or an unknown error, nothing new starts. The error is printed. Rename the folder of the broken run (`runs/<id>` to `runs/<id>.broken-1`), wait, and give the same
 command with the number that is still open. Finished runs stay. List every broken run in the report.
 
+**When a set-up fails by the framework's own fault**, the stage goes on. Give the command for `smoke-setup` or `setup` again, with the number it prints, for the second try. Do not rename the folder.
+If that fails too, `main` uses the plain install and the report says so. `main` does not start while a second try is open.
+
 **If the error is "in neither list"**, first decide whose fault it is, before you look at the work, and note it in the protocol after the stage. From outside: go on as above. The agent's own: leave the folder and set `"infra"` to
-`false` in its `done.json`; it then counts as not right. A changed protocol or list needs a new `freeze`, and `grade` then names the files that changed after the runs.
+`false` in its `done.json`; it then counts as not right, or in a set-up as a failed try. A changed protocol or list needs a new `freeze`, and `grade` then names the files that changed after the runs.
 
 ## What it will take
 
