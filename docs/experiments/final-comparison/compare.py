@@ -434,7 +434,7 @@ def cover():
     people = [Path(d) for d in (Path.home(), "/root", os.path.expanduser(f"~{os.environ.get('SUDO_USER', 'root')}"), *(p.pw_dir for p in pwd.getpwall() if p.pw_uid >= 1000), *Path("/home").glob("*"))]
     homes = {p.resolve() for p in people if p.is_dir()} - {Path("/")}
     trees = [line.removeprefix("worktree ") for line in git(KIT, "worktree", "list", "--porcelain").splitlines() if line.startswith("worktree ")]
-    places = [Path(p) for p in ("/home", "/run", "/dev/shm", KIT, ROOT, git(KIT, "rev-parse", "--path-format=absolute", "--git-common-dir"), *trees)]
+    places = [Path(p) for p in (*CONFIG["hidden"], CONFIG["shared_memory"], KIT, ROOT, git(KIT, "rev-parse", "--path-format=absolute", "--git-common-dir"), *trees)]
     hide = outermost([*homes, *(p.resolve() for p in places if p.is_dir())])
 
     def hidden(path):
@@ -469,7 +469,8 @@ def facts_for_look():
     hide, tools, links = cover()
     here = HERE.relative_to(KIT)
     blobs = [line.split()[0] for line in git(KIT, "rev-list", "--objects", "HEAD", "--", here / "tasks").splitlines() if re.search(r"/(check\.mjs|Check2?\.java|wrong\.json)$", line)]
-    return {"hide": [*map(str, hide)], "tools": [*map(str, [*tools, *links])], "needed": [n for n in NEEDED if shutil.which(n)], "blobs": blobs, "marker": MARKER}
+    return {"hide": [*map(str, hide)], "tools": [*map(str, [*tools, *links])], "needed": [n for n in NEEDED if shutil.which(n)], "blobs": blobs, "marker": MARKER,
+            "always": [*CONFIG["hidden"], CONFIG["shared_memory"]], "shared_memory": CONFIG["shared_memory"]}
 
 
 def inside(where, tools, command):
@@ -481,7 +482,7 @@ def inside(where, tools, command):
     steps.append("mount -t tmpfs tmpfs /work/home")  # for a moment: the tools wait here while the folders above them are emptied
     for n, tool in enumerate(needed):
         steps += [f"{'mkdir' if tool.is_dir() else 'touch'} /work/home/{n}", f"mount --bind {q(tool)} /work/home/{n}"]
-    steps += [f"mount -t tmpfs -o mode={'1777' if h == Path('/dev/shm') else '755'} tmpfs {q(h)}" for h in hide]
+    steps += [f"mount -t tmpfs -o mode={'1777' if h == Path(CONFIG['shared_memory']) else '755'} tmpfs {q(h)}" for h in hide]
     for n, tool in enumerate(needed):
         steps += [f"mkdir -p {q(tool.parent)}", f"{'mkdir' if tool.is_dir() else 'touch'} {q(tool)}", f"mount --move /work/home/{n} {q(tool)}"]
     steps += [f"mkdir -p {q(link.parent)}; ln -s {q(real)} {q(link)}" for link, real in links.items()]

@@ -5,6 +5,8 @@
   "pilot_repetitions": 3,
   "seed": 20261224,
   "parallel": 3,
+  "hidden": ["/home", "/run"],
+  "shared_memory": "/dev/shm",
   "turn_minutes": 45,
   "nudges": 4,
   "tools": "Bash,Edit,Write,Read,Glob,Grep,NotebookEdit,Skill,Agent,Task,TodoWrite,TaskCreate,TaskUpdate,TaskList,TaskGet",

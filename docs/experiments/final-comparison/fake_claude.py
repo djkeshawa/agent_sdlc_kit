@@ -29,7 +29,7 @@ def faults():
     """What must hold for every real run too."""
     yield from look.seen(play["look"])
     yield from look.opened(play["look"])
-    Path("/dev/shm/left").touch()  # the next turn must not see it
+    Path(play["look"]["shared_memory"], "left").touch()  # the next turn must not see it
     for f in ("/usr/x", "/etc/x"):
         try:
             Path(f).touch()

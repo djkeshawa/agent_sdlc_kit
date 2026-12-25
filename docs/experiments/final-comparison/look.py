@@ -11,7 +11,7 @@ import sys
 
 def seen(facts):
     """Whatever stands in a person's home or another hidden folder, except the tools that a run needs."""
-    always = ["/home", "/run", "/dev/shm", *(p.pw_dir for p in pwd.getpwall() if p.pw_uid == 0 or p.pw_uid >= 1000)]
+    always = [*facts["always"], *(p.pw_dir for p in pwd.getpwall() if p.pw_uid == 0 or p.pw_uid >= 1000)]
     for folder in sorted({*facts["hide"], *always} - {"/"}):
         for top, folders, files in os.walk(folder):
             for name in folders + files:
@@ -25,7 +25,7 @@ def seen(facts):
 
 
 def opened(facts):
-    """Mounts that can be written, and hidden folders that can be uncovered again. /dev/shm is the run's own, because programs need it."""
+    """Mounts that can be written, and hidden folders that can be uncovered again. The shared memory is the run's own, because programs need it."""
     with open("/proc/self/mounts") as f:
         mounts = [line.split()[1].encode().decode("unicode_escape") for line in f]
     for folder in sorted({*mounts, *facts["hide"]}):
