@@ -20,8 +20,12 @@ public final class Mistakes {
     final String head, commit;
 
     Mistakes(String story) {
+        this(story, Git.head());
+    }
+
+    Mistakes(String story, String head) {
         this.story = story;
-        head = Git.head();
+        this.head = head;
         commit = head.substring(0, Math.min(7, head.length()));
     }
 
