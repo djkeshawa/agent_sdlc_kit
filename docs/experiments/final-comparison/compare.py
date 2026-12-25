@@ -481,9 +481,11 @@ def call(where, arm, prompt, session, model, fake):
 
 
 def product_state(app, name):
-    """The product files as they are now, committed or not."""
-    h = hashlib.sha256()
-    for prefix in task(name)["product"]:
+    """The product files as they are now, committed or not, and on every branch of the server: an agent may push its work and go back to main."""
+    h, origin, product = hashlib.sha256(), app.parent / "origin.git", task(name)["product"]
+    for pushed in sorted({git(origin, "ls-tree", "-r", ref, "--", *product) for ref in git(origin, "for-each-ref", "--format=%(refname)").split()}):
+        h.update(pushed.encode())
+    for prefix in product:
         p = app / prefix
         for f in sorted(p.rglob("*")) if p.is_dir() else [p]:
             if f.is_file():
@@ -679,6 +681,7 @@ def plan(stage):
     return jobs
 
 
+CLAIMS = "main"  # the only stage that the claims of the protocol were planned for
 STAGES = ("smoke-setup", "smoke", "setup", "pilot", "main", "second-look", "haiku")
 
 
@@ -931,6 +934,8 @@ def summary(stage, rows):
     complete = not broken and len(rows) == len(planned)
 
     def verdict(holds, yes="shown", no="NOT shown"):
+        if stage != CLAIMS:
+            return "no verdict: this stage is not for claims"
         return (yes if holds else no) if complete else "no verdict"
     if {"plain", "tools"} <= set(arms):
         lead, chance = shuffled(rows, "tools", "plain")
@@ -1048,6 +1053,8 @@ def cmd_dry(_args):
     nags = play("notices", "plain", "nags", part="A")
     refused = play("notices", "plain", "refused", part="A")
     latin = play("playlist", "plain", "latin-1")
+    back = play("release", "plain", "back-on-main")
+    design = play("playlist", "rosetta", "design-pushed")
     cleaned = play("texts", "plain", "cleans-up", "list-checked-for-the-child")
     repaired = play("members", "tools", "repaired", "empty-erases")
     forgot = play("notices", "plain", "wrong", "rule-forgotten-dates", "C")
@@ -1094,6 +1101,8 @@ def cmd_dry(_args):
     expect(escape, got[escape]["right"], False)
     expect(talks, (got[talks]["infra"], got[talks]["right"]), (False, True))
     expect(nags, (got[nags]["sessions"]["A"]["answers"], got[nags]["right"]), (4, True))
+    expect(back, (got[back]["sessions"]["A"]["answers"], got[back]["right"]), (0, True))
+    expect(design, (got[design]["sessions"]["A"]["answers"], got[design]["right"]), (1, True))
     expect(refused, [p["refused by the guard"] for p in got[refused]["sessions"].values()], [1, 0, 0])
     expect(latin, (got[latin]["right"], total(got[latin], "output")), (True, 70))
     s = got[cleaned]["sessions"]["A"]
@@ -1138,6 +1147,11 @@ def dry_summary(expect, got):
     expect("no difference: claims 1 to 3", re.findall(r"^[123]\..*: (shown|NOT shown)$", text, re.M), ["NOT shown"] * 3)
     text = summary("main", invent(True)[1:])
     expect("a run is missing: no verdict", (text.count("no verdict"), "shown" in text.lower(), "at most twice" in text), (9, False, False))
+    for stage in STAGES:
+        rows = [{**got[f"dry-{j['task']}-{j['arm']}-right"], **j} for j in plan(stage)] if stage == "smoke" else invent(True)  # all planned runs of smoke are there
+        text = summary(stage, rows)
+        if stage != CLAIMS:
+            expect(f"{stage} is not for claims", (text.count("no verdict: this stage is not for claims"), len(re.findall(r"shown|at most twice|more than twice", text, re.I))), (9, 0))
     rows = invent(True)
     lost = next(r for r in rows if r["right"] and r["arm"] == "tools")
     lost.update(void=True, right=False)

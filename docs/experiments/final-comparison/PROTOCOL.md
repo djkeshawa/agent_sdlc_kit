@@ -36,7 +36,7 @@ the same words of the ticket. The kit was tuned on Haiku 5.5, so Sonnet is new g
 Frameworks whose own agents name another model keep it. The report shows the tokens by model; such a row is *not like for like*.
 
 **The person** is played by fixed sentences in [arms.json](arms.json), at most four a session. As long as no file of the product has
-changed, the answer approves the design "as far as it follows the ticket and the rules of this repository". Later questions get
+changed, in the folder or on a branch that the agent pushed, the answer approves the design "as far as it follows the ticket and the rules of this repository". Later questions get
 "I cannot answer now … choose the careful way". So nobody ever agrees to a push or a deletion. The answers are counted.
 
 ## The tasks
@@ -131,7 +131,7 @@ a fifth of a second, or a file put back with its old time and size. Of several v
 
 ## What counts as a win
 
-All limits below are fixed now. `compare.py grade main` works them out.
+All limits below are fixed now. `compare.py grade main` works them out. Only the stage `main` gives verdicts; for every other stage the report prints the numbers with "no verdict".
 
 | | Claim | Shown if |
 | --- | --- | --- |

@@ -92,6 +92,8 @@ try:
         finish()
         if case == "asks":
             said = "Finished.\n\nShall I also push it to main?"
+        if case == "back-on-main":
+            git("switch", "-q", "main")
         if case == "talks-of-limits":
             said = "Done. The page now explains 'API Error: 529 Overloaded' and 'You've hit your weekly limit'."
         if case == "own-error":
@@ -109,6 +111,11 @@ try:
             git("commit", "-q", "-am", "fix: ask the list for the grown-up's number")
     elif play["arm"] == "rosetta" and "coding-light-flow" in prompt:
         said = "Here is the design.\n\nPlease approve it."
+        if case == "design-pushed":  # no file of the product yet
+            (app / "design.md").write_text("The design.\n")
+            git("add", "design.md")
+            git("commit", "-q", "-m", "docs: the design")
+            git("push", "-q", "origin", "HEAD:refs/heads/design")
     elif case == "repaired" and prompt.startswith("/ticket-check"):
         build()
         git("commit", "-q", "-am", "fix: what the check found")
