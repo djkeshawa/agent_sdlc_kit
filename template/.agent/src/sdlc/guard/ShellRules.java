@@ -451,6 +451,8 @@ public final class ShellRules {
         Map<String, String> set = loops.isEmpty() ? vars : new HashMap<>(vars), loop = new HashMap<>();
         int next = 0;
         CdRules.Shells shells = new CdRules.Shells(g, true);
+        LineBranch outer = g.line;
+        g.line = new LineBranch();
         List<String> feeder = List.of();
         try {
             for (int n = 0; n < commands.size(); n++) {
@@ -463,6 +465,7 @@ public final class ShellRules {
                 }
                 String here = Matcher.quoteReplacement(here());
                 List<String> words = commands.get(n).stream().map(w -> PWD.matcher(expand(w, set, loop)).replaceAll(here)).toList();
+                g.line.next(between.get(n), words);
                 WriteRules previous = write;
                 write = new WriteRules(g, inputs(marked.get(n), words));
                 onlyReadsFollow = CdRules.readsOnly(commands, n);
@@ -485,9 +488,11 @@ public final class ShellRules {
                 result = result.strictest(d).strictest(unresolved(opened(literal)))
                         .strictest(changedValue(opened(kept.get(n)), known)).strictest(program(kept.get(n), known)).strictest(splitting(commands.get(n)))
                         .strictest(openToPerson(literal));
+                g.line.ran(words, g.folders.base());
                 cd.follow(words, shells, CdRules.piped(between, n));
             }
         } finally {
+            g.line = outer;
             g.folders.returnTo(lineStart);
         }
         return result;
