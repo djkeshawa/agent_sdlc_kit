@@ -46,7 +46,8 @@ public final class EnvRules {
         if (INJECT_VAR.matcher(name).matches() && !value.isBlank()) {
             return Decision.deny("`" + name + "` loads code into every program the command starts, the guard's own tool included.");
         }
-        if (JVM_VAR.matcher(name).matches() && SPACES.splitAsStream(value.trim()).anyMatch(JVM_INJECT.asMatchPredicate())) {
+        String plain = value.replaceAll("[\"']", "").trim(); // java reads JDK_JAVA_OPTIONS='"-cp" "/tmp/x"' without the inner quotes
+        if (JVM_VAR.matcher(name).matches() && SPACES.splitAsStream(plain).anyMatch(JVM_INJECT.asMatchPredicate())) {
             return Decision.deny("`" + name + "` loads an agent into, or changes the security settings of, every Java program the command starts.");
         }
         if (name.equals("NODE_OPTIONS") && SPACES.splitAsStream(value.trim()).anyMatch(NODE_INJECT.asMatchPredicate())) {
@@ -55,7 +56,7 @@ public final class EnvRules {
         String build = buildEnvProblem(g.cfg, name, value);
         if (build != null) return Decision.deny(build);
         // CLASSPATH=/tmp/x java Main, JDK_JAVA_OPTIONS='-cp /tmp/x' java Main: java loads the code from there as with -cp
-        Decision loads = name.equals("CLASSPATH") ? g.shell.classPath(value) : JVM_VAR.matcher(name).matches() ? g.shell.javaLoads(SPACES.splitAsStream(value.trim()).toList()) : null;
+        Decision loads = name.equals("CLASSPATH") ? g.shell.classPath(value.replaceAll("\\$(CLASSPATH\\b|\\{CLASSPATH\\})", "")) : JVM_VAR.matcher(name).matches() ? g.shell.javaLoads(SPACES.splitAsStream(plain).toList()) : null;
         if (loads != null && loads.kind() != Decision.Kind.ALLOW) return loads;
         if (PROXY_VAR.matcher(name).matches() && !value.isBlank()) {
             return Decision.ask("`" + name + "` sends the tools' network traffic through `" + ShellRules.brief(value) + "`. Approve only if that is your company's proxy.");
