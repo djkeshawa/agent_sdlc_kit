@@ -233,4 +233,5 @@
 # Joined with the part below: 8247 here.
 # A line that makes its branch before it commits: 37 checks, 8284 here.
 # A branch taken from a remote, a cd nobody can read, and the everyday lines around a switch: 20 checks, 8304 here.
-8304
+# The switched branch counts only while nothing may have changed the folder or the branch: 24 checks, 8328 here.
+8328

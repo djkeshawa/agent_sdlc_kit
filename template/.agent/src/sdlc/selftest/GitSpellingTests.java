@@ -25,6 +25,8 @@ final class GitSpellingTests {
             "git switch feature/PAY-202-x && git commit -m x", "git switch -t origin/feature/PAY-202-x && git commit -m x", "git switch -t -c feature/PAY-202-x origin/develop && git commit -m x",
             "git stash && git switch -c feature/PAY-202-x && git stash pop && git add -A && git commit -m x", "git switch -c feature/PAY-202-x 2>/dev/null && git commit -m x",
             "git switch -c feature/PAY-202-x >/dev/null 2>&1 && git commit -m x", "git switch -c feature/PAY-202-x && cat .gitignore && git rev-parse HEAD && git branch --show-current && git commit -m x",
+            "git switch -c feature/PAY-202-x && HUSKY=1 git commit -m x", "git switch -c feature/PAY-202-x && GIT_AUTHOR_DATE=2026-01-01 git commit -m x", "cd \"$CLAUDE_PROJECT_DIR\" && git switch -c feature/PAY-202-x && git commit -m x",
+            "git switch -t remotes/origin/feature/PAY-202-x && git commit -m x", "git switch -c feature/PAY-202-x && ls . .github && echo digital && git commit -m x",
             "git switch -c feature/PAY-202-x && git fetch && git rebase origin/develop", "git switch -c feature/PAY-202-x && sh -c true && git commit -m x", "git switch -c feature/PAY-202-x 2>&1 && git -c core.quotepath=off commit -m x", "git switch -c feature/PAY-202-x && git merge develop",
             "git switch -c feature/PAY-202-x && git commit -m \"$(cat <<'EOF'\nfeat: the day clock\n\nIt splits a time; and a day | an hour.\nEOF\n)\"");
 
@@ -38,6 +40,13 @@ final class GitSpellingTests {
             "git switch -c \"$B\" && git commit -m x", "git switch --detach feature/x && git commit -m x", "echo git switch -c feature/x && git commit -m x", "(git switch -c feature/x) && git commit -m x",
             "git switch -t origin/main && git commit -m x", "git switch -q --track origin/develop && git revert --no-edit HEAD", "git checkout -t origin/develop && git commit -m x",
             "cd ../other && git switch -c feature/x && cd \"$OLDPWD\" && git commit -m x", "cd ../other && git switch -c feature/x && cd $CLAUDE_PROJECT_DIR && git commit -m x",
+            "git switch -t remotes/origin/develop && git commit -m x", "git checkout --track refs/remotes/origin/develop && git commit -m x", "git switch -t origin/release/1 && git commit -m x",
+            "cd \"$OTHER\" && git switch -c feature/x && git commit -m x && cd - && git commit -m x", "pushd \"$OTHER\" && git switch -c feature/x && popd && git commit -m x",
+            "cd \"$OTHER\" && git switch -c feature/x && cd ../proj && git commit -m x", "cd ../other && git switch -c feature/x && command cd \"$OLDPWD\" && git commit -m x",
+            "cd ../other && git switch -c feature/x && A=1 cd \"$OLDPWD\" && git commit -m x", "cd ../other && git switch -c feature/x && eval 'cd \"$OLDPWD\"' && git commit -m x",
+            "cd ../other && git switch -c feature/x && pushd \"$OLDPWD\" && git commit -m x", "git switch -c feature/x && . docs/back.sh && git commit -m x",
+            "git switch -c feature/x && /usr/bin/git switch main && git commit -m x", "git switch -c feature/x && /usr/lib/git-core/git-switch main && git commit -m x",
+            "git switch -c feature/x && git bisect reset main && git commit -m x", "git switch -c feature/x && git stash {branch,main} && git commit -m x", "git switch -c feature/x && GIT_DIR=../other/.git git commit -m x",
             "git switch -c feature/x && env -C ../other git commit -m x", "git switch -c feature/x && git rebase main main && git commit -m x", "git checkout notes && git commit -m x",
             "git switch -c feature/x && git stash branch main && git commit -m x", "git switch -c feature/x && bash -c 'git commit -m x'", "git switch -c feature/x && git -c alias.b='switch main' b && git commit -m x",
             "git switch -c feature/x && git push origin main", "git switch -c feature/x && git commit --no-verify -m x");
@@ -140,7 +149,8 @@ final class GitSpellingTests {
             each("on main, a line that makes its branch", MAKES_ITS_BRANCH, repo, Decision.Kind.ALLOW);
             each("on main, a line that may still commit there", STAYS_ON_MAIN, repo, Decision.Kind.DENY);
             TestRepo.git(repo, "switch", "-q", "-c", "feature/PAY-202-line");
-            each("on a feature branch, a line that goes to main", List.of("git switch main && git commit -m x", "git switch -q main && git merge feature/PAY-202-line", "git switch -t origin/develop && git commit -m x"), repo, Decision.Kind.DENY);
+            each("on a feature branch, a line that goes to main", List.of("git switch main && git commit -m x", "git switch -q main && git merge feature/PAY-202-line", "git switch -t origin/develop && git commit -m x",
+                    "git switch main && HUSKY=1 git commit -m x", "git switch main && command git commit -m x", "git switch main && A=1 git revert --no-edit HEAD"), repo, Decision.Kind.DENY);
         });
     }
 

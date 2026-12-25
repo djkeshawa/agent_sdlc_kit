@@ -41,7 +41,7 @@ record GitRules(Guard g) {
             return Decision.ask("names the files to change in another file or in its input, which the guard does not read. Name them on the command line.");
         }
         // git -C and --git-dir name another repository than the one the line switched
-        String switched = args.subList(0, i).stream().allMatch(a -> a.equals("-c") || !a.startsWith("-")) ? g.line.in(g.folders.base()) : null;
+        String switched = args.subList(0, i).stream().allMatch(a -> a.equals("-c") || !a.startsWith("-")) ? g.line.in(g.folders.base(), g.cfg::isProtectedBranch) : null;
         String branch = switched == null ? g.branch() : switched;
         boolean onProtected = g.cfg.isProtectedBranch(branch);
         String first = rest.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("");
