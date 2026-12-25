@@ -20,13 +20,14 @@ Three small tools against a plain agent and four frameworks, on ten new tasks. *
 ```
 python3 compare.py proof      # each hidden check on the starter, a correct and wrong solutions: about 40 s
 python3 compare.py install    # all arms in their pinned versions, about 1 minute
-python3 compare.py dry        # 66 runs with the stand-in, real repositories and real grading, about 2 minutes
+python3 compare.py dry        # 67 runs with the stand-in, real repositories, real builds and real grading, about 4 minutes
 python3 compare.py plan       # the number of runs
 python3 compare.py freeze     # writes FREEZE.json
 ```
 
 **When `template/` has changed since the last freeze**, which every merge into it does, run `install` and `freeze` again and commit `FREEZE.json` before the first paid run. `run` refuses otherwise; `proof` and `plan` do not mind.
 Do not do it in the middle of a stage: `run` does not go on with a stage that began with another kit. Install and freeze the first one again, or move all runs of the stage away and begin it anew.
+The same holds for Claude Code: a stage has one version. It updates itself on most computers, so set `DISABLE_AUTOUPDATER=1` for your own sessions too while a stage is open, and on a new computer install the version that `run` names.
 
 It works in `/srv/arena` (or `COMPARISON_HOME`; not in a temp folder, which the kit's guard judges differently). It needs Linux, root,
 Java 21, Maven, Node 22, `uv`, Git and `claude`.
@@ -51,7 +52,7 @@ and its Git store, and the folder with the other runs are **empty** there, whoev
 ## The login
 
 A run gets its login only from the variables `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` of whoever starts the runner, because a login in a home is hidden from it. `claude setup-token` makes such
-a token. `run` starts nothing if Claude Code finds no login inside. An agent can read the variable in its shell, so use a token that you can revoke afterwards.
+a token. `sudo` drops these variables: use `sudo --preserve-env=CLAUDE_CODE_OAUTH_TOKEN`, or a shell of root. `run` starts nothing if Claude Code finds no login inside. An agent can read the variable in its shell, so use a token that you can revoke afterwards.
 
 ## With a model, paid
 
@@ -94,7 +95,8 @@ the set-up has no earlier figure at all. The smoke stage replaces the guess: gra
 ## Cloud or your own computer
 
 - **Cloud: everything can run there.** Isolation, installs, grading and the login were checked in a cloud session. Its container disappears when the session ends or is idle, so run `main`
-  in parts and save `/srv/arena/runs` in between. 24 hours of agent time in one session is a risk.
+  in parts and save **both** `/srv/arena/runs` and `/srv/arena/ready` in between, and `/srv/arena/harmless.json` if there is one. `ready` holds the set-ups of the frameworks: without it `main` does not start, and `run setup` has nothing left to do, because its runs are there.
+  On a new computer put both back, then run `install`. The kit and Claude Code must be the ones that the stage began with. 24 hours of agent time in one session is a risk.
 - **Your computer is only needed** if you want the runs on your own plan or without such breaks. It must be Linux, or a Linux virtual machine; plain macOS or Windows has not the isolation that hides the checks.
   An empty home has no login, so set `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) in the shell. Never write it into a file here.
 
