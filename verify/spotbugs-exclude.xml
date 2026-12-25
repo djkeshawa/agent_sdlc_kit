@@ -30,9 +30,10 @@
   <Match><Class name="sdlc.check.Change"/><Field name="wholeRead"/><Bug code="MS"/></Match>
 
   <!-- ENV: the guard reads $HOME as the shell expands it in a command, which can differ from Java's
-       user.home (a container with HOME=/tmp); it reads both. The self test asks the same. -->
+       user.home (a container with HOME=/tmp); it reads both. The self tests ask the same. -->
   <Match><Class name="sdlc.guard.WriteRules"/><Method name="homeSettings"/><Bug code="ENV"/></Match>
   <Match><Class name="sdlc.selftest.JavaGuardTests"/><Method name="run"/><Bug code="ENV"/></Match>
+  <Match><Class name="sdlc.selftest.MustPassTests"/><Bug code="ENV"/></Match>
 
   <!-- The self tests keep the last exit code in a static field and run on one thread. -->
   <Match><Package name="sdlc.selftest"/><Bug code="AT"/></Match>
