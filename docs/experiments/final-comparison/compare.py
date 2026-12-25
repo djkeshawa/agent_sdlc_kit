@@ -505,6 +505,15 @@ def look():
     return r.stdout.splitlines() + ([r.stderr[-1500:]] if r.returncode else [])
 
 
+def signed_in():
+    """Whether Claude Code finds a login inside a run. It asks no model. The covers hide a login that stands in a home."""
+    where = ROOT / "login"
+    shutil.rmtree(where, ignore_errors=True)
+    for d in ("home", "tmp", "app"):
+        (where / d).mkdir(parents=True)
+    return sh(inside(where, None, ["claude", "auth", "status"]), env=clean_env("/work/home", login=True), ok=False, timeout=60).returncode == 0
+
+
 KINDS = {"outside": "from outside", "own": "of the agent itself", "unknown": "IN NEITHER LIST, a person must decide (README.md)"}
 
 
@@ -828,6 +837,8 @@ def cmd_run(args):
     wrong = look()
     if wrong:
         raise SystemExit("nothing was started, because a run would not be cut off from this computer. See README.md, 'What a run can see':\n" + "\n".join(wrong))
+    if not signed_in():
+        raise SystemExit("nothing was started, because Claude Code has no login inside a run. See README.md, 'The login'")
     return 0 if work_off(jobs) else 1
 
 

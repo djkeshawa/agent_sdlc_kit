@@ -48,6 +48,11 @@ and its Git store, and the folder with the other runs are **empty** there, whoev
 
 **Not hidden:** an agent is root inside, so it could still read the raw disk device. The look finds checks by their names and in Git stores, not in an archive or under another name. The network is open too.
 
+## The login
+
+A run gets its login only from the variables `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` of whoever starts the runner, because a login in a home is hidden from it. `claude setup-token` makes such
+a token. `run` starts nothing if Claude Code finds no login inside. An agent can read the variable in its shell, so use a token that you can revoke afterwards.
+
 ## With a model, paid
 
 `run` prints how many runs are open and stops. It starts only with that exact number:
@@ -95,7 +100,8 @@ the set-up has no earlier figure at all. The smoke stage replaces the guess: gra
 
 ## Not proven yet
 
-- What a run can see was tested in a user namespace on one computer, not yet by a real root. `dry`, started as root, shows it.
+- What a run can see was tested in a user namespace on one computer and as root in one cloud container. Another computer shows it with `dry`.
+- Whether a login works for a model call. `run` asks only whether there is one.
 - No arm has run with a real model. The dry run shows that the program works, not that `/ticket-check` or a framework's command does what it should under `claude -p`. The smoke stage shows it.
 - Whether the tasks are hard enough. Only the pilot tells.
 - Whether the token count agrees with Claude Code's own in resumed sessions. A mismatch is marked in the results.
