@@ -398,9 +398,26 @@ public final class FileRules {
         return !parts[0].equals(".git") && dotGit(parts[0]) && Glob.any(g.cfg.list("paths.protected"), ".git" + (parts.length > 1 ? "/" + parts[1] : ""));
     }
 
+    /** Beside the project or in the home folder, and nothing hidden on the way. Beside comes first: a work tree of Claude Code lies in PROJECT/.claude/worktrees, a hidden place when seen from home. */
+    public static boolean openPlace(Path file, Path root, Path home) {
+        Path beside = root.getParent();
+        Path base = beside != null && beside.getNameCount() > 0 && file.startsWith(beside) ? beside : file.startsWith(home) ? home : null;
+        return base != null && java.util.stream.StreamSupport.stream(base.relativize(file).spliterator(), false).noneMatch(p -> p.toString().startsWith("."));
+    }
+
     // Locked, or a protected path of the settings.
     boolean listed(String rel, Locks.Snapshot locks) {
         return locks.isLocked(rel) || Glob.any(g.cfg.list("paths.protected"), rel) && !Glob.any(g.cfg.list("paths.agentWritable"), rel);
+    }
+
+    // For another reading of a path (y/.git after a cd, read from the root): the git folder of another repository counts only where there is one.
+    boolean mayBeProtected(String rel, Locks.Snapshot locks) {
+        if (!isProtected(rel, locks)) return false;
+        if (listed(rel, locks) || !otherGitSettings(rel)) return true;
+        String[] parts = rel.split("/");
+        int git = 0;
+        while (git < parts.length - 1 && !dotGit(parts[git])) git++;
+        return Files.exists(g.root.resolve(String.join("/", List.of(parts).subList(0, git + 1))), java.nio.file.LinkOption.NOFOLLOW_LINKS);
     }
 
     boolean otherRepository(String rel) {
