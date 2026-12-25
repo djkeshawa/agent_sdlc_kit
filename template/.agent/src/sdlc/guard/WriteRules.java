@@ -37,8 +37,8 @@ record WriteRules(Guard g, Set<String> inputFiles) {
     private static final Pattern UNKNOWN_VALUE = Pattern.compile("\\$\\{?([A-Za-z_]|[0-9@*])");
     // What a command writes, as its words say it. made: what the shell or the command itself makes (asked whether it lies outside
     // the repository). inFolder: the file a copy into a folder makes there, as {folder, file}. edited: the files sed -i or perl -i changes.
-    // blind: the folders a copy puts files into whose names the guard cannot see.
-    record Written(List<String> targets, List<String> made, List<String[]> inFolder, List<String> edited, List<String> blind) {}
+    // output: the files a program makes that is given their name (tar -cf FILE). blind: the folders a copy puts files into whose names the guard cannot see.
+    record Written(List<String> targets, List<String> made, List<String> output, List<String[]> inFolder, List<String> edited, List<String> blind) {}
 
     static boolean redirect(String word) {
         return word.endsWith(">") && REDIRECT.matcher(word).matches();
@@ -75,9 +75,10 @@ record WriteRules(Guard g, Set<String> inputFiles) {
         List<String> made = new ArrayList<>(targets);
         List<String[]> inFolder = new ArrayList<>();
         List<String> blind = new ArrayList<>();
-        List<String> written = new OutputRules(g, inputFiles).written(name, raw.subList(0, firstArg), args);
-        targets.addAll(written);
-        made.addAll(written);
+        OutputRules rules = new OutputRules(g, inputFiles);
+        List<String> output = rules.written(name, raw.subList(0, firstArg), args);
+        targets.addAll(output);
+        targets.addAll(rules.changed(name, args));
         boolean copy = copies(name);
         List<String> operands = copy || MAKERS.contains(name) ? operands(args) : List.of();
         if (WRITERS.contains(name)) args.stream().filter(a -> !a.startsWith("-")).forEach(targets::add);
@@ -141,7 +142,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
             }
             if (!given && !edited.isEmpty()) edited.remove(0);
         }
-        return new Written(targets, made, inFolder, edited, blind);
+        return new Written(targets, made, output, inFolder, edited, blind);
     }
 
     // echo x > "$1", cp a "$F": a file named by a variable the guard does not know ($1 of a function, a name the line does not
@@ -205,6 +206,12 @@ record WriteRules(Guard g, Set<String> inputFiles) {
         targets.addAll(output.removed(name, args));
         if (!w.edited().isEmpty() || inPlace(name, args)) args.stream().filter(a -> !a.startsWith("-")).forEach(targets::add);
         targets.replaceAll(ShellRules::expandHome);
+        Decision over = null;
+        for (String t : w.output()) {
+            Decision d = outside(t);
+            if (d != null && d.denied()) return d;
+            if (d != null) over = d;
+        }
         for (String t : made) {
             String to = ShellRules.expandHome(t);
             if (to.isBlank() || to.contains("$") || to.contains("`") || NO_FILE.contains(to.toLowerCase(java.util.Locale.ROOT)) || to.startsWith("/dev/fd/")) continue;
@@ -228,7 +235,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
                 hits.forEach(h -> expanded.add(h.toString()));
             }
         }
-        if (expanded.isEmpty()) return null;
+        if (expanded.isEmpty()) return over;
         Decision odd = g.files.oddName(expanded);
         if (odd != null) return odd;
         Locks.Snapshot locks = Locks.current(g.root);
@@ -260,7 +267,27 @@ record WriteRules(Guard g, Set<String> inputFiles) {
                 if (scope.denied()) return scope;
             }
         }
-        return carried(c);
+        Decision carried = carried(c);
+        return over == null ? carried : over.strictest(carried);
+    }
+
+    // tar -czf ../backup.tgz src, go build -o ~/go/bin/api: a new file beside the project or in the home folder harms nothing. A hidden
+    // place (~/.bashrc, ../other/.git) and the system's folders are refused as with >, and a file that would be lost is asked about.
+    private Decision outside(String word) {
+        String to = ShellRules.expandHome(word);
+        List<String> rels = g.files.writeTargets(to);
+        if (!rels.stream().allMatch(rel -> rel.startsWith("..") || Path.of(rel).isAbsolute()) || belowTemp(to) || NO_FILE.contains(to.toLowerCase(java.util.Locale.ROOT)) || to.startsWith("/dev/fd/")) return null;
+        Path home = Path.of(System.getProperty("user.home")), beside = g.root.getParent();
+        for (String rel : rels) {
+            Path file = g.root.resolve(rel).normalize(), base = file.startsWith(home) ? home : beside != null && beside.getNameCount() > 0 && file.startsWith(beside) ? beside : null;
+            if (base == null || java.util.stream.StreamSupport.stream(base.relativize(file).spliterator(), false).anyMatch(p -> p.toString().startsWith("."))) {
+                return Decision.deny("`" + SafeOut.oneLine(word) + "` is outside the repository. Write files in the project or in the session's scratch folder" + g.scratch.named() + ".");
+            }
+            if (Files.isRegularFile(file)) {
+                return Decision.ask("`" + SafeOut.oneLine(word) + "` is a file outside the repository, and this command replaces it. Approve only if nobody needs the old one.");
+            }
+        }
+        return null;
     }
 
     private static final Set<String> MOVERS = Set.of("mv", "move", "move-item", "mi", "rename-item", "ren", "rename");
