@@ -221,4 +221,5 @@
 # Values of the options of uv run and others, a build into an existing folder, tools behind pnpm and yarn, glued -oFILE, and very many programs in one line: 56 checks, 7680 here.
 # Git in its other spellings (GitSpellingTests), with 12 entries of the must-pass list: 222 checks, 7902 here.
 # git format-patch --output: 1 check, 7903 here.
-7903
+# Usual spellings of strace, prettier, uv run -m, bun x and others, and what a program writes outside the repository: 40 checks, 7943 here.
+7943
