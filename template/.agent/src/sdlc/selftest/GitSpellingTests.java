@@ -46,7 +46,7 @@ final class GitSpellingTests {
             "cd ../other && git switch -c feature/x && A=1 cd \"$OLDPWD\" && git commit -m x", "cd ../other && git switch -c feature/x && eval 'cd \"$OLDPWD\"' && git commit -m x",
             "cd ../other && git switch -c feature/x && pushd \"$OLDPWD\" && git commit -m x", "git switch -c feature/x && . docs/back.sh && git commit -m x",
             "git switch -c feature/x && /usr/bin/git switch main && git commit -m x", "git switch -c feature/x && /usr/lib/git-core/git-switch main && git commit -m x",
-            "git switch -c feature/x && git bisect reset main && git commit -m x", "git switch -c feature/x && git stash {branch,main} && git commit -m x", "git switch -c feature/x && GIT_DIR=../other/.git git commit -m x",
+            "git switch -c feature/x && git bisect reset main && git commit -m x", "git switch -c feature/x && gh pr checkout 5 && git commit -m x", "git switch -c feature/x && gh issue develop 5 --checkout && git commit -m x", "git switch -c feature/x && git stash {branch,main} && git commit -m x", "git switch -c feature/x && GIT_DIR=../other/.git git commit -m x",
             "git switch -c feature/x && env -C ../other git commit -m x", "git switch -c feature/x && git rebase main main && git commit -m x", "git checkout notes && git commit -m x",
             "git switch -c feature/x && git stash branch main && git commit -m x", "git switch -c feature/x && bash -c 'git commit -m x'", "git switch -c feature/x && git -c alias.b='switch main' b && git commit -m x",
             "git switch -c feature/x && git push origin main", "git switch -c feature/x && git commit --no-verify -m x");

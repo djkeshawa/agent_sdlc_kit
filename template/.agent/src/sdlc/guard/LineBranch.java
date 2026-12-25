@@ -50,7 +50,8 @@ final class LineBranch {
 
     private static boolean moves(List<String> words) {
         String first = words.stream().filter(w -> !w.contains("=") && !Set.of("command", "builtin", "time").contains(w)).findFirst().orElse("");
-        return first.equals(".") || words.stream().anyMatch(w -> MOVES.contains(w.toLowerCase(java.util.Locale.ROOT)) || GIT.matcher(w).find());
+        boolean gh = words.contains("gh") && (words.contains("checkout") || words.contains("co") || words.contains("issue") && words.contains("develop"));
+        return gh || first.equals(".") || words.stream().anyMatch(w -> MOVES.contains(w.toLowerCase(java.util.Locale.ROOT)) || GIT.matcher(w).find());
     }
 
     private static boolean stays(List<String> words, String sub) {
