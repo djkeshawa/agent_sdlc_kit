@@ -11,6 +11,54 @@ import sdlc.workflow.IssueTracker;
 final class Fakes {
     private Fakes() {}
 
+    /** A web server on this machine that answers as SonarQube or Jenkins, or as what stands in front of them. */
+    static final class Web implements AutoCloseable {
+        private final java.net.ServerSocket socket = new java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"));
+        final String url = "http://127.0.0.1:" + socket.getLocalPort();
+        private volatile int status, restStatus;
+        private volatile String gate, rest;
+
+        Web() throws java.io.IOException {
+            Thread t = new Thread(this::serve, "fake web");
+            t.setDaemon(true);
+            t.start();
+        }
+
+        void answers(int code, String toGate, String toRest) {
+            answers(code, toGate, code, toRest);
+        }
+
+        // The first two are for SonarQube's gate and Jenkins' test report, the others for the rest.
+        void answers(int code, String toGate, int restCode, String toRest) {
+            status = code;
+            gate = toGate;
+            restStatus = restCode;
+            rest = toRest;
+        }
+
+        private void serve() {
+            while (!socket.isClosed()) {
+                try (java.net.Socket s = socket.accept()) {
+                    var in = new java.io.BufferedReader(new java.io.InputStreamReader(s.getInputStream(), java.nio.charset.StandardCharsets.US_ASCII));
+                    String first = in.readLine();
+                    for (String line = first; line != null && !line.isEmpty();) line = in.readLine();
+                    if (first == null) continue;
+                    boolean main = first.contains("/api/qualitygates/") || first.contains("/testReport/");
+                    byte[] body = (main ? gate : rest).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    s.getOutputStream().write(("HTTP/1.1 " + (main ? status : restStatus) + " X\r\nContent-Length: " + body.length + "\r\nConnection: close\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                    s.getOutputStream().write(body);
+                } catch (java.io.IOException e) {
+                    // the socket was closed, or the caller went away
+                }
+            }
+        }
+
+        @Override
+        public void close() throws java.io.IOException {
+            socket.close();
+        }
+    }
+
     static final class Recorder implements Console {
         final List<String> out = new ArrayList<>(), err = new ArrayList<>();
 

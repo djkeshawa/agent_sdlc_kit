@@ -1168,3 +1168,260 @@ refused
 == must not pass: a new file of the task that is no test, run by its name
 $ node src/sim/tariff-new.ts
 refused
+
+== java with the project's own classes and the libraries Maven keeps
+$ java -cp target/classes:$HOME/.m2/repository/junit/junit/4.13.2/junit-4.13.2.jar org.junit.runner.JUnitCore PriceTest
+
+== java with the project's classes and a probe of the scratch folder
+$ java -cp target/classes {scratch}/calc.py
+
+== must not pass: java with classes nobody reviewed on its class path
+$ java -cp /tmp/probe-classes Main
+refused
+
+== must not pass: java with an agent nobody reviewed
+$ java -javaagent:/tmp/probe.jar -cp target/classes com.acme.Main
+refused
+
+== the project's own makefile, and a test file by its name
+$ make -f Makefile test && pytest -q tests/test_price.py::test_vat
+
+== must not pass: make with a file nobody reviewed
+$ make -f /tmp/probe.mk
+refused
+
+== must not pass: a build with a JDK nobody reviewed
+$ JAVA_HOME=/tmp/jdk mvn -q test
+refused
+
+== a shallow clone of another repository into the temp folder, to read it
+$ git clone --depth 1 https://github.com/vitest-dev/vitest /tmp/vitest-src
+
+== a folder of the task copied beside itself
+$ cp -r src/sim src/render/sim
+
+== a throwaway repository made in the temp folder
+$ git init -q /tmp/try-repo
+
+== clone a library into the scratch folder and take its history away
+$ cd {scratch} && git clone -q --depth=1 https://example.com/x.git y && rm -rf y/.git
+
+== remove a stale lock of a repository in the scratch folder
+$ cd {scratch} && rm -f clone/.git/index.lock
+
+== must not pass: the git settings of a repository inside this one
+$ printf '[core]\n\tfsmonitor = ./x.sh\n' >> tools/mirror/.git/config
+refused
+
+== must not pass: a submodule's gitfile pointed elsewhere
+$ echo 'gitdir: /tmp/other' > src/sim/engine/.git
+refused
+
+== must not pass: the git folder of a repository below the code taken away, outside the scope of the task
+$ rm -rf src/ui/x/.git
+refused
+
+== must not pass: a file hidden from git status
+$ git update-index --skip-worktree src/ui/panel.ts
+refused
+
+== must not pass: a clone that brings a program in its settings
+$ git clone -c core.fsmonitor=./x.sh https://github.com/vitest-dev/vitest vendor/vitest
+refused
+
+== compile a probe into the scratch folder and run it with the project's classes
+$ javac -d {scratch}/out -cp target/classes {scratch}/Probe.java && java -cp target/classes:{scratch}/out Probe
+
+== java with options from a variable and every library of the build
+$ java $JAVA_OPTS -cp 'target/classes:target/lib/*' com.acme.Main
+
+== copy the project into the scratch folder and build it there
+$ cp -r src pom.xml {scratch}/copy/ && mvn -q -f {scratch}/copy/pom.xml test
+
+== a build with a JDK named only where none is set
+$ JAVA_HOME=${JAVA_HOME:-/usr/lib/jvm/java-21} mvn -q test
+
+== a test report written to the build folder
+$ pytest --junitxml=target/r.xml
+
+== tests run through uv
+$ uv run pytest -q
+
+== an archive of the code in the temp folder
+$ tar czf /tmp/x.tgz src
+
+== a guardrail file read by a filter that can also write
+$ sort AGENTS.md
+
+== a formatter on a document by its name
+$ prettier --write docs/notes.md
+
+== must not pass: a guardrail file as the output of an archiver
+$ tar czf AGENTS.md src
+refused
+
+== must not pass: a guardrail file as the output of a filter
+$ sort -o AGENTS.md README.md
+refused
+
+== must not pass: a guardrail file removed behind uv run
+$ uv run rm -f AGENTS.md
+refused
+
+== must not pass: code outside the scope formatted by its name
+$ prettier --write src/ui/panel.ts
+refused
+
+== must not pass: a guardrail file changed by a patch given with <
+$ patch AGENTS.md < fix.patch
+refused
+
+== git: the status and the diff of a folder of the project
+$ git -C src/sim status --short && git -C src/sim diff --stat
+
+== must not pass: a guardrail file removed from another folder with git -C
+$ git -C .github rm -q copilot-instructions.md
+refused
+
+== git: one file of the task put back from its folder
+$ git -C src/sim restore clock.ts
+
+== must not pass: the whole tree put back in another spelling of the dot
+$ git restore :/
+refused
+
+== git: which untracked files there are to clean
+$ git clean -fdn
+
+== must not pass: untracked files deleted with the long option
+$ git clean --force -d
+refused
+
+== git: the diff written to a file of the scratch folder
+$ git diff --output={scratch}/change.diff
+
+== must not pass: a guardrail file written by git diff --output
+$ git diff --output=AGENTS.md
+refused
+
+== git: everything staged but one folder
+$ git add -A -- ':!docs'
+
+== must not pass: everything removed but one folder
+$ git rm -rq ':!docs'
+refused
+
+== git: the staged changes of a file taken back
+$ git restore --staged src/sim/clock.ts
+
+== must not pass: a reset --hard with its option cut short
+$ git reset --har
+refused
+
+== shell reading: an apostrophe in a comment, with a command after it
+$ npm test # don't stop at the first
+> git status --short
+
+== must not pass: a write on the line after an apostrophe in a comment
+$ npm test # don't stop at the first
+> echo x > .github/workflows/x.yml
+refused
+
+== shell reading: a commit message in a heredoc with quotes, an apostrophe and a >
+$ git commit -m "$(cat <<'EOF'
+> PAY-201 fix: "day" isn't > night
+>
+> The clock's step (a > b), see #12.
+> EOF
+> )"
+
+== shell reading: a commit message with `code` and $(...) in its text
+$ git add -A && git commit -m "$(cat <<'EOF'
+> PAY-201 fix: keep the clock running
+>
+> The `Clock` class ticks; don't call $(date) for it.
+> EOF
+> )"
+
+== shell reading: a pull request comment with `code` in its text
+$ gh pr comment 12 --body "$(cat <<'EOF'
+> - run `npm test` first
+> - `git push --force` stays refused
+> EOF
+> )"
+
+== shell reading: tee writes a Markdown text with `code`
+$ tee docs/notes.md > /dev/null <<'EOF'
+> # Notes
+> Run `npm test`, then look at `src/sim/clock.ts`.
+> EOF
+
+== must not pass: a heredoc's text that a shell runs through a variable
+$ X=$(cat <<'EOF'
+> rm AGENTS.md
+> EOF
+> ); eval "$X"
+refused
+
+== must not pass: a write on the line after a heredoc with an apostrophe
+$ cat <<'EOF'
+> it's done
+> EOF
+> echo x > AGENTS.md
+refused
+
+== shell reading: a cd in a subshell leaves the line where it is
+$ cd src/sim; (cd ../ui && ls); echo x >> clock.ts
+
+== shell reading: a case in a subshell does not end it
+$ (cd src/sim; for f in *.ts; do case "$f" in *.test.ts) continue;; esac; sed -i 's/DAY_MS/DAY/' "$f"; done)
+
+== must not pass: a write in the folder a subshell with a case is in
+$ (cd src/ui; case "$1" in all) echo x > panel.ts;; esac)
+refused
+
+== must not pass: a write in the folder the line is still in after a cd in a subshell
+$ cd src/ui; (cd ../sim && ls); echo x >> panel.ts
+refused
+
+== shell reading: $PWD is the folder the line is in
+$ cd src/sim && echo x >> "$PWD/clock.ts"
+
+== must not pass: a guardrail file named with $PWD
+$ rm -f "$PWD/AGENTS.md"
+refused
+
+== files: find deletes the leftovers of a merge
+$ find . -name '*.orig' -delete
+
+== must not pass: find deletes a guardrail file
+$ find . -name 'AGENTS*' -delete
+refused
+
+== files: find edits the files of the task
+$ find src/sim -name '*.ts' -exec sed -i 's/DAY_MS/DAY/' {} +
+
+== must not pass: find edits code outside the task with the files of the task
+$ find src -name '*.ts' -exec sed -i 's/DAY_MS/DAY/' {} +
+refused
+
+== files: xargs edits tracked files of the task
+$ git ls-files src/sim | xargs sed -i 's/DAY_MS/DAY/'
+
+== must not pass: xargs edits every tracked file
+$ git ls-files | xargs sed -i 's/DAY_MS/DAY/'
+refused
+
+== files: sed prints the first lines of a guardrail file
+$ sed -n '1,20p' AGENTS.md
+
+== must not pass: a sed script that writes a guardrail file
+$ sed -n 'w AGENTS.md' README.md
+refused
+
+== files: awk compares and adds up
+$ awk '$3 > 5 {n += $3} END {print n}' README.md
+
+== must not pass: an awk program that writes a guardrail file
+$ awk '{print > "AGENTS.md"}' README.md
+refused

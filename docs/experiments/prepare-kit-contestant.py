@@ -116,8 +116,6 @@ def main():
         ("searchSpaces: [PROD, ARCH, QE, PAYDEV, ORDERSDEV]", f"searchSpaces: [{space}]"),
         ('space: QE\n      parentId: ""', f'space: {space}\n      parentId: "{parent}"'),
         ('space: PAYDEV\n      parentId: ""', f'space: {space}\n      parentId: "{parent}"'),
-        ("url: https://jenkins.yourcompany.com", 'url: ""'),
-        ("url: https://sonar.yourcompany.com", 'url: ""'),
         ("projectKey: com.yourcompany:payments-service", 'projectKey: ""'),
         ("botAccounts: []", f'botAccounts: ["{bot}"]'),
         ("tools: [copilot]", "tools: [claude]"),

@@ -7,8 +7,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 public final class Folders {
+    private static final char PRIVATE = 0xE000;
     private final Path root;
     private final Path start;
     private Path cd;
@@ -25,6 +27,29 @@ public final class Folders {
 
     Path resolve(String word) {
         return base().resolve(word.replace('\\', '/'));
+    }
+
+    // The path of a word that this system may have no path for: Windows takes no * < > | ? " in a name and no space at its end. No file
+    // has such a name, so a name that no file has either stands for it, and the check goes on.
+    Path standIn(String word) {
+        try {
+            return resolve(word);
+        } catch (java.nio.file.InvalidPathException e) {
+            return resolve(valid(word));
+        }
+    }
+
+    private static final Pattern NO_NAME = Pattern.compile("[\\x00-\\x1f<>\"|?*]|(?<!^[A-Za-z]):| (?= *(?:[/\\\\]|$))");
+
+    // Each sign Windows refuses becomes a letter of Unicode's private area, and `typed` gives it back.
+    public static String valid(String word) {
+        return NO_NAME.matcher(word).replaceAll(m -> String.valueOf((char) (PRIVATE + m.group().charAt(0))));
+    }
+
+    public static String typed(String valid) {
+        StringBuilder out = new StringBuilder();
+        for (char c : valid.toCharArray()) out.append(c >= PRIVATE && c < PRIVATE + 128 ? (char) (c - PRIVATE) : c);
+        return out.toString();
     }
 
     static Path existing(Path path) {

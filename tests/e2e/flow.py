@@ -147,7 +147,7 @@ yml = (PROJ / ".agent/sdlc.yml").read_text()
 base = "http://127.0.0.1:%s" % PORT
 for old, new in [("url: https://yourcompany.atlassian.net\n", "url: %s\n" % base), ("projectKeys: [PAY]", "projectKeys: [PAY]"),
                  ("url: https://yourcompany.atlassian.net/wiki", "url: %s/wiki" % base),
-                 ("url: https://jenkins.yourcompany.com", "url: %s" % base), ("url: https://sonar.yourcompany.com", "url: %s" % base),
+                 ("  jenkins:\n    url: \"\"", "  jenkins:\n    url: %s" % base), ("  sonar:\n    url: \"\"", "  sonar:\n    url: %s" % base),
                  ("projectKey: com.yourcompany:payments-service", "projectKey: acme:payments"),
                  ("    testDesign: []\n    lld: []\n    solution: []\n  botAccounts: []", "    testDesign: [qe-lead-1]\n    lld: [tech-lead-1]\n    solution: [architect-1]\n  botAccounts: [bot-1]"),
                  ("tools: [copilot] ", "tools: [copilot, claude, codex]"), ("pollSeconds: 30", "pollSeconds: 10"),
@@ -601,6 +601,51 @@ check("after gh pr create: the hook names the open PR and each ticket it moved",
       and all(k + " -> In Review" in out for k in ("PAY-100", T1, T2)) and "linked PR #1" in out, out)
 out = hook("run_in_terminal", {"command": 'gh pr create --base develop --title "PAY-100: Refunds for paid orders"'}, event="post-tool-use")
 check("gh pr create again: the hook says Jira was already up to date", "Pull request #1 is open. Jira was already up to date." in out and "->" not in out, out)
+
+# ci failures says GREEN only of checks that were reported, have all ended and did not fail, with SonarQube's gate read
+for what, ci, code_wanted, said in (("no check at all", {"round": 0}, 2, "RESULT: NOT KNOWN - no check is reported on PR #1"),
+                                    ("two checks open", {"round": 2, "open": 2}, 2, "RESULT: NOT KNOWN - 2 of 4 check(s) have not ended"),
+                                    ("a failed check and one open", {"round": 1, "open": 1}, 1, "then push. 1 check(s) have not ended yet"),
+                                    ("no analysis in SonarQube", {"round": 2, "gate": ""}, 2, "RESULT: NOT KNOWN - no check failed, but"),
+                                    ("a login page in front of SonarQube", {"round": 2, "gate": "html"}, 2, "RESULT: NOT KNOWN - no check failed, but"),
+                                    ("a failed check, with a login page in front of SonarQube,", {"round": 1, "gate": "html"}, 1, "RESULT: FAILED"),
+                                    ("a failed check, with a login page in front of Jenkins' test report,", {"round": 1, "report": "html"}, 1, "(Jenkins test report: ci.jenkins.url"),
+                                    ("a SonarQube gate with no result", {"round": 2, "gate": "NONE"}, 2, "RESULT: NOT KNOWN - no check failed, but")):
+    admin("/__admin/ci", ci)
+    code, out = sdlc("ci", "failures")
+    check("ci failures: %s is not green" % what, code == code_wanted and "GREEN" not in out and said in out, out)
+code, out = sdlc("ci", "wait")
+check("ci wait: a SonarQube gate with no result is not green, and no round", code == 2 and "GREEN" not in out and not (PROJ / ".sdlc/PAY-100/inbox/ci-round-1.md").exists(), out)
+admin("/__admin/ci", {"round": 2})
+code, out = sdlc("ci", "failures")
+check("ci failures: green once every check has passed", code == 0 and "RESULT: GREEN" in out, out)
+ENV["FAKE_GH_HEAD"] = "0123456789" * 4
+code, out = sdlc("ci", "failures")
+code2, out2 = sdlc("ci", "wait")
+check("ci failures and ci wait: green checks of another commit than the local HEAD are not green, and no round", code == code2 == 2 and "GREEN" not in out + out2
+      and all("the checks are of commit 0123456, not of your local HEAD" in o for o in (out, out2)) and not (PROJ / ".sdlc/PAY-100/inbox/ci-round-1.md").exists(), out + out2)
+for sub in ("failures", "wait"):
+    code, out = sdlc("ci", sub, "--pr", "1")
+    check("ci %s --pr: green checks of another commit than the local HEAD are not green, and that commit is named" % sub, code == 2 and "GREEN" not in out
+          and "# CI result for PR #1 at 0123456" in out and "the checks are of commit 0123456, not of your local HEAD" in out, out)
+ENV["FAKE_GH_HEAD"] = git("rev-parse", "HEAD")[1].strip() + "," + "0123456789" * 4
+admin("/__admin/ci", {"round": 2})
+code, out = sdlc("ci", "wait")
+check("ci wait: a push during the wait is not green for the commit before it, and no round", code == 2 and "GREEN" not in out and "PR #1 has moved to commit 0123456 during the wait" in out
+      and "the checks are of commit 0123456, not of your local HEAD" in out and not (PROJ / ".sdlc/PAY-100/inbox/ci-round-1.md").exists(), out)
+del ENV["FAKE_GH_HEAD"]
+code, out = sdlc("ci", "failures", "--pr", "9")
+check("ci failures --pr: a number without a pull request is told in the words of gh", code == 3 and "Could not resolve to a PullRequest with the number of 9" in out and "RESULT" not in out, out)
+ENV["FAKE_GH_LOGGED_OUT"] = "1"
+for sub in ("failures", "wait"):
+    code, out = sdlc("ci", sub)
+    check("ci %s: a gh that is not logged in is named, not a missing pull request" % sub, code == 3 and "gh auth login" in out and "no pull request" not in out and "GREEN" not in out, out)
+del ENV["FAKE_GH_LOGGED_OUT"]
+git("switch", "-q", "-c", "feature/PAY-100-none")
+code, out = sdlc("ci", "failures")
+check("ci failures: a branch without a pull request is told so", code == 3 and "no pull request for branch feature/PAY-100-none" in out, out)
+git("switch", "-q", "feature/PAY-100-refunds")
+git("branch", "-q", "-D", "feature/PAY-100-none")
 
 admin("/__admin/ci", {"round": 1})
 code, out = sdlc("ci", "wait", "--pr", "1")

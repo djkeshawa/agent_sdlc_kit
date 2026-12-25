@@ -618,18 +618,311 @@ final class RoundTests {
         Fakes.Tracker jira = new Fakes.Tracker();
         List<Ci.Check> red = List.of(new Ci.Check("build", "fail", "", "compile error"));
         List<Ci.Check> green = List.of(new Ci.Check("build", "pass", "", ""));
-        String out = capture(() -> Ci.digest(jira, "1", red, true));
+        var proxy = sdlc.util.Http.proxy;
+        sdlc.util.Http.proxy = () -> ""; // the shell's proxy is not asked for an address of this machine
+        try {
+            notKnown(jira, red.get(0), green.get(0));
+            sonar(jira, red, green);
+            jenkins(repo, jira);
+        } finally {
+            sdlc.util.Http.proxy = proxy;
+        }
+        String out = capture(() -> Ci.digest(jira, ofHead(), red, true));
         check("rounds: a failed CI round is recorded", code == 1 && ciRounds().size() == 1 && out.contains("CI round 1"));
-        out = capture(() -> Ci.digest(jira, "1", red, true));
+        out = capture(() -> Ci.digest(jira, ofHead(), red, true));
         check("rounds: a second failed CI round for the same commit is not recorded", code == 1 && out.contains("Not recorded: CI round 1 was already recorded for this commit"));
         check("rounds: a duplicate failed CI round does not use up a round", ciRounds().size() == 1 && failed(ciRounds(), "result", "failed") == 1
                 && !Files.exists(Work.storyDir(STORY).resolve("inbox/ci-round-2.md")));
-        out = capture(() -> Ci.digest(jira, "1", green, true));
+        out = capture(() -> Ci.digest(jira, ofHead(), green, true));
         check("rounds: a green CI round for the same commit (a re-run) is recorded", code == 0 && ciRounds().size() == 2);
         write(repo, "src/A.java", "class A { int fixed; int again; int qa; int ci; }\n");
         commit(repo, "fix(PROJ-8): ci fix");
-        out = capture(() -> Ci.digest(jira, "1", red, true));
+        out = capture(() -> Ci.digest(jira, ofHead(), red, true));
         check("rounds: a failed CI round for a new commit is recorded", code == 1 && ciRounds().size() == 3 && failed(ciRounds(), "result", "failed") == 2);
+        String pushed = head(repo);
+        write(repo, "src/A.java", "class A { int fixed; int again; int qa; int ci; int more; }\n");
+        commit(repo, "fix(PROJ-8): not pushed yet");
+        out = capture(() -> Ci.digest(jira, new Ci.Pr("1", pushed), red, true));
+        check("rounds: a failed CI round of the pushed commit is a duplicate of its own round, whatever the local HEAD is: " + out, code == 1 && ciRounds().size() == 3 && out.contains("already recorded for this commit (" + pushed.substring(0, 7) + ")"));
+        String other = "0123456789012345678901234567890123456789";
+        out = capture(() -> Ci.digest(jira, new Ci.Pr("1", other), red, true));
+        Map<String, Object> last = Json.obj(ciRounds().get(ciRounds().size() - 1));
+        check("rounds: a failed CI round is stored under the commit its checks are of: " + last, code == 1 && ciRounds().size() == 4 && other.equals(last.get("commitId")) && "0123456".equals(last.get("commit"))
+                && out.startsWith("# CI result for PR #1 at 0123456\n") && Store.readLog("mistakes").stream().anyMatch(m -> "ci".equals(m.get("source")) && "0123456".equals(m.get("commit"))));
+        out = capture(() -> Ci.digest(jira, new Ci.Pr("1", head(repo)), red, true));
+        check("rounds: a real failure of the local commit is recorded after it", code == 1 && ciRounds().size() == 5 && head(repo).equals(Json.obj(ciRounds().get(4)).get("commitId")));
+        moved(jira, head(repo));
+        unknownHead(jira, head(repo));
+        holdout();
+    }
+
+    private static Ci.Pr ofHead() {
+        return new Ci.Pr("1", sdlc.core.Git.head());
+    }
+
+    // gh as a pull request answers it: the heads and the results of its one check, one after the other; the last of each stays.
+    // A head of "" is an answer without headRefOid, one of "!" a gh that fails.
+    private static final class Host implements Ci.Gh {
+        final java.util.Deque<String> heads, results;
+        final List<String> asked = new java.util.ArrayList<>();
+
+        Host(List<String> heads, String... results) {
+            this.heads = new java.util.ArrayDeque<>(heads);
+            this.results = new java.util.ArrayDeque<>(List.of(results));
+        }
+
+        @Override
+        public Proc run(String... args) {
+            asked.add(String.join(" ", args));
+            boolean view = args[1].equals("view");
+            var next = view ? heads : results;
+            String now = next.size() > 1 ? next.poll() : next.peek();
+            if (now.equals("!")) return new Proc(1, "", "GraphQL: Could not resolve to a PullRequest with the number of 9. (repository.pullRequest)");
+            return new Proc(0, !view ? "[{\"name\":\"build\",\"bucket\":\"" + now + "\",\"link\":\"\",\"description\":\"\"}]"
+                    : now.isEmpty() ? "{\"number\":1}" : "{\"number\":1,\"headRefOid\":\"" + now + "\"}", "");
+        }
+    }
+
+    private static final Map<String, String> CURRENT = Map.of();
+
+    private static String wait(Fakes.Tracker jira, Map<String, String> opt, Ci.Gh gh) {
+        return capture(() -> {
+            try {
+                return Ci.waitFor(jira, opt, gh, 1);
+            } catch (sdlc.core.UsageException e) {
+                System.out.println("USAGE " + e.getMessage());
+                return 3;
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+    }
+
+    private static String failures(Fakes.Tracker jira, Map<String, String> opt, Ci.Gh gh) {
+        return capture(() -> {
+            try {
+                return Ci.failures(jira, opt, gh);
+            } catch (sdlc.core.UsageException e) {
+                System.out.println("USAGE " + e.getMessage());
+                return 3;
+            }
+        });
+    }
+
+    // A push while the checks are read: they are of one commit only when the head before and after them is the same.
+    private static void moved(Fakes.Tracker jira, String local) {
+        String first = "1111111111111111111111111111111111111111", next = "2222222222222222222222222222222222222222";
+        int rounds = ciRounds().size();
+        String out = wait(jira, CURRENT, new Host(List.of(local, next), "pass"));
+        check("ci wait: a push during the wait is no GREEN for the commit before it: " + out, code == 2 && !out.contains("GREEN") && out.contains("PR #1 has moved to commit 2222222")
+                && out.contains("RESULT: NOT KNOWN - the checks are of commit 2222222, not of your local HEAD") && ciRounds().size() == rounds);
+        Host host = new Host(List.of(local, next), "pass", "pending", "pass");
+        out = wait(jira, CURRENT, host);
+        check("ci wait: it goes on waiting for the checks of the new commit: " + host.asked, code == 2 && host.asked.stream().filter(a -> a.startsWith("pr checks")).count() == 3
+                && out.split("has moved to commit", -1).length == 2);
+        host = new Host(List.of(local, next), "fail");
+        out = wait(jira, CURRENT, host);
+        check("rounds: a check that failed is filed under the commit pushed during the wait: " + out, code == 1 && ciRounds().size() == rounds + 1 && next.equals(Json.obj(ciRounds().get(rounds)).get("commitId"))
+                && out.contains("# CI result for PR #1 at 2222222\n"));
+        out = wait(jira, CURRENT, host);
+        check("rounds: a second ci wait files that failure no second time", code == 1 && ciRounds().size() == rounds + 1 && out.contains("already recorded for this commit (2222222)"));
+        out = wait(jira, CURRENT, new Host(List.of(first, local), "pass"));
+        check("ci wait: a push of the local HEAD during the wait is GREEN when its own checks passed: " + out, code == 0 && out.contains("PR #1 has moved to commit " + local.substring(0, 7)) && out.contains("RESULT: GREEN")
+                && local.equals(Json.obj(ciRounds().get(rounds + 1)).get("commitId")));
+        for (String result : List.of("pass", "fail")) {
+            out = wait(jira, CURRENT, new Host(List.of(local, "!"), result));
+            check("ci wait: a gh that fails after the checks is no result: " + out, code == 3 && !out.contains("RESULT:") && out.contains("gh pr view failed: GraphQL") && ciRounds().size() == rounds + 2);
+        }
+        Config saved = Ctx.cfg;
+        Ctx.cfg = Config.parse("stack: java-maven\nci:\n  waitMinutes: 0\n");
+        host = new Host(List.of(local, next, first, next, first, next), "pass");
+        try {
+            out = wait(jira, CURRENT, host);
+        } finally {
+            Ctx.cfg = saved;
+        }
+        check("ci wait: a push gives no new time limit: " + out, code == 2 && !out.contains("RESULT:") && out.contains("the wait limit (ci.waitMinutes)") && host.asked.size() <= 8 && ciRounds().size() == rounds + 2);
+
+        for (String result : List.of("pass", "fail")) {
+            out = failures(jira, CURRENT, new Host(List.of(local, next, first), result));
+            check("ci failures: a pull request that moves twice has no result: " + out, code == 2 && !out.contains("GREEN") && !out.contains("FAILED") && out.contains("RESULT: NOT KNOWN - PR #1 moved")
+                    && out.contains("java .agent/Sdlc.java ci wait"));
+        }
+        host = new Host(List.of(first, local), "fail", "pass");
+        out = failures(jira, CURRENT, host);
+        check("ci failures: after one push the checks are read once more: " + host.asked, code == 0 && out.contains("RESULT: GREEN") && host.asked.size() == 5);
+        out = failures(jira, CURRENT, new Host(List.of(local, "!"), "pass"));
+        check("ci failures: a gh that fails after the checks is no result", code == 3 && !out.contains("RESULT:"));
+
+        for (boolean wait : new boolean[] {false, true}) {
+            String how = wait ? "ci wait --pr" : "ci failures --pr";
+            Map<String, String> nine = Map.of("pr", "9");
+            host = new Host(List.of(next), "pass");
+            out = wait ? wait(jira, nine, host) : failures(jira, nine, host);
+            check(how + ": checks of another commit than the local HEAD are not green, and that commit is named: " + out, code == 2 && !out.contains("GREEN") && out.contains(" at 2222222\n")
+                    && out.contains("RESULT: NOT KNOWN - the checks are of commit 2222222, not of your local HEAD") && host.asked.get(0).equals("pr view 9 --json number,headRefOid"));
+            host = new Host(List.of(local), "pass");
+            out = wait ? wait(jira, nine, host) : failures(jira, nine, host);
+            check(how + ": checks of the local HEAD are green", code == 0 && out.contains("RESULT: GREEN"));
+            host = new Host(List.of("!"), "pass");
+            out = wait ? wait(jira, nine, host) : failures(jira, nine, host);
+            check(how + ": no such pull request is said in the words of gh: " + out, code == 3 && !out.contains("RESULT:") && out.contains("gh pr view failed: GraphQL: Could not resolve to a PullRequest with the number of 9."));
+        }
+    }
+
+    // An answer of gh without headRefOid: nothing says which commit the checks are of.
+    private static void unknownHead(Fakes.Tracker jira, String local) {
+        int rounds = ciRounds().size();
+        for (Map<String, String> opt : List.of(CURRENT, Map.of("pr", "9"))) {
+            for (boolean wait : new boolean[] {false, true}) {
+                Host pass = new Host(List.of(""), "pass"), fail = new Host(List.of(""), "fail"), gone = new Host(List.of(local, ""), "pass");
+                String out = wait ? wait(jira, opt, pass) : failures(jira, opt, pass), how = (wait ? "ci wait " : "ci failures ") + opt;
+                check(how + ": checks of a commit that gh does not name are not green: " + out, code == 2 && !out.contains("GREEN") && out.contains("RESULT: NOT KNOWN - gh does not say which commit"));
+                out = wait ? wait(jira, opt, gone) : failures(jira, opt, gone);
+                check(how + ": nor when gh names it only before the checks: " + out, code == 2 && !out.contains("GREEN") && out.contains("RESULT: NOT KNOWN - gh does not say which commit"));
+                out = wait ? wait(jira, opt, fail) : failures(jira, opt, fail);
+                check(how + ": a failed check stays FAILED, with no commit named: " + out, code == 1 && out.contains("RESULT: FAILED") && out.contains(" at an unknown commit\n") && wait == out.contains("(Not recorded: "));
+            }
+        }
+        check("rounds: a result of an unknown commit is no CI round", ciRounds().size() == rounds);
+    }
+
+    private static void holdout() {
+        Config saved = Ctx.cfg;
+        var none = new sdlc.workflow.Workflow(null, null, new Fakes.Recorder());
+        try {
+            for (String[] c : new String[][] {{"https://jenkins.yourcompany.com", "https://jenkins.yourcompany.com/job/qe-holdout", "example"}, {"https://ci.x.com", "https://jenkins.yourcompany.com/job/qe-holdout", "example"},
+                    {"https://jenkins.yourcompany.com", "https://ci.x.com/job/qe-holdout", "example"}, {"https://ci.x.com", "https://other.x.com/job/qe-holdout", "must be on ci.jenkins.url"}}) {
+                Ctx.cfg = Config.parse("stack: java-maven\nci:\n  jenkins: {url: \"" + c[0] + "\"}\nholdout: {jenkinsJob: \"" + c[1] + "\"}\n");
+                String said = "";
+                try {
+                    none.holdout.status(STORY, "");
+                } catch (sdlc.core.UsageException e) {
+                    said = e.getMessage();
+                }
+                check("holdout: the refusal of " + c[1] + " beside " + c[0] + " names its cause: " + said, said.contains(c[2]) && said.contains("ci.jenkins.url"));
+            }
+        } finally {
+            Ctx.cfg = saved;
+        }
+    }
+
+    // GREEN is said only of checks that were reported, have all ended and did not fail; what is not known is neither green nor a failed round.
+    private static void notKnown(Fakes.Tracker jira, Ci.Check red, Ci.Check green) {
+        Ci.Check running = new Ci.Check("jenkins", "pending", "https://ci.x.com/job/svc/job/PR-1/5/display/redirect", ""), odd = new Ci.Check("lint", "", "", "");
+        String wait = "java .agent/Sdlc.java ci wait";
+        for (boolean record : new boolean[] {false, true}) {
+            String how = record ? "ci wait" : "ci failures", out = capture(() -> Ci.digest(jira, ofHead(), List.of(green, running, odd), record));
+            check(how + ": checks that have not ended are not green, and are counted: " + out, code == 2 && !out.contains("GREEN") && out.contains("RESULT: NOT KNOWN - 2 of 3 check(s) have not ended") && out.contains(wait));
+            out = capture(() -> Ci.digest(jira, ofHead(), List.of(), record));
+            check(how + ": no check at all is not green: " + out, code == 2 && !out.contains("GREEN") && out.contains("RESULT: NOT KNOWN - no check is reported") && out.contains(wait));
+            Config saved = Ctx.cfg;
+            Ctx.cfg = Config.parse("stack: java-maven\nci:\n  sonar: {url: \"http://127.0.0.1:1\", projectKey: x}\n");
+            out = capture(() -> Ci.digest(jira, ofHead(), List.of(green), record));
+            Ctx.cfg = saved;
+            check(how + ": a SonarQube that cannot be read is not green: " + out, code == 2 && !out.contains("GREEN") && out.contains("RESULT: NOT KNOWN - ") && out.contains("(SonarQube: ") && out.contains(wait));
+            String seen = "0123456789012345678901234567890123456789";
+            out = capture(() -> Ci.digest(jira, new Ci.Pr("1", seen), List.of(green), record));
+            check(how + ": green checks of another commit than the local HEAD are not green, and the way on is a push: " + out, code == 2 && !out.contains("GREEN")
+                    && out.contains("RESULT: NOT KNOWN - the checks are of commit 0123456, not of your local HEAD") && out.contains("Push first") && out.contains(wait));
+        }
+        check("rounds: a result that is not known is no CI round", ciRounds().isEmpty() && jira.comments.isEmpty());
+        String out = capture(() -> Ci.digest(jira, ofHead(), List.of(red, running), false));
+        check("ci failures: a failed check beside one that has not ended is FAILED, and the open one is counted: " + out, code == 1 && out.contains("RESULT: FAILED - fix the causes above (never the checks), get the fix reviewed, then push. 1 check(s) have not ended yet"));
+        out = capture(() -> Ci.digest(jira, ofHead(), List.of(green, new Ci.Check("docs", "skipping", "", "")), false));
+        check("ci failures: checks that passed or were skipped are green", code == 0 && out.contains("RESULT: GREEN"));
+        out = capture(() -> Ci.digest(jira, new Ci.Pr("1", sdlc.core.Git.head()), List.of(green), false));
+        check("ci failures: green checks of the local HEAD are green", code == 0 && out.contains("RESULT: GREEN"));
+        out = capture(() -> Ci.digest(jira, new Ci.Pr("1", "0123456789012345678901234567890123456789"), List.of(red), false));
+        check("ci failures: a failed check of another commit stays FAILED", code == 1 && out.contains("RESULT: FAILED"));
+        out = capture(() -> Ci.digest(jira, ofHead(), List.of(green, new Ci.Check("deploy", "cancel", "", "")), false));
+        check("ci failures: a cancelled check is a failure", code == 1 && out.contains("RESULT: FAILED") && out.contains("## Failed: deploy"));
+    }
+
+    // SonarQube's answers, each beside checks that all passed.
+    private static void sonar(Fakes.Tracker jira, List<Ci.Check> red, List<Ci.Check> green) throws IOException {
+        Config saved = Ctx.cfg;
+        String ok = "{\"projectStatus\":{\"status\":\"OK\"}}", none = "{\"issues\":[]}", page = "<!DOCTYPE html><html>Log in</html>", way = "set ci.sonar.url to \"\"";
+        try (Fakes.Web web = new Fakes.Web()) {
+            Ctx.cfg = Config.parse("stack: java-maven\nci:\n  sonar: {url: \"" + web.url + "\", projectKey: x}\n");
+            web.answers(200, ok, none);
+            String out = capture(() -> Ci.digest(jira, ofHead(), green, false));
+            check("sonar: a passed gate is green: " + out, code == 0 && out.contains("RESULT: GREEN"));
+            web.answers(200, "{\"projectStatus\":{\"status\":\"ERROR\",\"conditions\":[{\"status\":\"ERROR\",\"metricKey\":\"new_coverage\"}]}}", none);
+            out = capture(() -> Ci.digest(jira, ofHead(), green, false));
+            check("sonar: a failed gate is FAILED with every check passed: " + out, code == 1 && out.contains("RESULT: FAILED") && out.contains("- FAILED condition: new_coverage"));
+            web.answers(200, "{\"projectStatus\":{\"status\":\"ERROR\",\"conditions\":[]}}", none);
+            out = capture(() -> Ci.digest(jira, ofHead(), green, false));
+            check("sonar: a failed gate that names no condition is FAILED: " + out, code == 1 && out.contains("RESULT: FAILED"));
+            for (String[] bad : new String[][] {{"a login page", page, none}, {"a cut answer", ok.substring(0, 30), none}, {"an empty answer", "", none}, {"an answer without a gate", "{}", none}}) {
+                web.answers(200, bad[1], bad[2]);
+                out = capture(() -> Ci.digest(jira, ofHead(), green, true));
+                check("sonar: " + bad[0] + " is not green, and names SonarQube and the way out: " + out, code == 2 && !out.contains("GREEN") && out.contains("(SonarQube: ") && out.contains("RESULT: NOT KNOWN - no check failed, but") && out.contains(way));
+            }
+            for (String[] list : new String[][] {{"a login page", "200", page}, {"a cut list", "200", "{\"issues\":["}, {"a 403", "403", "no"}}) {
+                web.answers(200, ok, Integer.parseInt(list[1]), list[2]);
+                out = capture(() -> Ci.digest(jira, ofHead(), green, false));
+                check("sonar: a passed gate stays passed with " + list[0] + " for the issues, and the digest says so: " + out, code == 0 && out.contains("RESULT: GREEN") && out.contains("(SonarQube: "));
+                web.answers(200, "{\"projectStatus\":{\"status\":\"ERROR\"}}", Integer.parseInt(list[1]), list[2]);
+                out = capture(() -> Ci.digest(jira, ofHead(), green, false));
+                check("sonar: a failed gate stays FAILED with " + list[0] + " for the issues: " + out, code == 1 && out.contains("RESULT: FAILED") && out.contains("(SonarQube: "));
+            }
+            web.answers(404, "", "");
+            out = capture(() -> Ci.digest(jira, ofHead(), green, false));
+            check("sonar: a 404 speaks of the pull request and the project key, not of Confluence: " + out, code == 2 && out.contains("(SonarQube: 404") && out.contains("ci.sonar.projectKey") && !out.contains("Confluence") && out.contains(way));
+            for (String url : List.of("sonar.x.test", "localhost:9000/sonar")) {
+                Ctx.cfg = Config.parse("stack: java-maven\nci:\n  sonar: {url: \"" + url + "\", projectKey: x}\n");
+                out = capture(() -> Ci.digest(jira, ofHead(), green, false));
+                check("sonar: ci.sonar.url without a scheme is not green, and is named: " + out, code == 2 && out.contains("(SonarQube: ") && out.contains("ci.sonar.url"));
+            }
+            check("sonar: a gate that is not known is no CI round", ciRounds().isEmpty());
+            web.answers(200, page, page);
+            Ctx.cfg = Config.parse("stack: java-maven\nci:\n  sonar: {url: \"" + web.url + "\", projectKey: x}\n");
+            out = capture(() -> Ci.digest(jira, ofHead(), red, false));
+            check("sonar: a failed check beside a login page keeps its result and its digest: " + out, code == 1 && out.contains("## Failed: build") && out.contains("compile error") && out.contains("(SonarQube: ") && out.contains("RESULT: FAILED"));
+            for (String shipped : List.of("https://sonar.yourcompany.com", "https://sonar.yourcompany.com/")) {
+                Ctx.cfg = Config.parse("stack: java-maven\nci:\n  sonar: {url: \"" + shipped + "\", projectKey: \"com.yourcompany:payments-service\"}\n");
+                check("sonar: the address of the shipped example is no SonarQube: " + shipped, Ctx.cfg.sonarUrl().isEmpty());
+            }
+            Ctx.cfg = Config.parse("stack: java-maven\nci:\n  sonar: {url: \"https://sonar.yourcompany.community/x/\", projectKey: x}\n");
+            check("sonar: an address that only looks like the example is one", Ctx.cfg.sonarUrl().equals("https://sonar.yourcompany.community/x"));
+        } finally {
+            Ctx.cfg = saved;
+        }
+    }
+
+    // What stands in front of Jenkins may answer in its place: the check that failed is still in the digest.
+    private static void jenkins(Path repo, Fakes.Tracker jira) throws IOException {
+        Config saved = Ctx.cfg;
+        write(repo, ".agent/local.env", "JENKINS_USER=dev\nJENKINS_TOKEN=x\n");
+        Ctx.init(repo);
+        boolean read = !Ctx.secret("JENKINS_TOKEN", "").isEmpty();
+        Files.delete(repo.resolve(".agent/local.env"));
+        String page = "<!DOCTYPE html><html>Log in</html>", log = "[Pipeline] { (Test)\n[ERROR] boom\n";
+        try (Fakes.Web web = new Fakes.Web()) {
+            Ctx.cfg = Config.parse("stack: java-maven\nci:\n  jenkins: {url: \"" + web.url + "\"}\n");
+            List<Ci.Check> red = List.of(new Ci.Check("build", "fail", web.url + "/job/svc/5/display/redirect", "cannot be built"));
+            for (String[] bad : new String[][] {{"a login page", page}, {"a cut answer", "{\"suites\":["}}) {
+                web.answers(200, bad[1], log);
+                String out = capture(() -> Ci.digest(jira, ofHead(), red, false));
+                check("jenkins: " + bad[0] + " for the test report is named, and the failed check and its log stay: " + out, read && code == 1 && out.contains("## Failed: build") && out.contains("cannot be built")
+                        && out.contains("(Jenkins test report: ci.jenkins.url") && out.contains("First failing stage: **Test**") && out.contains("RESULT: FAILED"));
+            }
+            for (String url : List.of(web.url.substring(7), "ftp://127.0.0.1")) {
+                Ctx.cfg = Config.parse("stack: java-maven\nci:\n  jenkins: {url: \"" + url + "\"}\n");
+                String link = url.startsWith("ftp") ? url + "/job/svc/5/" : red.get(0).link();
+                String out = capture(() -> Ci.digest(jira, ofHead(), List.of(new Ci.Check("build", "fail", link, "cannot be built")), false));
+                check("jenkins: an address that is no web address is named, and the failed check stays: " + out, code == 1 && out.contains("## Failed: build") && out.contains("ci.jenkins.url") && out.contains("RESULT: FAILED"));
+            }
+            String job = "https://jenkins.yourcompany.com/job/qe-holdout";
+            Ctx.cfg = Config.parse("stack: java-maven\nci:\n  jenkins: {url: \"https://jenkins.yourcompany.com/\"}\n");
+            check("jenkins: the address of the shipped example is no Jenkins, so no token goes there", Ctx.cfg.jenkinsUrl().isEmpty() && !Ci.trustedJenkins(job));
+            Ctx.cfg = Config.parse("stack: java-maven\nci:\n  jenkins: {url: \"https://jenkins.yourcompany.community/\"}\n");
+            check("jenkins: an address that only looks like the example is one", Ctx.cfg.jenkinsUrl().equals("https://jenkins.yourcompany.community") && Ci.trustedJenkins("https://jenkins.yourcompany.community/job/x/1/"));
+        } finally {
+            Ctx.init(repo);
+            Ctx.cfg = saved;
+        }
     }
 
     private static String review(Path repo, String task, String verdict, String sha, String body) throws IOException {

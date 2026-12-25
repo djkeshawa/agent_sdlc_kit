@@ -210,7 +210,7 @@ final class JavaGuardTests {
         for (String open : List.of("java .agent/Sdlc.java set[u]p", "java .agent/Sdlc.java mandate appr* fix-search", "java .agent/Sdlc.java tests l[o]ck PAY-1",
                 "java .agent/Sdlc.java config ap[p]ly", "for x in appr* b; do java .agent/Sdlc.java mandate $x fix-search; done", "for x in s[e]tup; do java .agent/Sdlc.java $x; done",
                 "read J <<< .agent/Sdlc.java; java $J setup", "set -- .agent/Sdlc.java; java \"$@\" setup", "sh -c 'java \"$0\" setup' .agent/Sdlc.java",
-                "echo .agent/Sdlc.java | xargs -I F java F setup", "find src -name Sdlc.java -exec java {} setup \\;",
+                "cat names.txt | xargs -I F java F setup", "find src -name Sdlc.java -exec java {} setup \\;",
                 create + " PAY-9 {x{1..9}{1..9}{1..9},--create-anyway}", "java .agent/Sdlc.java tests $SUB", "java .agent/Sdlc.java config $X",
                 "java .agent/Sdlc.java mandate %X% fix-search", "java .agent/Sdlc.java mandate !X! fix-search", "cmd /c java .agent/Sdlc.java mandate ap^prove fix-search",
                 "while read k; do " + create + " $k; done < keys.txt", "echo 'java .agent/Sdlc.java setup' | iex", "iex (gc cmd.txt -Raw)", "at -f -l now", "batch -f -l")) {
@@ -648,7 +648,7 @@ final class JavaGuardTests {
         expect("a file of an unknown name copied into .github", shell("cp \"$1\" .github/"), Decision.Kind.ASK);
         expect("a file of an unknown name copied into the root", shell("cp \"$1\" ."), Decision.Kind.ASK);
         expectInTemp("a new temp file from a pattern in the temp folder", shell("t=$(mktemp /tmp/notes.XXXXXX); cp docs/a.md \"$t\""), Decision.Kind.ALLOW);
-        expect("a new temp file made in a guardrail folder", shell("T=$(mktemp -p .agent); echo x > \"$T\""), Decision.Kind.ASK);
+        expect("a new temp file made in a guardrail folder", shell("T=$(mktemp -p .agent); echo x > \"$T\""), Decision.Kind.DENY);
         expect("a folder named with the shell's own number", shell("dir=/tmp/build-$$; mkdir -p \"$dir\"; cp docs/a.md \"$dir\""), Decision.Kind.ALLOW);
         expectInTemp("a log named by basename in the temp folder", shell("while read -r f; do c=$(basename \"$f\" .java); echo x > \"/tmp/$c.log\"; done < docs/a.md"), Decision.Kind.ALLOW);
         expect("a test class named by basename", shell("while read -r f; do c=$(basename \"$f\" .java); ./mvnw -q test -Dtest=\"$c\"; done < docs/a.md"), shell("./mvnw -q test -Dtest=ATest").kind());
