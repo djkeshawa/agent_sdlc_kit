@@ -507,7 +507,7 @@ public final class ShellRules {
     }
 
     Decision javaLoads(List<String> options) {
-        return run.javaLoads(options);
+        return run.javaLoads("java", options);
     }
 
     // A word that a command's input redirect names (the file after <, the end word of a heredoc, the text after <<<).

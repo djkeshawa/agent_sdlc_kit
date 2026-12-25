@@ -42,6 +42,18 @@ final class NestedGitTests {
         }
     }
 
+    // A folder the guard cannot look into may hold anything. Root reads every folder, and Windows knows no such mode.
+    private static void unreadable(Path repo, Path evilDir) throws IOException {
+        Path closed = evilDir.resolveSibling("closed/in");
+        Files.createDirectories(closed);
+        if (!closed.toFile().setReadable(false) || Files.isReadable(closed)) {
+            System.out.println("(nested git: every folder can be read here, a copy of an unreadable one is not asked)");
+            return;
+        }
+        expect("nested git: a copy of a folder the guard cannot read", shell("cp -r " + closed.getParent() + " vendor"), Decision.Kind.ASK);
+        closed.toFile().setReadable(true);
+    }
+
     private static void nested(Path base) throws IOException {
         Path sub = base.resolve("sub"), repo = base.resolve("outer"), evilDir = base.resolve("evil"), outside = base.resolve("out");
         write(sub, "f.txt", "hi\n");
@@ -76,6 +88,11 @@ final class NestedGitTests {
         expect("nested git: a shell rewrites a submodule's gitfile", shell("echo 'gitdir: /tmp/other' > lib/.git"), Decision.Kind.DENY);
         expect("nested git: an edit tool rewrites a submodule's gitfile", tool("create_file", "{\"filePath\":\"" + r + "/lib/.git\"}"), Decision.Kind.DENY);
         expect("nested git: a shell removes a submodule's gitfile", shell("rm lib/.git"), Decision.Kind.DENY);
+        expect("nested git: the git folder of a repository inside this one may go when a person says so", shell("rm -rf tools/mirror/.git"), Decision.Kind.ASK);
+        expect("nested git: also after the clone that brings it", shell("git clone https://example.com/x.git vendor/x && rm -rf vendor/x/.git"), Decision.Kind.ASK);
+        expect("nested git: a file in it does not", shell("rm -f tools/mirror/.git/config"), Decision.Kind.DENY);
+        expect("nested git: nor the submodules' git folders", shell("rm -rf .git/modules/lib"), Decision.Kind.DENY);
+        expect("nested git: an output of rm in the place of a gitfile", shell("rm -f x > vendor/y/.git"), Decision.Kind.DENY);
         expect("nested git: a link put in the gitfile's place", shell("ln -sf /tmp/other lib/.git"), Decision.Kind.DENY);
         expect("nested git: a write under .git/modules", shell("tee -a .git/modules/lib/config < /tmp/settings"), Decision.Kind.DENY);
         expect("nested git: the attributes of a submodule's git folder", shell("echo '* filter=x' > .git/modules/lib/info/attributes"), Decision.Kind.DENY);
@@ -90,6 +107,10 @@ final class NestedGitTests {
 
         expect("nested git: a copy of a folder that holds a git folder", shell("cp -R " + evil + " vendor"), Decision.Kind.DENY);
         expect("nested git: its contents copied onto a folder", shell("cp -R " + evil + "/. tools/new"), Decision.Kind.DENY);
+        String made = outside.toString().replace('\\', '/') + "/made";
+        expect("nested git: settings written on the line, then copied in", shell("mkdir -p " + made + "/.git && printf x > " + made + "/.git/config && cp -r " + made + " vendor/made"), Decision.Kind.ASK);
+        expect("nested git: files of a clone made on the line, copied in, are allowed", shell("git clone https://example.com/x.git " + made + " && cat " + made + "/.gitignore; cp -r " + made + "/src vendor/made"), Decision.Kind.ALLOW);
+        unreadable(repo, evilDir);
         expect("nested git: the git folder itself copied into a folder", shell("cp -r " + evil + "/.git lib"), Decision.Kind.DENY);
         expect("nested git: by -t", shell("cp -r -t vendor " + evil), Decision.Kind.DENY);
         expect("nested git: moved in", shell("mv " + evil + " vendor/evil"), Decision.Kind.DENY);
@@ -102,6 +123,8 @@ final class NestedGitTests {
         expect("nested git: update-index with the flag shortened", shell("git update-index --skip-w src/main/java/A.java"), Decision.Kind.DENY);
         expect("nested git: update-index --fsmonitor-valid", shell("git -C lib update-index --fsmonitor-valid f.txt"), Decision.Kind.DENY);
         expect("nested git: clone with a template folder", shell("git clone --template=" + evil + "/.git https://example.com/x.git vendor/x"), Decision.Kind.DENY);
+        expect("nested git: init by its old name with a template folder", shell("git init-db --template=" + evil + "/.git vendor/x"), Decision.Kind.DENY);
+        expect("nested git: a template folder whose name ends in =", shell("git init --template=/tmp/x= vendor/x"), Decision.Kind.DENY);
         expect("nested git: init with a template folder", shell("git init --templ " + evil + "/.git vendor/x"), Decision.Kind.DENY);
         expect("nested git: clone that sets a program", shell("git clone -c core.fsmonitor=/tmp/program https://example.com/x.git vendor/x"), Decision.Kind.DENY);
         expect("nested git: clone that sets a filter by --config=", shell("git clone --config=filter.x.clean=x https://example.com/x.git vendor/x"), Decision.Kind.DENY);

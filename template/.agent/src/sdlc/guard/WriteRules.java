@@ -238,6 +238,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
         Decision odd = g.files.oddName(expanded);
         if (odd != null) return odd;
         Locks.Snapshot locks = Locks.current(g.root);
+        List<String> redirected = redirects(c.words(), 0).stream().map(ShellRules::expandHome).toList();
         for (String t : expanded) {
             // a new temp folder: cp -r src "$(mktemp -d)/" writes nothing in the repository
             if (t.isBlank() || t.equals("/dev/null") || t.equalsIgnoreCase("nul") || newTemp(t)) continue;
@@ -256,6 +257,8 @@ record WriteRules(Guard g, Set<String> inputFiles) {
                 if (g.files.isProtected(alt, locks)) return Decision.deny("`" + t + "` may name `" + alt + "`, a guardrail or state file. Only a human or the sdlc tool changes it.");
             }
             for (String rel : g.files.writeTargets(t)) {
+                // rm -rf vendor/x/.git after a clone or a scaffolder: remove() asks about it, and a person may say yes
+                if (REMOVERS.contains(name) && FileRules.gitFolder(rel) && !Files.isRegularFile(g.root.resolve(rel)) && !redirected.contains(t)) continue;
                 if (g.files.otherRepository(rel)) return Decision.deny(FileRules.otherRepositoryReason(rel));
                 if (g.files.isProtected(rel, locks)) return Decision.deny("`" + rel + "` is a guardrail or state file. Only a human or the sdlc tool changes it.");
                 if (rel.startsWith("..") || !Glob.any(g.cfg.list("paths.code"), rel) || Glob.any(g.cfg.list("paths.agentWritable"), rel)) continue;
@@ -312,6 +315,8 @@ record WriteRules(Guard g, Set<String> inputFiles) {
                         return Decision.deny("`" + SafeOut.oneLine(s) + "` holds a git folder or gitfile, the settings of another repository: " + (copy ? "copied" : "moved")
                                 + " into the work tree, git status of this repository could run the programs they name. Use git submodule or git mv instead.");
                     }
+                    if (brings == FileRules.Brings.NO && madeOnTheLine(s)) unknown = Decision.ask("the line writes into a git folder below `" + SafeOut.oneLine(s) + "` and then puts that folder into the work tree, "
+                            + "where git status of this repository could run the programs its settings name. Approve only if you know what it writes.");
                     if (brings == FileRules.Brings.UNKNOWN) unknown = Decision.ask("`" + SafeOut.oneLine(s) + "` holds too many files, or a folder the guard cannot read, "
                             + "to look for a git folder or gitfile in it. Approve only if it holds no other repository's git settings.");
                 }
@@ -399,6 +404,13 @@ record WriteRules(Guard g, Set<String> inputFiles) {
             if (scope.denied()) return scope;
         }
         return null;
+    }
+
+    // printf x > DIR/.git/config && cp -r DIR lib: the git folder is not there yet when the guard looks. rm -rf DIR/.git names no file in it.
+    private boolean madeOnTheLine(String source) {
+        String line = g.scratch.line, dir = Fs.stripTrailingSlashes(source.replace('\\', '/'));
+        if (line == null || dir.isEmpty()) return false;
+        return java.util.regex.Pattern.compile("(?i)" + java.util.regex.Pattern.quote(dir) + "/([^\\s;&|]*/)?(\\.git|git~1)/[^\\s;&|]").matcher(line.replaceAll("[\"']", "").replace('\\', '/')).find();
     }
 
     // A file created directly in the folder can also match a wildcard. A tree operation

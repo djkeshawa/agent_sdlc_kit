@@ -92,7 +92,7 @@ record GitRules(Guard g) {
             case "stash" -> !rest.isEmpty() && (rest.get(0).equals("drop") || rest.get(0).equals("clear")) ? Decision.ask("drops stashed work.") : Decision.allow();
             case "checkout", "restore" -> rest.contains(".") || !words.unstages() && words.whole(g.folders.base()) || sub.equals("checkout") && forced(words) ? Decision.ask("discards uncommitted changes.") : Decision.allow();
             case "update-index" -> hides(rest);
-            case "clone", "init" -> newRepository(sub, rest);
+            case "clone", "init", "init-db" -> newRepository(sub, rest);
             case "worktree" -> first.equals("remove") || first.equals("prune") ? Decision.ask("removes a worktree.")
                     : first.equals("add") ? Decision.ask("adds a second working tree. The guard's branch and scope checks look at this one only.") : Decision.allow();
             default -> alias(sub, rest, depth);
@@ -118,7 +118,7 @@ record GitRules(Guard g) {
         for (int i = 0; i < rest.size(); i++) {
             String a = rest.get(i), next = i + 1 < rest.size() ? rest.get(i + 1) : "";
             if (a.equals("--")) break;
-            if (abbrev(a, "--template", 3) && !a.endsWith("=")) return Decision.deny("`git " + sub + " --template` copies a folder of the command's choosing into the new git folder, "
+            if (abbrev(a, "--template", 3) && a.indexOf('=') != a.length() - 1) return Decision.deny("`git " + sub + " --template` copies a folder of the command's choosing into the new git folder, "
                     + "its settings and hooks included, which the guard cannot check.");
             if (abbrev(a, "--separate-git-dir", 4)) return Decision.deny("`git " + sub + " --separate-git-dir` puts the new git folder in a place of the command's choosing, "
                     + "where the guard does not protect its settings.");

@@ -102,6 +102,7 @@ public final class SelfTest {
             GitNameTests.run();
             NestedGitTests.run();
             GitSpellingTests.run();
+            VerifiedFilesTests.run();
             CliTests.run();
             OptionsTests.run();
             AgentRunTests.run();
