@@ -68,11 +68,12 @@ final class CodeFilesTests {
             check("code files: a build in a copy of the project is allowed", decide(repo, "cd " + pad + "/copy && make").kind() == Decision.Kind.ALLOW);
             check("code files: one test file in a copy of the project is allowed", decide(repo, "cd " + out + " && pytest tests/test_app.py").kind() == Decision.Kind.ALLOW);
         }
+        if (sdlc.util.Proc.WINDOWS) check("code files: a JDK on another drive than the project is allowed", decide(repo, "JAVA_HOME=\"Q:/Program Files/Java/jdk-21\" mvn test").kind() == Decision.Kind.ALLOW);
         check("code files: the keys of the connections onto a guardrail file are refused", decide(repo, "SSLKEYLOGFILE=AGENTS.md git fetch").denied());
         for (String line : List.of("make", "make -j4 test", "make -f tools/new.mk", "make -C tools all", "make CC=clang", "CC='ccache gcc' make", "CC=/usr/bin/clang make", "cmake -S . -B build",
                 "cmake --build build", "jshell", "go run ./cmd/x OUT/data.go", "go test ./...", "cargo build", "mvn -fae test", "mvn -f pom.xml test", "mvn -fpom.xml test", "coverage run -m pytest", "go run -tags x ./cmd/x", "gradle build", "gradle -p sub build", "pytest -q",
                 "pytest tests/test_new.py::test_x", "python3 -m pytest -q", "npx vitest run", "npx eslint -c .eslintrc.js src", "JAVA_HOME=/usr/lib/jvm/java-21 mvn -q test",
-                "JAVA_HOME=$(dirname x) mvn -q test", "GIT_TRACE=1 git status", "RUSTC_WRAPPER=sccache cargo build")) {
+                "JAVA_HOME=$(dirname x) mvn -q test", "GIT_TRACE=1 git status", "RUSTC_WRAPPER=sccache cargo build", "make -pn -f /dev/null", "npx eslint --config /dev/null src")) {
             Decision d = decide(repo, line.replace("OUT", out));
             check("code files: `" + line + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }

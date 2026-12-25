@@ -216,4 +216,7 @@
 # A git folder removed when a person says so, one written on the line and then copied in, git init-db, and as another user than root a
 # folder the guard cannot read: 9 checks as root, 7325 here.
 # Joined: 7390 here.
-7390
+# Two lines above count two checks too many (see the line on java and javac): 7388 here.
+# Joined with the classes in the scratch folder itself and /dev/null: 7396 here.
+# A nested git folder below a guardrail folder, outside the task's scope and without -r, and what the refusal of a copy says: 5 checks, 7401 here.
+7401
