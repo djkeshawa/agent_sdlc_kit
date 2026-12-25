@@ -403,7 +403,7 @@ final class ProgramOutputTests {
                     sort README.md -o ~/.[b]ashrc
                     sort README.md -o /et[c]/sdlc-new
                     """);
-            Decision none = decide(repo, "tar czf ~/a\0b.tgz src");
+            Decision none = decide(repo, "tar czf ../a\0b.tgz src");
             check("a name that is none on this computer is outside the repository (" + none.reason() + ")", none.denied() && none.reason().contains("is outside the repository"));
         } finally {
             System.setProperty("user.home", home);
