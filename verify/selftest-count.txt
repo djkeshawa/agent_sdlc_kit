@@ -198,4 +198,11 @@
 # commit against the files the build read, and no print where git gives no answer: 25 checks, 7093 here.
 # The same after a tester's look: a commit that is not checked out, .gitignore as a way on only for a file git does not track, several commits in
 # one push, a file moved out of src/, a git that gives no list or no comparison, and empty prints: 14 checks, so 7110 not as root and 7107 here.
-7107
+# What java loads beside its program (class path, agents, CLASSPATH), and four entries of the must-pass list: 58 checks, 7100 here.
+# The entries of a class path on Windows, where a drive has a : of its own: 1 check, 7101 here.
+# The options of java and javac in any order, behind a variable and over a link; classes in the scratch folder, build output and system jars
+# without a question, and two more ordinary commands: 38 checks, 7139 here.
+# Joined: 7204 here.
+# The line above on the options of java and javac adds 36 checks, not 38: 7202 here.
+# Classes in the scratch folder itself, and a committed jar that was changed on disk: 6 checks, 7208 here.
+7208

@@ -411,6 +411,14 @@ public final class ShellRules {
         return result;
     }
 
+    Decision classPath(String value) {
+        return run.classPath(value);
+    }
+
+    Decision javaLoads(List<String> options) {
+        return run.javaLoads("java", options);
+    }
+
     // A word that a command's input redirect names (the file after <, the end word of a heredoc, the text after <<<).
     boolean inputFile(String word) {
         return write.inputFiles().contains(word);
