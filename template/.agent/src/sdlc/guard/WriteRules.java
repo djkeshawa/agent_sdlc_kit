@@ -215,8 +215,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
         for (String t : made) {
             String to = ShellRules.expandHome(t);
             if (to.isBlank() || to.contains("$") || to.contains("`") || NO_FILE.contains(to.toLowerCase(java.util.Locale.ROOT)) || to.startsWith("/dev/fd/")) continue;
-            // "$HOME/.ssh/*", the names a loop over a pattern brings: a pattern stands for names in its folder, read as one of them
-            if (FileRules.isGlob(to)) to = to.replaceAll("\\[[^\\]/]*\\]|[*?]+", "x");
+            to = oneOf(to);
             if (FileRules.isGlob(to)) continue;
             if (g.files.writeTargets(to).stream().allMatch(rel -> rel.startsWith("..")) && !belowTemp(to)) {
                 return Decision.deny("`" + SafeOut.oneLine(t) + "` is outside the repository. Write files in the project or in the session's scratch folder" + g.scratch.named() + ".");
@@ -275,12 +274,12 @@ record WriteRules(Guard g, Set<String> inputFiles) {
     // tar -czf ../backup.tgz src, go build -o ~/go/bin/api: a new file beside the project or in the home folder harms nothing. A hidden
     // place (~/.bashrc, ../other/.git) and the system's folders are refused as with >, and a file that would be lost is asked about.
     private Decision outside(String word) {
-        String to = ShellRules.expandHome(word);
+        String to = oneOf(ShellRules.expandHome(word));
         List<String> rels = g.files.writeTargets(to);
-        if (!rels.stream().allMatch(rel -> rel.startsWith("..") || Path.of(rel).isAbsolute()) || belowTemp(to) || NO_FILE.contains(to.toLowerCase(java.util.Locale.ROOT)) || to.startsWith("/dev/fd/")) return null;
+        if (!rels.stream().allMatch(rel -> rel.startsWith("..") || absolute(rel)) || belowTemp(to) || NO_FILE.contains(to.toLowerCase(java.util.Locale.ROOT)) || to.startsWith("/dev/fd/")) return null;
         for (String rel : rels) {
-            Path file = g.root.resolve(rel).normalize();
-            if (!FileRules.openPlace(file, g.root, Path.of(System.getProperty("user.home")))) {
+            Path file = place(rel);
+            if (file == null || !FileRules.openPlace(file, g.root, Path.of(System.getProperty("user.home")))) {
                 return Decision.deny("`" + SafeOut.oneLine(word) + "` is outside the repository. Write files in the project or in the session's scratch folder" + g.scratch.named() + ".");
             }
             if (Files.isRegularFile(file)) {
@@ -288,6 +287,28 @@ record WriteRules(Guard g, Set<String> inputFiles) {
             }
         }
         return null;
+    }
+
+    // "$HOME/.ssh/*", the names a loop over a pattern brings: a pattern stands for names in its folder, read as one of them.
+    // Windows takes no * or ? in a path.
+    private static String oneOf(String word) {
+        return FileRules.isGlob(word) ? word.replaceAll("\\[[^\\]/]*\\]|[*?]+", "x") : word;
+    }
+
+    private Path place(String rel) {
+        try {
+            return g.root.resolve(rel).normalize();
+        } catch (java.nio.file.InvalidPathException e) { // a name Windows holds no file of
+            return null;
+        }
+    }
+
+    private static boolean absolute(String rel) {
+        try {
+            return Path.of(rel).isAbsolute();
+        } catch (java.nio.file.InvalidPathException e) { // a name Windows holds no file of
+            return false;
+        }
     }
 
     private static final Set<String> MOVERS = Set.of("mv", "move", "move-item", "mi", "rename-item", "ren", "rename");
