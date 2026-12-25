@@ -404,6 +404,12 @@ public final class FileRules {
         return inGit != null && otherGitSettings(inGit);
     }
 
+    // The git folder of a repository below the project's root, not a file in it.
+    static boolean gitFolder(String rel) {
+        String name = Glob.normalize(rel);
+        return name.indexOf('/') > 0 && dotGit(name.substring(name.lastIndexOf('/') + 1)) && !dotGit(name.substring(0, name.indexOf('/')));
+    }
+
     static String otherRepositoryReason(String rel) {
         return "`" + rel + "` is the git folder or gitfile of another repository in the work tree (a submodule or a repository inside this one). "
                 + "git status of this repository can run the programs its settings name, so only a human changes it. Edit the files of the submodule instead, "

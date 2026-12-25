@@ -25,6 +25,7 @@ import sdlc.core.Trusted;
 import sdlc.mandate.Mandate;
 import sdlc.mandate.MandateCli;
 import sdlc.mandate.SelfApproval;
+import sdlc.util.Json;
 import sdlc.util.Proc;
 
 final class MandateFlowTests {
@@ -65,9 +66,19 @@ final class MandateFlowTests {
 
         String first = verdict();
         check("mandate: a mandate nobody approved gives scope AMENDED, and the command does not fail", first.contains("Scope     AMENDED") && first.contains("not approved") && code == 0);
+        Map<String, Object> saved = lastSaved(repo);
+        check("mandate: a verdict is saved with the mandate's blob, the tree it judged, its scope and its exit code", savedCount(repo) == 1
+                && "v0".equals(saved.get("verdict")) && "fix".equals(saved.get("id")) && Mandate.blobId(repo, "fix").equals(saved.get("blob"))
+                && workingTree(repo).equals(saved.get("tree")) && Proc.run(repo, "git", "rev-parse", "HEAD").out().strip().equals(saved.get("base"))
+                && "AMENDED".equals(saved.get("scope")) && Double.valueOf(0).equals(saved.get("exit")) && java.time.Instant.parse((String) saved.get("at")) != null);
+        check("mandate: the saved verdict has each line of the evidence under a fixed name, in its state and words", obligations(saved).equals(
+                "locked_tests satisfied, build_unchanged satisfied, scenarios satisfied, must_stay_true satisfied, witness satisfied")
+                && Json.list(saved.get("obligations")).stream().allMatch(o -> first.contains("satisfied " + Json.str(o, "what") + "   [")));
         String denied = strict();
         check("mandate: required approval prevents running an unapproved project", code == 1 && denied.contains("AMENDED") && denied.contains("BLOCKED")
                 && denied.contains("not run") && !denied.contains("1 fails before"));
+        check("mandate: a blocked check is saved as one that failed and ran no test", savedCount(repo) == 2 && Double.valueOf(1).equals(lastSaved(repo).get("exit"))
+                && obligations(lastSaved(repo)).equals("locked_tests satisfied, build_unchanged satisfied, scenarios not run, must_stay_true not run, witness not run"));
         check("mandate: the mandate's own file is not counted against the scope", !first.contains("docs/mandates/fix.json"));
         check("mandate: locked tests and build files are read from git", first.contains("satisfied locked tests are the files the mandate names (1)   [read from git]")
                 && first.contains("satisfied build files and test configuration are unchanged   [read from git]"));
@@ -139,16 +150,22 @@ final class MandateFlowTests {
         check("mandate: the approval names the blob that was approved and the test that covers the sentence",
                 rec != null && rec.blob().equals(Mandate.blobId(repo, "fix")) && rec.covers().equals("tests/fix.t#fixed"));
         check("mandate: the approval is kept outside the working tree", Proc.run(repo, "git", "status", "--porcelain").out().lines().noneMatch(l -> l.contains("approval")));
+        check("mandate: and so are the saved verdicts", Proc.run(repo, "git", "status", "--porcelain", "-uall").out().lines().noneMatch(l -> l.contains("verdict")));
         String inside = verdict();
         check("mandate: an approved mandate and a change inside it give scope INSIDE", inside.contains("Scope     INSIDE") && inside.contains("their own approval, recorded on this machine") && code == 0);
+        check("mandate: and the saved verdict says INSIDE", "INSIDE".equals(lastSaved(repo).get("scope")));
+        cannotSave(repo, inside);
 
         String enabled = strict();
         check("mandate: current approval and complete evidence pass together", code == 0 && enabled.contains("INSIDE") && enabled.contains("1 fails before"));
         acceptance(repo);
+        savedStates(repo);
+        cutOff(repo);
 
         write(repo, "elsewhere.txt", "x\n");
         String outside = verdict();
         check("mandate: a file outside the paths gives scope OUTSIDE and fails", outside.contains("Scope     OUTSIDE") && outside.contains("            elsewhere.txt") && code == 1);
+        check("mandate: and the saved verdict says OUTSIDE and exit 1", "OUTSIDE".equals(lastSaved(repo).get("scope")) && Double.valueOf(1).equals(lastSaved(repo).get("exit")));
         check("mandate: required scope blocks project execution outside the plan", strict().contains("Project tests were not started") && code == 1);
         Files.delete(repo.resolve("elsewhere.txt"));
 
@@ -514,6 +531,7 @@ final class MandateFlowTests {
         Deque<String> none = new ArrayDeque<>(List.of("it breaks search", "0", "fix"));
         check("mandate: approving with no covering test is allowed", MandateCli.approve(repo, "fix", q -> none.poll(), new PrintStream(new ByteArrayOutputStream(), false, StandardCharsets.UTF_8)) == 0);
         check("mandate: and every verdict then says the sentence is unresolved", verdict().contains("unresolved \"this fails if it breaks search\": the approver named no test that covers it"));
+        check("mandate: and so does the saved verdict, as an obligation nobody checked", obligations(lastSaved(repo)).endsWith(", approval_concern unknown"));
         String asApproved = Files.readString(repo.resolve("docs/mandates/fix.json"));
         Files.writeString(repo.resolve("docs/mandates/fix.json"), asApproved + "\n");
         check("mandate: a mandate edited since that approval is not in force, so its sentence is not called unresolved",
@@ -689,6 +707,7 @@ final class MandateFlowTests {
             Path hook = linked.resolve(Proc.run(linked, "git", "rev-parse", "--git-path", "hooks/pre-commit").out().strip()).normalize();
             check("guard: in a linked worktree the approval record lies outside the checkout", !store.startsWith(linked) && !hook.startsWith(linked));
             check("guard: a shell write to the approval record of a linked worktree is refused", Asserts.shell("echo '{}' > " + store).denied());
+            check("guard: and one to its saved verdicts", Asserts.shell("echo '{}' >> " + store.resolveSibling("mandate-verdicts.jsonl")).denied());
             check("guard: also by a relative path", Asserts.shell("cp forged.json " + linked.relativize(store).toString().replace('\\', '/')).denied());
             check("guard: and a write to the repository's git hooks from a linked worktree", Asserts.shell("echo 'exit 0' > " + hook).denied());
             check("guard: and to the worktree's own git configuration", Asserts.shell("echo '[core] hooksPath=/tmp/none' > " + store.getParent().getParent().resolve("config.worktree")).denied());
@@ -816,17 +835,44 @@ final class MandateFlowTests {
     }
 
     private static void acceptance(Path repo) throws IOException {
-        Path suite = Files.createTempDirectory("reviewer tests");
+        Path suite = Files.createTempDirectory("reviewer tests"), plans = Files.createTempDirectory("review plan");
         try {
             String path = "tests/independent.t";
             Map<String, String> options = Map.of("mandate", "fix", "acceptance", suite.toString(), "selftest-runner", "true", "runs", "1");
             write(suite, path, "review: needs fixed\n");
             check("acceptance: supplied tests see the fix in their own copy", report(options).contains("ACCEPTANCE | PASS") && code == 0 && !Files.exists(repo.resolve(path)));
+            check("acceptance: the saved verdict has the reviewer's tests as an obligation", obligations(lastSaved(repo)).endsWith(", acceptance satisfied"));
             write(suite, path, "missing: fail\n");
             String failed = report(options);
             check("acceptance: a failed requirement blocks a change with genuine evidence", failed.contains("1 fails before") && failed.contains("ACCEPTANCE | FAIL") && code == 1);
+            check("acceptance: and a failed one is saved, so that no reader takes the verdict for a pass", obligations(lastSaved(repo)).endsWith(", witness satisfied, acceptance violated")
+                    && Double.valueOf(1).equals(lastSaved(repo).get("exit")));
             write(suite, path, "deferred: skip\n");
             check("acceptance: a skipped requirement is inconclusive and blocks", report(options).contains("ACCEPTANCE | INCOMPLETE") && code == 1);
+            check("acceptance: and is saved as one that could not be checked, not as one that does not hold", savedAcceptance(repo, 1, "unknown"));
+            write(suite, "tests/second.t", "missing: fail\n");
+            check("acceptance: one that fails beside it is saved as violated", report(options).contains("ACCEPTANCE | INCOMPLETE") && savedAcceptance(repo, 1, "violated"));
+            Files.delete(suite.resolve("tests/second.t"));
+            write(suite, path, "review: needs fixed\n");
+            write(plans, "plan.json", "{\"version\":1,\"requirements\":{\"FIX-1\":{\"file\":\"" + path + "\",\"case\":\"absent\"}}}");
+            Map<String, String> planned = new java.util.HashMap<>(options);
+            planned.put("review-plan", plans.resolve("plan.json").toString());
+            String absent = report(planned);
+            check("acceptance: a requirement of the review plan whose test was not found is saved as one that could not be checked",
+                    absent.contains("ACCEPTANCE | PASS") && absent.contains("REQUIREMENT | INCOMPLETE") && savedAcceptance(repo, 1, "unknown"));
+            write(suite, path, "review: fails-call none fixed\n");
+            int before = savedCount(repo);
+            boolean broke = false;
+            try {
+                report(options);
+            } catch (NumberFormatException e) {
+                broke = true;
+            }
+            check("acceptance: a runner that breaks after the verdict was printed leaves a line too", broke && savedCount(repo) == before + 1 && savedAcceptance(repo, 3, "unknown"));
+
+            // as a person gives the command, for the exit code it ends with; the runners of a real project own none of these files
+            write(suite, path, "review: needs fixed\n");
+            endsWithoutAnswer(repo, suite, "a reviewer's file with no runner", "No supported runner for acceptance test: " + path);
             Files.delete(suite.resolve(path));
             write(suite, "tests/fix.t", "shadow: pass\n");
             boolean refused = false;
@@ -836,8 +882,139 @@ final class MandateFlowTests {
                 refused = e.getMessage().contains("would replace");
             }
             check("acceptance: a supplied test cannot replace a project file", refused && Files.readString(repo.resolve("tests/fix.t")).startsWith("fixed:"));
+            endsWithoutAnswer(repo, suite, "a reviewer's file with the path of a project file", "Acceptance test would replace a project path: tests/fix.t");
         } finally {
             sdlc.util.Fs.removeTree(suite);
+            sdlc.util.Fs.removeTree(plans);
+        }
+    }
+
+    // The verdict is printed, then the reviewer's tests cannot be run: an older pass of the same text and tree must not stay the newest line.
+    private static void endsWithoutAnswer(Path repo, Path suite, String what, String message) throws IOException {
+        int before = savedCount(repo);
+        TestOutput ended = TestOutput.both(() -> sdlc.Main.run(new String[] {"check", "--mandate", "fix", "--acceptance", suite.toString()}, "", repo));
+        check("acceptance: " + what + " ends the command with its message and exit 3 after the verdict", ended.code() == 3 && ended.err().equals(message + "\n")
+                && ended.out().contains("\nEvidence\n"));
+        check("acceptance: and the verdict is saved with that exit code, the reviewer's tests as not checked", savedCount(repo) == before + 1
+                && savedAcceptance(repo, ended.code(), "unknown"));
+    }
+
+    private static boolean savedAcceptance(Path repo, int exit, String state) throws IOException {
+        return Double.valueOf(exit).equals(lastSaved(repo).get("exit")) && obligations(lastSaved(repo)).endsWith(", acceptance " + state);
+    }
+
+    // What a line holds, and what it never holds.
+    private static void savedStates(Path repo) throws IOException {
+        write(repo, "tests/fix.t", "fixed: jsthrows-unless never PrintedType - printed by the test\n");
+        String failing = verdict();
+        String line = Files.readString(savedVerdicts(repo)).stripTrailing();
+        line = line.substring(line.lastIndexOf('\n') + 1);
+        check("mandate: what a failing test printed is in the verdict and not in the saved one", failing.contains("throws PrintedType: printed by the test")
+                && obligations(lastSaved(repo)).contains("scenarios violated") && !line.contains("PrintedType") && !line.contains("printed by the test"));
+
+        write(repo, "tests/fix.t", "fixed: throws-unless fixed java.lang.NoSuchMethodError\n");
+        verdict();
+        boolean advisory = code == 0 && Double.valueOf(0).equals(lastSaved(repo).get("exit"));
+        String needed = report(Map.of("mandate", "fix", "selftest-runner", "true", "runs", "1", "require-evidence", "true"));
+        check("mandate: --require-evidence alone turns the exit code of an unknown obligation to 1, in the saved verdict too", advisory && code == 1
+                && needed.contains("BLOCKED | Every mandate obligation needs evidence") && Double.valueOf(1).equals(lastSaved(repo).get("exit"))
+                && obligations(lastSaved(repo)).endsWith(", witness unknown"));
+        write(repo, "tests/fix.t", "fixed: needs fixed\n");
+
+        write(repo, "docs/mandates/plain.json", """
+                {
+                  "mandate": "v0",
+                  "id": "plain",
+                  "intent": "The fix is applied",
+                  "scope": { "paths": ["prod.txt", "tests/**", "docs/mandates/**"] },
+                  "oracle": { "scenarios": ["tests/fix.t#fixed"] }
+                }
+                """);
+        verdictOf("plain");
+        List<Object> plain = Json.list(lastSaved(repo).get("obligations"));
+        check("mandate: one that says nothing must stay true has no such obligation, and its last one is the change's own tests",
+                obligations(lastSaved(repo)).equals("locked_tests satisfied, build_unchanged satisfied, scenarios satisfied, witness satisfied")
+                && Json.str(plain.get(3), "what").startsWith("the change's own tests: 1 fails before it"));
+        Files.delete(repo.resolve("docs/mandates/plain.json"));
+
+        Path suite = Files.createTempDirectory("reviewer tests");
+        try {
+            write(suite, "tests/independent.t", "review: needs fixed\n");
+            write(repo, "tests/package.json", "{}\n");
+            int before = savedCount(repo);
+            String stopped = report(Map.of("mandate", "fix", "acceptance", suite.toString(), "selftest-runner", "true", "runs", "1"));
+            check("acceptance: a verdict that did not clear the build is saved too, with the reviewer's tests as not run", stopped.contains("ACCEPTANCE | NOT RUN") && code == 1
+                    && savedCount(repo) == before + 1 && savedAcceptance(repo, 1, "not run"));
+        } finally {
+            Files.delete(repo.resolve("tests/package.json"));
+            sdlc.util.Fs.removeTree(suite);
+        }
+    }
+
+    // A full disk can cut a line off: it must not swallow the next one.
+    private static void cutOff(Path repo) throws IOException {
+        Path file = savedVerdicts(repo);
+        String whole = Files.readString(file), cut = "{\"verdict\":\"v0\",\"id\":\"fi";
+        check("mandate: the saved verdicts are whole lines with none empty", whole.endsWith("}\n") && whole.lines().noneMatch(String::isBlank));
+        Files.writeString(file, whole + cut);
+        verdict();
+        List<String> lines = Files.readAllLines(file);
+        check("mandate: after a line that was cut off the next verdict begins a line of its own", lines.size() == whole.lines().count() + 2
+                && lines.get(lines.size() - 2).equals(cut) && lines.get(lines.size() - 1).startsWith("{\"verdict\":\"v0\",\"id\":\"fix\","));
+        Files.writeString(file, "");
+        verdict();
+        check("mandate: in an empty file it is the first line", Files.readString(file).startsWith("{") && savedCount(repo) == 1);
+        Files.writeString(file, whole);
+    }
+
+    // A record that cannot be written leaves the verdict and its exit code as they are.
+    private static void cannotSave(Path repo, String verdict) throws IOException {
+        Path file = savedVerdicts(repo), aside = file.resolveSibling("aside");
+        Files.move(file, aside);
+        Files.createDirectory(file);
+        PrintStream console = System.err;
+        ByteArrayOutputStream said = new ByteArrayOutputStream();
+        System.setErr(new PrintStream(said, true, StandardCharsets.UTF_8));
+        String again;
+        try {
+            again = verdict();
+        } finally {
+            System.setErr(console);
+            Files.delete(file);
+            Files.move(aside, file);
+        }
+        check("mandate: a verdict that cannot be saved is printed as before, with the same exit code and a line that says so",
+                again.equals(verdict) && code == 0 && said.toString(StandardCharsets.UTF_8).contains("could not be saved"));
+    }
+
+    private static Path savedVerdicts(Path repo) {
+        return repo.resolve(".git/sdlc/mandate-verdicts.jsonl");
+    }
+
+    private static int savedCount(Path repo) throws IOException {
+        return Files.isRegularFile(savedVerdicts(repo)) ? Files.readAllLines(savedVerdicts(repo)).size() : 0;
+    }
+
+    private static Map<String, Object> lastSaved(Path repo) throws IOException {
+        if (savedCount(repo) == 0) return Map.of();
+        List<String> lines = Files.readAllLines(savedVerdicts(repo));
+        return Json.obj(Json.parseStrict(lines.get(lines.size() - 1)));
+    }
+
+    private static String obligations(Map<String, Object> saved) {
+        return Json.list(saved.get("obligations")).stream().map(o -> Json.str(o, "name") + " " + Json.str(o, "state")).collect(java.util.stream.Collectors.joining(", "));
+    }
+
+    // The tree a commit of everything in the working tree would have.
+    private static String workingTree(Path repo) throws IOException {
+        Path index = Files.createTempFile("sdlc-test-index", "");
+        Files.delete(index);
+        Map<String, String> env = Map.of("GIT_INDEX_FILE", index.toString());
+        try {
+            Proc.runWithEnv(repo, env, null, 60, "git", "add", "-A", "--", ".");
+            return Proc.runWithEnv(repo, env, null, 60, "git", "write-tree").out().strip();
+        } finally {
+            Files.deleteIfExists(index);
         }
     }
 

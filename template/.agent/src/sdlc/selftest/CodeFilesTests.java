@@ -41,20 +41,30 @@ final class CodeFilesTests {
                 "./gradlew --init-script=OUT/i.gradle build", "gradle -b OUT/b.gradle", "ant -f OUT/build.xml", "just --justfile OUT/j x", "rake -f OUT/r", "pytest OUT/t.py", "pytest -q OUT/t.py::test_x",
                 "python3 -m pytest OUT/t.py", "python3 -m cProfile -s time OUT/x.py", "npx vitest run --config OUT/v.ts", "npx eslint -c OUT/e.js src", "cd src && make -f OUT/m",
                 "mvn -fOUT/pom.xml test", "gradle -IOUT/i.gradle build", "python3 -W error -m pytest OUT/t.py", "python3 -m unittest OUT/t.py", "coverage run OUT/x.py", "coverage run -m pytest OUT/t.py",
-                "go run -tags x OUT/main.go", "CC=OUT/cc make", "RUSTC_WRAPPER=OUT/w cargo build", "npm_config_script_shell=OUT/s npm test")) {
+                "go run -tags x OUT/main.go", "CC=OUT/cc make", "RUSTC_WRAPPER=OUT/w cargo build", "npm_config_script_shell=OUT/s npm test",
+                "make --makef OUT/m", "make --makef=OUT/m", "make CC:=OUT/cc", "make CXX=OUT/cc", "RUSTC=OUT/r cargo build", "RUSTC_WORKSPACE_WRAPPER=OUT/r cargo build",
+                "CC='ccache OUT/cc' make", "python3 -Im pytest OUT/t.py", "python3 -m cProfile -m pytest OUT/t.py", "npx vitest@3 run --config OUT/v.ts", "CC=${CC:-OUT/cc} make")) {
             Decision d = decide(repo, line.replace("OUT", out));
             check("code files: `" + line + "` asks (" + d.kind() + ": " + d.reason() + ")", d.kind() == Decision.Kind.ASK && d.reason().contains("is outside the repository, so nobody has reviewed"));
         }
         Decision draft = decide(repo, "make -f .sdlc/PAY-200/drafts/Makefile");
         check("code files: an agent draft asks (" + draft.reason() + ")", draft.kind() == Decision.Kind.ASK && draft.reason().contains("is an agent draft"));
         if (File.separatorChar == '/') { // the shell of Windows has no temp folder under such a name
-            for (String line : List.of("JAVA_HOME=" + out + "/jdk mvn -q test", "export JAVA_HOME=" + out + "/jdk; mvn -q test", "JAVACMD=" + out + "/jdk/bin/java ./mvnw test", "JAVA_HOME=./jdk mvn test", "JAVA_HOME=../jdk mvn test")) {
+            for (String line : List.of("JAVA_HOME=" + out + "/jdk mvn -q test", "export JAVA_HOME=" + out + "/jdk; mvn -q test", "JAVACMD=" + out + "/jdk/bin/java ./mvnw test", "JAVA_HOME=./jdk mvn test", "JAVA_HOME=../jdk mvn test",
+                    "JAVA_HOME=/usr/.." + out + "/jdk mvn test", "JAVA_HOME=${JAVA_HOME:-" + out + "/jdk} mvn test", "make -f tools/../../other/Makefile")) {
                 check("code files: `" + line + "` asks", decide(repo, line).kind() == Decision.Kind.ASK);
             }
             check("code files: a trace of git onto a guardrail file is refused", decide(repo, "GIT_TRACE=" + repo + "/AGENTS.md git status").denied());
             check("code files: a trace of git into the temp folder is allowed", decide(repo, "GIT_TRACE=" + out + "/trace git status").kind() == Decision.Kind.ALLOW);
             Decision scratch = decide(repo, "pytest -q " + pad + "/probe_test.py");
             check("code files: a test file of the scratch folder runs without a question (" + scratch.reason() + ")", scratch.kind() == Decision.Kind.ALLOW);
+            for (String line : List.of("cp -r src pom.xml {S}/copy/ && mvn -q -f {S}/copy/pom.xml test", "mkdir -p {S}/copy && make -f {S}/copy/Makefile", "D={S}/copy; mvn -q -f $D/pom.xml test",
+                    "mvn -f {S}/copy/pom.xml clean && mvn -f {S}/copy/pom.xml test", "mkdir -p build && pytest -q {S}/probe_test.py", "cp vitest.config.ts {S}/ && npx vitest run --config {S}/vitest.config.ts",
+                    "JAVA_HOME=${JAVA_HOME:-/usr/lib/jvm/java-21} mvn -q test", "export JAVA_HOME=\"${JAVA_HOME:-/usr/lib/jvm/java-21}\" && ./mvnw -q test", "JAVA_HOME=${JAVA_HOME%/} mvn test",
+                    "CC=${CC:-/usr/bin/gcc} make", "python3 -m cProfile -m pytest tests/test_new.py")) {
+                Decision d = decide(repo, line.replace("{S}", pad.toString()));
+                check("code files: everyday work: `" + line + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+            }
             check("code files: a build in a copy of the project is allowed", decide(repo, "cd " + pad + "/copy && make").kind() == Decision.Kind.ALLOW);
             check("code files: one test file in a copy of the project is allowed", decide(repo, "cd " + out + " && pytest tests/test_app.py").kind() == Decision.Kind.ALLOW);
         }

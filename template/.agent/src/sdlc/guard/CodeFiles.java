@@ -30,6 +30,10 @@ record CodeFiles(Guard g, ShellRules shell, RunRules run) {
     // make CC=/tmp/x, RUSTC=/tmp/x cargo build: the tool runs the program the variable names
     private static final Pattern PROGRAM = Pattern.compile("JAVACMD|RUSTC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|CC|CXX|MAKEFILES|(?i:npm_config_script_shell)");
 
+    private static final Pattern FALLBACK = Pattern.compile("(?s):?[-=]([^}]*)\\}(.*)"), MAKE_CUT = Pattern.compile("(?s)--(?:fi|fil|mak|make|makef|makefi|makefil)(=.*)?");
+    private static final Pattern MAKE_SETS = Pattern.compile("(?s)([A-Za-z_][A-Za-z0-9_]*)[:?+]{1,3}=(.*)");
+    private static final Set<String> LAUNCHERS = Set.of("ccache", "sccache", "distcc", "env");
+
     Decision check(ShellCommand c) {
         String name = ShellRules.baseName(c.cmd());
         List<String> args = c.args();
@@ -37,16 +41,22 @@ record CodeFiles(Guard g, ShellRules shell, RunRules run) {
             int at = 0;
             while (at < args.size() && args.get(at).startsWith("-")) at++;
             if (at == args.size()) return null;
-            name = args.get(at);
+            name = args.get(at).replaceFirst("(?<=.)@.*", ""); // npx vitest@3
             args = args.subList(at + 1, args.size());
         }
         if (name.matches("python[0-9.]*|py")) {
             int m = 0;
-            while (m < args.size() && args.get(m).startsWith("-") && !args.get(m).equals("-m")) m += args.get(m).matches("-[WX]") ? 2 : 1;
-            if (m + 1 >= args.size() || !args.get(m).equals("-m")) return null;
+            while (m < args.size() && args.get(m).startsWith("-") && !RunRules.PYTHON_MODULE.matcher(args.get(m)).matches()) m += args.get(m).matches("-[WX]") ? 2 : 1;
+            if (m + 1 >= args.size() || !args.get(m).startsWith("-")) return null;
             name = args.get(m + 1);
             args = args.subList(m + 2, args.size());
-            if (PYTHON_RUNS.matcher(name).matches()) return firstPlain(args, ".py", true);
+            if (PYTHON_RUNS.matcher(name).matches()) {
+                int module = args.indexOf("-m"); // python3 -m cProfile -m pytest FILE
+                Decision script = firstPlain(module < 0 ? args : args.subList(0, module), ".py", true);
+                if (script != null || module < 0 || module + 1 >= args.size()) return script;
+                name = args.get(module + 1);
+                args = args.subList(module + 2, args.size());
+            }
         }
         if (name.equals("coverage") && !args.isEmpty() && args.get(0).equals("run")) { // coverage run FILE, coverage run -m pytest FILE
             int m = args.indexOf("-m");
@@ -59,6 +69,7 @@ record CodeFiles(Guard g, ShellRules shell, RunRules run) {
         Set<String> options = OPTIONS.get(name);
         for (int i = 0; options != null && i < args.size(); i++) {
             String a = args.get(i);
+            if (MAKES.contains(name)) a = make(a);
             int eq = a.startsWith("--") ? a.indexOf('=') : -1;
             Matcher glued = MAKE_FILE.matcher(a);
             String file = eq > 0 && options.contains(a.substring(0, eq)) ? a.substring(eq + 1)
@@ -71,18 +82,42 @@ record CodeFiles(Guard g, ShellRules shell, RunRules run) {
         return result;
     }
 
+    // make reads --makef as --makefile, and CC:=x sets CC as CC=x does.
+    private static String make(String a) {
+        Matcher set = MAKE_SETS.matcher(a);
+        if (set.matches()) return set.group(1) + "=" + set.group(2);
+        Matcher cut = MAKE_CUT.matcher(a);
+        return cut.matches() ? "--file" + (cut.group(1) == null ? "" : cut.group(1)) : a;
+    }
+
     /** The programs that a variable names for a build tool, or null. */
-    Decision variable(String name, String value) {
+    Decision variable(String name, String typed) {
+        String value = typed;
+        if (value.indexOf('}') >= 0 && value.indexOf('{') < 0) { // what is left of ${JAVA_HOME:-DIR} or ${JAVA_HOME%/} when the name before it is filled in
+            Matcher fallback = FALLBACK.matcher(value);
+            if (!fallback.matches()) return null;
+            value = fallback.group(1) + fallback.group(2);
+        }
         if (value.isBlank() || value.indexOf('$') >= 0 || value.indexOf('`') >= 0) return null;
         // git writes its trace to the file with this full path, and a TLS library the keys of each connection
         if (name.startsWith("GIT_TRACE") && value.matches("(?s)[/~].*") || name.equals("SSLKEYLOGFILE")) return shell.written(value);
         if (name.equals("JAVA_HOME")) {
-            String java = value.replaceFirst("[/\\\\]+$", "") + "/bin/java";
+            String java = plain(value.replaceFirst("[/\\\\]+$", "")) + "/bin/java";
             return java.startsWith("..") ? run.file(java) : run.programFile(java);
         }
         if (!PROGRAM.matcher(name).matches()) return null;
-        String program = value.strip().split("\\s+")[0];
-        return run.programFile(program);
+        String[] words = value.strip().split("\\s+");
+        Decision program = run.programFile(plain(words[0]));
+        return words.length > 1 && LAUNCHERS.contains(ShellRules.baseName(words[0])) ? stricter(program, run.programFile(plain(words[1]))) : program; // CC='ccache /tmp/cc'
+    }
+
+    // /usr/../tmp/x is /tmp/x
+    private static String plain(String path) {
+        try {
+            return path.startsWith("/") ? Path.of(path).normalize().toString().replace('\\', '/') : path;
+        } catch (InvalidPathException e) {
+            return path;
+        }
     }
 
     private Decision everyPlain(List<String> args, String end) {
@@ -111,9 +146,11 @@ record CodeFiles(Guard g, ShellRules shell, RunRules run) {
         if (word.isEmpty() || word.equals("-") || word.indexOf('$') >= 0 || word.indexOf('`') >= 0) return null;
         try {
             String path = ShellRules.expandHome(word), rel = g.files.relative(path);
-            if (rel.startsWith("..") && !word.startsWith("..") && !RunRules.outside(path) && !Path.of(path).isAbsolute()) return null; // cd COPY && pytest tests/test_x.py
+            if (rel.startsWith("..") && !Path.of(path).normalize().startsWith("..") && !RunRules.outside(path) && !Path.of(path).isAbsolute()) return null; // cd COPY && pytest tests/test_x.py
             if (!RunRules.outside(rel) && !rel.startsWith(".sdlc/") || Files.isDirectory(g.folders.resolve(path))) return null;
-            return run.file(word);
+            Decision d = run.file(word);
+            // A copy of the project in the scratch folder is built without a question, as cd COPY && mvn test is. Where the guard can keep a copy of the file, it does.
+            return g.scratch.below(word) != null ? null : d;
         } catch (InvalidPathException e) {
             return null; // no file has such a name, and the tool finds none
         }

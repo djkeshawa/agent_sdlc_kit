@@ -149,8 +149,8 @@ public record Proc(int code, String out, String err) {
         return r.code() == 0 && r.error() == null && r.out().dropped() == 0 && r.err().dropped() == 0 ? r.out().bytes() : null;
     }
 
-    // A program whose input and output are bytes, not text: file names exactly as git holds them, whatever their encoding.
-    public record Raw(int code, byte[] out) {
+    // A program whose input and output are bytes, not text: file names exactly as git holds them, whatever their encoding. err: why it gave no answer.
+    public record Raw(int code, byte[] out, String err) {
         public Raw {
             out = out.clone();
         }
@@ -168,9 +168,9 @@ public record Proc(int code, String out, String err) {
     // Bound a speculative read without changing the limit of any other command.
     public static Raw raw(Path dir, byte[] stdin, int timeoutSeconds, int limit, String... cmd) {
         Ran r = launch(dir, java.util.Map.of(), stdin, timeoutSeconds, Math.min(limit, maxOutput), 0, null, null, cmd);
-        if (r.out() == null || r.error() != null) return new Raw(r.code(), new byte[0]);
-        if (r.out().dropped() > 0) return new Raw(TOO_MUCH_OUTPUT, new byte[0]);
-        return new Raw(r.code(), r.out().bytes());
+        if (r.out() == null || r.error() != null) return new Raw(r.code(), new byte[0], r.error());
+        if (r.out().dropped() > 0) return new Raw(TOO_MUCH_OUTPUT, new byte[0], "its output is too large");
+        return new Raw(r.code(), r.out().bytes(), r.err().text());
     }
 
     private record Ran(int code, Kept out, Kept err, String error) {}
