@@ -255,7 +255,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
                 }
             }
             for (String alt : g.files.otherReadings(t)) {
-                if (g.files.isProtected(alt, locks)) return Decision.deny("`" + t + "` may name `" + alt + "`, a guardrail or state file. Only a human or the sdlc tool changes it.");
+                if (g.files.mayBeProtected(alt, locks)) return Decision.deny("`" + t + "` may name `" + alt + "`, a guardrail or state file. Only a human or the sdlc tool changes it.");
             }
             for (String rel : g.files.writeTargets(t)) {
                 // rm -rf vendor/x/.git after a clone or a scaffolder: remove() asks about it, and a person may say yes
