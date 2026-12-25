@@ -346,10 +346,10 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
             String rel = g.files.relative(path);
             boolean outside = rel.startsWith("..") || Path.of(rel).isAbsolute();
             boolean archive = word.toLowerCase(Locale.ROOT).matches(".*\\.(jar|zip|jmod)");
-            Path scratch = outside ? g.scratch.below(word) : null;
+            Path scratch = outside ? g.scratch.within(word) : null;
             if (scratch != null) {
                 // What the agent compiles in its scratch folder runs as mvn test does in a copy there. A jar outside build output came from elsewhere.
-                boolean built = ShellRules.BUILD_OUTPUT.matcher(scratch.toString().replace('\\', '/').replaceFirst("(?s)^.*?/scratchpad/", "")).matches();
+                boolean built = ShellRules.BUILD_OUTPUT.matcher(scratch.toString().replace('\\', '/').replaceFirst("(?s)^.*?/scratchpad(/|$)", "")).matches();
                 if (built || !jars && !archive && !Files.isRegularFile(scratch)) return Decision.allow();
                 if (jars) return Decision.ask("`" + SafeOut.oneLine(entry) + "` names jars of the scratch folder, and nobody has reviewed them. Approve only if you know them.");
             }

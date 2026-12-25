@@ -203,4 +203,6 @@
 # The options of java and javac in any order, behind a variable and over a link; classes in the scratch folder, build output and system jars
 # without a question, and two more ordinary commands: 38 checks, 7139 here.
 # Joined: 7204 here.
-7204
+# The line above on the options of java and javac adds 36 checks, not 38: 7202 here.
+# Classes in the scratch folder itself, and a committed jar that was changed on disk: 6 checks, 7208 here.
+7208
