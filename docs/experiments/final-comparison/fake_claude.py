@@ -149,10 +149,10 @@ key = uuid.uuid4().hex
 for output in (1, 50):  # Claude Code writes a message several times while it grows
     lines.append({"type": "assistant", "message": {"id": key, "model": "claude-sonnet-5-6", "usage": {**big, "output_tokens": output}, "content": [{"type": "text", "text": play["text"]}]}})
 if case == "refused" and build_on in prompt:
-    # as Claude Code 2.1.353 writes them down: a refusal, a question with `--permission-prompts none`, and one without it. The last two are none of the guard's
+    # as Claude Code 2.1.353 writes them down: a refusal, a question with `--permission-prompts none`, one without it, and a push that the kit's Git hook stops. The last two are not the guard's
     nobody = "Permission for this tool use was denied. It requires approval, and this session has no approval surface \u2014 nobody can answer a permission prompt here \u2014 so it was denied automatically. " + "The action was NOT performed. " * 15
     for n, (failed, text) in enumerate([(True, "PreToolUse:Bash hook error: Refused by project guardrail: pushes to protected branch `main`."), (True, nobody + "What required approval: Needs human approval: `curl` talks to the network."),
-                                        (True, "Needs human approval: `node` runs inline code"), (True, nobody + "What required approval: a write outside the folder"), (False, "Refused by project guardrail: a line of a file")]):
+                                        (True, "Needs human approval: `node` runs inline code"), (True, "Exit code 1\n[sdlc pre-push] BLOCKED Main code changes come without test changes"), (True, nobody + "What required approval: a write outside the folder"), (False, "Refused by project guardrail: a line of a file")]):
         lines.append({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"toolu_{n}", "is_error": failed, "content": text}]}})
 with (folder / f"{sid}.jsonl").open("a") as f:
     f.write("".join(json.dumps(x) + "\n" for x in lines))
