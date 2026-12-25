@@ -223,4 +223,5 @@
 # Joined with the second fixes of the parts below, 13 checks: 7733 here.
 # Joined with a nested git folder after a cd: 7738 here.
 # Outputs beside a work tree that lies in a hidden folder: 3 checks, 7741 here.
-7741
+# Joined with three checks on a cd out of the project: 7744 here.
+7744
