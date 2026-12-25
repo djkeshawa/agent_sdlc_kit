@@ -22,7 +22,10 @@ final class GitSpellingTests {
     private static final List<String> MAKES_ITS_BRANCH = List.of(
             "git switch -c feature/PAY-202-x && git add -A && git commit -m 'feat: x'", "git checkout -b feature/PAY-202-x && git commit -am 'feat: x'", "git switch -q -c feature/PAY-202-x origin/develop &&\n  git commit -m x",
             "git status && git switch --create feature/PAY-202-x && npm test && git commit -m x", "git fetch origin; git switch -c feature/PAY-202-x && git commit -m x && git push -u origin feature/PAY-202-x",
-            "git switch feature/PAY-202-x && git commit -m x", "git switch -c feature/PAY-202-x 2>&1 && git -c core.quotepath=off commit -m x", "git switch -c feature/PAY-202-x && git merge develop",
+            "git switch feature/PAY-202-x && git commit -m x", "git switch -t origin/feature/PAY-202-x && git commit -m x", "git switch -t -c feature/PAY-202-x origin/develop && git commit -m x",
+            "git stash && git switch -c feature/PAY-202-x && git stash pop && git add -A && git commit -m x", "git switch -c feature/PAY-202-x 2>/dev/null && git commit -m x",
+            "git switch -c feature/PAY-202-x >/dev/null 2>&1 && git commit -m x", "git switch -c feature/PAY-202-x && cat .gitignore && git rev-parse HEAD && git branch --show-current && git commit -m x",
+            "git switch -c feature/PAY-202-x && git fetch && git rebase origin/develop", "git switch -c feature/PAY-202-x && sh -c true && git commit -m x", "git switch -c feature/PAY-202-x 2>&1 && git -c core.quotepath=off commit -m x", "git switch -c feature/PAY-202-x && git merge develop",
             "git switch -c feature/PAY-202-x && git commit -m \"$(cat <<'EOF'\nfeat: the day clock\n\nIt splits a time; and a day | an hour.\nEOF\n)\"");
 
     // The switch may have failed, may not have run, was in another repository, or was not the last one
@@ -33,6 +36,10 @@ final class GitSpellingTests {
             "git switch -c feature/x && git switch - && git commit -m x", "git switch -c feature/x && sh -c 'git switch main' && git commit -m x", "git switch -c main && git commit -m x", "git switch -C main && git commit -m x",
             "git switch -c feature/x && git -C . commit -m x", "git -C ../other switch -c feature/x && git commit -m x", "cd ../other && git switch -c feature/x && cd - && git commit -m x", "git checkout docs && git commit -m x",
             "git switch -c \"$B\" && git commit -m x", "git switch --detach feature/x && git commit -m x", "echo git switch -c feature/x && git commit -m x", "(git switch -c feature/x) && git commit -m x",
+            "git switch -t origin/main && git commit -m x", "git switch -q --track origin/develop && git revert --no-edit HEAD", "git checkout -t origin/develop && git commit -m x",
+            "cd ../other && git switch -c feature/x && cd \"$OLDPWD\" && git commit -m x", "cd ../other && git switch -c feature/x && cd $CLAUDE_PROJECT_DIR && git commit -m x",
+            "git switch -c feature/x && env -C ../other git commit -m x", "git switch -c feature/x && git rebase main main && git commit -m x", "git checkout notes && git commit -m x",
+            "git switch -c feature/x && git stash branch main && git commit -m x", "git switch -c feature/x && bash -c 'git commit -m x'", "git switch -c feature/x && git -c alias.b='switch main' b && git commit -m x",
             "git switch -c feature/x && git push origin main", "git switch -c feature/x && git commit --no-verify -m x");
 
     private static final List<String> DENIED = List.of(
@@ -133,7 +140,7 @@ final class GitSpellingTests {
             each("on main, a line that makes its branch", MAKES_ITS_BRANCH, repo, Decision.Kind.ALLOW);
             each("on main, a line that may still commit there", STAYS_ON_MAIN, repo, Decision.Kind.DENY);
             TestRepo.git(repo, "switch", "-q", "-c", "feature/PAY-202-line");
-            each("on a feature branch, a line that goes to main", List.of("git switch main && git commit -m x", "git switch -q main && git merge feature/PAY-202-line"), repo, Decision.Kind.DENY);
+            each("on a feature branch, a line that goes to main", List.of("git switch main && git commit -m x", "git switch -q main && git merge feature/PAY-202-line", "git switch -t origin/develop && git commit -m x"), repo, Decision.Kind.DENY);
         });
     }
 

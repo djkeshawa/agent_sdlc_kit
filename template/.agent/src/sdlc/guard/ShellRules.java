@@ -456,7 +456,6 @@ public final class ShellRules {
         List<String> feeder = List.of();
         try {
             for (int n = 0; n < commands.size(); n++) {
-                g.line.between(between.get(n));
                 shells.between(between.get(n), n == 0 ? List.of() : commands.get(n - 1));
                 while (next < loops.size() && loops.get(next).at() < n) {
                     Loop l = loops.get(next);
@@ -466,6 +465,7 @@ public final class ShellRules {
                 }
                 String here = Matcher.quoteReplacement(here());
                 List<String> words = commands.get(n).stream().map(w -> PWD.matcher(expand(w, set, loop)).replaceAll(here)).toList();
+                g.line.next(between.get(n), words);
                 WriteRules previous = write;
                 write = new WriteRules(g, inputs(marked.get(n), words));
                 onlyReadsFollow = CdRules.readsOnly(commands, n);
