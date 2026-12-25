@@ -170,7 +170,8 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
     private static final Set<String> JAVA_VALUES = Set.of("-cp", "-classpath", "--class-path", "-p", "--module-path", "--upgrade-module-path", "--add-modules", "--limit-modules",
             "--add-exports", "--add-opens", "--add-reads", "--patch-module", "--enable-native-access", "--source");
     // -W, -X and -m also stand at the end of a bundle: -uW ignore, -um http.server
-    private static final Pattern PYTHON_VALUE = Pattern.compile("-[bBdEiIOPqRsStuvx]*[WX]"), PYTHON_MODULE = Pattern.compile("-[bBdEiIOPqRsStuvx]*m");
+    private static final Pattern PYTHON_VALUE = Pattern.compile("-[bBdEiIOPqRsStuvx]*[WX]");
+    static final Pattern PYTHON_MODULE = Pattern.compile("-[bBdEiIOPqRsStuvx]*m");
     // Each option of `node --help` (26) that was seen to take the next word, but those in LOADS.
     private static final Set<String> NODE_VALUES = Set.of("""
             -C --conditions --cpu-prof-dir --cpu-prof-interval --cpu-prof-name --debug-port --diagnostic-dir --disable-proto --disable-warning --dns-result-order
@@ -344,7 +345,7 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
             String path = ShellRules.expandHome(word);
             if (downloaded(path)) return Decision.allow();
             String rel = g.files.relative(path);
-            boolean outside = rel.startsWith("..") || Path.of(rel).isAbsolute();
+            boolean outside = outside(rel);
             boolean archive = word.toLowerCase(Locale.ROOT).matches(".*\\.(jar|zip|jmod)");
             Path scratch = outside ? g.scratch.within(word) : null;
             if (scratch != null) {
@@ -460,14 +461,35 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
             }
             return null;
         }
+        return programFile(cmd);
+    }
+
+    // Read from the text: Windows has no folder of the repository on another drive, and takes /tmp/x for a path without its drive.
+    public static boolean outside(String rel) {
+        return rel.matches("(?s)(\\.\\.|/|[A-Za-z]:).*");
+    }
+
+    /** A program named with a path, whatever its name is: null when it may run. */
+    Decision programFile(String cmd) {
         if (cmd.endsWith("/")) return null; // a word that ends in / names a folder, and the shell runs no folder
         if (cmd.contains("/") || cmd.contains("\\")) {
             String path = ShellRules.expandHome(cmd).replace('\\', '/');
             boolean temp = path.startsWith("/tmp/") || path.startsWith("/var/tmp/") || path.startsWith("/dev/shm/")
-                    || path.startsWith(System.getProperty("java.io.tmpdir").replace('\\', '/'));
-            if (!g.files.relative(path).startsWith("..") || temp || SCRIPT_FILE.matcher(path).matches()) return unlessAllowed(file(cmd));
+                    || inTempFolder(path);
+            if (!outside(g.files.relative(path)) || temp || SCRIPT_FILE.matcher(path).matches()) return unlessAllowed(file(cmd));
         }
         return null;
+    }
+
+    // By either name of the folder: RUNNER~1 is runneradmin on Windows, and /var is /private/var on a Mac.
+    private static boolean inTempFolder(String path) {
+        Path temp = Path.of(System.getProperty("java.io.tmpdir"));
+        if (path.startsWith(temp.toString().replace('\\', '/'))) return true;
+        try {
+            return path.startsWith(temp.toRealPath().toString().replace('\\', '/'));
+        } catch (IOException e) {
+            return false; // no such folder
+        }
     }
 
     private static Decision unlessAllowed(Decision d) {
@@ -482,7 +504,8 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
     private Decision file(String word, boolean test) {
         String rel = g.files.relative(ShellRules.expandHome(word));
         String why;
-        if (rel.startsWith("..")) {
+        if (word.equals("/dev/null")) return Decision.allow(); // make -pn -f /dev/null: an empty file
+        if (outside(rel)) {
             Decision scratch = g.scratch.run(word);
             if (scratch != null) return scratch;
             why = "is outside the repository";
