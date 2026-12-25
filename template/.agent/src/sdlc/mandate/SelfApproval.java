@@ -17,7 +17,7 @@ public final class SelfApproval {
 
     public record Record(String blob, String by, String at, String covers) {}
 
-    static Path store(Path root) {
+    public static Path store(Path root) {
         Proc p = Proc.run(root, "git", "rev-parse", "--git-path", "sdlc/mandate-approvals.json");
         if (!p.ok() || p.out().isBlank()) throw new UsageException("this is not a git repository: " + root);
         return root.resolve(p.out().strip());

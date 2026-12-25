@@ -189,4 +189,9 @@
 # Joined with the 16 of the line on the pull request workflow: 7010 not as root and 7007 here.
 # A push while ci wait or ci failures reads the checks, the head of --pr, a gh that names no head, and the refusal of holdout on the shipped
 # example: 35 checks, so 7045 not as root and 7042 here.
-7042
+# The saved verdict of check --mandate (its keys, names and states, a blocked check, reviewer's tests, an approver's sentence with
+# no test, a file that cannot be written, the guard on it): 11 checks, so 6972 not as root and 6969 here.
+# The same after a tester's look: a line also when the reviewer's tests could not be run, incomplete ones as unknown, what a line never
+# holds, a line that was cut off: 15 checks, so 6987 not as root and 6984 here.
+# Joined with the 84 checks of ci failures and ci wait: 7071 not as root and 7068 here.
+7068

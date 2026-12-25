@@ -94,6 +94,8 @@ class H(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "text/plain" if text is not None else "application/json")
         self.send_header("Content-Length", str(len(body)))
+        # This server closes after every answer. Unless it says so, Java's client may send the next request into the closing connection.
+        self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
 

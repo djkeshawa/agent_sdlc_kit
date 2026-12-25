@@ -261,8 +261,8 @@ record ReviewPlan(List<Requirement> requirements) {
 
     record Sample(FileRun run, long nanos, String error) {}
 
-    boolean report(Map<String, FileRun> clean, Map<String, Long> initialTiming, Replay replay, int timeout, PrintStream out) {
-        boolean passed = true;
+    State report(Map<String, FileRun> clean, Map<String, Long> initialTiming, Replay replay, int timeout, PrintStream out) {
+        State all = State.SATISFIED;
         Map<String, TestRun> observed = new HashMap<>();
         Map<String, OptionalLong> timings = new HashMap<>();
         int bound = Math.min(timeout, EXTRA_TIMEOUT);
@@ -300,12 +300,12 @@ record ReviewPlan(List<Requirement> requirements) {
                     detail += " | timing INCONCLUSIVE (" + (cleanSuite ? "sample did not reproduce the clean suite" : "clean suite required") + ")";
                 }
             }
-            passed &= state == State.SATISFIED;
+            all = all.and(state);
             String status = state == State.SATISFIED ? "PASS" : state == State.VIOLATED ? "FAIL" : "INCOMPLETE";
             out.println("REQUIREMENT | " + status + " | " + SafeOut.oneLine(r.id() + " | " + r.file()
                     + (r.name().isEmpty() ? "" : " # " + r.name()) + " | " + detail));
         }
-        return passed;
+        return all;
     }
 
     private static OptionalLong sample(Requirement r, FileRun clean, Long initial, Replay replay, int bound) {
