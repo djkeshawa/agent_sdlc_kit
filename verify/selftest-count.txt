@@ -221,11 +221,14 @@
 # Values of the options of uv run and others, a build into an existing folder, tools behind pnpm and yarn, glued -oFILE, and very many programs in one line: 56 checks, 7680 here.
 # Git in its other spellings (GitSpellingTests), with 12 entries of the must-pass list: 222 checks, 7902 here.
 # git format-patch --output: 1 check, 7903 here.
-# Usual spellings of strace, prettier, uv run -m, bun x and others, and what a program writes outside the repository: 40 checks, 7943 here.
-# A patch behind <, a folder judged by the guardrail files that are there or in the commit it is taken from, and git rm --cached . as a question: 23 checks, 7966 here.
-# Joined with the second fixes of the parts below, 13 checks: 7979 here.
-# Joined with a nested git folder after a cd and outputs beside a work tree: 7987 here.
-# Joined with three checks on a cd out of the project: 7990 here.
-# Joined with names in brackets outside the project: 7996 here.
-# Joined with the part below: 7997 here.
-7997
+# The line as the shell reads it (LineReadingTests): comments, heredocs, the folder after a cd, $PWD, find, xargs, sed and awk, with 18 entries of the must-pass list: 140 checks, 8043 here.
+# Quoted here-documents as plain text, a # beside a bracket, the ) of a case, popd -n and long find lines, with 6 entries of the must-pass list: 93 checks, 8136 here.
+# Usual spellings of strace, prettier, uv run -m, bun x and others, and what a program writes outside the repository: 40 checks, 8176 here.
+# A patch behind <, a folder judged by the guardrail files that are there or in the commit it is taken from, and git rm --cached . as a question: 23 checks, 8199 here.
+# Comments of PowerShell and cmd, a carriage return before #, names behind the first fifty, and two readings no test held: 17 checks, 8216 here.
+# Joined with the second fixes of the parts below, 13 checks: 8229 here.
+# Joined with a nested git folder after a cd and outputs beside a work tree: 8237 here.
+# Joined with three checks on a cd out of the project: 8240 here.
+# Joined with names in brackets outside the project: 8246 here.
+# Joined with the part below: 8247 here.
+8247

@@ -51,7 +51,7 @@ final class GitSpellingTests {
     private static final List<String> ASKED = List.of(
             "git reset --hard", "git reset --ha", "git reset --h HEAD", "git -c core.bare=false reset --har", "git reset {--hard,}", "git reset --merge", "git reset --me",
             "git clean -fd", "git clean --force -d", "git clean --fo", "git clean -i", "git -c clean.requireForce=false clean -d", "git config clean.requireForce false",
-            "git clean -fe n", "git clean -fd --exclude -n", "git clean -n --no-dry-run -f",
+            "git clean -fe n", "git clean -fd -en", "git clean -fd --exclude -n", "git clean -n --no-dry-run -f",
             "git branch --del topic", "git branch --forc topic HEAD~1", "git branch --mov topic t2",
             "git checkout -f", "git checkout -qf develop", "git checkout --fo", "git checkout -f < README.md", "git checkout {-f,}", "git switch -f develop",
             "git switch --discard-changes develop", "git switch --di develop", "git checkout-index -f -a", "git checkout-index -qaf", "git checkout-index -f --stdin",

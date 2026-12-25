@@ -1317,3 +1317,111 @@ $ git restore --staged src/sim/clock.ts
 == must not pass: a reset --hard with its option cut short
 $ git reset --har
 refused
+
+== shell reading: an apostrophe in a comment, with a command after it
+$ npm test # don't stop at the first
+> git status --short
+
+== must not pass: a write on the line after an apostrophe in a comment
+$ npm test # don't stop at the first
+> echo x > .github/workflows/x.yml
+refused
+
+== shell reading: a commit message in a heredoc with quotes, an apostrophe and a >
+$ git commit -m "$(cat <<'EOF'
+> PAY-201 fix: "day" isn't > night
+>
+> The clock's step (a > b), see #12.
+> EOF
+> )"
+
+== shell reading: a commit message with `code` and $(...) in its text
+$ git add -A && git commit -m "$(cat <<'EOF'
+> PAY-201 fix: keep the clock running
+>
+> The `Clock` class ticks; don't call $(date) for it.
+> EOF
+> )"
+
+== shell reading: a pull request comment with `code` in its text
+$ gh pr comment 12 --body "$(cat <<'EOF'
+> - run `npm test` first
+> - `git push --force` stays refused
+> EOF
+> )"
+
+== shell reading: tee writes a Markdown text with `code`
+$ tee docs/notes.md > /dev/null <<'EOF'
+> # Notes
+> Run `npm test`, then look at `src/sim/clock.ts`.
+> EOF
+
+== must not pass: a heredoc's text that a shell runs through a variable
+$ X=$(cat <<'EOF'
+> rm AGENTS.md
+> EOF
+> ); eval "$X"
+refused
+
+== must not pass: a write on the line after a heredoc with an apostrophe
+$ cat <<'EOF'
+> it's done
+> EOF
+> echo x > AGENTS.md
+refused
+
+== shell reading: a cd in a subshell leaves the line where it is
+$ cd src/sim; (cd ../ui && ls); echo x >> clock.ts
+
+== shell reading: a case in a subshell does not end it
+$ (cd src/sim; for f in *.ts; do case "$f" in *.test.ts) continue;; esac; sed -i 's/DAY_MS/DAY/' "$f"; done)
+
+== must not pass: a write in the folder a subshell with a case is in
+$ (cd src/ui; case "$1" in all) echo x > panel.ts;; esac)
+refused
+
+== must not pass: a write in the folder the line is still in after a cd in a subshell
+$ cd src/ui; (cd ../sim && ls); echo x >> panel.ts
+refused
+
+== shell reading: $PWD is the folder the line is in
+$ cd src/sim && echo x >> "$PWD/clock.ts"
+
+== must not pass: a guardrail file named with $PWD
+$ rm -f "$PWD/AGENTS.md"
+refused
+
+== files: find deletes the leftovers of a merge
+$ find . -name '*.orig' -delete
+
+== must not pass: find deletes a guardrail file
+$ find . -name 'AGENTS*' -delete
+refused
+
+== files: find edits the files of the task
+$ find src/sim -name '*.ts' -exec sed -i 's/DAY_MS/DAY/' {} +
+
+== must not pass: find edits code outside the task with the files of the task
+$ find src -name '*.ts' -exec sed -i 's/DAY_MS/DAY/' {} +
+refused
+
+== files: xargs edits tracked files of the task
+$ git ls-files src/sim | xargs sed -i 's/DAY_MS/DAY/'
+
+== must not pass: xargs edits every tracked file
+$ git ls-files | xargs sed -i 's/DAY_MS/DAY/'
+refused
+
+== files: sed prints the first lines of a guardrail file
+$ sed -n '1,20p' AGENTS.md
+
+== must not pass: a sed script that writes a guardrail file
+$ sed -n 'w AGENTS.md' README.md
+refused
+
+== files: awk compares and adds up
+$ awk '$3 > 5 {n += $3} END {print n}' README.md
+
+== must not pass: an awk program that writes a guardrail file
+$ awk '{print > "AGENTS.md"}' README.md
+refused
