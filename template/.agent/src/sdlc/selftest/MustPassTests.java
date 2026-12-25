@@ -54,9 +54,13 @@ final class MustPassTests {
             boolean linked = scratch(pad, repo);
             int ask = 0, deny = 0;
             List<String> threw = new ArrayList<>();
+            // Maven keeps its libraries in Java's home folder. Where HOME names another one (a container, a throwaway home), the entry means Java's.
+            String home = System.getenv("HOME"), javaHome = System.getProperty("user.home");
+            boolean twoHomes = java.io.File.separatorChar != '\\' && home != null && !home.equals(javaHome);
             for (Entry listed : parsed.entries()) {
-                String at = pad.toString().replace('\\', '/');
-                Entry e = new Entry(listed.name(), listed.tool(), listed.path() == null ? null : listed.path().replace("{scratch}", at), listed.text().replace("{scratch}", at), listed.known());
+                String at = pad.toString().replace('\\', '/'), text = listed.text().replace("{scratch}", at);
+                if (twoHomes) text = text.replace("$HOME/.m2/", javaHome + "/.m2/");
+                Entry e = new Entry(listed.name(), listed.tool(), listed.path() == null ? null : listed.path().replace("{scratch}", at), text, listed.known());
                 // Windows has no /tmp, and a POSIX shell there names the scratch folder in its own way: there the path is one outside
                 // the project like any other, and the refusal is right
                 if (java.io.File.separatorChar == '\\' && e.known() == null && e.tool().equals("Bash") && (e.text().matches("(?s).*(^|[\\s\"'=])/tmp/.*") || listed.text().contains("{scratch}"))) {
