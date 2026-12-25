@@ -460,7 +460,8 @@ def cover():
         if hidden(link):
             links[link] = real
     tools = outermost(tools)
-    return hide, tools, {link: real for link, real in links.items() if not any(link.is_relative_to(t) for t in tools)}
+    # a version manager's `current` is a link, and JAVA_HOME and PATH may both lead through it: the outer one is enough
+    return hide, tools, {link: links[link] for link in outermost(links) if not any(link.is_relative_to(t) for t in tools)}
 
 
 def facts_for_look():

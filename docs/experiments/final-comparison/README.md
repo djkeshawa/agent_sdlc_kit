@@ -68,6 +68,7 @@ command with the number that is still open. Finished runs stay. List every broke
 
 **When a set-up fails by the framework's own fault**, the stage goes on. Give the command for `smoke-setup` or `setup` again, with the number it prints, for the second try. Do not rename the folder.
 If that fails too, `main` uses the plain install and the report says so. `main` does not start while a second try is open.
+But look first at a set-up that ran out of time: if the network hung, that was no fault of the framework. Set `"infra"` to `true` in its `done.json` then, and go on as after trouble from outside.
 
 **If the error is "in neither list"**, first decide whose fault it is, before you look at the work, and note it in the protocol after the stage. From outside: go on as above. The agent's own: leave the folder and set `"infra"` to
 `false` in its `done.json`; it then counts as not right, or in a set-up as a failed try. A changed protocol or list needs a new `freeze`, and `grade` then names the files that changed after the runs.
