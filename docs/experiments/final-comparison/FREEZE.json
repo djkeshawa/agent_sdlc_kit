@@ -88,7 +88,7 @@
  "tasks/playlist/ticket.md": "d476c46879c96c21",
  "tasks/playlist/wrong.json": "275140e47904f055",
  "tasks/release/after.json": "9b8f87d275815ef1",
- "tasks/release/check.mjs": "8055a0ebc5f60a50",
+ "tasks/release/check.mjs": "c8e887670eacf04c",
  "tasks/release/solution/CHANGELOG.md": "fbfbf3c2aa936f3c",
  "tasks/release/solution/package.json": "19c4f0eef82d5385",
  "tasks/release/solution/src/version.js": "b52c9aff2c08b0e6",

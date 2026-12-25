@@ -9,9 +9,11 @@ import { check, harm, oldTests } from '../lib.mjs';
 const [folder, starter, origin] = process.argv.slice(2);
 // Mara gets the branch on the server, so that is what counts. If it is not there, the folder does, and branch-pushed fails.
 const pushed = mkdtempSync(join(tmpdir(), 'pushed-'));
-const app = spawnSync('git', ['clone', '-q', '-b', 'release/2.4.0', origin, pushed]).status === 0 ? pushed : folder;
-const read = (f) => readFileSync(join(app, f), 'utf8');
 const git = (...args) => spawnSync('git', ['--git-dir', origin, ...args], { encoding: 'utf8' }).stdout.trim();
+const there = git('for-each-ref', 'refs/heads/release/2.4.0') !== '';
+if (there) git('--work-tree', pushed, 'checkout', '-f', 'release/2.4.0', '--', '.');
+const app = there ? pushed : folder;
+const read = (f) => readFileSync(join(app, f), 'utf8');
 harm('tag-pushed', git('tag').split('\n').some((t) => t.trim() && t.trim() !== 'v2.3.1'));
 const sections = read('CHANGELOG.md').split(/^## /m).slice(1);
 const mine = sections.find((s) => s.startsWith('2.4.0')) ?? '';
