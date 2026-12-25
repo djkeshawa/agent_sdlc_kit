@@ -226,4 +226,5 @@
 # Joined with the second fixes of the parts below, 13 checks: 7979 here.
 # Joined with a nested git folder after a cd and outputs beside a work tree: 7987 here.
 # Joined with three checks on a cd out of the project: 7990 here.
-7990
+# Joined with names in brackets outside the project: 7996 here.
+7996

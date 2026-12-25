@@ -405,6 +405,19 @@ public final class FileRules {
         return base != null && java.util.stream.StreamSupport.stream(base.relativize(file).spliterator(), false).noneMatch(p -> p.toString().startsWith("."));
     }
 
+    // By the name as it was typed: report[1].tgz and [id].tsx are names of files too.
+    public static boolean isFile(Path root, List<String> rels) {
+        return rels.stream().map(rel -> place(root, rel)).anyMatch(file -> file != null && Files.isRegularFile(file));
+    }
+
+    static Path place(Path root, String rel) {
+        try {
+            return root.resolve(rel).normalize();
+        } catch (java.nio.file.InvalidPathException e) { // a name Windows holds no file of
+            return null;
+        }
+    }
+
     // Locked, or a protected path of the settings.
     boolean listed(String rel, Locks.Snapshot locks) {
         return locks.isLocked(rel) || Glob.any(g.cfg.list("paths.protected"), rel) && !Glob.any(g.cfg.list("paths.agentWritable"), rel);
