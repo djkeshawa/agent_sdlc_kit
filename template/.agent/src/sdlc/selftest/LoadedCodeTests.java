@@ -26,8 +26,10 @@ final class LoadedCodeTests {
             MustPassTests.project(repo);
             write(repo, "lib/known.jar", "known\n");
             write(repo, "tools/agent.jar", "known\n");
+            write(repo, "lib3/changed.jar", "known\n");
             for (int i = 0; i < 510; i++) write(repo, "many/a" + i + ".jar", "known\n");
             commit(repo, "chore(PAY-1): libraries");
+            write(repo, "lib3/changed.jar", "nobody saw this\n");
             write(repo, "lib2/new.jar", "nobody saw this\n");
             write(repo, ".sdlc/PAY-200/drafts/out/Main.class", "nobody saw this\n");
             Path out = repos.temp("sdlc-classes");
@@ -72,12 +74,15 @@ final class LoadedCodeTests {
         }
         if (File.separatorChar != '/') return; // Windows has neither such a scratch folder nor these system folders
         for (String line : List.of("javac -d {S}/out {S}/Probe.java && java -cp {S}/out Probe", "java -cp target/classes:{S}/out Probe", "cd {S}/copy && java -cp target/classes Main",
+                "javac -d {S} {S}/Probe.java && java -cp {S} Probe", "cd {S} && java -cp . Probe", "java -cp {S}/probe-1:target/classes Probe",
                 "java -cp {S}/copy/target/app.jar Main", "java -cp '{S}/copy/target/*' Main", "java -cp /usr/share/java/junit4.jar:target/classes org.junit.runner.JUnitCore ATest",
                 "java -cp ~/.ivy2/cache/x/jars/x.jar Main", "java -cp ~/.cache/coursier/v1/x.jar Main")) {
             free(repo, line.replace("{S}", pad));
         }
         asks(repo, "java -cp " + pad + "/got/evil.jar:target/classes Main; echo evil.jar", "scratch folder");
         asks(repo, "java -cp '" + pad + "/got/*' Main", "names jars of the scratch folder");
+        asks(repo, "java -cp '" + pad + "/*' Main", "names jars of the scratch folder");
+        asks(repo, "java -cp " + pad + "/.. Main", "is outside the repository");
         asks(repo, "java -cp /usr/share/../../tmp/x Main", "is outside the repository");
     }
 
@@ -117,6 +122,7 @@ final class LoadedCodeTests {
         }
         asks(repo, "java -cp lib2/new.jar Main", "is not a committed file");
         asks(repo, "java -cp 'lib2/*' Main", "is not a committed file");
+        asks(repo, "java -cp lib3/changed.jar Main", "was changed");
         asks(repo, "java -cp .sdlc/PAY-200/drafts/out Main", "agent drafts");
         asks(repo, "java -cp \"$CP\" Main", "cannot see");
         asks(repo, "java -cp \"$(dirname " + jar + ")\" Evil", "cannot see");

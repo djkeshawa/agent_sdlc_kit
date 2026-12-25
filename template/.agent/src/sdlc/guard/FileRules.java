@@ -390,12 +390,17 @@ public final class FileRules {
     }
 
     boolean isProtected(String rel, Locks.Snapshot locks) {
-        if (locks.isLocked(rel) || Glob.any(g.cfg.list("paths.protected"), rel) && !Glob.any(g.cfg.list("paths.agentWritable"), rel)) return true;
+        if (listed(rel, locks)) return true;
         if (otherGitSettings(rel)) return true;
         String inGit = inGitFolder(rel);
         if (inGit != null) return otherGitSettings(inGit) || Glob.any(g.cfg.list("paths.protected"), inGit);
         String[] parts = Glob.normalize(rel).split("/", 2); // .GIT/config is .git/config on macOS and Windows
         return !parts[0].equals(".git") && dotGit(parts[0]) && Glob.any(g.cfg.list("paths.protected"), ".git" + (parts.length > 1 ? "/" + parts[1] : ""));
+    }
+
+    // Locked, or a protected path of the settings.
+    boolean listed(String rel, Locks.Snapshot locks) {
+        return locks.isLocked(rel) || Glob.any(g.cfg.list("paths.protected"), rel) && !Glob.any(g.cfg.list("paths.agentWritable"), rel);
     }
 
     boolean otherRepository(String rel) {

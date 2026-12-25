@@ -226,4 +226,5 @@
 # Usual spellings of strace, prettier, uv run -m, bun x and others, and what a program writes outside the repository: 40 checks, 8176 here.
 # A patch behind <, a folder judged by the guardrail files that are there or in the commit it is taken from, and git rm --cached . as a question: 23 checks, 8199 here.
 # Comments of PowerShell and cmd, a carriage return before #, names behind the first fifty, and two readings no test held: 17 checks, 8216 here.
-8216
+# Joined with the second fixes of the parts below, 13 checks: 8229 here.
+8229
