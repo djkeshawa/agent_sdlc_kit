@@ -258,8 +258,9 @@ record WriteRules(Guard g, Set<String> inputFiles) {
             }
             for (String rel : g.files.writeTargets(t)) {
                 // rm -rf vendor/x/.git after a clone or a scaffolder: remove() asks about it, and a person may say yes
+                Path there = place(rel);
                 boolean gitFolder = recursive(c) && FileRules.gitFolder(rel) && !redirected.contains(t)
-                        && !Files.isRegularFile(g.root.resolve(rel)) && !Files.isSymbolicLink(g.root.resolve(rel));
+                        && (there == null || !Files.isRegularFile(there) && !Files.isSymbolicLink(there));
                 if (!gitFolder && g.files.otherRepository(rel)) return Decision.deny(FileRules.otherRepositoryReason(rel));
                 if (gitFolder ? g.files.listed(rel, locks) : g.files.isProtected(rel, locks)) return Decision.deny("`" + rel + "` is a guardrail or state file. Only a human or the sdlc tool changes it.");
                 if (rel.startsWith("..") || !Glob.any(g.cfg.list("paths.code"), rel) || Glob.any(g.cfg.list("paths.agentWritable"), rel)) continue;
@@ -274,7 +275,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
     // tar -czf ../backup.tgz src, go build -o ~/go/bin/api: a new file beside the project or in the home folder harms nothing. A hidden
     // place (~/.bashrc, ../other/.git) and the system's folders are refused as with >, and a file that would be lost is asked about.
     private Decision outside(String word) {
-        String to = oneOf(ShellRules.expandHome(word));
+        String typed = ShellRules.expandHome(word), to = oneOf(typed);
         List<String> rels = g.files.writeTargets(to);
         if (!rels.stream().allMatch(rel -> rel.startsWith("..") || absolute(rel)) || belowTemp(to) || NO_FILE.contains(to.toLowerCase(java.util.Locale.ROOT)) || to.startsWith("/dev/fd/")) return null;
         for (String rel : rels) {
@@ -282,9 +283,9 @@ record WriteRules(Guard g, Set<String> inputFiles) {
             if (file == null || !FileRules.openPlace(file, g.root, Path.of(System.getProperty("user.home")))) {
                 return Decision.deny("`" + SafeOut.oneLine(word) + "` is outside the repository. Write files in the project or in the session's scratch folder" + g.scratch.named() + ".");
             }
-            if (Files.isRegularFile(file)) {
-                return Decision.ask("`" + SafeOut.oneLine(word) + "` is a file outside the repository, and this command replaces it. Approve only if nobody needs the old one.");
-            }
+        }
+        if (FileRules.isFile(g.root, g.files.writeTargets(typed))) {
+            return Decision.ask("`" + SafeOut.oneLine(word) + "` is a file outside the repository, and this command replaces it. Approve only if nobody needs the old one.");
         }
         return null;
     }
@@ -296,18 +297,14 @@ record WriteRules(Guard g, Set<String> inputFiles) {
     }
 
     private Path place(String rel) {
-        try {
-            return g.root.resolve(rel).normalize();
-        } catch (java.nio.file.InvalidPathException e) { // a name Windows holds no file of
-            return null;
-        }
+        return FileRules.place(g.root, rel);
     }
 
     private static boolean absolute(String rel) {
         try {
             return Path.of(rel).isAbsolute();
         } catch (java.nio.file.InvalidPathException e) { // a name Windows holds no file of
-            return false;
+            return rel.matches("[A-Za-z]:.*");
         }
     }
 

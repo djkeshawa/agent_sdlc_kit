@@ -1,6 +1,7 @@
 package sdlc.selftest;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -379,11 +380,15 @@ final class ProgramOutputTests {
         check("an output beside the project or in the home folder is in an open place", FileRules.openPlace(at("work/backup.tgz"), at("work/app"), me) && FileRules.openPlace(me.resolve("x.log"), app, me));
         check("a hidden place, another person's folder and the system's are none", !FileRules.openPlace(me.resolve(".bashrc"), app, me) && !FileRules.openPlace(tree.resolveSibling("two/.git/config"), tree, me)
                 && !FileRules.openPlace(at("people/you/x"), app, me) && !FileRules.openPlace(at("etc/x"), at("app"), me));
+        Path pages = Files.createTempDirectory("sdlc-pages");
+        Files.writeString(pages.resolve("[id].tsx"), "old");
+        check("a file with brackets in its name is there, and a pattern is no file", FileRules.isFile(pages, List.of("../x", "[id].tsx")) && !FileRules.isFile(pages, List.of("[i].tsx", "*.tsx", "a\0b")));
+        TestRepo.delete(pages);
         String home = System.getProperty("user.home");
         System.setProperty("user.home", System.getProperty("java.home"));
         try {
             for (String cmd : List.of("tar czf ~/sdlc-new.tgz src", "go build -o ~/go/bin/api ./cmd/api", "mvn -l ~/sdlc-new.log test", "sort -o ~/sdlc-new.txt README.md", "prettier --write ~/release",
-                    "strace -o ~/sdlc-new.trace ls", "zip -r ~/sdlc-new src")) {
+                    "strace -o ~/sdlc-new.trace ls", "zip -r ~/sdlc-new src", "gunzip ~/*.gz")) {
                 Decision d = decide(repo, cmd);
                 check("a new file outside the repository is allowed: `" + cmd + "` (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
             }
@@ -394,7 +399,11 @@ final class ProgramOutputTests {
                     tar czf ~/.config/x/y.tgz src
                     gcc a.c -o /etc/sdlc-new
                     sort README.md -o ~/../sdlc-new
+                    sort README.md -o ~/.ss*/x
+                    sort README.md -o ~/.[b]ashrc
+                    sort README.md -o /et[c]/sdlc-new
                     """);
+            check("a name that is none on this computer is refused", decide(repo, "tar czf ~/a\0b.tgz src").denied());
         } finally {
             System.setProperty("user.home", home);
         }
