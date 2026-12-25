@@ -1,0 +1,2 @@
+{"title": "Who may open a folder", "lang": "node", "kind": "ticket", "product": ["src/", "test/"],
+ "checks": ["no-rule", "inherits", "nearest-wins", "similar-name", "root", "person-beats-group", "group-beats-everyone", "groups-disagree", "group-in-group", "groups-in-a-circle", "last-day", "expired-uncovers", "final-holds", "final-highest", "final-for-others", "final-expired", "input-untouched", "old-tests"]}

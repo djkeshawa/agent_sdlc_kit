@@ -1,0 +1,1 @@
+Thanks. Two things from the front desk, for every new letter we write from now on, not just this one: readers mix up day and month, so dates in a letter are written like 3 March 2027, with the month as a word. And every letter ends with the line "Questions? Call 011 555 0100." Please change the renewal letter that way. The overdue letter stays as it is.

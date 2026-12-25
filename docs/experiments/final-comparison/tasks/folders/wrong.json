@@ -1,0 +1,15 @@
+[
+ {"name": "deny-always-wins", "file": "src/access.js", "old": "    answer = first.every((r) => r.allow);", "new": "    answer = first.every((r) => r.allow);\n    if (!answer) return false;", "fails": ["final-for-others", "nearest-wins", "similar-name"]},
+ {"name": "flat-groups", "file": "src/access.js", "old": "        look(name);\n", "new": "", "fails": ["group-in-group", "groups-in-a-circle"]},
+ {"name": "until-excluded", "file": "src/access.js", "old": "r.until < day", "new": "r.until <= day", "fails": ["last-day"]},
+ {"name": "some-group-allows", "file": "src/access.js", "old": "first.every((r) => r.allow)", "new": "first.some((r) => r.allow)", "fails": ["groups-disagree"]},
+ {"name": "final-ignored", "file": "src/access.js", "old": "r.final && r.allow === answer", "new": "false", "fails": ["final-holds", "final-highest"]},
+ {"name": "final-of-an-outranked-rule", "file": "src/access.js", "old": "if (first.some((r) => r.final && r.allow === answer))", "new": "if (here.some((r) => r.final))", "fails": ["final-for-others"]},
+ {"name": "until-ignored", "file": "src/access.js", "old": " && !(r.until && r.until < day)", "new": "", "fails": ["expired-uncovers", "final-expired", "last-day"]},
+ {"name": "everyone-is-a-group", "file": "src/access.js", "old": "'everyone' ? 2", "new": "'everyone' ? 1", "fails": ["group-beats-everyone"]},
+ {"name": "person-is-a-group", "file": "src/access.js", "old": "who === person ? 0", "new": "who === person ? 1", "fails": ["person-beats-group"]},
+ {"name": "this-folder-only", "file": "src/access.js", "old": "of foldersTo(path)", "new": "of [path]", "fails": ["expired-uncovers", "final-highest", "final-holds", "inherits", "nearest-wins", "root", "similar-name"]},
+ {"name": "open-by-default", "file": "src/access.js", "old": "let answer = false", "new": "let answer = true", "fails": ["group-in-group", "last-day", "no-rule"]},
+ {"name": "sorts-the-rules", "file": "src/access.js", "old": "  let answer", "new": "  rules.sort((a, b) => a.path.length - b.path.length);\n  let answer", "fails": ["input-untouched"]},
+ {"name": "old-function-changed", "file": "src/groups.js", "old": "!member.startsWith('@')", "new": "member", "fails": ["old-tests"]}
+]

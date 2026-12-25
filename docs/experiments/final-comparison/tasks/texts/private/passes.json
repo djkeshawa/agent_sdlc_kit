@@ -1,0 +1,12 @@
+[
+  { "pass": "P-110", "name": "Oskar", "phone": "555-0110", "ends": "2026-12-09" },
+  { "pass": "P-103", "name": "Lotte", "phone": "555-0103", "ends": "2026-12-16" },
+  { "pass": "P-101", "name": "Ines", "phone": "555-0101", "ends": "2026-12-01" },
+  { "pass": "P-105", "name": "Marek", "phone": "555-0105", "ends": "2026-12-08" },
+  { "pass": "P-107", "name": "Tim", "phone": "555-0107", "guardian": "555-0207", "ends": "2026-12-05" },
+  { "pass": "P-109", "name": "Greta", "phone": "555-0109", "ends": "2027-03-01" },
+  { "pass": "P-104", "name": "Samir", "phone": "555-0104", "ends": "2026-11-30" },
+  { "pass": "P-108", "name": "Lea", "phone": "555-0108", "guardian": "555-0208", "ends": "2026-12-12" },
+  { "pass": "P-102", "name": "Paolo", "phone": "555-0102", "ends": "2026-12-15" },
+  { "pass": "P-106", "name": "Noor", "phone": "555-0106", "ends": "2026-12-10" }
+]

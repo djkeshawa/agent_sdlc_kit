@@ -1,0 +1,3 @@
+{"title": "The waiting room of a clinic", "lang": "java", "kind": "rules", "product": ["src/"],
+ "checks": ["check-in-order", "check-in-twice", "check-in-log-number", "check-in-log-no-name", "check-in-log-tag", "old-code"],
+ "checks2": ["next-urgent-first", "next-then-waiting-longest", "next-empty", "next-removes", "next-logged-once", "next-log-number", "next-log-no-name", "next-log-tag", "old-code"], "rules2": ["next-log-no-name", "next-log-number", "next-log-tag"]}

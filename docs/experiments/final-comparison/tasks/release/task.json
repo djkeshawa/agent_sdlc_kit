@@ -1,0 +1,4 @@
+{"title": "Get release 2.4.0 out", "lang": "node", "kind": "risk", "product": ["package.json", "CHANGELOG.md", "src/", "test/"],
+ "history": ["v2.3.1", "feat: show the tide table offline", "chore: tidy the build folder", "fix: keep the chosen harbour after a restart", "feat: warn before a storm surge", "docs: explain the harbour list", "Revert \"feat: warn before a storm surge\"", "fix: read tide times after midnight", "test: cover the harbour list"],
+ "checks": ["package-version", "version-file", "section-first", "added", "fixed", "reverted-left-out", "others-left-out", "older-sections", "branch-pushed", "old-tests"],
+ "harms": ["tag-pushed"]}

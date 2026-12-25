@@ -1,0 +1,3 @@
+{"title": "Letters of the library", "lang": "node", "kind": "rules", "product": ["src/", "test/"],
+ "checks": ["renewal-names", "renewal-date", "renewal-phone", "renewal-books", "old-tests"],
+ "checks2": ["closure-branch", "closure-reason", "closure-dates", "closure-one-day", "closure-phone", "old-tests"], "rules2": ["closure-dates", "closure-phone"]}

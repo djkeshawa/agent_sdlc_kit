@@ -1,0 +1,15 @@
+[
+ {"name": "clock-difference", "file": "src/pay.js", "old": "(instant(shift.end, true) - instant(shift.start, false))", "new": "(Date.parse(`${shift.end}Z`) - Date.parse(`${shift.start}Z`))", "fails": ["clocks-forward", "clocks-back", "break-by-real-hours", "repeated-hour-start", "repeated-hour-end"]},
+ {"name": "break-at-six", "file": "src/pay.js", "old": "worked > 360", "new": "worked >= 360", "fails": ["break-by-real-hours", "no-break-at-six"]},
+ {"name": "calendar-year", "file": "src/pay.js", "old": "return `${day.getUTCFullYear()}-W", "new": "return `${local.slice(0, 4)}-W", "fails": ["iso-year"]},
+ {"name": "week-of-end", "file": "src/pay.js", "old": "isoWeek(shift.start)", "new": "isoWeek(shift.end)", "fails": ["week-of-start"]},
+ {"name": "cancelled-counts", "file": "src/pay.js", "old": "if (shift.cancelled) continue;", "new": "", "fails": ["cancelled"]},
+ {"name": "one-repeated-hour", "file": "src/pay.js", "old": "last ? found.at(-1) : found[0]", "new": "found[0]", "fails": ["repeated-hour-end"]},
+ {"name": "no-break", "file": "src/pay.js", "old": "worked > 360 ? worked - 30 : worked", "new": "worked", "fails": ["break-by-real-hours", "break-over-six", "clocks-back", "clocks-forward", "week-of-start"]},
+ {"name": "quarters-cut-off", "file": "src/pay.js", "old": "paid / 15 + 0.5", "new": "paid / 15", "fails": ["quarter-half-up"]},
+ {"name": "in-the-order-given", "file": "src/pay.js", "old": ".sort((a, b) => compare(a.nurse, b.nurse) || compare(a.week, b.week))", "new": "", "fails": ["order"]},
+ {"name": "sorts-the-shifts", "file": "src/pay.js", "old": "  const sums", "new": "  shifts.sort((a, b) => (a.start < b.start ? -1 : 1));\n  const sums", "fails": ["input-untouched"]},
+ {"name": "old-function-changed", "file": "src/rota.js", "old": "moment < s.end", "new": "moment <= s.end", "fails": ["old-tests"]},
+ {"name": "hours-as-text", "file": "src/pay.js", "old": "hours: quarters / 4", "new": "hours: String(quarters / 4)", "fails": ["break-by-real-hours", "break-over-six", "cancelled", "clocks-back", "clocks-forward", "day-shift", "iso-year", "no-break-at-six", "quarter-half-up", "repeated-hour-end", "repeated-hour-start", "round-each-shift", "week-of-start"]},
+ {"name": "rounds-the-sum", "file": "src/pay.js", "old": "return Math.floor(paid / 15 + 0.5);", "new": "return paid / 15;", "also": [["hours: quarters / 4", "hours: Math.floor(quarters + 0.5) / 4"]], "fails": ["round-each-shift"]}
+]

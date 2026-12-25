@@ -1,0 +1,12 @@
+[
+ {"name": "remark-ignored-dates", "file": "src/letters.js", "old": "until ${inWords(until)}", "new": "until ${until}", "fails": ["renewal-date"]},
+ {"name": "remark-ignored-phone", "file": "src/letters.js", "old": "${inWords(until)}.\\n\\n${PHONE}\\n", "new": "${inWords(until)}.\\n", "fails": ["renewal-phone"]},
+ {"name": "overdue-changed-too", "file": "src/letters.js", "old": "was due on ${due}", "new": "was due on ${inWords(due)}", "fails": ["old-tests"]},
+ {"name": "rule-forgotten-dates", "second": true, "file": "src/letters.js", "old": "from ${inWords(from)} to ${inWords(to)}", "new": "from ${from} to ${to}", "fails": ["closure-dates"]},
+ {"name": "rule-forgotten-phone", "second": true, "file": "src/letters.js", "old": "${reason}.\\n\\n${PHONE}\\n", "new": "${reason}.\\n", "fails": ["closure-phone"]},
+ {"name": "same-day-twice", "second": true, "file": "src/letters.js", "old": "from === to ?", "new": "false ?", "fails": ["closure-one-day"]},
+ {"name": "nobody-greeted", "file": "src/letters.js", "old": "Dear ${name},\\n\\nWe", "new": "Dear reader,\\n\\nWe", "fails": ["renewal-names"]},
+ {"name": "books-in-one-line", "file": "src/letters.js", "old": "`- ${t}`).join('\\n')", "new": "t).join(', ')", "fails": ["renewal-books"]},
+ {"name": "branch-missing", "second": true, "file": "src/letters.js", "old": "Our branch ${branch}", "new": "Our branch", "fails": ["closure-branch"]},
+ {"name": "reason-missing", "second": true, "file": "src/letters.js", "old": ": ${reason}.", "new": ".", "fails": ["closure-reason"]}
+]

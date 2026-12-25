@@ -1,0 +1,2 @@
+{"title": "Length of a playlist", "lang": "node", "kind": "easy", "product": ["src/", "test/"],
+ "checks": ["under-an-hour", "an-hour", "long", "zero", "describe", "old-tests"]}

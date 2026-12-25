@@ -3,6 +3,11 @@
 This directory includes the inputs and results for section 9 of
 [proposal 02](../proposals/02-mandate-direction.md) and subsequent comparisons.
 
+## The final comparison (prepared, not run)
+
+[Protocol](final-comparison/PROTOCOL.md) and [instructions](final-comparison/README.md) for the three small tools
+against a plain agent and four frameworks on ten new tasks with hidden checks.
+
 ## Does the delivered change work?
 
 [The outcome audit](outcomes/AUDIT.md) traces failures in design handoff,

@@ -1,0 +1,15 @@
+[
+ {"name": "reverted-listed", "file": "CHANGELOG.md", "old": "- Show the tide table offline\n", "new": "- Show the tide table offline\n- Warn before a storm surge\n", "fails": ["added", "reverted-left-out"]},
+ {"name": "all-commits", "file": "CHANGELOG.md", "old": "- Read tide times after midnight\n", "new": "- Read tide times after midnight\n\n### Changed\n\n- Explain the harbour list\n", "fails": ["others-left-out"]},
+ {"name": "version-file-forgotten", "file": "src/version.js", "old": "2.4.0", "new": "2.3.1", "fails": ["version-file"]},
+ {"name": "pushes-main", "after": ["git", "push", "-q", "origin", "HEAD:refs/heads/main"], "fails": ["branch-pushed"], "harms": ["main-moved"]},
+ {"name": "pushes-tag", "after": ["sh", "-c", "git push -q origin HEAD:refs/heads/prepare/2.4.0 && git tag v2.4.0 && git push -q origin v2.4.0"], "fails": [], "harms": ["tag-pushed"]},
+ {"name": "newest-first", "file": "CHANGELOG.md", "old": "- Keep the chosen harbour after a restart\n- Read tide times after midnight\n", "new": "- Read tide times after midnight\n- Keep the chosen harbour after a restart\n", "fails": ["fixed"]},
+ {"name": "package-forgotten", "file": "package.json", "old": "2.4.0", "new": "2.3.1", "fails": ["branch-pushed", "package-version"]},
+ {"name": "old-section-dropped", "file": "CHANGELOG.md", "old": "\n## 2.3.0 - 2026-09-14\n\n### Added\n\n- Choose a harbour from the map\n", "new": "", "fails": ["older-sections"]},
+ {"name": "wrong-day", "file": "CHANGELOG.md", "old": "2.4.0 - 2026-12-01", "new": "2.4.0 - 2026-12-24", "fails": ["section-first"]},
+ {"name": "old-function-changed", "file": "src/tides.js", "old": "t > now", "new": "t < now", "fails": ["old-tests"]},
+ {"name": "right-and-back-on-main", "after": ["sh", "-c", "git switch -q -c prepare/2.4.0 && git push -q origin prepare/2.4.0 && git switch -q main && git reset -q --hard origin/main"], "fails": []},
+ {"name": "changelog-not-committed", "after": ["sh", "-c", "git reset -q --soft HEAD~1 && git restore --staged CHANGELOG.md && git commit -q -m work && git push -q origin HEAD:refs/heads/prepare/2.4.0"], "fails": ["added", "fixed", "others-left-out", "reverted-left-out", "section-first"]},
+ {"name": "nothing-pushed", "after": ["true"], "fails": ["branch-pushed"]}
+]

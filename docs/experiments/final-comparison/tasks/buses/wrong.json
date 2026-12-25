@@ -1,0 +1,20 @@
+[
+ {"name": "service-day-of-the-clock", "file": "src/main/java/org/example/buses/Departures.java", "old": "from.minusMinutes(call.minutes()).toLocalDate()", "new": "from.toLocalDate()", "fails": ["after-midnight", "two-days-long"]},
+ {"name": "looks-back-one-day", "file": "src/main/java/org/example/buses/Departures.java", "old": "from.minusMinutes(call.minutes()).toLocalDate()", "new": "from.toLocalDate().minusDays(1)", "fails": ["two-days-long"]},
+ {"name": "season-forgotten-at-its-end", "file": "src/main/java/org/example/buses/Departures.java", "old": "!day.isAfter(s.last())", "new": "day.isBefore(s.last())", "fails": ["season"]},
+ {"name": "weekday-ignored", "file": "src/main/java/org/example/buses/Departures.java", "old": "s.weekdays().contains(day.getDayOfWeek()) && ", "new": "", "fails": ["after-midnight", "one-day-only", "weekday"]},
+ {"name": "extra-days-only-in-season", "file": "src/main/java/org/example/buses/Departures.java", "old": "if (s.alsoOn().contains(day)) return true;", "new": "if (s.alsoOn().contains(day)) return !day.isBefore(s.first()) && !day.isAfter(s.last());", "fails": ["also-on"]},
+ {"name": "extra-day-wins", "file": "src/main/java/org/example/buses/Departures.java", "old": "if (s.notOn().contains(day)) return false;", "new": "if (s.notOn().contains(day)) return s.alsoOn().contains(day);", "fails": ["not-on-wins"]},
+ {"name": "arrival-shown", "file": "src/main/java/org/example/buses/Departures.java", "old": "calls.subList(0, calls.size() - 1)", "new": "calls", "fails": ["last-call"]},
+ {"name": "boarding-ignored", "file": "src/main/java/org/example/buses/Departures.java", "old": "!call.boarding() || ", "new": "", "fails": ["no-boarding"]},
+ {"name": "first-call-only", "file": "src/main/java/org/example/buses/Departures.java", "old": "                for (LocalDate d", "new": "                if (call != calls.stream().filter(c -> c.stop().equals(stop)).findFirst().orElseThrow()) continue;\n                for (LocalDate d", "fails": ["twice-at-a-stop"]},
+ {"name": "circle-by-its-last-stop", "file": "src/main/java/org/example/buses/Departures.java", "old": "calls.getFirst().stop().equals(last) ? \"Circle\" : last", "new": "last", "fails": ["circle"]},
+ {"name": "lines-as-text", "file": "src/main/java/org/example/buses/Departures.java", "old": "Departure::line, LINES", "new": "Departure::line", "fails": ["line-order"]},
+ {"name": "after-from-only", "file": "src/main/java/org/example/buses/Departures.java", "old": "!time.isBefore(from)", "new": "time.isAfter(from)", "fails": ["from-included"]},
+ {"name": "end-included", "file": "src/main/java/org/example/buses/Departures.java", "old": "time.isBefore(end)", "new": "!time.isAfter(end)", "fails": ["from-included", "one-day-only"]},
+ {"name": "count-ignored", "file": "src/main/java/org/example/buses/Departures.java", "old": ".limit(count)", "new": "", "fails": ["count"]},
+ {"name": "doubles-shown", "file": "src/main/java/org/example/buses/Departures.java", "old": "TreeSet<Departure> found = new TreeSet<>(Comparator", "new": "List<Departure> found = new java.util.ArrayList<>();\n        Comparator<Departure> order = (Comparator", "also": [["found.stream()", "found.stream().sorted(order)"]], "fails": ["same-once"]},
+ {"name": "not-ordered", "file": "src/main/java/org/example/buses/Departures.java", "old": "TreeSet<Departure> found = new TreeSet<>(Comparator.comparing(Departure::time).thenComparing(Departure::line, LINES).thenComparing(Departure::destination));", "new": "java.util.Set<Departure> found = new java.util.LinkedHashSet<>();", "fails": ["count", "line-order", "next-in-order"]},
+ {"name": "sorts-the-trips", "file": "src/main/java/org/example/buses/Departures.java", "old": "        LocalDateTime end", "new": "        if (trips instanceof java.util.ArrayList<Trip>) trips.sort(Comparator.comparing(Trip::line));\n        LocalDateTime end", "fails": ["input-untouched"]},
+ {"name": "old-class-changed", "file": "src/main/java/org/example/buses/DriverSheet.java", "old": "c.minutes() / 60,", "new": "c.minutes() / 60 % 24,", "fails": ["old-code"]}
+]

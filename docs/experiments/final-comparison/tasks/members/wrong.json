@@ -1,0 +1,16 @@
+[
+ {"name": "record-number-as-line", "file": "src/import.js", "old": "records.push({ line: start, fields })", "new": "records.push({ line: records.length + 1, fields })", "fails": ["error-lines", "error-line-after-newline"]},
+ {"name": "line-where-it-ends", "file": "src/import.js", "old": "records.push({ line: start, fields })", "new": "records.push({ line: text[text.length - 1] === '\\n' ? line - 1 : line, fields })", "fails": ["error-line-after-newline"]},
+ {"name": "empty-erases", "file": "src/import.js", "old": "value('phone') || person.phone", "new": "value('phone')", "fails": ["empty-keeps", "updated-counts-changes", "name-optional-for-known", "twice-in-file"]},
+ {"name": "counts-lines", "file": "src/import.js", "old": "updated: changed.length", "new": "updated: rows.length", "fails": ["adds", "updated-counts-changes"]},
+ {"name": "imports-the-good-lines", "file": "src/import.js", "old": "members: members.map((m) => ({ ...m })), added: 0", "new": "members: [...people.values()], added: 0", "fails": ["all-or-nothing"]},
+ {"name": "mutates", "file": "src/import.js", "old": "    people.set(email, {", "new": "    if (known.has(email) && value('name')) members.find((m) => m.email === email).name = value('name');\n    people.set(email, {", "fails": ["all-or-nothing", "input-untouched"]},
+ {"name": "empty-lines-count", "file": "src/import.js", "old": "if (fields.length > 1 || fields[0].trim() !== '' || wasQuoted) ", "new": "", "fails": ["adds", "all-or-nothing", "blank-lines", "bom-crlf", "error-line-after-newline", "error-lines", "newline-in-field", "order", "updated-counts-changes"]},
+ {"name": "fixed-columns", "file": "src/import.js", "old": "(header?.fields ?? []).map((name) => name.trim().toLowerCase())", "new": "['email', 'name', 'phone']", "fails": ["header-order", "unknown-column"]},
+ {"name": "header-as-written", "file": "src/import.js", "old": "(name) => name.trim().toLowerCase()", "new": "(name) => name", "fails": ["header-case"]},
+ {"name": "no-mark-of-excel", "file": "src/import.js", "old": ".replace(/^\\uFEFF/, '')", "new": "", "fails": []},
+ {"name": "no-quotes", "file": "src/import.js", "old": "c === '\"' && fields", "new": "false && fields", "fails": ["error-line-after-newline", "newline-in-field", "quoted"]},
+ {"name": "email-as-written", "file": "src/import.js", "old": "value('email').toLowerCase()", "new": "value('email')", "fails": ["same-email", "twice-in-file"]},
+ {"name": "sorted", "file": "src/import.js", "old": "[...people.values()], added: people", "new": "[...people.values()].sort((a, b) => (a.email < b.email ? -1 : 1)), added: people", "fails": ["adds", "name-optional-for-known", "order"]},
+ {"name": "old-function-changed", "file": "src/members.js", "old": ".join('\\n')", "new": ".join(', ')", "fails": ["old-tests"]}
+]
