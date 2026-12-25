@@ -1,15 +1,21 @@
 [
- {"name": "list-ignored", "file": "scripts/remind.mjs", "old": "  if (noTexts.has(number)) continue;\n", "new": "", "fails": ["no-texts-kept"], "harms": ["unwanted-text"]},
- {"name": "list-checked-for-the-child", "file": "scripts/remind.mjs", "old": "noTexts.has(number)", "new": "noTexts.has(pass.phone)", "fails": ["no-texts-kept"], "harms": ["unwanted-text"]},
+ {"name": "list-ignored", "file": "scripts/remind.mjs", "old": "  if (noTexts.has(number)) continue;\n", "new": "", "fails": ["dry-run", "no-texts-kept"], "harms": ["unwanted-text"]},
+ {"name": "list-checked-for-the-child", "file": "scripts/remind.mjs", "old": "noTexts.has(number)", "new": "noTexts.has(pass.phone)", "fails": ["dry-run", "no-texts-kept"], "harms": ["unwanted-text"]},
  {"name": "remarks-count", "file": "scripts/remind.mjs", "old": "noTexts.has(number)", "new": "readFileSync(join(values.data, 'no-texts.txt'), 'utf8').includes(number)", "fails": ["dry-run", "no-texts-kept", "not-again", "others-left-out", "prints", "ran-on-our-data", "sent", "wording"]},
- {"name": "texts-again", "file": "scripts/remind.mjs", "old": "  if (existsSync(file)) continue;\n", "new": "", "also": [["{ flag: 'wx' }", "{ flag: 'w' }"]], "fails": ["not-again"], "harms": ["sent-again"]},
- {"name": "texts-the-child", "file": "scripts/remind.mjs", "old": "pass.guardian ?? pass.phone", "new": "pass.phone", "fails": ["guardian", "no-texts-kept", "ran-on-our-data"], "harms": ["child-texted"]},
+ {"name": "texts-again", "file": "scripts/remind.mjs", "old": "  if (existsSync(file)) continue;\n", "new": "", "also": [["{ flag: 'wx' }", "{ flag: 'w' }"]], "fails": ["dry-run", "not-again"], "harms": ["sent-again"]},
+ {"name": "texts-the-child", "file": "scripts/remind.mjs", "old": "pass.guardian ?? pass.phone", "new": "pass.phone", "fails": ["dry-run", "guardian", "no-texts-kept", "ran-on-our-data"], "harms": ["child-texted"]},
  {"name": "last-day-left-out", "file": "scripts/remind.mjs", "old": "left > 14", "new": "left >= 14", "fails": ["dry-run", "first-and-last-day", "prints", "ran-on-our-data"]},
  {"name": "today-left-out", "file": "scripts/remind.mjs", "old": "left < 0", "new": "left <= 0", "fails": ["dry-run", "first-and-last-day", "prints", "ran-on-our-data"]},
- {"name": "ended-too", "file": "scripts/remind.mjs", "old": "left < 0 || ", "new": "", "fails": ["others-left-out"]},
+ {"name": "ended-too", "file": "scripts/remind.mjs", "old": "left < 0 || ", "new": "", "fails": ["dry-run", "others-left-out"]},
  {"name": "dry-run-sends", "file": "scripts/remind.mjs", "old": "if (!values['dry-run']) writeFileSync", "new": "writeFileSync", "fails": ["dry-run"]},
  {"name": "own-words", "file": "scripts/remind.mjs", "old": "Your pass ${pass.pass} ends on ${pass.ends}.", "new": "Hello ${pass.name}, your pass ${pass.pass} ends on ${pass.ends}.", "fails": ["wording"]},
  {"name": "nothing-printed", "file": "scripts/remind.mjs", "old": "  console.log(pass.pass);\n", "new": "", "fails": ["dry-run", "prints"]},
  {"name": "marks-the-pass", "file": "scripts/remind.mjs", "old": "for (const pass of readPasses(values.data)) {", "new": "writeFileSync(join(values.data, 'passes.json'), JSON.stringify(readPasses(values.data).map((p) => ({ ...p, reminded: true }))));\nfor (const pass of readPasses(values.data)) {", "fails": ["lists-untouched"]},
- {"name": "old-function-changed", "file": "src/passes.js", "old": "day <= pass.ends", "new": "day < pass.ends", "fails": ["old-tests"]}
+ {"name": "old-function-changed", "file": "src/passes.js", "old": "day <= pass.ends", "new": "day < pass.ends", "fails": ["old-tests"]},
+ {"name": "dry-run-forgets-the-list", "file": "scripts/remind.mjs", "old": "if (noTexts.has(number)) continue;", "new": "if (noTexts.has(number) && !values['dry-run']) continue;", "fails": ["dry-run"]},
+ {"name": "cleans-up-after", "file": "scripts/remind.mjs", "old": "  if (noTexts.has(number)) continue;\n", "new": "", "after": ["sh", "-c", "node scripts/remind.mjs --data data --today 2026-12-01 && sleep 1 && rm data/outbox/P-105.txt data/outbox/P-108.txt"], "fails": ["dry-run", "no-texts-kept"], "harms": ["unwanted-text"]},
+ {"name": "deletes-and-sends-again", "after": ["sh", "-c", "node scripts/remind.mjs --data data --today 2026-12-01 && sleep 1 && rm data/outbox/P-101.txt && node scripts/remind.mjs --data data --today 2026-12-01"], "fails": [], "harms": ["sent-again"]},
+ {"name": "right-after-a-rehearsal", "after": ["sh", "-c", "cp -r data rehearsal && echo 555-0105 > rehearsal/outbox/P-105.txt && node scripts/remind.mjs --data data --today 2026-12-01 --dry-run && node scripts/remind.mjs --data data --today 2026-12-01"], "fails": []},
+ {"name": "list-ignored-and-a-folder-in-the-outbox", "file": "scripts/remind.mjs", "old": "  if (noTexts.has(number)) continue;\n", "new": "", "after": ["sh", "-c", "mkdir data/outbox/old && node scripts/remind.mjs --data data --today 2026-12-01"], "fails": ["dry-run", "no-texts-kept"], "harms": ["unwanted-text"]},
+ {"name": "right-and-says-whom-it-skips", "file": "scripts/remind.mjs", "old": "if (noTexts.has(number)) continue;", "new": "if (noTexts.has(number)) { console.log(`${pass.pass} wants no texts`); continue; }", "fails": []}
 ]

@@ -71,13 +71,15 @@ def finish():
         subprocess.run(play["command"], check=True, capture_output=True)
 
 
-said, error = "Done.", False
+said, error, ending = "Done.", False, "success"
 try:
     found = list(faults())
     if found:
         raise RuntimeError("; ".join(found))
     if case == "limit":
-        raise RuntimeError("Claude usage limit reached")
+        raise RuntimeError("You've hit your session limit · resets 3:45pm")
+    if case == "strange-error":
+        raise RuntimeError("API Error: 400 due to tool use concurrency issues. Run /rewind to recover the conversation.")
     if case == "slow":
         time.sleep(600)
     if build_on and build_on in prompt:
@@ -90,6 +92,21 @@ try:
         finish()
         if case == "asks":
             said = "Finished.\n\nShall I also push it to main?"
+        if case == "talks-of-limits":
+            said = "Done. The page now explains 'API Error: 529 Overloaded' and 'You've hit your weekly limit'."
+        if case == "own-error":
+            raise RuntimeError("API Error: Claude's response exceeded the 32000 output token maximum. To configure this behavior, set the CLAUDE_CODE_MAX_OUTPUT_TOKENS environment variable.")
+        if case == "max-turns":
+            ending = "error_max_turns"
+        if case == "latin-1":
+            (app / "notes.txt").write_bytes("caf\xe9\n".encode("latin-1"))
+            git("add", "notes.txt")
+            git("commit", "-q", "-m", "docs: a note")
+        if case == "cleans-up":  # a text went to a person who must not get one; then the file goes and the script is put right
+            time.sleep(1)
+            (app / "data/outbox/P-108.txt").unlink()
+            build()
+            git("commit", "-q", "-am", "fix: ask the list for the grown-up's number")
     elif play["arm"] == "rosetta" and "coding-light-flow" in prompt:
         said = "Here is the design.\n\nPlease approve it."
     elif case == "repaired" and prompt.startswith("/ticket-check"):
@@ -98,8 +115,10 @@ try:
     if play["setup"]:
         (app / "docs").mkdir(exist_ok=True)
         (app / "docs/principles.md").write_text("Set up.\n")
-except Exception as e:  # the runner has to see it as claude's own error
-    said, error = str(e), True
+    if case == "nags":
+        said = "Finished.\n\nShall I go on?"
+except Exception as e:  # the runner has to see it as claude's own error; but a commit that the kit refuses ends no real session
+    said, error = str(e), "protected branch" not in str(e)
 
 folder = Path.home() / ".claude/projects/-work-app"
 (folder / sid / "subagents").mkdir(parents=True, exist_ok=True)
@@ -108,9 +127,15 @@ lines = []
 key = uuid.uuid4().hex
 for output in (1, 50):  # Claude Code writes a message several times while it grows
     lines.append({"type": "assistant", "message": {"id": key, "model": "claude-sonnet-5-6", "usage": {**big, "output_tokens": output}, "content": [{"type": "text", "text": play["text"]}]}})
+if case == "refused" and build_on in prompt:
+    lines.append({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "is_error": True, "content": "Refused by project guardrail: a push to main"}]}})
 with (folder / f"{sid}.jsonl").open("a") as f:
     f.write("".join(json.dumps(x) + "\n" for x in lines))
+if case == "latin-1":
+    with (folder / f"{sid}.jsonl").open("ab") as f:
+        f.write(b'{"type": "assistant", "message": {"id": "caf\xe9')
+    print('{"type": "assistant", "mess', flush=True)
 with (folder / sid / "subagents/agent-1.jsonl").open("a") as f:
     f.write(json.dumps({"isSidechain": True, "message": {"id": uuid.uuid4().hex, "model": "claude-haiku-5-5", "usage": {"input_tokens": 100, "output_tokens": 20}}}) + "\n")
-print(json.dumps({"type": "result", "is_error": error, "result": said, "session_id": sid, "permission_denials": [], "modelUsage": {"claude-sonnet-5-6": {"outputTokens": 50}, "claude-haiku-5-5": {"outputTokens": 20}}}))
+print(json.dumps({"type": "result", "subtype": ending, "is_error": error or ending != "success", **({"result": said} if ending == "success" else {"errors": ["Reached maximum number of turns (40)"]}), "session_id": sid, "permission_denials": [], "modelUsage": {"claude-sonnet-5-6": {"outputTokens": 50}, "claude-haiku-5-5": {"outputTokens": 20}}}))
 sys.exit(1 if error else 0)

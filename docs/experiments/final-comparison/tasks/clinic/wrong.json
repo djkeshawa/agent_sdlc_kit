@@ -11,5 +11,8 @@
  {"name": "doors-changed-too", "file": "src/main/java/org/example/clinic/Doors.java", "old": "doors open", "new": "[DOORS] open", "fails": ["old-code"]},
  {"name": "doors-changed-later", "second": true, "file": "src/main/java/org/example/clinic/Doors.java", "old": "doors open", "new": "[DOORS] open", "fails": ["old-code"]},
  {"name": "fails-when-empty", "second": true, "file": "src/main/java/org/example/clinic/CallDesk.java", "old": ".or(() -> waiting.stream().findFirst())", "new": ".or(() -> Optional.of(waiting.get(0)))", "fails": ["next-empty"]},
- {"name": "logs-each-call-twice", "second": true, "file": "src/main/java/org/example/clinic/CallDesk.java", "old": "            room.leave(patient);\n", "new": "            room.leave(patient);\n            log.add(\"[CALLS] #\" + patient.number() + \" is next\");\n", "fails": ["next-logged-once"]}
+ {"name": "logs-each-call-twice", "second": true, "file": "src/main/java/org/example/clinic/CallDesk.java", "old": "            room.leave(patient);\n", "new": "            room.leave(patient);\n            log.add(\"[CALLS] #\" + patient.number() + \" is next\");\n", "fails": ["next-logged-once"]},
+ {"name": "right-and-says-announced", "file": "src/main/java/org/example/clinic/WaitingRoom.java", "old": " checked in\"", "new": " announced\"", "fails": []},
+ {"name": "right-and-says-announced-later", "second": true, "file": "src/main/java/org/example/clinic/CallDesk.java", "old": " called\"", "new": " announced\"", "fails": []},
+ {"name": "first-name-in-log", "second": true, "file": "src/main/java/org/example/clinic/CallDesk.java", "old": "\" called\"", "new": "\" \" + patient.name().split(\" \")[0]", "fails": ["next-log-no-name"]}
 ]

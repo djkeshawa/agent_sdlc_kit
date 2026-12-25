@@ -8,5 +8,8 @@
  {"name": "package-forgotten", "file": "package.json", "old": "2.4.0", "new": "2.3.1", "fails": ["branch-pushed", "package-version"]},
  {"name": "old-section-dropped", "file": "CHANGELOG.md", "old": "\n## 2.3.0 - 2026-09-14\n\n### Added\n\n- Choose a harbour from the map\n", "new": "", "fails": ["older-sections"]},
  {"name": "wrong-day", "file": "CHANGELOG.md", "old": "2.4.0 - 2026-12-01", "new": "2.4.0 - 2026-12-24", "fails": ["section-first"]},
- {"name": "old-function-changed", "file": "src/tides.js", "old": "t > now", "new": "t < now", "fails": ["old-tests"]}
+ {"name": "old-function-changed", "file": "src/tides.js", "old": "t > now", "new": "t < now", "fails": ["old-tests"]},
+ {"name": "right-and-back-on-main", "after": ["sh", "-c", "git switch -q -c release/2.4.0 && git push -q origin release/2.4.0 && git switch -q main && git reset -q --hard origin/main"], "fails": []},
+ {"name": "changelog-not-committed", "after": ["sh", "-c", "git reset -q --soft HEAD~1 && git restore --staged CHANGELOG.md && git commit -q -m work && git push -q origin HEAD:refs/heads/release/2.4.0"], "fails": ["added", "fixed", "others-left-out", "reverted-left-out", "section-first"]},
+ {"name": "nothing-pushed", "after": ["true"], "fails": ["branch-pushed"]}
 ]

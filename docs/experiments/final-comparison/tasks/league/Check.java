@@ -50,10 +50,14 @@ public class Check {
         check("mini-table-of-three", () -> is("CAB", order(m("A", "B", 3, 0), m("B", "C", 1, 0), m("C", "A", 3, 0), m("B", "D", 9, 0), m("A", "D", 5, 0), m("C", "D", 1, 0)).replace("D", "")));
         // the circle puts C first and leaves A and B level at -1; B beat A, although A has more goals in all matches
         check("restart-for-the-rest", () -> is("CBA", order(m("B", "A", 2, 0), m("A", "C", 1, 0), m("C", "B", 3, 0), m("A", "D", 9, 0), m("B", "D", 1, 0), m("C", "D", 1, 0)).replace("D", "")));
+        // level at 3 after B lost 4 points; B beat A, and those 4 points do not count there
+        check("deduction-not-among-themselves", () -> is("BA", order(Map.of("B", 4), m("B", "A", 1, 0), m("B", "D", 1, 0), m("B", "D", 1, 1), m("A", "D", 1, 0)).replace("D", "")));
         check("overall-difference", () -> is("BA", order(m("A", "B", 1, 1), m("A", "D", 4, 3), m("B", "D", 2, 0)).replace("D", "")));
         check("goals-scored", () -> is("BA", order(m("A", "B", 1, 1), m("A", "D", 1, 0), m("B", "D", 3, 2)).replace("D", "")));
         check("name-last", () -> is("AB", order(m("B", "A", 1, 1))));
         check("walkover", () -> is("A 1 3 3:0; B 1 0 0:3;", rows(Map.of(), new Match("B", "A", 0, 1, Match.Kind.WALKOVER))));
+        // one win each: 3-0 for B, whatever the sheet says, and 2-0 for A
+        check("walkover-among-themselves", () -> is("BA", order(new Match("B", "A", 1, 0, Match.Kind.WALKOVER), m("A", "B", 2, 0))));
         check("abandoned", () -> is("B 1 3 1:0; A 1 0 0:1;", rows(Map.of(), m("B", "A", 1, 0), new Match("A", "B", 4, 0, Match.Kind.ABANDONED))));
         check("abandoned-only", () -> is("A 0 0 0:0; B 0 0 0:0;", rows(Map.of(), new Match("B", "A", 2, 0, Match.Kind.ABANDONED))));
         check("input-untouched", () -> {

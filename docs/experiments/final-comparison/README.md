@@ -12,16 +12,19 @@ Three small tools against a plain agent and four frameworks, on ten new tasks. *
 | `tasks/<name>/` | `starter/` and `ticket.md` for the agent; hidden: `check.mjs` or `Check.java`, `solution/`, `wrong.json` |
 | `compare.py` | does everything; Python 3.10 without packages |
 | `fake_claude.py` | stands in for `claude` in the dry run |
-| `FREEZE.json` | fingerprints; `run` does not start if a file differs |
+| `FREEZE.json` | fingerprints and the Git tree of the kit; `run` does not start if one differs |
 
 ## Without a model, free
 
 ```
 python3 compare.py proof      # each hidden check on the starter, a correct and wrong solutions: about 40 s
 python3 compare.py install    # all arms in their pinned versions, about 1 minute
-python3 compare.py dry        # 52 runs with the stand-in, real repositories and real grading, about 1 minute
+python3 compare.py dry        # 60 runs with the stand-in, real repositories and real grading, about 2 minutes
 python3 compare.py plan       # the number of runs
+python3 compare.py freeze     # writes FREEZE.json
 ```
+
+**When `template/` has changed since the last freeze**, which every merge into it does, run `install` and `freeze` again and commit `FREEZE.json` before the first paid run. `run` refuses otherwise; `proof` and `plan` do not mind.
 
 It works in `/srv/arena` (or `COMPARISON_HOME`; not in a temp folder, which the kit's guard judges differently). It needs Linux, root,
 Java 21, Maven, Node 22, `uv`, Git and `claude`.
@@ -44,8 +47,11 @@ python3 compare.py grade main                   # tables and verdicts in /srv/ar
 
 `grade` runs the code that the agents wrote, outside their isolation. Use a machine that holds nothing else of value.
 
-**When a limit is reached** nothing new starts. Rename the folder of the broken run (`runs/<id>` to `runs/<id>.broken-1`), wait, and give the same
+**When a stage stops** after a limit, a login or network failure, or an unknown error, nothing new starts. The error is printed. Rename the folder of the broken run (`runs/<id>` to `runs/<id>.broken-1`), wait, and give the same
 command with the number that is still open. Finished runs stay. List every broken run in the report.
+
+**If the error is "in neither list"**, first decide whose fault it is, before you look at the work, and note it in the protocol after the stage. From outside: go on as above. The agent's own: leave the folder and set `"infra"` to
+`false` in its `done.json`; it then counts as not right. A changed protocol or list needs a new `freeze`, and `grade` then names the files that changed after the runs.
 
 ## What it will take
 
