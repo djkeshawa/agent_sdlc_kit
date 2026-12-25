@@ -505,7 +505,7 @@ record OutputRules(Guard g, Set<String> inputFiles) {
     }
 
     // The first guardrail file or folder that is there below this folder, or null.
-    private String below(String word) {
+    String below(String word) {
         if (word.indexOf('$') >= 0) return null;
         List<String> names = new ArrayList<>(List.of(word));
         if (FileRules.isGlob(word)) {
