@@ -453,11 +453,20 @@ r = subprocess.run(["sh", ".agent/bin/sdlc", "hook", "pre-tool-use", "--for", "c
                    input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 notes.py"}, "cwd": str(PROJ)}))
 check("the same question with CI=true, where nobody can answer, is refused with its reason",
       r.returncode == 2 and '"permissionDecision":"deny"' in r.stdout and "nobody is there to give it (CI=true)" in r.stderr and "notes.py" in r.stderr, r.stdout + r.stderr)
-for lang in ("C", "xx_XX.UTF-8"):  # the second is a locale that this computer does not have, as in many containers
-    said = [json.loads((subprocess.run(["sh", ".agent/bin/sdlc", "hook", "pre-tool-use", "--for", "claude"], cwd=PROJ, env=dict(ENV, LC_ALL=lang), capture_output=True, text=True, encoding="utf-8",
-                                      input=json.dumps({"tool_name": "Bash", "tool_input": {"command": f"echo x > {PROJ}/{to}"}, "cwd": str(PROJ)})).stdout.splitlines() or ["{}"])[0])
-            .get("hookSpecificOutput", {}).get("permissionDecision", "allow") for to in (".agent/\u00fc.txt", "target/\u00fc.txt")]
-    check(f"LC_ALL={lang}: a name with an umlaut is refused in a guardrail folder and allowed in the build output", said == ["deny", "allow"], str(said))
+few = PROJ.parent / "few"  # a computer without the program locale
+few.mkdir(exist_ok=True)
+for tool in ("sh", "dirname", "java", "git"):
+    os.symlink(shutil.which(tool, path=ENV["PATH"]), few / tool)
+plain_env = {k: v for k, v in ENV.items() if k != "LANG" and not k.startswith("LC_")}
+# this computer lacks xx_XX, as a container or a server lacks the locale of the person who logs in
+for what, lang in (("LC_ALL=C", {"LC_ALL": "C"}), ("no setting", {}), ("a locale it lacks", {"LC_ALL": "xx_XX.UTF-8"}), ("a date format it lacks", {"LANG": "C.UTF-8", "LC_TIME": "xx_XX.UTF-8"}),
+                   ("no program locale", {"PATH": str(few)})):
+    said = []
+    for to in (".agent/\u00fc.txt", "target/\u00fc.txt"):
+        r = subprocess.run(["sh", ".agent/bin/sdlc", "hook", "pre-tool-use", "--for", "claude"], cwd=PROJ, env={**plain_env, **lang}, capture_output=True, text=True, encoding="utf-8",
+                           input=json.dumps({"tool_name": "Bash", "tool_input": {"command": f"echo x > {PROJ}/{to}"}, "cwd": str(PROJ)}))
+        said.append((r.returncode, "is a guardrail or state file" in r.stdout, r.stderr if r.returncode == 0 else ""))
+    check(f"language setting, {what}: a name with an umlaut is refused in a guardrail folder and allowed in the build output", said == [(2, True, ""), (0, False, "")], str(said))
 check("committed build script still runs freely", bash("sh build.sh")[0] == "allow" and bash("java tools/Build.java")[0] == "allow")
 check("npx of a package that is not installed needs approval", bash("npx some-random-pkg")[0] == "ask")
 os.symlink(PROJ / "src/main/java/com/acme/payments/App.java", PROJ / ".sdlc/PAY-100/drafts/app.java")

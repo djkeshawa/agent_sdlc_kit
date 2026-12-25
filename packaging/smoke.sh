@@ -45,7 +45,7 @@ run_image() {
   flags=
   for kv in $envs; do flags="$flags -e $kv"; done
   # shellcheck disable=SC2086
-  docker run --rm $flags -v "$target:/repo:ro" "$image" "$@"
+  docker run --rm -i $flags -v "$target:/repo:ro" "$image" "$@"
 }
 
 call() {
@@ -64,6 +64,11 @@ checks() {
   call "$runner" config check
   if [ "$rc" -le 1 ] && printf '%s' "$out" | grep -q 'problem(s)\|OK'; then pass "config check runs on the built-in defaults (exit $rc)"
   else fail "config check (exit $rc): $out"; fi
+
+  # nothing sets a language here: the guard must still read a name with an umlaut
+  if out=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"echo x > /etc/Z\u00fcrich.txt"},"cwd":"."}' | "$runner" hook pre-tool-use --for claude 2>&1); then rc=0; else rc=$?; fi
+  if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -q '/etc/Zürich.txt` is outside the repository'; then pass "the guard reads a name with an umlaut"
+  else fail "a name with an umlaut (exit $rc): $out"; fi
 
   # all the self tests in the bundle; the quick ones in the image, which holds the same bundle: all of them once more
   # was half of this test's time

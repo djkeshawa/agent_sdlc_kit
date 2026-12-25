@@ -8,10 +8,16 @@ while [ -h "$self" ]; do
   esac
 done
 home=$(CDPATH='' cd -- "$(dirname -- "$self")/.." && pwd -P)
-# In the C locale Java on Linux can name no file beyond ASCII, so the guard could not tell where a path with an umlaut leads.
+# In the C locale, and where a category such as LC_TIME names a locale this computer lacks, Java on Linux can name no file beyond
+# ASCII, so the guard could not tell where a path with an umlaut leads. locale charmap names an ASCII charmap then, or complains.
 if [ -d /proc/self ]; then
-  case $(locale charmap 2>/dev/null) in
-    ANSI_X3.4-1968 | US-ASCII | ASCII | '') LC_ALL=C.UTF-8 && export LC_ALL ;;
+  case $(locale charmap 2>&1) in
+    *' '* | ANSI_X3.4-1968 | US-ASCII | ASCII)
+      if ! command -v locale >/dev/null 2>&1 || [ "$(env LC_ALL=C.UTF-8 locale charmap 2>&1)" = UTF-8 ]; then
+        LC_ALL=C.UTF-8
+        export LC_ALL
+      fi
+      ;;
   esac
 fi
 exec "$home/runtime/bin/java" -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Djava.awt.headless=true \
