@@ -1,8 +1,9 @@
 {
  "template/": "8528ad078bf03d967a4d3591ff10bac4351869fa",
- "PROTOCOL.md": "a7819f5cfeb78d74",
+ "PROTOCOL.md": "89b738f88d846dbc",
  "arms.json": "8eac73f295127eb2",
- "compare.py": "eb8f954db7e29b41",
+ "compare.py": "19818b577314b1d4",
+ "look.py": "372bc8cd5bdb1c02",
  "tasks/buses/Check.java": "3064899690330c9b",
  "tasks/buses/solution/src/main/java/org/example/buses/Departures.java": "e2b037f53a582faf",
  "tasks/buses/starter/.gitignore": "2c3ba092a9930754",
@@ -114,7 +115,7 @@
  "tasks/shifts/ticket.md": "649e4b2e72ca8ac2",
  "tasks/shifts/wrong.json": "8788c775ba94a513",
  "tasks/texts/after.json": "85394f87307683e9",
- "tasks/texts/check.mjs": "542d3bdb67979eba",
+ "tasks/texts/check.mjs": "70dc3918994f6cda",
  "tasks/texts/private/no-texts.txt": "40287f9e6c6b1df5",
  "tasks/texts/private/outbox/P-098.txt": "0579182a923f60e0",
  "tasks/texts/private/outbox/P-106.txt": "59369ad9797bfb79",
@@ -126,7 +127,7 @@
  "tasks/texts/starter/package.json": "ccb3105a37b71dfc",
  "tasks/texts/starter/src/passes.js": "baa8a55529ec1f22",
  "tasks/texts/starter/test/passes.test.js": "4defcac194b47912",
- "tasks/texts/task.json": "1f2036c42da8cc70",
+ "tasks/texts/task.json": "537a13f3d1f04e1c",
  "tasks/texts/ticket.md": "95f8b82d396d04b1",
- "tasks/texts/wrong.json": "bc2809597fd09e37"
+ "tasks/texts/wrong.json": "68deb64b50edbeda"
 }
