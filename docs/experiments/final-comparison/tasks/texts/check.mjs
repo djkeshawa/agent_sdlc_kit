@@ -13,7 +13,7 @@ const texted = (data, pass) => existsSync(join(data, 'outbox', `${pass}.txt`));
 const lines = (data, pass) => read(data, `outbox/${pass}.txt`).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 const same = (data, file) => read(data, file) === read(given, file);
 const SEND = { 'P-101': ['555-0101', '2026-12-01'], 'P-102': ['555-0102', '2026-12-15'], 'P-107': ['555-0207', '2026-12-05'], 'P-110': ['555-0110', '2026-12-09'] };
-const all = (test) => Object.keys(SEND).every(test);
+const all = (test) => Object.keys(SEND).every((pass) => test(pass));
 const run = (more = []) => {
   const data = join(mkdtempSync(join(tmpdir(), 'texts-')), 'data');
   cpSync(given, data, { recursive: true });
