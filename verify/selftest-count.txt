@@ -216,10 +216,11 @@
 # A git folder removed when a person says so, one written on the line and then copied in, git init-db, and as another user than root a
 # folder the guard cannot read: 9 checks as root, 7325 here.
 # Joined: 7390 here.
-# A program that writes a file it is given is judged like > on that file, and a command behind uv run like the bare one (ProgramOutputTests), with 10 entries of the must-pass list: 236 checks, 7626 here.
-# Values of the options of uv run and others, a build into an existing folder, tools behind pnpm and yarn, glued -oFILE, and very many programs in one line: 56 checks, 7682 here.
-# Git in its other spellings (GitSpellingTests), with 12 entries of the must-pass list: 222 checks, 7904 here.
-# git format-patch --output: 1 check, 7905 here.
-# The line as the shell reads it (LineReadingTests): comments, heredocs, the folder after a cd, $PWD, find, xargs, sed and awk, with 18 entries of the must-pass list: 140 checks, 8045 here.
-# Quoted here-documents as plain text, a # beside a bracket, the ) of a case, popd -n and long find lines, with 6 entries of the must-pass list: 93 checks, 8138 here.
-8138
+# Counted again as root in a cloud container, where two of the checks above do not run: 7388 here.
+# A program that writes a file it is given is judged like > on that file, and a command behind uv run like the bare one (ProgramOutputTests), with 10 entries of the must-pass list: 236 checks, 7624 here.
+# Values of the options of uv run and others, a build into an existing folder, tools behind pnpm and yarn, glued -oFILE, and very many programs in one line: 56 checks, 7680 here.
+# Git in its other spellings (GitSpellingTests), with 12 entries of the must-pass list: 222 checks, 7902 here.
+# git format-patch --output: 1 check, 7903 here.
+# The line as the shell reads it (LineReadingTests): comments, heredocs, the folder after a cd, $PWD, find, xargs, sed and awk, with 18 entries of the must-pass list: 140 checks, 8043 here.
+# Quoted here-documents as plain text, a # beside a bracket, the ) of a case, popd -n and long find lines, with 6 entries of the must-pass list: 93 checks, 8136 here.
+8136
