@@ -180,13 +180,22 @@
 # The shipped texts there and back, line ends and the model line of a source, a short text of one line: 3 checks, 6942 here.
 # The check of the pull request workflow takes a team's plain edits (a skip of forks, bots or titles in an if:, a trigger on one line, a comment
 # after steps:, a first line ---) and refuses a wait with text outside its braces: 16 checks, 6958 here.
-# What java loads beside its program (class path, agents, CLASSPATH), and four entries of the must-pass list: 58 checks, 7016 here.
-# The entries of a class path on Windows, where a drive has a : of its own: 1 check, 7017 here.
-# A file nobody reviewed that a build or test tool is told to run, programs named by a variable, and three entries of the must-pass list: 68 checks, 7085 here.
-# Glued options, python3 -W, coverage and go run -tags before such a file, and one test file in a copy of the project: 12 checks, 7097 here.
-# The git settings of another repository, and seven entries of the must-pass list: 68 checks, 7165 here.
-# The COPY . . of a Dockerfile in a here-document: 1 check, 7166 here.
-# A target Windows has no path for: 1 check, 7167 here.
-# A program that writes a file it is given is judged like > on that file, and a command behind uv run like the bare one (ProgramOutputTests), with 10 entries of the must-pass list: 236 checks, 7403 here.
-# Values of the options of uv run and others, a build into an existing folder, tools behind pnpm and yarn, glued -oFILE, and very many programs in one line: 56 checks, 7459 here.
-7459
+# ci failures and ci wait say GREEN only of checks that were reported, have all ended and did not fail, with SonarQube's gate read:
+# 10 checks, so 6955 not as root and 6952 here.
+# Its second round, after a tester's look: answers of SonarQube that nobody can read, a failed gate, the shipped example address, a cancelled
+# check, checks of another commit than the local HEAD, and the agents' texts on NOT KNOWN: 26 checks, so 6981 not as root and 6978 here.
+# Its last points: a gate stays read without its list of issues, answers of Jenkins that nobody can read, its shipped example address, and a
+# failed round under the commit its checks are of: 13 checks, so 6994 not as root and 6991 here.
+# Joined with the 16 of the line on the pull request workflow: 7010 not as root and 7007 here.
+# A push while ci wait or ci failures reads the checks, the head of --pr, a gh that names no head, and the refusal of holdout on the shipped
+# example: 35 checks, so 7045 not as root and 7042 here.
+# What java loads beside its program (class path, agents, CLASSPATH), and four entries of the must-pass list: 58 checks, 7100 here.
+# The entries of a class path on Windows, where a drive has a : of its own: 1 check, 7101 here.
+# A file nobody reviewed that a build or test tool is told to run, programs named by a variable, and three entries of the must-pass list: 68 checks, 7169 here.
+# Glued options, python3 -W, coverage and go run -tags before such a file, and one test file in a copy of the project: 12 checks, 7181 here.
+# The git settings of another repository, and seven entries of the must-pass list: 68 checks, 7249 here.
+# The COPY . . of a Dockerfile in a here-document: 1 check, 7250 here.
+# A target Windows has no path for: 1 check, 7251 here.
+# A program that writes a file it is given is judged like > on that file, and a command behind uv run like the bare one (ProgramOutputTests), with 10 entries of the must-pass list: 236 checks, 7487 here.
+# Values of the options of uv run and others, a build into an existing folder, tools behind pnpm and yarn, glued -oFILE, and very many programs in one line: 56 checks, 7543 here.
+7543

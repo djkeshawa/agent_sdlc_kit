@@ -10,7 +10,7 @@ kit, the advisory report on a pull request; it does nothing until you set it up 
 
 | Source | Call | Used for |
 | --- | --- | --- |
-| GitHub | `gh pr view`, `gh pr checks <pr> --json name,state,bucket,link,description` | which checks ran on the PR, pending / pass / fail |
+| GitHub | `gh pr view --json number,headRefOid`, `gh pr checks <pr> --json name,state,bucket,link,description` | which checks ran on the PR, pending / pass / fail |
 | Jenkins | `<build>/testReport/api/json`, `<build>/consoleText` (with `JENKINS_USER` / `JENKINS_TOKEN`) | failed tests with their error, the first failing stage, the error lines of the log |
 | SonarQube | `api/qualitygates/project_status`, `api/issues/search`, `api/measures/component_tree` with `pullRequest=<n>` (`SONAR_TOKEN`; none for public SonarQube Cloud projects) | failed gate conditions, new issues with file and line, files with uncovered new lines |
 
@@ -115,7 +115,8 @@ kit can read failed builds; without it the digest says "open the build" and link
 
 - **Edition.** PR analysis needs SonarQube **Developer Edition or higher, or SonarQube Cloud**.
   Community Build analyses one branch only; then the gate judges `develop` after the merge, which
-  is weaker, and the CI loop sees only Jenkins.
+  is weaker, and the CI loop sees only Jenkins: leave `ci.sonar.url` empty there, or no result is ever
+  `GREEN`, because the pull request has no gate to read (it ends as `NOT KNOWN`).
 - **New code.** Project Settings -> New Code -> **Reference branch: develop**, so "new code"
   means what the PR changes.
 - **Quality gate** on new code: coverage < 80% fails, duplicated lines > 3% fails,
