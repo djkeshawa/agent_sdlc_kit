@@ -89,7 +89,7 @@ final class GitSpellingTests {
             write(repo, ".github/workflows/ci.yml", "on: push\n");
             each("refused", List.of("git restore .github", "git rm -r .github"), repo, Decision.Kind.DENY);
             TestRepo.git(repo, "add", "-f", ".github/workflows/ci.yml");
-            TestRepo.git(repo, "commit", "-q", "--no-verify", "-m", "x");
+            TestRepo.git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", "x");
             TestRepo.git(repo, "branch", "other");
             TestRepo.git(repo, "reset", "-q", "HEAD~1");
             java.nio.file.Files.delete(repo.resolve(".github/workflows/ci.yml"));
