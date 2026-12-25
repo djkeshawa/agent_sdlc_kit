@@ -77,6 +77,14 @@ final class Scratch {
         return inTemp(word, true);
     }
 
+    // The same, or the scratch folder itself: only there is a name in the folder below it and the folder is not.
+    Path within(String word) {
+        Path in = below(word);
+        if (in != null || word == null) return in;
+        in = below(word + "/x");
+        return in == null ? null : in.getParent();
+    }
+
     // The agent may remove its own scratch files and folders. Elsewhere in temp, only one named file.
     boolean removable(String word, boolean recursive) {
         return below(word) != null || !recursive && inTemp(word, false) != null;

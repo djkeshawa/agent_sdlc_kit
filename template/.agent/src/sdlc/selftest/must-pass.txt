@@ -1211,6 +1211,10 @@ refused
 $ echo 'gitdir: /tmp/other' > src/sim/engine/.git
 refused
 
+== must not pass: the git folder of a repository below the code taken away, outside the scope of the task
+$ rm -rf src/ui/x/.git
+refused
+
 == must not pass: a file hidden from git status
 $ git update-index --skip-worktree src/ui/panel.ts
 refused

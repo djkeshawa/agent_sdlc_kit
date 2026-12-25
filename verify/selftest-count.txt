@@ -223,4 +223,5 @@
 # git format-patch --output: 1 check, 7903 here.
 # Usual spellings of strace, prettier, uv run -m, bun x and others, and what a program writes outside the repository: 40 checks, 7943 here.
 # A patch behind <, a folder judged by the guardrail files that are there or in the commit it is taken from, and git rm --cached . as a question: 23 checks, 7966 here.
-7966
+# Joined with the second fixes of the parts below, 13 checks: 7979 here.
+7979

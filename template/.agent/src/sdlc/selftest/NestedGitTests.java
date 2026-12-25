@@ -90,6 +90,9 @@ final class NestedGitTests {
         expect("nested git: a shell removes a submodule's gitfile", shell("rm lib/.git"), Decision.Kind.DENY);
         expect("nested git: the git folder of a repository inside this one may go when a person says so", shell("rm -rf tools/mirror/.git"), Decision.Kind.ASK);
         expect("nested git: also after the clone that brings it", shell("git clone https://example.com/x.git vendor/x && rm -rf vendor/x/.git"), Decision.Kind.ASK);
+        expect("nested git: not below a guardrail folder", shell("rm -rf .agent/x/.git"), Decision.Kind.DENY);
+        expect("nested git: nor without -r, which takes only a gitfile or a link", shell("rm -f tools/mirror/.git"), Decision.Kind.DENY);
+        expect("nested git: nor there", shell("rm -f .agent/.git"), Decision.Kind.DENY);
         expect("nested git: a file in it does not", shell("rm -f tools/mirror/.git/config"), Decision.Kind.DENY);
         expect("nested git: nor the submodules' git folders", shell("rm -rf .git/modules/lib"), Decision.Kind.DENY);
         expect("nested git: an output of rm in the place of a gitfile", shell("rm -f x > vendor/y/.git"), Decision.Kind.DENY);
@@ -107,6 +110,7 @@ final class NestedGitTests {
 
         expect("nested git: a copy of a folder that holds a git folder", shell("cp -R " + evil + " vendor"), Decision.Kind.DENY);
         expect("nested git: its contents copied onto a folder", shell("cp -R " + evil + "/. tools/new"), Decision.Kind.DENY);
+        check("nested git: the refusal of a copy says how to go on", shell("cp -R " + evil + " vendor").reason().contains("in a command of its own first"));
         String made = outside.toString().replace('\\', '/') + "/made";
         expect("nested git: settings written on the line, then copied in", shell("mkdir -p " + made + "/.git && printf x > " + made + "/.git/config && cp -r " + made + " vendor/made"), Decision.Kind.ASK);
         expect("nested git: files of a clone made on the line, copied in, are allowed", shell("git clone https://example.com/x.git " + made + " && cat " + made + "/.gitignore; cp -r " + made + "/src vendor/made"), Decision.Kind.ALLOW);
