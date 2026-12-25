@@ -26,6 +26,7 @@ This is the kit with its workflow switched off.
 
 - The kit is the `template/` folder of this repository. Its Git tree stands in [FREEZE.json](FREEZE.json) as `template/`; `compare.py freeze` writes it there. `run` refuses to start unless
   this tree, the one at `HEAD`, the one in `versions.json` and the installed ones are the same. So a newer kit has to be installed and frozen before the first run; after it, that needs a note here.
+  Each run also records the tree of the kit that was installed when it began. **All runs of a stage have the same one:** otherwise `run` refuses to go on with the stage, and the report gives no verdict and names the trees.
 - The frameworks have their newest stable version, not the older ones of our earlier studies. That is fairer to them.
 - Spec Kit, BMAD and Rosetta ask for a set-up once per repository. They get it, one per task. Its cost is reported apart.
   **A set-up that fails by the framework's own fault** (more than 45 minutes, or a failure of the agent itself, see "The runs") does not stop the stage. It is tried one more time. If that fails too, the framework

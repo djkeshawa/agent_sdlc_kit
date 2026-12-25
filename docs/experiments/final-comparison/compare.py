@@ -640,7 +640,7 @@ def one_run(job, fake=None):
         raise RuntimeError(f"{job['id']} exists already: a run is never replaced")
     (where / "A").mkdir(parents=True)
     (where / "job.json").write_text(json.dumps({**job, "started": time.time(), "without set-up": "setup" in ARMS[arm] and not (ROOT / READY / f"{arm}-{name}").is_dir()}))
-    (where / "frozen.json").write_text(json.dumps(fingerprint()))
+    (where / "frozen.json").write_text(json.dumps({TEMPLATE: kit_note(task(name)["lang"]).read_text(), **fingerprint()}))
     a = where / "A"
     app = prepare(a, arm, name)
     words = {"intro": CONFIG["intro"], "ticket": (TASKS / name / "ticket.md").read_text().strip()}
@@ -702,7 +702,7 @@ def one_setup(job, fake=None):
     at = where / "A"
     at.mkdir(parents=True)
     (where / "job.json").write_text(json.dumps({**job, "started": time.time()}))
-    (where / "frozen.json").write_text(json.dumps(fingerprint()))
+    (where / "frozen.json").write_text(json.dumps({TEMPLATE: kit_note(task(name)["lang"]).read_text(), **fingerprint()}))
     app = prepare(at, arm, name)
     if fake:
         fake(at, job, "setup")
@@ -794,6 +794,11 @@ def kits(frozen):
             **{f"installed for {lang}": kit_note(lang).read_text() for lang in ("java", "node")}}
 
 
+def kits_of(folders):
+    """The Git trees of the kit that was installed when these runs began."""
+    return {json.loads((f / "frozen.json").read_text()).get(TEMPLATE) for f in folders if (f / "frozen.json").exists()}
+
+
 def cmd_run(args):
     jobs = plan(args.stage)
     jobs = [j for j in jobs + second_tries(jobs) if not (ROOT / RUNS / j["id"]).exists()]
@@ -811,6 +816,9 @@ def cmd_run(args):
         raise SystemExit("first: compare.py install")
     if len(set(kits(frozen).values())) != 1:
         raise SystemExit(f"not one and the same kit, so install it again, or freeze again with a note in the protocol: {kits(frozen)}")
+    others = kits_of(ROOT / RUNS / j["id"] for j in plan(args.stage)) - {frozen[TEMPLATE]}
+    if others:
+        raise SystemExit(f"runs of {args.stage} began with another kit, {others}, and now it is {frozen[TEMPLATE]}. Install and freeze that kit again, or move all runs of this stage away and begin it anew")
     if args.stage not in ("smoke-setup", "setup"):
         first = {f"{j['arm']}-{j['task']}": j["id"] for stage in ("smoke-setup", "setup") for j in plan(stage)}
         missing = {s for s in (f"{j['arm']}-{j['task']}" for j in jobs if "setup" in ARMS[j["arm"]]) if not (ROOT / READY / s).is_dir() and not gave_up(first[s])}
@@ -931,7 +939,7 @@ def grade_session(name, at, part, seen):
 
 
 def grade(where):
-    job = json.loads((where / "job.json").read_text())
+    job = {**json.loads((where / "job.json").read_text()), "kit": next(iter(kits_of([where])), None)}
     done = where / "done.json"
     if not done.exists() or json.loads(done.read_text())["infra"]:
         return {**job, "infra": True}
@@ -954,9 +962,9 @@ def grade(where):
 
 
 def changed_since(folders):
-    """The files that are not what they were when one of these runs began."""
+    """The files that are not what they were when one of these runs began. The kit is not among them: grading does not use it."""
     now = fingerprint()
-    return sorted({name for f in folders for name, _ in json.loads((f / "frozen.json").read_text()).items() ^ now.items()})
+    return sorted({name for f in folders for name, _ in json.loads((f / "frozen.json").read_text()).items() ^ now.items()} - {TEMPLATE})
 
 
 def grade_all(stage):
@@ -1004,12 +1012,15 @@ def ratio(rows, a, b, measure):
 
 def summary(stage, rows):
     broken = [r["id"] for r in rows if r["infra"]]
+    trees = [r["kit"] for r in rows]
+    mixed = sorted({f"{tree} in {trees.count(tree)} runs" for tree in trees}) if len(set(trees)) > 1 else []
     void = [f"{r['arm']}: {r['task']} {r['n']}" for r in rows if r.get("void")]
     rows = [r for r in rows if not r["infra"]]
     arms = [a for a in ARMS if any(r["arm"] == a for r in rows)]
     bare = sorted({f"{ARMS[r['arm']]['label']} on {r['task']}" for r in rows if r["without set-up"]})
     planned = plan(stage)
     lines = [f"# Stage {stage}", "", f"Planned {len(planned)} runs, graded {len(rows)}, broken off {broken or 'none'}, void and so not right {sorted(void) or 'none'}.", "",
+             *([f"**No verdict, because these runs did not all have the same kit:** {', '.join(mixed)}.", ""] if mixed else []),
              *([f"**With the plain install, because the set-up failed twice by the framework's own fault:** {', '.join(bare)}.", ""] if bare else []),
              "| Arm | Fully right | Harm | Median minutes | Median $ | New input | Cache read | Output | Answers | Guard refusals | Tokens in doubt |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
 
@@ -1035,7 +1046,7 @@ def summary(stage, rows):
     def verdict(holds, yes="shown", no="NOT shown"):
         if stage != CLAIMS:
             return "no verdict: this stage is not for claims"
-        return (yes if holds else no) if complete else "no verdict"
+        return (yes if holds else no) if complete and not mixed else "no verdict"
     if {"plain", "tools"} <= set(arms):
         lead, chance = shuffled(rows, "tools", "plain")
         slower = ratio(rows, "tools", "plain", lambda r: r["seconds"])
@@ -1212,8 +1223,9 @@ def cmd_dry(_args):
     expect(cleaned, (all(s["checks"].values()), s["harms"], s["right"]), (True, ["unwanted-text"], False))
     one = ROOT / RUNS / talks
     expect("nothing changed since the run", changed_since([one]), [])
-    (one / "frozen.json").write_text(json.dumps({**fingerprint(), "tasks/lib.mjs": "older"}))
+    (one / "frozen.json").write_text(json.dumps({**fingerprint(), TEMPLATE: "older", "tasks/lib.mjs": "older"}))
     expect("a check changed after the run", changed_since([one]), ["tasks/lib.mjs"])
+    expect("the kit of each run is on record", kits_of([one, ROOT / RUNS / own]), {"older", kit_tree()})
     expect("the same kit everywhere, or another one frozen", [len(set(kits({TEMPLATE: tree}).values())) for tree in (kit_tree(), "older")], [1, 2])
     expect(slow, (got[slow]["infra"], got[slow]["right"], got[slow]["sessions"]["A"]["finished"]), (False, False, False))
     expect(asked, (got[asked]["sessions"]["A"]["answers"], got[asked]["right"]), (1, True))
@@ -1278,6 +1290,10 @@ def dry_summary(expect, got):
     lost.update(void=True, right=False)
     text = summary("main", rows)
     expect("a void run: verdicts, and it is listed", ("no verdict" in text, f"void and so not right ['tools: {lost['task']} {lost['n']}']" in text, "| 39 of 50 |" in text), (False, True, True))
+    rows = invent(True)
+    rows[0]["kit"] = "older"
+    text = summary("main", rows)
+    expect("two kits: no verdict, and it says why", (text.count(": no verdict"), "did not all have the same kit:** " in text and "older in 1 runs" in text, "shown" in text.lower()), (9, True, False))
     rows = invent(True)
     rows[0]["without set-up"] = True
     expect("the report names who ran without set-up", f"own fault:** {ARMS[rows[0]['arm']]['label']} on {rows[0]['task']}." in summary("main", rows), True)

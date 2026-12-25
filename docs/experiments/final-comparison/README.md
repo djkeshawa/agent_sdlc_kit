@@ -26,6 +26,7 @@ python3 compare.py freeze     # writes FREEZE.json
 ```
 
 **When `template/` has changed since the last freeze**, which every merge into it does, run `install` and `freeze` again and commit `FREEZE.json` before the first paid run. `run` refuses otherwise; `proof` and `plan` do not mind.
+Do not do it in the middle of a stage: `run` does not go on with a stage that began with another kit. Install and freeze the first one again, or move all runs of the stage away and begin it anew.
 
 It works in `/srv/arena` (or `COMPARISON_HOME`; not in a temp folder, which the kit's guard judges differently). It needs Linux, root,
 Java 21, Maven, Node 22, `uv`, Git and `claude`.
