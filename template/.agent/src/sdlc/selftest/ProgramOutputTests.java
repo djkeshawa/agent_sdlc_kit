@@ -388,7 +388,7 @@ final class ProgramOutputTests {
         System.setProperty("user.home", System.getProperty("java.home"));
         try {
             for (String cmd : List.of("tar czf ~/sdlc-new.tgz src", "go build -o ~/go/bin/api ./cmd/api", "mvn -l ~/sdlc-new.log test", "sort -o ~/sdlc-new.txt README.md", "prettier --write ~/release",
-                    "strace -o ~/sdlc-new.trace ls", "zip -r ~/sdlc-new src", "gunzip ~/*.gz")) {
+                    "strace -o ~/sdlc-new.trace ls", "zip -r ~/sdlc-new src", "gunzip ~/*.gz", "sort README.md -o ~/lib/je?ec")) {
                 Decision d = decide(repo, cmd);
                 check("a new file outside the repository is allowed: `" + cmd + "` (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
             }
@@ -403,7 +403,8 @@ final class ProgramOutputTests {
                     sort README.md -o ~/.[b]ashrc
                     sort README.md -o /et[c]/sdlc-new
                     """);
-            check("a name that is none on this computer is refused", decide(repo, "tar czf ~/a\0b.tgz src").denied());
+            Decision none = decide(repo, "tar czf ~/a\0b.tgz src");
+            check("a name that is none on this computer is outside the repository (" + none.reason() + ")", none.denied() && none.reason().contains("is outside the repository"));
         } finally {
             System.setProperty("user.home", home);
         }

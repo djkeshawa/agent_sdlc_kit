@@ -225,4 +225,5 @@
 # Outputs beside a work tree that lies in a hidden folder: 3 checks, 7741 here.
 # Joined with three checks on a cd out of the project: 7744 here.
 # A file outside with brackets in its name, hidden places named by a pattern: 6 checks, 7750 here.
-7750
+# A pattern that fits a file outside is no name of it: 1 check, 7751 here.
+7751
