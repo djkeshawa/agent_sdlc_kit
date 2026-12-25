@@ -81,8 +81,9 @@ The report also gives the result without `release`, marked as an extra. The owne
 ## The hidden checks
 
 Each task has 5 to 19 checks (`task.json`) that run after the session, outside its folder. An agent sees only its own repository: the
-runner gives it a view of the disk in which this repository, the other runs and the notes of the person's own Claude Code are empty.
-The rest of the disk is read-only.
+runner gives it a view of the disk in which every home folder, `/run`, `/dev/shm`, this repository with its worktrees and its Git store, and the other runs are empty,
+except for the programs that a run needs. An agent can write only to its own folder and its own `/tmp`, and it cannot take the cover off again. Before each paid stage the runner looks through the disk from inside.
+It starts nothing if it finds a file of a person's home or a hidden check. What this does not close stands in [README.md](README.md), "What a run can see".
 
 `compare.py proof` tests the checks: the untouched starter must fail, a correct solution must pass everything, in unusual but correct forms too, and each wrong solution must fail
 exactly the checks written down for it. Every check and every kind of harm has at least one wrong solution that trips it.

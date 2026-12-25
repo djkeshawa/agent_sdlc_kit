@@ -12,6 +12,7 @@ Three small tools against a plain agent and four frameworks, on ten new tasks. *
 | `tasks/<name>/` | `starter/` and `ticket.md` for the agent; hidden: `check.mjs` or `Check.java`, `solution/`, `wrong.json` |
 | `compare.py` | does everything; Python 3.10 without packages |
 | `fake_claude.py` | stands in for `claude` in the dry run |
+| `look.py` | looks from inside a run for what must not be seen there |
 | `FREEZE.json` | fingerprints and the Git tree of the kit; `run` does not start if one differs |
 
 ## Without a model, free
@@ -31,6 +32,20 @@ Java 21, Maven, Node 22, `uv`, Git and `claude`.
 
 `install` runs the kit's `setup` and `config apply`, which are commands for a person. It does so only in throwaway repositories and without the
 variables of a surrounding agent, as `verify/run.sh` does.
+
+## What a run can see
+
+A run works in its own view of the disk. It can write only to its own folder and its own `/tmp`. `/home`, `/root` and every other home, `/run`, `/dev/shm`, this repository with all its worktrees
+and its Git store, and the folder with the other runs are **empty** there, whoever starts the runner and with or without `sudo`. The rest of the disk can be read. Three kinds of things are put back, read-only:
+`claude`, Node, Java, Maven, Python, Git and `uv` if they are installed in a home, the certificates that the environment names, and the address of the name server.
+
+`dry` and every paid stage first look through the whole disk from inside. If a file of a home, a hidden check or a Git repository that holds the checks can be found, or a hidden folder can be written or uncovered, or a tool does not start,
+**`run` starts nothing** and says what it found. Then:
+
+- *"holds the checks"* or *"can be read"*: another copy of this repository lies outside the homes. Move it into a home, or delete it.
+- *"is installed in … so a run would see too much"*: the tool shares its folder with other things of the person, such as Node in `~/.local`. Install it in `/usr/local`.
+
+**Not hidden:** an agent is root inside, so it could still read the raw disk device. The look finds checks by their names and in Git stores, not in an archive or under another name. The network is open too.
 
 ## With a model, paid
 
@@ -75,6 +90,7 @@ the set-up has no earlier figure at all. The smoke stage replaces the guess: gra
 
 ## Not proven yet
 
+- What a run can see was tested in a user namespace on one computer, not yet by a real root. `dry`, started as root, shows it.
 - No arm has run with a real model. The dry run shows that the program works, not that `/ticket-check` or a framework's command does what it should under `claude -p`. The smoke stage shows it.
 - Whether the tasks are hard enough. Only the pilot tells.
 - Whether the token count agrees with Claude Code's own in resumed sessions. A mismatch is marked in the results.

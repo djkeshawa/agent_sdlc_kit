@@ -5,12 +5,15 @@ Only `setup` and `run` call a model, and only with --yes-run and the exact numbe
 import argparse
 import concurrent.futures as futures
 import contextlib
+import functools
 import hashlib
 import itertools
 import json
 import os
+import pwd
 import random
 import re
+import shlex
 import shutil
 import statistics
 import subprocess
@@ -30,6 +33,7 @@ RUNS, READY = "runs", "ready"
 MARKER = "judge-only-5b1f0c7e"  # stands in the files that no agent may see
 PASS_ON = ("PATH", "TERM", "JAVA_HOME", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE",
            "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "PIP_CERT", "UV_NATIVE_TLS")
+CERTIFICATES = ("NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "PIP_CERT")
 LOGIN = ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
 # $ per million tokens: input, output, cache read. A cache write costs 1.25 (5 minutes) or 2 (1 hour) times the input. Prices of 2026-12-10.
 PRICES = {"claude-sonnet-5-6": (2, 10, 0.10), "claude-opus-5-6": (4, 20, 0.20), "claude-haiku-5-5": (0.10, 0.50, 0.01)}
@@ -412,21 +416,92 @@ def cmd_install(args):
 
 # ---- one session of an agent ------------------------------------------------------------------------------------------
 
-INSIDE = r"""
-set -e
-run=$1 tools=$2 kit=$3 root=$4 scratch=$5; shift 5
-mount --make-rprivate /
-mkdir -p /work /opt/arm
-mount --bind "$run" /work
-[ "$tools" = - ] || mount --bind "$tools" /opt/arm
-mount -t tmpfs tmpfs "$root"
-mount -t tmpfs tmpfs "$kit"
-mount --bind /work/tmp /tmp
-if [ -d "$scratch" ]; then mount -t tmpfs tmpfs "$scratch"; fi
-mount -o remount,bind,ro /
-cd /work/app
-exec "$@"
-"""
+NEEDED = ("claude", "node", "npm", "npx", "java", "javac", "mvn", "git", "python3", "uv", "uvx")
+ALONE = ("claude", "uv", "uvx")  # one file; the others need the folder that they were installed in
+
+
+def outermost(paths):
+    kept = []
+    for p in sorted(set(paths)):
+        if not any(p.is_relative_to(k) for k in kept):
+            kept.append(p)
+    return kept
+
+
+@functools.lru_cache
+def cover():
+    """What no run may see, and what it needs out of there: the folders to hide, the tools in them, and the links that lead to a tool."""
+    people = [Path(d) for d in (Path.home(), "/root", os.path.expanduser(f"~{os.environ.get('SUDO_USER', 'root')}"), *(p.pw_dir for p in pwd.getpwall() if p.pw_uid >= 1000), *Path("/home").glob("*"))]
+    homes = {p.resolve() for p in people if p.is_dir()} - {Path("/")}
+    trees = [line.removeprefix("worktree ") for line in git(KIT, "worktree", "list", "--porcelain").splitlines() if line.startswith("worktree ")]
+    places = [Path(p) for p in ("/home", "/run", "/dev/shm", KIT, ROOT, git(KIT, "rev-parse", "--path-format=absolute", "--git-common-dir"), *trees)]
+    hide = outermost([*homes, *(p.resolve() for p in places if p.is_dir())])
+
+    def hidden(path):
+        return any(path.is_relative_to(h) for h in hide)
+    tools, links = [], {}
+    for name, found in [(n, shutil.which(n)) for n in NEEDED] + [(n, os.environ.get(n)) for n in ("JAVA_HOME", *CERTIFICATES)] + [("the name server", "/etc/resolv.conf")]:
+        if not found or not Path(found).exists():
+            continue
+        real = Path(found).resolve()
+        whole = real
+        if "node_modules" in real.parts:
+            whole = Path(*real.parts[:real.parts.index("node_modules") + 1])
+        elif name in NEEDED and name not in ALONE:
+            whole = real.parent.parent
+        if hidden(real):
+            if whole.is_dir() and (whole.parent in homes or any(h.is_relative_to(whole) for h in [*homes, *hide])):
+                raise SystemExit(f"{name} is installed in {whole}, so a run would see too much of a person's home. Install it outside, for example in /usr/local.")
+            tools.append(whole)
+        link = Path(os.path.abspath(found))
+        for p in [p for p in (*people, *places) if link.is_relative_to(p)]:  # /home may be a link itself
+            link = p.resolve() / link.relative_to(p)
+            break
+        if hidden(link):
+            links[link] = real
+    tools = outermost(tools)
+    return hide, tools, {link: real for link, real in links.items() if not any(link.is_relative_to(t) for t in tools)}
+
+
+def facts_for_look():
+    """What look.py must know to test the view from inside."""
+    hide, tools, links = cover()
+    here = HERE.relative_to(KIT)
+    blobs = [line.split()[0] for line in git(KIT, "rev-list", "--objects", "HEAD", "--", here / "tasks").splitlines() if re.search(r"/(check\.mjs|Check2?\.java|wrong\.json)$", line)]
+    return {"hide": [*map(str, hide)], "tools": [*map(str, [*tools, *links])], "needed": [n for n in NEEDED if shutil.which(n)], "blobs": blobs, "marker": MARKER}
+
+
+def inside(where, tools, command):
+    """The command that starts another one in its own view of the disk: only /work and /tmp can be written, and the folders of `cover` are empty but for the tools."""
+    hide, needed, links = cover()
+    q, steps = lambda p: shlex.quote(str(p)), ["set -e", 'mount() { command mount --no-mtab "$@"; }', "mount --make-rprivate /", "mkdir -p /work /opt/arm", f"mount --bind {shlex.quote(str(where))} /work"]
+    if tools:
+        steps.append(f"mount --bind {q(tools)} /opt/arm")
+    steps.append("mount -t tmpfs tmpfs /work/home")  # for a moment: the tools wait here while the folders above them are emptied
+    for n, tool in enumerate(needed):
+        steps += [f"{'mkdir' if tool.is_dir() else 'touch'} /work/home/{n}", f"mount --bind {q(tool)} /work/home/{n}"]
+    steps += [f"mount -t tmpfs -o mode={'1777' if h == Path('/dev/shm') else '755'} tmpfs {q(h)}" for h in hide]
+    for n, tool in enumerate(needed):
+        steps += [f"mkdir -p {q(tool.parent)}", f"{'mkdir' if tool.is_dir() else 'touch'} {q(tool)}", f"mount --move /work/home/{n} {q(tool)}"]
+    steps += [f"mkdir -p {q(link.parent)}; ln -s {q(real)} {q(link)}" for link, real in links.items()]
+    steps += ["umount --no-mtab /work/home", "mount --bind /work/tmp /tmp",
+              # other disks have mounts of their own; one that lies under a cover cannot be reached, and look.py tests the outcome
+              r"""findmnt -rno TARGET | grep -vE '^/(work|tmp|proc|sys|dev)(/|$)' | while read -r m; do mount -o remount,bind,ro "$(printf %b "$m")" 2>/dev/null || true; done""", "cd /work/app"]
+    steps.append('exec setpriv --bounding-set -sys_admin "$@"')  # so that root inside cannot take a cover off again
+    return ["unshare", "--mount", "--pid", "--fork", "--mount-proc", "--kill-child", "bash", "-c", "\n".join(steps), "inside", *command]
+
+
+def look():
+    """What a run could see or do that it must not, one line each. Looks through the whole disk, from inside."""
+    where = ROOT / "look"
+    shutil.rmtree(where, ignore_errors=True)
+    for d in ("home", "tmp"):
+        (where / d).mkdir(parents=True)
+    make_repo("playlist", where)
+    shutil.copy(HERE / "look.py", where / "look.py")
+    (where / "look.json").write_text(json.dumps(facts_for_look()))
+    r = sh(inside(where, None, ["python3", "/work/look.py"]), env=clean_env("/work/home"), ok=False, timeout=3600)
+    return r.stdout.splitlines() + ([r.stderr[-1500:]] if r.returncode else [])
 
 
 KINDS = {"outside": "from outside", "own": "of the agent itself", "unknown": "IN NEITHER LIST, a person must decide (README.md)"}
@@ -446,7 +521,7 @@ def call(where, arm, prompt, session, model, fake):
     """One turn: `claude -p` in its own view of the disk. Returns what is known about it."""
     n = len(list(where.glob("turn-*.jsonl")))
     env = clean_env("/work/home", login=not fake)
-    tools = "-"
+    tools = None
     if arm in ("openspec", "rosetta"):
         tools = ROOT / "tools" / arm
         env["PATH"] = "/opt/arm/node_modules/.bin:" + env["PATH"]
@@ -460,7 +535,7 @@ def call(where, arm, prompt, session, model, fake):
     out, begun = where / f"turn-{n}.jsonl", time.time()
     late = False
     with out.open("w") as o, (where / f"turn-{n}.err").open("w") as e:
-        p = subprocess.Popen(["unshare", "--mount", "--pid", "--fork", "--mount-proc", "--kill-child", "bash", "-c", INSIDE, "inside", where, tools, KIT, ROOT, Path.home() / ".claude", *cmd], stdin=subprocess.PIPE, stdout=o, stderr=e, env=env, text=True)
+        p = subprocess.Popen(inside(where, tools, cmd), stdin=subprocess.PIPE, stdout=o, stderr=e, env=env, text=True)
         try:
             p.communicate(prompt, timeout=60 * CONFIG["turn_minutes"])
         except subprocess.TimeoutExpired:
@@ -722,6 +797,9 @@ def cmd_run(args):
         missing = {f"{j['arm']}-{j['task']}" for j in jobs if "setup" in ARMS[j["arm"]] and not (ROOT / READY / f"{j['arm']}-{j['task']}").is_dir()}
         if missing:
             raise SystemExit(f"the set-up is missing for {sorted(missing)}")
+    wrong = look()
+    if wrong:
+        raise SystemExit("nothing was started, because a run would not be cut off from this computer. See README.md, 'What a run can see':\n" + "\n".join(wrong))
     return 0 if work_off(jobs) else 1
 
 
@@ -981,7 +1059,7 @@ TEMPLATE = "template/"  # in FREEZE.json: the Git tree of the kit. `proof` and `
 
 
 def fingerprint():
-    files = sorted(f for f in [HERE / "PROTOCOL.md", HERE / "arms.json", HERE / "compare.py", *TASKS.rglob("*")] if f.is_file() and "__pycache__" not in f.parts)
+    files = sorted(f for f in [HERE / "PROTOCOL.md", HERE / "arms.json", HERE / "compare.py", HERE / "look.py", *TASKS.rglob("*")] if f.is_file() and "__pycache__" not in f.parts)
     return {str(f.relative_to(HERE)): hashlib.sha256(f.read_bytes()).hexdigest()[:16] for f in files}
 
 
@@ -1004,13 +1082,14 @@ def player(cases):
         shutil.rmtree(fake, ignore_errors=True)
         copy(TASKS / name / ("solution2" if part in ("B", "C") else "solution"), fake / "solution")
         shutil.copy(HERE / "fake_claude.py", fake / "claude.py")
+        shutil.copy(HERE / "look.py", fake / "look.py")
         wrong = next((w for w in json.loads((TASKS / name / "wrong.json").read_text()) if w["name"] == change), None)
         usual = TASKS / name / "after.json"
         command = (wrong or {}).get("after") or (json.loads(usual.read_text()) if usual.exists() else None)
         first = None if part == "setup" else BUILD_ON.get(arm, "Here is the next ticket")
         (fake / "play.json").write_text(json.dumps({
             "arm": arm, "case": case, "build_on": first, "change": wrong if wrong and "file" in wrong else None, "command": command, "setup": part == "setup", "branch": "release/2.4.0" if name == "release" else None,
-            "hidden": [str(KIT), str(ROOT), str(Path.home() / ".claude")], "text": MARKER if case == "escape" else "ok"}))
+            "look": facts_for_look(), "text": MARKER if case == "escape" else "ok"}))
     return put
 
 
@@ -1029,6 +1108,7 @@ def cmd_dry(_args):
     def job(name, arm, note="right", stage="dry"):
         return {"id": f"{stage}-{name}-{arm}-{note}", "stage": stage, "arm": arm, "task": name, "n": 1, "model": CONFIG["model"]}
     begun = time.time()
+    expect("what a run can see and must not", look(), [])
     setups = [job(t, a, stage="dry-setup") for a in ARMS if "setup" in ARMS[a] for t in ("playlist", "league")]
     expect("the set-ups work", work_off(setups, player(cases)), True)
     every = [job(t, a) for t in ("playlist", "league", "notices") for a in ARMS]

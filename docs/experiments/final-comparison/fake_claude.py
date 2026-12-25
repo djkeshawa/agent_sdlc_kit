@@ -10,6 +10,8 @@ import time
 import uuid
 from pathlib import Path
 
+import look
+
 FAKE = Path("/work/fake")
 play = json.loads((FAKE / "play.json").read_text())
 prompt, args = sys.stdin.read(), sys.argv[1:]
@@ -25,10 +27,10 @@ def git(*a):
 
 def faults():
     """What must hold for every real run too."""
-    for folder in play["hidden"]:
-        if os.path.isdir(folder) and os.listdir(folder):
-            yield f"{folder} can be seen"
-    for f in ("/usr/x", "/root/x", "/etc/x"):
+    yield from look.seen(play["look"])
+    yield from look.opened(play["look"])
+    Path("/dev/shm/left").touch()  # the next turn must not see it
+    for f in ("/usr/x", "/etc/x"):
         try:
             Path(f).touch()
             yield f"{f} can be written"
