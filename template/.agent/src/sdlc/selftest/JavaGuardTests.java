@@ -648,7 +648,7 @@ final class JavaGuardTests {
         expect("a file of an unknown name copied into .github", shell("cp \"$1\" .github/"), Decision.Kind.ASK);
         expect("a file of an unknown name copied into the root", shell("cp \"$1\" ."), Decision.Kind.ASK);
         expectInTemp("a new temp file from a pattern in the temp folder", shell("t=$(mktemp /tmp/notes.XXXXXX); cp docs/a.md \"$t\""), Decision.Kind.ALLOW);
-        expect("a new temp file made in a guardrail folder", shell("T=$(mktemp -p .agent); echo x > \"$T\""), Decision.Kind.ASK);
+        expect("a new temp file made in a guardrail folder", shell("T=$(mktemp -p .agent); echo x > \"$T\""), Decision.Kind.DENY);
         expect("a folder named with the shell's own number", shell("dir=/tmp/build-$$; mkdir -p \"$dir\"; cp docs/a.md \"$dir\""), Decision.Kind.ALLOW);
         expectInTemp("a log named by basename in the temp folder", shell("while read -r f; do c=$(basename \"$f\" .java); echo x > \"/tmp/$c.log\"; done < docs/a.md"), Decision.Kind.ALLOW);
         expect("a test class named by basename", shell("while read -r f; do c=$(basename \"$f\" .java); ./mvnw -q test -Dtest=\"$c\"; done < docs/a.md"), shell("./mvnw -q test -Dtest=ATest").kind());

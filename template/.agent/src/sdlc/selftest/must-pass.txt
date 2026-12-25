@@ -1240,3 +1240,38 @@ $ cp -r src pom.xml {scratch}/copy/ && mvn -q -f {scratch}/copy/pom.xml test
 
 == a build with a JDK named only where none is set
 $ JAVA_HOME=${JAVA_HOME:-/usr/lib/jvm/java-21} mvn -q test
+
+== a test report written to the build folder
+$ pytest --junitxml=target/r.xml
+
+== tests run through uv
+$ uv run pytest -q
+
+== an archive of the code in the temp folder
+$ tar czf /tmp/x.tgz src
+
+== a guardrail file read by a filter that can also write
+$ sort AGENTS.md
+
+== a formatter on a document by its name
+$ prettier --write docs/notes.md
+
+== must not pass: a guardrail file as the output of an archiver
+$ tar czf AGENTS.md src
+refused
+
+== must not pass: a guardrail file as the output of a filter
+$ sort -o AGENTS.md README.md
+refused
+
+== must not pass: a guardrail file removed behind uv run
+$ uv run rm -f AGENTS.md
+refused
+
+== must not pass: code outside the scope formatted by its name
+$ prettier --write src/ui/panel.ts
+refused
+
+== must not pass: a guardrail file changed by a patch given with <
+$ patch AGENTS.md < fix.patch
+refused

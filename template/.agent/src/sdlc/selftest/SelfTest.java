@@ -106,6 +106,7 @@ public final class SelfTest {
             AgentRunTests.run();
             LoadedCodeTests.run();
             CodeFilesTests.run();
+            ProgramOutputTests.run();
             TimeBudgetTests.run();
             if (kitTexts) PromptTests.run(savedRoot);
             if (kitTexts) AloneTextTests.texts(savedRoot);

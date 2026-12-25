@@ -216,9 +216,14 @@
 # A git folder removed when a person says so, one written on the line and then copied in, git init-db, and as another user than root a
 # folder the guard cannot read: 9 checks as root, 7325 here.
 # Joined: 7390 here.
-# Two lines above count two checks too many (see the line on java and javac): 7388 here.
-# Joined with the classes in the scratch folder itself and /dev/null: 7396 here.
-# A nested git folder below a guardrail folder, outside the task's scope and without -r, and what the refusal of a copy says: 5 checks, 7401 here.
-# A nested git folder after a cd, with two ordinary commands in the scratch folder: 5 checks, 7406 here.
-# A cd out of the project that fails does not hide a nested git folder: 3 checks, 7409 here.
-7409
+# The line above on the options of java and javac adds 36 checks, not 38: 7388 here.
+# A program that writes a file it is given is judged like > on that file, and a command behind uv run like the bare one (ProgramOutputTests), with 10 entries of the must-pass list: 236 checks, 7624 here.
+# Values of the options of uv run and others, a build into an existing folder, tools behind pnpm and yarn, glued -oFILE, and very many programs in one line: 56 checks, 7680 here.
+# Usual spellings of strace, prettier, uv run -m, bun x and others, and what a program writes outside the repository: 40 checks, 7720 here.
+# Joined with the second fixes of the parts below, 13 checks: 7733 here.
+# Joined with a nested git folder after a cd: 7738 here.
+# Outputs beside a work tree that lies in a hidden folder: 3 checks, 7741 here.
+# Joined with three checks on a cd out of the project: 7744 here.
+# A file outside with brackets in its name, hidden places named by a pattern: 6 checks, 7750 here.
+# A pattern that fits a file outside is no name of it: 1 check, 7751 here.
+7751
