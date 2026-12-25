@@ -15,6 +15,8 @@ import sdlc.guard.Decision;
 // Git takes one command in many spellings: options before the subcommand, options cut short or grouped, paths with magic. Each gets the
 // answer of the plain spelling. The project is the one of the must-pass list; src/ui is outside the scope of its task.
 final class GitSpellingTests {
+    private static final String PATCH = "--- a/NAME\n+++ b/NAME\n@@ -1 +1 @@\n-a\n+b\n";
+
     private GitSpellingTests() {}
 
     private static final List<String> DENIED = List.of(
@@ -28,7 +30,7 @@ final class GitSpellingTests {
             // paths as git reads them
             "git rm -q ':/AGENTS.md'", "git rm -q ':(top)AGENTS.md'", "git -C src/sim rm -q :/src/ui/panel.ts", "git rm -q 'src/*panel.ts'", "git rm -q ':(icase)SRC/UI/PANEL.TS'",
             "git --icase-pathspecs rm -q SRC/UI/PANEL.TS", "git rm -q 'AGENTS\\.md'", "git restore 'AGENTS\\.md'", "git rm -q '.a\\gent/new.md'", "git -C src/sim rm -q ':(top).agent/new.md'", "git checkout HEAD -- ':(glob)src/**/panel.ts'",
-            "git rm -r -q .", "git rm -rq ':!src'", "git rm -rq ':(exclude)docs'", "git rm -rq src", "git rm -rq :/", "git restore src/ui", "git checkout develop -- .github", "git restore .github", "git restore '*'",
+            "git rm -r -q .", "git rm -rq ':!src'", "git rm -rq ':(exclude)docs'", "git rm -rq src", "git rm -rq :/", "git restore src/ui", "git restore '*'",
             // files git writes
             "git diff --output=AGENTS.md", "git format-patch --output=AGENTS.md -1", "git log -1 --output AGENTS.md", "git show --output=src/ui/panel.ts HEAD", "git whatchanged -b --output=src/ui/panel.ts",
             "git log -1 {--output=AGENTS.md,}", "git diff --output=/etc/sdlc-x", "git format-patch -1 -o src/ui", "git format-patch -1 -ko src/ui",
@@ -49,7 +51,7 @@ final class GitSpellingTests {
     private static final List<String> ASKED = List.of(
             "git reset --hard", "git reset --ha", "git reset --h HEAD", "git -c core.bare=false reset --har", "git reset {--hard,}", "git reset --merge", "git reset --me",
             "git clean -fd", "git clean --force -d", "git clean --fo", "git clean -i", "git -c clean.requireForce=false clean -d", "git config clean.requireForce false",
-            "git clean -fe n", "git clean -fd --exclude -n", "git clean -n --no-dry-run -f",
+            "git clean -fe n", "git clean -fd -en", "git clean -fd --exclude -n", "git clean -n --no-dry-run -f",
             "git branch --del topic", "git branch --forc topic HEAD~1", "git branch --mov topic t2",
             "git checkout -f", "git checkout -qf develop", "git checkout --fo", "git checkout -f < README.md", "git checkout {-f,}", "git switch -f develop",
             "git switch --discard-changes develop", "git switch --di develop", "git checkout-index -f -a", "git checkout-index -qaf", "git checkout-index -f --stdin",
@@ -83,6 +85,27 @@ final class GitSpellingTests {
             each("refused", DENIED, repo, Decision.Kind.DENY);
             each("asked", ASKED, repo, Decision.Kind.ASK);
             each("free", FREE, repo, Decision.Kind.ALLOW);
+            // guardrail files that only another commit holds
+            write(repo, ".github/workflows/ci.yml", "on: push\n");
+            each("refused", List.of("git restore .github", "git rm -r .github"), repo, Decision.Kind.DENY);
+            TestRepo.git(repo, "add", "-f", ".github/workflows/ci.yml");
+            TestRepo.git(repo, "commit", "-q", "--no-verify", "-m", "x");
+            TestRepo.git(repo, "branch", "other");
+            TestRepo.git(repo, "reset", "-q", "HEAD~1");
+            java.nio.file.Files.delete(repo.resolve(".github/workflows/ci.yml"));
+            each("refused", List.of("git checkout other -- .github", "git restore --source other .github", "git restore -s other -- .github/workflows"), repo, Decision.Kind.DENY);
+            each("free", List.of("git checkout other -- docs"), repo, Decision.Kind.ALLOW);
+            // a patch behind < is read like one that is named
+            write(repo, "guard.patch", PATCH.replace("NAME", "AGENTS.md"));
+            write(repo, "task.patch", PATCH.replace("NAME", "src/sim/clock.ts"));
+            write(repo, "docs/readme.txt", "x\n");
+            each("refused", List.of("git apply < guard.patch", "git apply --3way < guard.patch", "git apply -p1 - < guard.patch", "git am < guard.patch", "git -C . apply < guard.patch"), repo, Decision.Kind.DENY);
+            each("asked", List.of("git apply < gone.patch", "git rm -r --cached .", "git rm -rq --cached -- ."), repo, Decision.Kind.ASK);
+            // docs holds no guardrail file here, only the settings name some that may come
+            each("free", List.of("git apply < task.patch", "git apply --index < task.patch", "git am -3 < task.patch", "git restore docs", "git checkout -- docs", "git rm -r docs", "git rm -rf --cached docs",
+                    "git mv docs documentation"), repo, Decision.Kind.ALLOW);
+            write(repo, "docs/test-locks/PAY-200.json", "{}\n");
+            each("refused", List.of("git restore docs", "git rm -r docs", "git mv docs documentation"), repo, Decision.Kind.DENY);
             // the files of another repository are not this one's
             Path other = repos.temp("sdlc-git-other");
             write(other, "AGENTS.md", "x\n");

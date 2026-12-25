@@ -43,14 +43,14 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
         if (POWERSHELLS.contains(name)) {
             for (int i = 0; i < args.size(); i++) {
                 String a = args.get(i).toLowerCase(Locale.ROOT);
-                if ((a.equals("-command") || a.equals("-c")) && i + 1 < args.size()) return shell.check(String.join(" ", args.subList(i + 1, args.size())));
+                if ((a.equals("-command") || a.equals("-c")) && i + 1 < args.size()) return shell.check(String.join(" ", args.subList(i + 1, args.size())), false); // <# #> is a comment there
                 if (a.equals("-encodedcommand") || a.equals("-enc") || a.equals("-e")) return Decision.deny("encoded PowerShell commands cannot be checked.");
             }
             return Decision.allow();
         }
         if (name.equals("cmd")) {
             for (int i = 0; i < args.size(); i++) {
-                if (args.get(i).equalsIgnoreCase("/c") || args.get(i).equalsIgnoreCase("/k")) return shell.check(String.join(" ", args.subList(i + 1, args.size())));
+                if (args.get(i).equalsIgnoreCase("/c") || args.get(i).equalsIgnoreCase("/k")) return shell.check(String.join(" ", args.subList(i + 1, args.size())), false); // cmd knows no # comment
             }
             return Decision.allow();
         }

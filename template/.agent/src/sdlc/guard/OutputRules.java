@@ -19,7 +19,7 @@ import sdlc.util.Glob;
 // a program reads (sort AGENTS.md) and a folder given to a formatter are left alone.
 record OutputRules(Guard g, Set<String> inputFiles) {
     // writes: the options whose value is a file the program writes, as typed; a word with * stands for many. values: the short options that
-    // take another value, so that it is read as no operand. operand: which operand it writes. head: the options stop at the first operand.
+    // take another value, so that it is read as no operand; a long one of them stands in writes with a ~. operand: which operand it writes. head: the options stop at the first operand.
     private record Spec(String writes, String values, String operand, boolean head) {}
 
     // the short options come first, as one word of letters
@@ -43,9 +43,9 @@ record OutputRules(Guard g, Set<String> inputFiles) {
         row("wget", "O --output-document", "aoeiBtTwQPUlADRIX", "");
         row("openssl", "- -out -keyout -writerand", "", "");
         row("objcopy", "-", "IOBFjRKNLGW", "last");
-        row("uniq", "-", "fsw", "2");
+        row("uniq", "- ~--skip-fields ~--skip-chars ~--check-chars", "fsw", "2");
         row("xxd", "-", "cglosnR", "2");
-        row("json.tool", "-", "", "2");
+        row("json.tool", "- ~--indent", "", "2");
         row("link", "-", "", "2");
         row("sponge", "-", "", "all");
         row("fallocate", "-", "lo", "all");
@@ -53,7 +53,7 @@ record OutputRules(Guard g, Set<String> inputFiles) {
         row("mknod", "-", "mZ", "1");
         row("split", "-", "abClnt", "prefix");
         row("csplit", "f --prefix", "bn", "");
-        row("gcc cc g++ c++ clang clang++", "- -o -MF", "", "");
+        row("gcc cc g++ c++ clang clang++", "- -o --output -MF", "", "");
         row("javac", "- -d -s -h -Xstdout", "", "");
         row("javadoc", "- -d", "", "");
         row("go", "- -o -coverprofile -cpuprofile -memprofile -blockprofile -mutexprofile -trace -outputdir", "", "");
@@ -71,8 +71,10 @@ record OutputRules(Guard g, Set<String> inputFiles) {
         row("node", "- =--test-reporter-destination =--redirect-warnings =--heap-prof-dir =--cpu-prof-dir =--diagnostic-dir", "", "");
         row("ssh-keygen", "f", "bCNtOPIVnzmaDrs", "");
         row("keytool", "- -keystore -destkeystore", "", "");
-        row("script", "OIBT --log-out --log-in --log-io --log-timing", "cEmo", "1");
-        head("strace ltrace time", "o --output", "eEPpsSuafbX");
+        row("script", "OIBT ~--command ~--echo ~--logging-format --log-out --log-in --log-io --log-timing", "cEmo", "1");
+        head("strace", "o --output", "aAbeEIOpPsSuUX"); // -f, the option used most, stands alone
+        head("ltrace", "o --output", "aADeFlnpsuwxX");
+        head("time", "o ~--format --output", "f");
         head("valgrind", "- --*-file", "");
     }
 
@@ -103,6 +105,9 @@ record OutputRules(Guard g, Set<String> inputFiles) {
                         && (a.indexOf('/') > 0 || guarded(a.substring(names[n].length())))) { // cc -oDIR/x, mvn -lAGENTS.md; -lib and -ll are options of their own
                     written.add(a.substring(names[n].length()));
                     named = true;
+                } else if (names[n].startsWith("~")) {
+                    named = is(option, names[n].substring(1));
+                    if (named && eq < 0) i++;
                 } else if (is(option, names[n])) {
                     if (eq >= 0) written.add(a.substring(eq + 1));
                     else if (next != null) {
@@ -144,7 +149,7 @@ record OutputRules(Guard g, Set<String> inputFiles) {
         List<String> args = words(all);
         List<String> out = new ArrayList<>();
         name = VERSIONED.matcher(name).replaceFirst("$1"); // gcc-13, x86_64-linux-gnu-gcc
-        if ((name.equals("python") || name.equals("python3")) && args.contains("-m") && args.indexOf("-m") + 1 < args.size()) {
+        if (name.matches("python[0-9.]*") && args.contains("-m") && args.indexOf("-m") + 1 < args.size()) {
             int m = args.indexOf("-m") + 1;
             name = args.get(m);
             args = args.subList(m + 1, args.size());
@@ -181,11 +186,22 @@ record OutputRules(Guard g, Set<String> inputFiles) {
             }
             default -> table(name, args, out);
         }
-        out.addAll(edited(name, args));
         out.addAll(backups(name, before, args));
         // go build -o "$out": a name the guard cannot resolve stays allowed here, as it was; only a name it can read is judged
-        out.removeIf(w -> w.isBlank() || w.equals("-") || ShellRules.expandHome(w).indexOf('$') >= 0 || w.indexOf('`') >= 0);
-        return out;
+        return named(out);
+    }
+
+    /** The files that are there and that a formatter, a fixer or an editor changes in place. As with sed -i, one outside the repository is free. */
+    List<String> changed(String name, List<String> all) {
+        List<String> args = words(all);
+        int m = name.matches("python[0-9.]*") ? args.indexOf("-m") + 1 : 0;
+        if (m > 0 && m < args.size()) return named(edited(args.get(m), args.subList(m + 1, args.size())));
+        return named(edited(VERSIONED.matcher(name).replaceFirst("$1"), args));
+    }
+
+    private static List<String> named(List<String> files) {
+        files.removeIf(w -> w.isBlank() || w.equals("-") || ShellRules.expandHome(w).indexOf('$') >= 0 || w.indexOf('`') >= 0);
+        return files;
     }
 
     private void table(String name, List<String> args, List<String> out) {
@@ -336,8 +352,8 @@ record OutputRules(Guard g, Set<String> inputFiles) {
     private List<String> jar(List<String> args) {
         if (args.isEmpty()) return List.of();
         String first = args.get(0);
-        if (first.startsWith("--")) {
-            boolean makes = args.stream().anyMatch(a -> a.equals("--create") || a.equals("--update"));
+        if (first.startsWith("--") || first.startsWith("-") && first.indexOf('f') < 0) { // jar -c -f FILE
+            boolean makes = args.stream().anyMatch(a -> a.equals("--create") || a.equals("--update") || ShellCommand.shortFlag(a, "cu"));
             return makes ? read(new Spec("f --file", "Cme", "", false), args).written() : List.of();
         }
         String letters = first.startsWith("-") ? first.substring(1) : first;
@@ -378,7 +394,7 @@ record OutputRules(Guard g, Set<String> inputFiles) {
     }
 
     // The options of these programs that stand alone.
-    private static final Pattern NO_VALUE = Pattern.compile("--|-[a-zA-Z]*[wiqSsEekPyvl]|--(?:no-.*|write|fix|fix-only|unsafe|unsafe-fixes|apply|apply-unsafe|in-?place|quiet|verbose|cache|preview|fast|safe|force|simplify"
+    private static final Pattern NO_VALUE = Pattern.compile("--|-[a-zA-Z]*[wiqSsEekPyvluar]|--(?:no-.*|ignore-unknown|with-node-modules|insert-pragma|require-pragma|check-ignore-pragma|error-on-unmatched-pattern|recursive|aggressive|write|fix|fix-only|unsafe|unsafe-fixes|apply|apply-unsafe|in-?place|quiet|verbose|cache|preview|fast|safe|force|simplify"
             + "|single-quote|jsx-single-quote|use-tabs|semi|bracket-same-line|check|diff|debug|atomic|overwrite-in-place)");
 
     // The files a formatter, a fixer or an editor changes in place: only a file that is there and is named. A folder it is given stays
@@ -388,7 +404,8 @@ record OutputRules(Guard g, Set<String> inputFiles) {
         java.util.function.Predicate<String> has = p -> args.stream().anyMatch(a -> a.matches(p));
         boolean edits = switch (name) {
             case "prettier" -> has.test("--write(=true)?|-[a-zA-Z]*w[a-zA-Z]*");
-            case "clang-format", "autopep8" -> has.test("--?i(=true)?|--in-place");
+            case "clang-format" -> has.test("--?i(=true)?");
+            case "autopep8" -> has.test("-[a-z]*i[a-z]*|--in-place");
             case "gofmt", "goimports", "gofumpt", "shfmt" -> has.test("--?w(=true)?|-[a-z]*w|--write");
             case "eslint", "stylelint" -> has.test("--fix(=true)?");
             case "biome" -> Set.of("format", "check", "lint").contains(sub) && has.test("--(write|fix|apply|apply-unsafe)(=true)?");
@@ -488,7 +505,7 @@ record OutputRules(Guard g, Set<String> inputFiles) {
     }
 
     // The first guardrail file or folder that is there below this folder, or null.
-    private String below(String word) {
+    String below(String word) {
         if (word.indexOf('$') >= 0) return null;
         List<String> names = new ArrayList<>(List.of(word));
         if (FileRules.isGlob(word)) {
@@ -545,6 +562,7 @@ record OutputRules(Guard g, Set<String> inputFiles) {
 
     // pnpm, yarn and bun run an installed tool by its name. Any other word is a script of package.json or a command of their own.
     private static final Set<String> NODE_TOOLS = Set.of("prettier", "eslint", "stylelint", "tsc", "jest", "vitest", "biome");
+    private static final Set<String> CACHES = Set.of("ccache", "sccache", "distcc");
     private static final Set<String> NODE = Set.of("npx", "pnpx", "bunx", "npm", "pnpm", "yarn", "bun");
 
     static Inner inner(String name, List<String> args) {
@@ -553,6 +571,7 @@ record OutputRules(Guard g, Set<String> inputFiles) {
             while (at < args.size() && args.get(at).startsWith("-")) at++; // its options hold their value: --tool=memcheck
             return new Inner(args.subList(at, args.size()), null);
         }
+        if (CACHES.contains(name)) return args.isEmpty() || args.get(0).startsWith("-") ? null : new Inner(args, null);
         if (name.equals("cmake")) return args.size() > 2 && args.get(0).equals("-E") ? cmake(args.get(1), args.subList(2, args.size())) : null;
         Runner runner = RUNNERS.get(name);
         if (runner == null) return null;
@@ -562,6 +581,11 @@ record OutputRules(Guard g, Set<String> inputFiles) {
             String a = args.get(i), option = a.split("=", 2)[0];
             boolean end = a.equals("--");
             if (end && (verb || ++i == args.size())) return null;
+            if (!verb && name.equals("uv") && (a.equals("-m") || a.equals("--module")) && i + 1 < args.size()) { // uv run -m black FILE
+                List<String> words = new ArrayList<>(List.of("python3", "-m"));
+                words.addAll(args.subList(i + 1, args.size()));
+                return new Inner(words, folder);
+            }
             if (!end && a.startsWith("-") && a.length() > 1) {
                 boolean glued = a.indexOf('=') > 0, value = runner.values().contains(option);
                 // an option not known here: which word is the command is not sure, and nothing is judged. A workspace is another folder.
@@ -570,13 +594,16 @@ record OutputRules(Guard g, Set<String> inputFiles) {
                 if (value && Set.of("--directory", "--cwd", "--dir").contains(option) || a.equals("-C") && !name.equals("uv") && !name.equals("uvx")) folder = glued ? a.substring(a.indexOf('=') + 1) : args.get(i);
                 continue;
             }
-            if (verb && a.equals(node ? "exec" : "run")) {
+            if (verb && (a.equals(node ? "exec" : "run") || node && Set.of("x", "dlx").contains(a))) {
                 verb = false;
                 continue;
             }
+            if (verb && name.equals("uv") && a.equals("tool") && i + 1 < args.size() && args.get(i + 1).equals("run")) continue; // uv tool run is uvx
+            if (verb && a.equals("run") && i + 1 < args.size() && NODE_TOOLS.contains(args.get(i + 1)) && !name.equals("npm")) continue; // bun run prettier, yarn run prettier
             if (verb && (!node || name.equals("npm") || !NODE_TOOLS.contains(a))) return null;
             List<String> words = new ArrayList<>(args.subList(i, args.size()));
             if (name.equals("hatch")) words.set(0, words.get(0).substring(words.get(0).indexOf(':') + 1)); // hatch run ENV:COMMAND
+            if (name.equals("npm") || name.equals("npx")) words.remove("--"); // npm exec prettier -- --write FILE
             if (node || name.equals("uvx")) words.set(0, words.get(0).replaceFirst("(?<=.)@[^/]*$", "")); // npx prettier@3
             return words.get(0).isEmpty() ? null : new Inner(words, folder);
         }

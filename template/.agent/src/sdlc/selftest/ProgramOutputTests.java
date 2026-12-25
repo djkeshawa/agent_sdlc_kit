@@ -215,6 +215,35 @@ final class ProgramOutputTests {
                     valgrind rm -f AGENTS.md
                     strace -f -o /tmp/t rm -f AGENTS.md
                     """);
+            refused(repo, "a usual spelling", """
+                    strace -f -o AGENTS.md ls
+                    strace -fo AGENTS.md ls
+                    strace -tt -f -s 200 -o AGENTS.md ls
+                    ltrace -f -o AGENTS.md ls
+                    time -f %e -o AGENTS.md ls
+                    prettier --write --ignore-unknown AGENTS.md
+                    npx prettier -w -u AGENTS.md
+                    npx prettier --write --with-node-modules AGENTS.md
+                    bun x prettier --write AGENTS.md
+                    bun run prettier --write AGENTS.md
+                    yarn run prettier --write AGENTS.md
+                    pnpm dlx prettier --write AGENTS.md
+                    npm x prettier -- --write AGENTS.md
+                    npm exec vitest -- run --outputFile=AGENTS.md
+                    uv run -m black AGENTS.md
+                    uv run --no-sync --module black AGENTS.md
+                    uv tool run black AGENTS.md
+                    python3 -m black AGENTS.md
+                    autopep8 -ia AGENTS.md
+                    uniq --skip-fields 1 README.md AGENTS.md
+                    python3.12 -m json.tool package.json AGENTS.md
+                    python3 -m json.tool --indent 2 package.json AGENTS.md
+                    jar -c -f AGENTS.md src
+                    script --command ls AGENTS.md
+                    gcc a.c --output=AGENTS.md
+                    ccache gcc a.c -o AGENTS.md
+                    """);
+            outside(repo);
             for (String cmd : ORDINARY.strip().split("\n")) {
                 Decision d = decide(repo, Asserts.inTemp(cmd));
                 check("allowed: `" + cmd + "` (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
@@ -337,6 +366,29 @@ final class ProgramOutputTests {
             patch --dry-run -p1 -i guard.patch
             patch src/sim/clock.ts scope.patch
             """;
+
+    // the home folder of this test is the JDK's: the repository's own neighbours lie in the temp folder, where all is free
+    private static void outside(Path repo) throws IOException {
+        String home = System.getProperty("user.home");
+        System.setProperty("user.home", System.getProperty("java.home"));
+        try {
+            for (String cmd : List.of("tar czf ~/sdlc-new.tgz src", "go build -o ~/go/bin/api ./cmd/api", "mvn -l ~/sdlc-new.log test", "sort -o ~/sdlc-new.txt README.md", "prettier --write ~/release",
+                    "strace -o ~/sdlc-new.trace ls", "zip -r ~/sdlc-new src")) {
+                Decision d = decide(repo, cmd);
+                check("a new file outside the repository is allowed: `" + cmd + "` (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+            }
+            for (String cmd : List.of("tar czf ~/release src", "sort README.md -o ~/release", "gcc a.c -o ~/release; ls"))
+                check("a file that is there outside the repository asks: `" + cmd + "`", decide(repo, cmd).kind() == Decision.Kind.ASK);
+            refused(repo, "a hidden place or the system's folder", """
+                    sort README.md -o ~/.bashrc
+                    tar czf ~/.config/x/y.tgz src
+                    gcc a.c -o /etc/sdlc-new
+                    sort README.md -o ~/../sdlc-new
+                    """);
+        } finally {
+            System.setProperty("user.home", home);
+        }
+    }
 
     private static void refused(Path repo, String what, String commands) throws IOException {
         for (String cmd : commands.strip().split("\n")) {

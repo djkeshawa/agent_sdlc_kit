@@ -21,6 +21,7 @@ final class LineReadingTests {
             Path repo = repos.temp("sdlc-lines");
             MustPassTests.project(repo);
             commentsAndTexts(repo);
+            otherShells(repo);
             quotedTexts(repo);
             signs(repo);
             folders(repo);
@@ -77,6 +78,18 @@ final class LineReadingTests {
     }
 
     // The text of a heredoc is data for a program that prints or stores it, and commands for one that runs it
+    private static void otherShells(Path repo) {
+        refused(repo, "pwsh -c 'Write-Output 1 <# it #>; rm AGENTS.md'", "powershell -Command \"Write-Output 1 <# x #>; Remove-Item AGENTS.md\"", "pwsh -c 'ls <# x #>; git push --force'",
+                "cmd /c \"echo a # & del AGENTS.md\"", "cmd /c \"echo a # & git push --force\"",
+                "echo a\r# b; echo x > AGENTS.md", "ls\r# b; cat .agent/local.env", "echo a\r# b; git push --force", "ls\r#; rm -rf ~",
+                ". <(cat <<'EOF'\nrm AGENTS.md\nEOF\n)", "[[ -f a ]] ; echo ( # it's\nrm AGENTS.md");
+        allowed(repo, "ls\r\n# rm AGENTS.md\r\npwd", "pwsh -c 'Get-ChildItem <# list #>; Get-Date'");
+        String fifty = String.join(" ", java.util.stream.IntStream.range(0, 50).mapToObj(n -> "f" + n).toList());
+        refused(repo, "echo AGENTS.md " + fifty + " | xargs -I{} rm {}");
+        for (String line : java.util.List.of("echo " + fifty + " AGENTS.md | xargs -I{} rm {}", "parallel rm {} ::: " + fifty + " AGENTS.md"))
+            check("line reading: a name behind the first fifty is asked about", bash(repo, line).kind() == Decision.Kind.ASK);
+    }
+
     private static void quotedTexts(Path repo) {
         String text = "The `Clock` class ticks.\nDon't run $(foo) or rm AGENTS.md.\n`rm AGENTS.md` is refused.\nCOPY . .\nEOF", body = "<<'EOF'\n" + text;
         allowed(repo, "git commit -m \"$(cat " + body + "\n)\"", "git add -A && git commit -am \"$(cat " + body + "\n)\" && git status", "git commit --amend -F - " + body, "cat <<'EOF' | git commit -F -\n" + text,
