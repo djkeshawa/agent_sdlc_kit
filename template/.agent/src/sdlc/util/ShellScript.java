@@ -247,7 +247,7 @@ public record ShellScript(String line, List<String> live, List<String> texts, bo
                     if (!word && at("[[") && starts(command)) test = true;
                     if (!word && at("]]")) test = false;
                     copy(1);
-                    word = " \t\r\n;&|()<>".indexOf(c) < 0;
+                    word = " \t\n;&|()<>".indexOf(c) < 0; // a carriage return is a letter to the shell, so a # behind it opens no comment
                     word |= c == ')' && !groups.isEmpty() && groups.pop() != Group.SHELL;
                     if (c == '\n' && !heredocs.isEmpty()) {
                         for (Heredoc h : heredocs) {

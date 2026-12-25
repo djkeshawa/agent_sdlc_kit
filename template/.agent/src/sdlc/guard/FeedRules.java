@@ -416,6 +416,7 @@ record FeedRules(Guard g, ShellRules shell) {
             result = result.strictest(shell.command(with(command, token, n)));
             if (result.denied()) return result;
         }
+        if (names.size() > MOST_RUNS) result = result.strictest(Decision.ask("the line runs a command for " + names.size() + " names, and the guard has looked at the first " + MOST_RUNS + ". Approve only if you know the others."));
         return result;
     }
 

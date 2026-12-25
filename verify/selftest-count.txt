@@ -225,4 +225,5 @@
 # Quoted here-documents as plain text, a # beside a bracket, the ) of a case, popd -n and long find lines, with 6 entries of the must-pass list: 93 checks, 8136 here.
 # Usual spellings of strace, prettier, uv run -m, bun x and others, and what a program writes outside the repository: 40 checks, 8176 here.
 # A patch behind <, a folder judged by the guardrail files that are there or in the commit it is taken from, and git rm --cached . as a question: 23 checks, 8199 here.
-8199
+# Comments of PowerShell and cmd, a carriage return before #, names behind the first fifty, and two readings no test held: 17 checks, 8216 here.
+8216
