@@ -189,6 +189,15 @@
 # Joined with the 16 of the line on the pull request workflow: 7010 not as root and 7007 here.
 # A push while ci wait or ci failures reads the checks, the head of --pr, a gh that names no head, and the refusal of holdout on the shipped
 # example: 35 checks, so 7045 not as root and 7042 here.
+# The saved verdict of check --mandate (its keys, names and states, a blocked check, reviewer's tests, an approver's sentence with
+# no test, a file that cannot be written, the guard on it): 11 checks, so 6972 not as root and 6969 here.
+# The same after a tester's look: a line also when the reviewer's tests could not be run, incomplete ones as unknown, what a line never
+# holds, a line that was cut off: 15 checks, so 6987 not as root and 6984 here.
+# Joined with the 84 checks of ci failures and ci wait: 7071 not as root and 7068 here.
+# The files a verify stands for: tracked files and packages named build, out, dist, target or coverage, a changed build file at Stop, the pushed
+# commit against the files the build read, and no print where git gives no answer: 25 checks, 7093 here.
+# The same after a tester's look: a commit that is not checked out, .gitignore as a way on only for a file git does not track, several commits in
+# one push, a file moved out of src/, a git that gives no list or no comparison, and empty prints: 14 checks, so 7110 not as root and 7107 here.
 # What java loads beside its program (class path, agents, CLASSPATH), and four entries of the must-pass list: 58 checks, 7100 here.
 # The entries of a class path on Windows, where a drive has a : of its own: 1 check, 7101 here.
 # A file nobody reviewed that a build or test tool is told to run, programs named by a variable, and three entries of the must-pass list: 68 checks, 7169 here.
@@ -198,10 +207,13 @@
 # A target Windows has no path for: 1 check, 7251 here.
 # The options of java and javac in any order, behind a variable and over a link; classes in the scratch folder, build output and system jars
 # without a question, and two more ordinary commands: 38 checks, 7139 here.
+# Joined: 7204 here.
 # Joined: 7219 here.
 # Builds in a scratch copy with something before them on the line, a JDK or compiler with a fallback, and more spellings of make, python3 -m
 # and npx: 25 checks, and two more ordinary commands: 27 checks, 7246 here.
+# Joined: 7311 here.
 # Joined: 7316 here.
 # A git folder removed when a person says so, one written on the line and then copied in, git init-db, and as another user than root a
 # folder the guard cannot read: 9 checks as root, 7325 here.
-7325
+# Joined: 7390 here.
+7390
