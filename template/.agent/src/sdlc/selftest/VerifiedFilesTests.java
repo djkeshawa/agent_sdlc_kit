@@ -6,13 +6,19 @@ import static sdlc.selftest.TestRepo.git;
 import static sdlc.selftest.TestRepo.write;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import sdlc.Main;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
+import sdlc.core.Store;
 import sdlc.core.Trusted;
 import sdlc.util.Proc;
 import sdlc.workflow.Verify;
@@ -39,7 +45,8 @@ final class VerifiedFilesTests {
             buildFile(repo);
             outputFolders(repo);
             push(repo);
-            noAnswer();
+            noAnswer(repo);
+            noComparison(repo);
         });
     }
 
@@ -80,29 +87,91 @@ final class VerifiedFilesTests {
         write(repo, "src/main/made/Made.java", "x\n");
         check("verified files: pre-push lets the verified commit go beside a note, build output and a file of verify.ignore", pushed(repo, head).isEmpty());
 
-        write(repo, "src/main/java/demo/New.java", "class New {}\n");
-        check("verified files: pre-push refuses a commit without a new class the build read, and names it", pushed(repo, head).contains("as they are on disk: src/main/java/demo/New.java. Commit them"));
         write(repo, "pom.xml", "<project>2</project>\n");
         write(repo, A, "class A { int b; }\n");
-        check("verified files: pre-push names an edit of code and of a build file that is not committed",
-                pushed(repo, head).contains("as they are on disk: pom.xml, " + A + ", src/main/java/demo/New.java. Commit them"));
+        String said = pushed(repo, head);
+        check("verified files: pre-push names an edit of code and of a build file that is not committed", said.contains("as they are on disk: pom.xml, " + A + ". Commit them"));
+        check("verified files: pre-push does not send a person to .gitignore for a file git tracks", !said.contains(".gitignore"));
+        write(repo, "src/main/java/demo/New.java", "class New {}\n");
+        said = pushed(repo, head);
+        check("verified files: pre-push refuses a commit without a new class the build read, and names it", said.contains("as they are on disk: pom.xml, " + A + ", src/main/java/demo/New.java. Commit them"));
+        check("verified files: pre-push names .gitignore as a way on for a file git does not track",
+                said.contains("If a file git does not track, such as src/main/java/demo/New.java, does not belong in git, name it in .gitignore (or verify.ignore)."));
         for (int i = 0; i < 4; i++) write(repo, "src/main/java/demo/New" + i + ".java", "x\n");
         check("verified files: pre-push names five files and counts the others", pushed(repo, head).contains("New0.java, src/main/java/demo/New1.java and 2 more. Commit them"));
         commit(repo, "feat(PROJ-1): add the new classes");
         check("verified files: pre-push lets the commit go that holds them", pushed(repo, Git.head()).isEmpty());
-        check("verified files: pre-push refuses the older commit, which the build did not read", pushed(repo, head).contains("pom.xml"));
+        String older = "The build ran on the files that are checked out, not on commit " + head.substring(0, 9) + ", which differs in build/src/Made.java, pom.xml, " + A;
+        said = pushed(repo, head);
+        check("verified files: pre-push refuses another commit than the one checked out, and says to run verify there",
+                said.contains(older) && said.contains(". Switch to its branch (or check the commit out), run verify there and push it from there.") && !said.contains("git stash"));
+        check("verified files: pre-push looks at each commit of a push, also where only a later one lacks a file", pushed(repo, Git.head(), head).contains(older));
+
+        git(repo, "rm", "-q", "--cached", "src/main/java/demo/New.java");
+        said = pushed(repo, Git.head());
+        check("verified files: a file taken out of git only is named once, and not for .gitignore", said.contains("as they are on disk: src/main/java/demo/New.java. Commit them") && !said.contains(".gitignore"));
+        TestRepo.reset(repo);
+        Files.createDirectories(repo.resolve("docs"));
+        git(repo, "mv", A, "docs/A.java");
+        check("verified files: pre-push names a file that was moved out of src/", pushed(repo, Git.head()).contains("as they are on disk: " + A + ". Commit them"));
+        TestRepo.reset(repo);
     }
 
     // git ran out of time: a mark in the fingerprint would be the same at each run, and hide every later change.
-    private static void noAnswer() {
-        boolean[] late = {false};
-        Proc.watch(cmd -> late[0] |= cmd.contains("hash-object"));
+    private static void noAnswer(Path repo) throws IOException {
+        Predicate<List<String>> hash = cmd -> cmd.contains("hash-object");
+        check("verified files: where git hashes no file in time, no build counts", unanswered(hash, Verify::fingerprint).isEmpty() && !unanswered(hash, Verify::current));
+        TestOutput said = unanswered(hash, () -> TestOutput.both(Verify::run));
+        check("verified files: verify then refuses and says why", said.code() == 1 && said.err().contains("VERIFY REFUSED: git could not list or read all files") && !said.out().contains("running:"));
+
+        write(repo, "web/build/src/Made.java", "x\n");
+        String print = Verify.fingerprint();
+        Predicate<List<String>> all = listing("-t", "-s", "-d", "-o", "--exclude-standard");
+        check("verified files: where git does not list the files, there is no print", unanswered(all, Verify::fingerprint).isEmpty());
+        int limit = Proc.maxOutput;
         try {
-            Proc.Budget budget = new Proc.Budget(3_600_000_000_000L, 1, () -> late[0] ? Long.MAX_VALUE : 0);
-            check("verified files: where git hashes no file in time, no build counts", Proc.within(budget, Verify::fingerprint).isEmpty() && !Proc.within(budget, Verify::current));
-            late[0] = false;
-            TestOutput said = Proc.within(budget, () -> TestOutput.both(Verify::run));
-            check("verified files: verify then refuses and says why", said.code() == 1 && said.err().contains("VERIFY REFUSED: git could not read all files") && !said.out().contains("running:"));
+            Proc.maxOutput = Proc.raw(repo, null, 120, "git", "ls-files", "-z", "-s").out().length;
+            check("verified files: a listing in parts leaves out build output too", print.equals(Verify.fingerprint()));
+            for (String[] part : new String[][] {{"-s"}, {"-o", "--exclude-standard"}, {"-d"}})
+                check("verified files: where git does not give the part " + part[0] + " of a listing, there is no print", unanswered(listing(part), Verify::fingerprint).isEmpty());
+        } finally {
+            Proc.maxOutput = limit;
+        }
+        Store.write(Ctx.work("verify.json"), Store.map("fingerprint", ""));
+        check("verified files: two empty prints are no verified build", !unanswered(all, Verify::current));
+        check("verified files: Stop asks for a build where both prints are empty", unanswered(all, () -> blocked(repo)));
+        TestRepo.reset(repo);
+    }
+
+    // A pre-push that cannot compare the commit with the disk must not read that as "nothing is missing".
+    private static void noComparison(Path repo) throws IOException {
+        write(repo, ".gitattributes", "*.bin filter=gone\n");
+        write(repo, "d.bin", "x\n");
+        commit(repo, "feat(PROJ-1): add a file with a filter");
+        verify(repo);
+        String unknown = "It is not known whether the build read the files of commit " + Git.head().substring(0, 9) + ": git ";
+        check("verified files: pre-push refuses where git does not list the files it does not track",
+                unanswered(listing("-o", "--exclude-standard"), () -> pushed(repo, Git.head())).contains(unknown + "ls-files failed (exit 124: "));
+        git(repo, "config", "filter.gone.required", "true");
+        git(repo, "config", "filter.gone.clean", "sdlc-no-such-program");
+        Files.setLastModifiedTime(repo.resolve("d.bin"), FileTime.fromMillis(1_000_000_000_000L));
+        write(repo, A, "class A { int c; }\n");
+        String said = pushed(repo, Git.head());
+        check("verified files: pre-push refuses where git cannot compare the commit, with git's reason", said.contains(unknown + "diff failed (exit 128: ") && said.contains("d.bin") && said.contains("'gone'"));
+    }
+
+    private static Predicate<List<String>> listing(String... options) {
+        List<String> cmd = new ArrayList<>(List.of("git", "ls-files", "-z"));
+        cmd.addAll(List.of(options));
+        return cmd::equals;
+    }
+
+    // Does the work while git has no time left for the commands named.
+    private static <T> T unanswered(Predicate<List<String>> named, Supplier<T> work) {
+        boolean[] late = {false};
+        Proc.watch(cmd -> late[0] = named.test(cmd));
+        try {
+            return Proc.within(new Proc.Budget(3_600_000_000_000L, 1, () -> late[0] ? Long.MAX_VALUE : 0), work);
         } finally {
             Proc.watch(null);
         }
@@ -118,9 +187,11 @@ final class VerifiedFilesTests {
         return TestOutput.stdout(() -> Main.run(new String[] {"hook", "stop", "--for", "claude"}, "{}", repo)).contains("\"decision\":\"block\"");
     }
 
-    // What pre-push says where it refuses; empty where it lets the commit go.
-    private static String pushed(Path repo, String commit) {
-        TestOutput said = TestOutput.both(() -> Main.run(new String[] {"git-hook", "pre-push"}, BRANCH + " " + commit + " " + BRANCH + " " + "0".repeat(40) + "\n", repo));
+    // What pre-push says where it refuses; empty where it lets the commits go.
+    private static String pushed(Path repo, String... commits) {
+        StringBuilder refs = new StringBuilder();
+        for (String commit : commits) refs.append(BRANCH).append(' ').append(commit).append(' ').append(BRANCH).append(' ').append("0".repeat(40)).append('\n');
+        TestOutput said = TestOutput.both(() -> Main.run(new String[] {"git-hook", "pre-push"}, refs.toString(), repo));
         return said.code() == 0 ? "" : said.err();
     }
 }

@@ -230,10 +230,21 @@ public final class Git {
 
     // The names a git command lists with -z, as git holds their bytes: no quoting to undo, and bytes that are no UTF-8 read as GitQuote.name reads them.
     public static List<String> names(String... args) {
+        return sdlc.util.GitQuote.names(raw(args).out());
+    }
+
+    // The same for a caller to whom no name is good news: where git gives no answer it throws, with the last line git said.
+    public static List<String> namesOrFail(String... args) {
+        Proc.Raw r = raw(args);
+        if (r.code() != 0) throw new UsageException("git " + args[0] + " failed (exit " + r.code() + ": " + r.err().strip().replaceAll("(?s).*[\\r\\n]", "") + ")");
+        return sdlc.util.GitQuote.names(r.out());
+    }
+
+    private static Proc.Raw raw(String... args) {
         String[] cmd = new String[args.length + 1];
         cmd[0] = "git";
         System.arraycopy(args, 0, cmd, 1, args.length);
-        return sdlc.util.GitQuote.names(Proc.raw(Ctx.root, null, 120, cmd).out());
+        return Proc.raw(Ctx.root, null, 120, cmd);
     }
 
     // Keep the order of each diff. A type change is neither a normal edit nor a deletion.

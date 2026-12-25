@@ -213,7 +213,7 @@ public final class Hooks {
         syncQuietly(sync);
         if (Git.branchFiles().stream().noneMatch(Glob.matching(Verify.sources()))) return 0;
         String fp = Verify.fingerprint();
-        if (fp.equals(String.valueOf(Verify.last().get("fingerprint")))) return 0;
+        if (!fp.isEmpty() && fp.equals(String.valueOf(Verify.last().get("fingerprint")))) return 0;
         Map<String, Object> blocks = Store.read(Ctx.work("stop-blocks.json"));
         int count = blocks.get(fp) instanceof Double d ? d.intValue() : 0;
         if (count >= Ctx.cfg.num("guard.maxStopBlocks", 3)) return 0;

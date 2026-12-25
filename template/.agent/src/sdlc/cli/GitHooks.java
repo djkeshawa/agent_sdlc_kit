@@ -16,6 +16,7 @@ import sdlc.core.BranchRule;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.core.Locks;
+import sdlc.core.UsageException;
 import sdlc.guard.FileRules;
 import sdlc.util.Glob;
 import sdlc.util.Proc;
@@ -160,13 +161,35 @@ public final class GitHooks {
             }
             // verify builds the work tree: that says nothing of a commit without a file the build read.
             for (String commit : errors.isEmpty() ? commits : Set.<String>of()) {
-                List<String> left = Verify.notIn(commit);
-                if (!left.isEmpty()) errors.add("The build read files that are not in commit " + commit.substring(0, Math.min(9, commit.length())) + " as they are on disk: "
-                        + SafeOut.oneLine(String.join(", ", left.subList(0, Math.min(5, left.size())))) + (left.size() > 5 ? " and " + (left.size() - 5) + " more" : "")
-                        + ". Commit them, or put them aside (git stash -u) and run verify, then push again.");
+                String problem = notBuilt(commit);
+                if (problem != null) errors.add(problem);
             }
         }
         return report("pre-push", errors, List.of());
+    }
+
+    // Why the build says nothing of a commit; null where it read that commit's files.
+    private static String notBuilt(String commit) {
+        String id = "commit " + commit.substring(0, Math.min(9, commit.length()));
+        Verify.NotIn left;
+        try {
+            left = Verify.notIn(commit);
+        } catch (UsageException e) {
+            return "It is not known whether the build read the files of " + id + ": " + SafeOut.oneLine(e.getMessage()) + ". Repair that, then push again.";
+        }
+        if (!left.changed().isEmpty() && !commit.equals(Git.head()))
+            return "The build ran on the files that are checked out, not on " + id + ", which differs in " + some(left.changed())
+                    + ". Switch to its branch (or check the commit out), run verify there and push it from there.";
+        List<String> all = new ArrayList<>(left.changed());
+        all.addAll(left.untracked());
+        if (all.isEmpty()) return null;
+        return "The build read files that are not in " + id + " as they are on disk: " + some(all) + ". Commit them, or put them aside (git stash -u) and run verify, then push again."
+                + (left.untracked().isEmpty() ? "" : " If a file git does not track, such as " + SafeOut.oneLine(left.untracked().get(0))
+                + ", does not belong in git, name it in .gitignore (or verify.ignore).");
+    }
+
+    private static String some(List<String> files) {
+        return SafeOut.oneLine(String.join(", ", files.subList(0, Math.min(5, files.size())))) + (files.size() > 5 ? " and " + (files.size() - 5) + " more" : "");
     }
 
     private static int report(String hook, List<String> errors, List<String> warnings) {
