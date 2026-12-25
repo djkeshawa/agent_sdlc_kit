@@ -1219,6 +1219,18 @@ refused
 $ git clone -c core.fsmonitor=./x.sh https://github.com/vitest-dev/vitest vendor/vitest
 refused
 
+== compile a probe into the scratch folder and run it with the project's classes
+$ javac -d {scratch}/out -cp target/classes {scratch}/Probe.java && java -cp target/classes:{scratch}/out Probe
+
+== java with options from a variable and every library of the build
+$ java $JAVA_OPTS -cp 'target/classes:target/lib/*' com.acme.Main
+
+== copy the project into the scratch folder and build it there
+$ cp -r src pom.xml {scratch}/copy/ && mvn -q -f {scratch}/copy/pom.xml test
+
+== a build with a JDK named only where none is set
+$ JAVA_HOME=${JAVA_HOME:-/usr/lib/jvm/java-21} mvn -q test
+
 == a test report written to the build folder
 $ pytest --junitxml=target/r.xml
 
