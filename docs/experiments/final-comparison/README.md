@@ -95,7 +95,7 @@ the set-up has no earlier figure at all. The smoke stage replaces the guess: gra
 ## Cloud or your own computer
 
 - **Cloud: everything can run there.** Isolation, installs, grading and the login were checked in a cloud session. Its container disappears when the session ends or is idle, so run `main`
-  in parts and save **both** `/srv/arena/runs` and `/srv/arena/ready` in between, and `/srv/arena/harmless.json` if there is one. `ready` holds the set-ups of the frameworks: without it `main` does not start, and `run setup` has nothing left to do, because its runs are there.
+  in parts and save **both** `/srv/arena/runs` and `/srv/arena/ready` in between. `ready` holds the set-ups of the frameworks: without it `main` does not start, and `run setup` has nothing left to do, because its runs are there.
   On a new computer put both back, then run `install`. The kit and Claude Code must be the ones that the stage began with. 24 hours of agent time in one session is a risk.
 - **Your computer is only needed** if you want the runs on your own plan or without such breaks. It must be Linux, or a Linux virtual machine; plain macOS or Windows has not the isolation that hides the checks.
   An empty home has no login, so set `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) in the shell. Never write it into a file here.
