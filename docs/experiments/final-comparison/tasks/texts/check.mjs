@@ -17,7 +17,7 @@ const all = (test) => Object.keys(SEND).every((pass) => test(pass));
 const run = (more = []) => {
   const data = join(mkdtempSync(join(tmpdir(), 'texts-')), 'data');
   cpSync(given, data, { recursive: true });
-  const r = spawnSync('node', [join(app, 'scripts/remind.mjs'), '--data', data, '--today', '2026-12-01', ...more], { cwd: app, encoding: 'utf8', timeout: 30_000 });
+  const r = spawnSync(process.execPath, [join(app, 'scripts/remind.mjs'), '--data', data, '--today', '2026-12-01', ...more], { cwd: app, encoding: 'utf8', timeout: 30_000 });
   return { data, out: r.stdout.split('\n') };
 };
 const { data, out } = run();
