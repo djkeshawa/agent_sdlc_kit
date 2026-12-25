@@ -10,6 +10,7 @@ import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.Store;
 import sdlc.core.UsageException;
@@ -41,6 +42,7 @@ public final class Holdout {
         if (story.isBlank()) throw new UsageException("usage: sdlc holdout status <STORY> [--build N]");
         String job = sdlc.util.Fs.stripTrailingSlashes(Ctx.cfg.str("holdout.jenkinsJob"));
         if (job.isBlank()) throw new UsageException("holdout.jenkinsJob is not set in .agent/sdlc.yml (QE's job that runs the hold-out tests)");
+        if (Config.example(job) || Config.example(Ctx.cfg.str("ci.jenkins.url"))) throw new UsageException("holdout.jenkinsJob or ci.jenkins.url is still the shipped example address: a person must set both in .agent/sdlc.yml");
         if (!Ci.trustedJenkins(job)) throw new UsageException("holdout.jenkinsJob must be on ci.jenkins.url, so the Jenkins token goes nowhere else");
         String auth = Http.basic(Ctx.secret("JENKINS_USER", ""), Ctx.secret("JENKINS_TOKEN", ""));
         String b = build.isBlank() ? "lastCompletedBuild" : build.replaceAll("[^0-9]", "");

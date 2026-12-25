@@ -204,7 +204,7 @@ public final class Setup {
     }
 
     private static boolean sonarMcp() {
-        return Ctx.cfg.bool("mcp.servers.sonarqube", true) && !Ctx.cfg.str("ci.sonar.url").isBlank();
+        return Ctx.cfg.bool("mcp.servers.sonarqube", true) && !Ctx.cfg.sonarUrl().isEmpty();
     }
 
     static Map<String, Object> mcpConfig() {
@@ -237,7 +237,7 @@ public final class Setup {
             inputs.add(Store.map("type", "promptString", "id", "sonar-token", "description", "SonarQube user token", "password", true));
             servers.put("sonarqube", Store.map("type", "stdio", "command", "docker",
                     "args", List.of("run", "-i", "--rm", "-e", "SONARQUBE_TOKEN", "-e", "SONARQUBE_URL", "mcp/sonarqube"),
-                    "env", Store.map("SONARQUBE_TOKEN", "${input:sonar-token}", "SONARQUBE_URL", Ctx.cfg.str("ci.sonar.url"))));
+                    "env", Store.map("SONARQUBE_TOKEN", "${input:sonar-token}", "SONARQUBE_URL", Ctx.cfg.sonarUrl())));
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("_generatedBy", "sdlc config apply - edit .agent/sdlc.yml and re-run, or delete this key to keep manual edits");
@@ -295,17 +295,17 @@ public final class Setup {
                 return "reachable";
             });
         } else line("Jira, Confluence and the project profile are not needed (workflow.enabled: false)", true, "");
-        if (!Ctx.cfg.str("ci.jenkins.url").isBlank()) {
+        if (!Ctx.cfg.jenkinsUrl().isEmpty()) {
             if (Ctx.secret("JENKINS_TOKEN", "").isBlank()) line("Jenkins API token", false, "set JENKINS_USER and JENKINS_TOKEN in .agent/local.env to read failed builds");
             else bad += check("Jenkins", () -> {
-                Http.json("GET", sdlc.util.Fs.stripTrailingSlashes(Ctx.cfg.str("ci.jenkins.url")) + "/api/json?tree=mode", Http.basic(Ctx.secret("JENKINS_USER", ""), Ctx.secret("JENKINS_TOKEN", "")), null);
+                Http.json("GET", Ctx.cfg.jenkinsUrl() + "/api/json?tree=mode", Http.basic(Ctx.secret("JENKINS_USER", ""), Ctx.secret("JENKINS_TOKEN", "")), null);
                 return "reachable";
             });
         }
-        if (!Ctx.cfg.str("ci.sonar.url").isBlank()) {
+        if (!Ctx.cfg.sonarUrl().isEmpty()) {
             if (Ctx.secret("SONAR_TOKEN", "").isBlank()) line("SonarQube token (none: only public projects can be read)", true, "");
             else bad += check("SonarQube", () -> {
-                Object r = Http.json("GET", sdlc.util.Fs.stripTrailingSlashes(Ctx.cfg.str("ci.sonar.url")) + "/api/authentication/validate", Http.basic(Ctx.secret("SONAR_TOKEN", ""), ""), null);
+                Object r = Http.json("GET", Ctx.cfg.sonarUrl() + "/api/authentication/validate", Http.basic(Ctx.secret("SONAR_TOKEN", ""), ""), null);
                 if (!"true".equals(Json.str(r, "valid"))) throw new IllegalStateException("token not valid");
                 return "token valid";
             });

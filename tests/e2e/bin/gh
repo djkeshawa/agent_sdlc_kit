@@ -125,6 +125,8 @@ def host_api(rest):
 
 
 args = sys.argv[1:]
+if os.environ.get("FAKE_GH_LOGGED_OUT"):
+    fail("To get started with GitHub CLI, please run:  gh auth login", 4)
 if args[:1] == ["api"] and ("graphql" in args[1:] or any(HOST_PATH.match(a) for a in args[1:])):
     host_api(args[1:])
 branch = git("rev-parse", "--abbrev-ref", "HEAD")
@@ -137,11 +139,18 @@ if args[:2] == ["pr", "create"]:
     print(pr["url"])
     sys.exit(0)
 if args[:2] == ["pr", "view"]:
-    pr = call("GET", "/__gh/pr?branch=" + branch)
+    number = args[2] if len(args) > 2 and not args[2].startswith("-") else ""
+    pr = call("GET", "/__gh/pr?" + ("number=" + urllib.parse.quote(number) if number else "branch=" + branch))
+    if number and not pr:
+        fail("GraphQL: Could not resolve to a PullRequest with the number of %s. (repository.pullRequest)" % number)
     if not pr:
         print("no pull requests found for branch \"%s\"" % branch, file=sys.stderr)
         sys.exit(1)
-    pr["headRefOid"] = git("rev-parse", "HEAD")
+    # FAKE_GH_HEAD: the head of the pull request; several, with commas, are what one call after the other sees (the last one stays)
+    heads = (os.environ.get("FAKE_GH_HEAD") or git("rev-parse", "HEAD")).split(",")
+    if len(heads) > 1:
+        heads = heads[min(call("POST", "/__gh/views", {})["n"], len(heads)) - 1:]
+    pr["headRefOid"] = heads[0]
     print(json.dumps(pr))
     sys.exit(0)
 if args[:2] == ["pr", "checks"]:
