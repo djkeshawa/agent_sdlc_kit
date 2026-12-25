@@ -278,10 +278,9 @@ record WriteRules(Guard g, Set<String> inputFiles) {
         String to = ShellRules.expandHome(word);
         List<String> rels = g.files.writeTargets(to);
         if (!rels.stream().allMatch(rel -> rel.startsWith("..") || Path.of(rel).isAbsolute()) || belowTemp(to) || NO_FILE.contains(to.toLowerCase(java.util.Locale.ROOT)) || to.startsWith("/dev/fd/")) return null;
-        Path home = Path.of(System.getProperty("user.home")), beside = g.root.getParent();
         for (String rel : rels) {
-            Path file = g.root.resolve(rel).normalize(), base = file.startsWith(home) ? home : beside != null && beside.getNameCount() > 0 && file.startsWith(beside) ? beside : null;
-            if (base == null || java.util.stream.StreamSupport.stream(base.relativize(file).spliterator(), false).anyMatch(p -> p.toString().startsWith("."))) {
+            Path file = g.root.resolve(rel).normalize();
+            if (!FileRules.openPlace(file, g.root, Path.of(System.getProperty("user.home")))) {
                 return Decision.deny("`" + SafeOut.oneLine(word) + "` is outside the repository. Write files in the project or in the session's scratch folder" + g.scratch.named() + ".");
             }
             if (Files.isRegularFile(file)) {
