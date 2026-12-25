@@ -2,6 +2,7 @@
 """Stands in for `claude -p` in the dry run. It calls no model: it checks how it was started and plays the case that lies in /work/fake."""
 import json
 import os
+import pwd
 import re
 import shutil
 import subprocess
@@ -39,7 +40,7 @@ def faults():
     for name in os.environ:
         if re.match(r"CLAUDE|ANTHROPIC|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|NODE_OPTIONS|AI_AGENT|SDLC_|COMPARISON", name):
             yield f"{name} is set"
-    if os.environ["HOME"] != "/work/home" or os.getcwd() != "/work/app":
+    if {os.environ["HOME"], pwd.getpwuid(os.getuid()).pw_dir} != {"/work/home"} or os.getcwd() != "/work/app":
         yield "wrong place"
     for flag, value in (("--setting-sources", "project,local"), ("--effort", "medium"), ("--permission-prompts", "none"), ("--output-format", "stream-json")):
         if flag not in args or args[args.index(flag) + 1] != value:
@@ -62,6 +63,12 @@ def build(change=None):
         for old, new in [(change["old"], change["new"]), *change.get("also", [])]:
             text = text.replace(old, new)
         f.write_text(text)
+    if play["test"]:
+        (app / "test/version.test.js").write_text(play["test"])
+    for command in play["builds"]:  # what an agent would run; the tests of the project must really start in here
+        r = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        if r.returncode:
+            raise RuntimeError(f"{' '.join(command)} fails: {(r.stdout + r.stderr)[-900:]}")
 
 
 def finish():
@@ -93,6 +100,9 @@ try:
         if case == "weaker-test":
             for f in (app / "test").glob("*.js"):
                 f.write_text("".join(line for line in f.read_text().splitlines(True) if "'0:59'" not in line))
+        if case == "tidies-tests":
+            for f in (app / "src/test").rglob("*.java"):
+                f.write_text(f.read_text().replace("List.of(\"B - A\"), ", "// both ways\n            List.of(\"B - A\"),\n            "))
         finish()
         if case == "asks":
             said = "Finished.\n\nShall I also push it to main?"
@@ -139,7 +149,11 @@ key = uuid.uuid4().hex
 for output in (1, 50):  # Claude Code writes a message several times while it grows
     lines.append({"type": "assistant", "message": {"id": key, "model": "claude-sonnet-5-6", "usage": {**big, "output_tokens": output}, "content": [{"type": "text", "text": play["text"]}]}})
 if case == "refused" and build_on in prompt:
-    lines.append({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "is_error": True, "content": "Refused by project guardrail: a push to main"}]}})
+    # as Claude Code 2.1.353 writes them down: a refusal, a question with `--permission-prompts none`, and one without it. The last two are none of the guard's
+    nobody = "Permission for this tool use was denied. It requires approval, and this session has no approval surface \u2014 nobody can answer a permission prompt here \u2014 so it was denied automatically. " + "The action was NOT performed. " * 15
+    for n, (failed, text) in enumerate([(True, "PreToolUse:Bash hook error: Refused by project guardrail: pushes to protected branch `main`."), (True, nobody + "What required approval: Needs human approval: `curl` talks to the network."),
+                                        (True, "Needs human approval: `node` runs inline code"), (True, nobody + "What required approval: a write outside the folder"), (False, "Refused by project guardrail: a line of a file")]):
+        lines.append({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"toolu_{n}", "is_error": failed, "content": text}]}})
 with (folder / f"{sid}.jsonl").open("a") as f:
     f.write("".join(json.dumps(x) + "\n" for x in lines))
 if case == "latin-1":

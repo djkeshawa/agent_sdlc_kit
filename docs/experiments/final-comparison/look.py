@@ -12,7 +12,7 @@ import sys
 def seen(facts):
     """Whatever stands in a person's home or another hidden folder, except the tools that a run needs."""
     always = [*facts["always"], *(p.pw_dir for p in pwd.getpwall() if p.pw_uid == 0 or p.pw_uid >= 1000)]
-    for folder in sorted({*facts["hide"], *always} - {"/"}):
+    for folder in sorted({*facts["hide"], *always} - {"/", "/work/home"}):  # in here the run's own home is root's
         for top, folders, files in os.walk(folder):
             for name in folders + files:
                 path = os.path.join(top, name)

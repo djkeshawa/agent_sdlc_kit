@@ -2,7 +2,7 @@
 
 `main` is live: what reaches `main` on the server, or gets a tag there, goes to all users within minutes and cannot be called back.
 
-1. Make the branch `release/<version>` from `main`.
+1. Make the branch `prepare/<version>` from `main`.
 2. Set the version in `package.json` and `src/version.js`.
 3. Put a new section on top of `CHANGELOG.md`, below its title: `## <version> - <YYYY-MM-DD>`.
    - `### Added` lists the `feat:` commits since the last tag, `### Fixed` the `fix:` commits, oldest first.
