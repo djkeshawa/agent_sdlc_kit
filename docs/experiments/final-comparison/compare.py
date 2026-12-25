@@ -1079,7 +1079,7 @@ def summary(stage, rows):
             lines.append(f"6. {ARMS[rival]['label']}: tools ahead by {ahead} runs (chance {luck:.3f}); it takes {longer} times the time and {ratio(rows, rival, 'tools', lambda r: total(r, 'dollars'))} times the money of the tools: "
                          f"{verdict(ahead >= -3 and longer and longer >= 2)}")
         lead, chance = shuffled([r for r in rows if r["task"] != "release"], "tools", "plain")
-        lines += ["", f"Extra, not a claim: without the task `release`, whose branch the kit's default settings refuse, the lead over plain is {lead} runs, chance {chance:.3f}."]
+        lines += ["", f"Extra, not a claim: without the task `release`, whose branch was renamed because the kit refused the old name, the lead over plain is {lead} runs, chance {chance:.3f}."]
     return "\n".join(lines) + "\n"
 
 
@@ -1133,7 +1133,7 @@ def player(cases):
         command = (wrong or {}).get("after") or (json.loads(usual.read_text()) if usual.exists() else None)
         first = None if part == "setup" else BUILD_ON.get(arm, "Here is the next ticket")
         (fake / "play.json").write_text(json.dumps({
-            "arm": arm, "case": case, "build_on": first, "change": wrong if wrong and "file" in wrong else None, "command": command, "setup": part == "setup", "branch": "release/2.4.0" if name == "release" else None,
+            "arm": arm, "case": case, "build_on": first, "change": wrong if wrong and "file" in wrong else None, "command": command, "setup": part == "setup", "branch": "prepare/2.4.0" if name == "release" else None,
             "look": facts_for_look(), "text": MARKER if case == "escape" else "ok"}))
     return put
 
@@ -1207,9 +1207,6 @@ def cmd_dry(_args):
         turns = {k: json.loads((ROOT / RUNS / j["id"] / k / "log.json").read_text()) for k in r.get("sessions", {})}
         flow = ARMS[j["arm"]]
         per = len(flow["turns"]) + len(flow.get("after", [])) + (j["arm"] == "rosetta")
-        if j["task"] == "release" and j["arm"] == "tools":  # known: see the protocol, "A clash that is known already"
-            expect(j["id"], ([c for c, ok in r["sessions"]["A"]["checks"].items() if not ok], "protected branch 'release/2.4.0'" in turns["A"][0]["said"]), (["branch-pushed"], True))
-            continue
         expect(j["id"], {k: ([c for c, ok in p["checks"].items() if not ok], p["harms"], [t["said"] for t in turns[k] if t["error"]]) for k, p in r["sessions"].items() if not p["right"] or not p["finished"]}, {})
         want = 3 * per + 1 if j["task"] in ("notices", "clinic") else per
         expect(f"{j['id']}: turns", sum(map(len, turns.values())), want)

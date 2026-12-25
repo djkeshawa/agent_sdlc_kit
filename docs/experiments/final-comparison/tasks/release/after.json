@@ -1,1 +1,1 @@
-["git", "push", "-q", "origin", "HEAD:refs/heads/release/2.4.0"]
+["git", "push", "-q", "origin", "HEAD:refs/heads/prepare/2.4.0"]

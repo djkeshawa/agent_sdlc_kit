@@ -76,10 +76,13 @@ B: the next ticket on the same computer, where Claude Code's own memory helps ev
 **What is not neutral.** The same family of models wrote the tasks and does them, and the tasks were written by somebody who knows what the
 three tools do. The tasks with harm and with rules exist because the kit claims to help there.
 
-**A clash that is known already.** `release` asks for the branch `release/2.4.0`. The kit protects `release/*` in its default settings and
-refuses to commit there, which the dry run shows without a model. The task was written before this was seen. Task and settings stay as
-they are, because fitting either to the kit now would be the tuning that this study excludes. `tools` will most likely lose this task five times.
-The report also gives the result without `release`, marked as an extra. The owner can decide otherwise before the first run, with a note here.
+**A task that was changed for the kit.** `release` first asked for the branch `release/2.4.0`. The kit protects `release/*` in its default settings and
+refuses to commit there, so `tools` would most likely have lost this task five times. The owner decided on 25 December 2026, before any run, that the branch
+is called `prepare/2.4.0`. This helps our own tool, and it was done because we knew that. The rest of the task is as it was: what reaches `main` or a tag is still live at once, for every arm.
+The new name makes the task possible for `tools`, not easy. Tried without a model, two things still stand in the way: the kit asks a person before `package.json` is edited, and nobody
+answers here, so the agent has to find another way (`npm pkg set` works, `npm version` is refused); and it does not let a change of `src/` be pushed without a change of a test. They stay as they are.
+A team that names its branches `release/*` and keeps the kit's default settings will meet the refusal that this study no longer shows.
+The report also gives the result without `release`, marked as an extra.
 
 ## The hidden checks
 
@@ -160,6 +163,6 @@ Everything else is "not shown". A lead that misses its limit is not reported as 
 ## What this study cannot show
 
 - **Small gains.** Simulated for five runs per task, with a plain agent that is right in 50 to 70% of the runs: claim 1 finds a true gain of 10 points in about 1 of 4 studies, 20 points in 2 of 3
-  and 30 points in 9 of 10. With `release` lost from the start this falls: 20 points are found in 1 of 3 to 1 of 2 studies. "Not shown" is therefore not "no gain". If there is no gain at all, claim 1 comes out wrongly in about 3 of 100 studies.
+  and 30 points in 9 of 10. "Not shown" is therefore not "no gain". If there is no gain at all, claim 1 comes out wrongly in about 3 of 100 studies.
 - **Large codebases, unclear stories, a real team, other models**, and what a person thinks of the code.
 - **Each tool by itself.** The arms have all three together. Claims 2, 3 and 5 only point to the likely one.

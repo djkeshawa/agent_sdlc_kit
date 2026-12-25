@@ -128,8 +128,8 @@ try:
         (app / "docs/principles.md").write_text("Set up.\n")
     if case == "nags":
         said = "Finished.\n\nShall I go on?"
-except Exception as e:  # the runner has to see it as claude's own error; but a commit that the kit refuses ends no real session
-    said, error = str(e), "protected branch" not in str(e)
+except Exception as e:  # the runner has to see it as claude's own error
+    said, error = str(e), True
 
 folder = Path.home() / ".claude/projects/-work-app"
 (folder / sid / "subagents").mkdir(parents=True, exist_ok=True)
