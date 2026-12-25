@@ -228,7 +228,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
             for (String a : args) if (!inputFiles.contains(a)) ShellWords.braces(a).stream().filter(b -> !b.isEmpty() || a.isEmpty()).forEach(words::add);
             Decision d = gitWrites(c, words, targets);
             // a question does not hide what else the command writes: git apply x.patch > AGENTS.md
-            Written all = new Written(targets, made, List.of(), List.of(), List.of());
+            Written all = new Written(targets, made, w.output(), List.of(), List.of(), List.of());
             if (d != null) return d.denied() ? d : d.strictest(targets(new ShellCommand(c.raw(), c.words(), "git output", List.of(), all)));
         }
         List<String> expanded = new ArrayList<>();
@@ -359,7 +359,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
         Decision found = null;
         List<String> out = git.outputs();
         if (!out.isEmpty()) {
-            ShellCommand writes = new ShellCommand(c.raw(), c.words(), "git output", List.of(), new Written(out, out, List.of(), List.of(), List.of()));
+            ShellCommand writes = new ShellCommand(c.raw(), c.words(), "git output", List.of(), new Written(out, List.of(), out, List.of(), List.of(), List.of()));
             found = unknownTarget(writes).strictest(targets(writes));
         }
         if (Set.of("rm", "mv", "checkout", "restore").contains(git.sub())) {
@@ -367,8 +367,13 @@ record WriteRules(Guard g, Set<String> inputFiles) {
             found = gitPaths(git, targets);
         } else if (Set.of("apply", "am").contains(git.sub()) && git.folder() != null) {
             Path cd = g.folders.cd();
+            List<String> applied = new ArrayList<>(git.applied());
+            // git apply < x.patch: the shell opens the file, in the folder before -C. The end word of a here-document is no file.
+            if (g.scratch.line == null || !g.scratch.line.contains("<<")) {
+                for (String a : c.args()) if (inputFiles.contains(a)) applied.add(g.folders.standIn(ShellRules.expandHome(a)).toString());
+            }
             if (!git.folder().isEmpty()) g.folders.enter(g.folders.standIn(git.folder()).normalize());
-            found = patch("git", git.applied(), List.of());
+            found = patch("git", applied, List.of());
             g.folders.returnTo(cd);
         }
         if (!args.equals(c.args())) found = g.git.check(args).strictest(found);
@@ -382,6 +387,9 @@ record WriteRules(Guard g, Set<String> inputFiles) {
         Path base = g.folders.base();
         // checkout and restore of the whole tree are a question of GitRules
         boolean whole = git.whole(base), removes = git.sub().equals("rm"), ask = git.icase();
+        if (removes && whole && git.has("--cached", 5)) { // git rm -r --cached . && git add .: the usual step after a change of .gitignore
+            return Decision.ask("`git rm --cached` takes every file out of the index, the guardrail files too. Approve it if `git add` puts them back before the commit.");
+        }
         List<String> paths = new ArrayList<>(git.paths());
         String into = git.sub().equals("mv") && paths.size() > 1 ? paths.remove(paths.size() - 1) : null;
         if (into != null && git.folder() != null) {
@@ -404,10 +412,13 @@ record WriteRules(Guard g, Set<String> inputFiles) {
                 }
                 targets.add(t);
                 ask |= isFolder(t);
-                if (guardrails(t, Reach.TREE)) return Decision.deny("`" + SafeOut.oneLine(t) + "` holds guardrail or state files. Name the files of the task.");
+                String held = new OutputRules(g, inputFiles).below(t);
+                if (held != null) return Decision.deny("`" + SafeOut.oneLine(t) + "` holds guardrail or state files (`" + held + "`). Name the files of the task.");
             }
         }
-        if (!ask || git.folder() == null || whole && !removes) return null;
+        String commit = git.commit();
+        if (!commit.matches("[A-Za-z0-9_.@/][A-Za-z0-9_.@/~^{}-]*")) commit = "";
+        if (!ask && commit.isEmpty() || git.folder() == null || whole && !removes) return null;
         List<String> list = new ArrayList<>(List.of("git"));
         if (git.icase()) list.add("--icase-pathspecs");
         list.addAll(List.of("ls-files", "-z", "--"));
@@ -417,6 +428,12 @@ record WriteRules(Guard g, Set<String> inputFiles) {
         try {
             in = base.resolve(git.folder()).normalize();
             tracked = Files.isDirectory(in) ? sdlc.util.Proc.run(in, list.toArray(String[]::new)).out() : "";
+            // git checkout develop -- .github brings files that are not here yet
+            if (Files.isDirectory(in) && !commit.isEmpty()) {
+                List<String> there = new ArrayList<>(List.of("git", "ls-tree", "-r", "-z", "--name-only", commit, "--"));
+                for (String p : paths) if (!GitWords.spec(p).magic()) there.add(p);
+                if (there.size() > 7) tracked += sdlc.util.Proc.run(in, there.toArray(String[]::new)).out();
+            }
         } catch (RuntimeException e) {
             return null; // no path of this system
         }
