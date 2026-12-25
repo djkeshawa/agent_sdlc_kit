@@ -368,13 +368,17 @@ final class ProgramOutputTests {
             patch src/sim/clock.ts scope.patch
             """;
 
+    private static Path at(String name) {
+        return Path.of("/" + name);
+    }
+
     // the home folder of this test is the JDK's: the repository's own neighbours lie in the temp folder, where all is free
     private static void outside(Path repo) throws IOException {
-        Path me = Path.of("/people/me"), tree = me.resolve("app/.claude/worktrees/one"), app = me.resolve("app");
+        Path me = at("people/me"), tree = me.resolve("app/.claude/worktrees/one"), app = me.resolve("app");
         check("an output beside a work tree of Claude Code is in an open place", FileRules.openPlace(tree.resolveSibling("backup.tgz"), tree, me) && FileRules.openPlace(tree.resolveSibling("bin/api"), tree, me));
-        check("an output beside the project or in the home folder is in an open place", FileRules.openPlace(Path.of("/work/backup.tgz"), Path.of("/work/app"), me) && FileRules.openPlace(me.resolve("x.log"), app, me));
+        check("an output beside the project or in the home folder is in an open place", FileRules.openPlace(at("work/backup.tgz"), at("work/app"), me) && FileRules.openPlace(me.resolve("x.log"), app, me));
         check("a hidden place, another person's folder and the system's are none", !FileRules.openPlace(me.resolve(".bashrc"), app, me) && !FileRules.openPlace(tree.resolveSibling("two/.git/config"), tree, me)
-                && !FileRules.openPlace(Path.of("/people/you/x"), app, me) && !FileRules.openPlace(Path.of("/etc/x"), Path.of("/app"), me));
+                && !FileRules.openPlace(at("people/you/x"), app, me) && !FileRules.openPlace(at("etc/x"), at("app"), me));
         String home = System.getProperty("user.home");
         System.setProperty("user.home", System.getProperty("java.home"));
         try {
