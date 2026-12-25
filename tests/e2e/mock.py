@@ -94,6 +94,8 @@ class H(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "text/plain" if text is not None else "application/json")
         self.send_header("Content-Length", str(len(body)))
+        # This server closes after every answer. Unless it says so, Java's client may send the next request into the closing connection.
+        self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
 
@@ -152,8 +154,16 @@ class H(BaseHTTPRequestHandler):
         if path == "/__admin/ci":
             S["ci_round"] = data.get("round", S["ci_round"])
             S["ci_auto"] = data.get("auto", False)
-            S["ci_heads"] = []
+            # open: so many more checks that have not ended; gate: another answer of SonarQube than the round's ("" for a 404, "html" for a login page); report: "html" for a login page
+            # in place of Jenkins' test report
+            S["ci_open"], S["ci_gate"], S["ci_report"] = data.get("open", 0), data.get("gate"), data.get("report")
+            S["ci_heads"], S["gh_views"] = [], 0
             return self.send({})
+        if path == "/__gh/views":
+            S["gh_views"] = S.get("gh_views", 0) + 1
+            return self.send({"n": S["gh_views"]})
+        if path == "/__gh/pr" and "number" in q:
+            return self.send(next((p for p in S["prs"].values() if str(p["number"]) == q["number"]), {}))
         if path == "/__gh/pr":
             if m == "POST":
                 S["prs"][data["branch"]] = {"number": 1, "url": "https://github.test/acme/payments/pull/1", "state": "OPEN", "title": data["title"], "headRefOid": data["head"], "isDraft": False}
@@ -200,7 +210,8 @@ class H(BaseHTTPRequestHandler):
                 if head not in S["ci_heads"]:
                     S["ci_heads"].append(head)
                 S["ci_round"] = S["ci_heads"].index(head) + 1
-            return self.send(checks(S["ci_round"]) if S["ci_round"] else [])
+            waiting = [{"name": "slow-%d" % i, "state": "IN_PROGRESS", "bucket": "pending", "link": "", "description": ""} for i in range(S.get("ci_open", 0))]
+            return self.send((checks(S["ci_round"]) if S["ci_round"] else []) + waiting)
         if path == "/rest/api/2/myself":
             acc, name = self.user()
             return self.send({"accountId": acc, "displayName": name})
@@ -297,6 +308,8 @@ class H(BaseHTTPRequestHandler):
         mj = re.match(r"^/job/payments/job/PR-1/(\d+)/(testReport/api/json|consoleText)$", path)
         if mj:
             S["auth_seen"].append(["jenkins", path, self.headers.get("Authorization", "")[:12]])
+            if S.get("ci_report") == "html" and mj.group(2) != "consoleText":
+                return self.send(None, text="<!DOCTYPE html><html>Log in to Jenkins</html>")
             if mj.group(1) == "1" and mj.group(2) == "consoleText":
                 return self.send(None, text="[Pipeline] { (Build and test)\n[INFO] Tests run: 4, Failures: 0\n[Pipeline] { (SonarQube)\n[ERROR] Quality Gate failed: new_coverage 30.0 < 80\nERROR: script returned exit code 1\n")
             if mj.group(2) == "consoleText":
@@ -305,6 +318,10 @@ class H(BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             S["auth_seen"].append(["sonar", path, self.headers.get("Authorization", "")[:12]])
             red = S["ci_round"] == 1
+            if S.get("ci_gate") == "html":
+                return self.send(None, text="<!DOCTYPE html><html>Log in to SonarQube</html>")
+            if path == "/api/qualitygates/project_status" and S.get("ci_gate") is not None:
+                return self.send({"projectStatus": {"status": S["ci_gate"], "conditions": []}}, 200 if S["ci_gate"] else 404)
             if path == "/api/qualitygates/project_status":
                 return self.send({"projectStatus": {"status": "ERROR" if red else "OK", "conditions": [
                     {"status": "ERROR" if red else "OK", "metricKey": "new_coverage", "comparator": "LT", "errorThreshold": "80", "actualValue": "30.0" if red else "92.0"}]}})
