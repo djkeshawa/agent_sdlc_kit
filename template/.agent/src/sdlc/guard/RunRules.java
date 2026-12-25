@@ -347,10 +347,10 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
             String rel = g.files.relative(path);
             boolean outside = outside(rel);
             boolean archive = word.toLowerCase(Locale.ROOT).matches(".*\\.(jar|zip|jmod)");
-            Path scratch = outside ? g.scratch.below(word) : null;
+            Path scratch = outside ? g.scratch.within(word) : null;
             if (scratch != null) {
                 // What the agent compiles in its scratch folder runs as mvn test does in a copy there. A jar outside build output came from elsewhere.
-                boolean built = ShellRules.BUILD_OUTPUT.matcher(scratch.toString().replace('\\', '/').replaceFirst("(?s)^.*?/scratchpad/", "")).matches();
+                boolean built = ShellRules.BUILD_OUTPUT.matcher(scratch.toString().replace('\\', '/').replaceFirst("(?s)^.*?/scratchpad(/|$)", "")).matches();
                 if (built || !jars && !archive && !Files.isRegularFile(scratch)) return Decision.allow();
                 if (jars) return Decision.ask("`" + SafeOut.oneLine(entry) + "` names jars of the scratch folder, and nobody has reviewed them. Approve only if you know them.");
             }
@@ -476,7 +476,7 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
             String path = ShellRules.expandHome(cmd).replace('\\', '/');
             boolean temp = path.startsWith("/tmp/") || path.startsWith("/var/tmp/") || path.startsWith("/dev/shm/")
                     || inTempFolder(path);
-            if (!g.files.relative(path).startsWith("..") || temp || SCRIPT_FILE.matcher(path).matches()) return unlessAllowed(file(cmd));
+            if (!outside(g.files.relative(path)) || temp || SCRIPT_FILE.matcher(path).matches()) return unlessAllowed(file(cmd));
         }
         return null;
     }
@@ -504,7 +504,8 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
     private Decision file(String word, boolean test) {
         String rel = g.files.relative(ShellRules.expandHome(word));
         String why;
-        if (rel.startsWith("..")) {
+        if (word.equals("/dev/null")) return Decision.allow(); // make -pn -f /dev/null: an empty file
+        if (outside(rel)) {
             Decision scratch = g.scratch.run(word);
             if (scratch != null) return scratch;
             why = "is outside the repository";

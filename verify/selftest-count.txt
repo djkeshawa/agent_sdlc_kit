@@ -209,4 +209,7 @@
 # Builds in a scratch copy with something before them on the line, a JDK or compiler with a fallback, and more spellings of make, python3 -m
 # and npx: 25 checks, and two more ordinary commands: 27 checks, 7246 here.
 # Joined: 7311 here.
-7311
+# Two lines above count two checks too many (see the line on java and javac): 7309 here.
+# Joined with the classes in the scratch folder itself: 7315 here.
+# The empty file /dev/null as a makefile or settings file: 2 checks, 7317 here.
+7317
