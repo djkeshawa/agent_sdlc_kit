@@ -202,6 +202,9 @@
 # The entries of a class path on Windows, where a drive has a : of its own: 1 check, 7101 here.
 # A file nobody reviewed that a build or test tool is told to run, programs named by a variable, and three entries of the must-pass list: 68 checks, 7169 here.
 # Glued options, python3 -W, coverage and go run -tags before such a file, and one test file in a copy of the project: 12 checks, 7181 here.
+# The git settings of another repository, and seven entries of the must-pass list: 68 checks, 7249 here.
+# The COPY . . of a Dockerfile in a here-document: 1 check, 7250 here.
+# A target Windows has no path for: 1 check, 7251 here.
 # The options of java and javac in any order, behind a variable and over a link; classes in the scratch folder, build output and system jars
 # without a question, and two more ordinary commands: 38 checks, 7139 here.
 # Joined: 7204 here.
@@ -209,7 +212,13 @@
 # Builds in a scratch copy with something before them on the line, a JDK or compiler with a fallback, and more spellings of make, python3 -m
 # and npx: 25 checks, and two more ordinary commands: 27 checks, 7246 here.
 # Joined: 7311 here.
-# Two lines above count two checks too many (see the line on java and javac): 7309 here.
-# Joined with the classes in the scratch folder itself: 7315 here.
-# The empty file /dev/null as a makefile or settings file: 2 checks, 7317 here.
-7317
+# Joined: 7316 here.
+# A git folder removed when a person says so, one written on the line and then copied in, git init-db, and as another user than root a
+# folder the guard cannot read: 9 checks as root, 7325 here.
+# Joined: 7390 here.
+# Two lines above count two checks too many (see the line on java and javac): 7388 here.
+# Joined with the classes in the scratch folder itself and /dev/null: 7396 here.
+# A nested git folder below a guardrail folder, outside the task's scope and without -r, and what the refusal of a copy says: 5 checks, 7401 here.
+# A nested git folder after a cd, with two ordinary commands in the scratch folder: 5 checks, 7406 here.
+# A cd out of the project that fails does not hide a nested git folder: 3 checks, 7409 here.
+7409

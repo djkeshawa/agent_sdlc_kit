@@ -1194,6 +1194,41 @@ refused
 $ JAVA_HOME=/tmp/jdk mvn -q test
 refused
 
+== a shallow clone of another repository into the temp folder, to read it
+$ git clone --depth 1 https://github.com/vitest-dev/vitest /tmp/vitest-src
+
+== a folder of the task copied beside itself
+$ cp -r src/sim src/render/sim
+
+== a throwaway repository made in the temp folder
+$ git init -q /tmp/try-repo
+
+== clone a library into the scratch folder and take its history away
+$ cd {scratch} && git clone -q --depth=1 https://example.com/x.git y && rm -rf y/.git
+
+== remove a stale lock of a repository in the scratch folder
+$ cd {scratch} && rm -f clone/.git/index.lock
+
+== must not pass: the git settings of a repository inside this one
+$ printf '[core]\n\tfsmonitor = ./x.sh\n' >> tools/mirror/.git/config
+refused
+
+== must not pass: a submodule's gitfile pointed elsewhere
+$ echo 'gitdir: /tmp/other' > src/sim/engine/.git
+refused
+
+== must not pass: the git folder of a repository below the code taken away, outside the scope of the task
+$ rm -rf src/ui/x/.git
+refused
+
+== must not pass: a file hidden from git status
+$ git update-index --skip-worktree src/ui/panel.ts
+refused
+
+== must not pass: a clone that brings a program in its settings
+$ git clone -c core.fsmonitor=./x.sh https://github.com/vitest-dev/vitest vendor/vitest
+refused
+
 == compile a probe into the scratch folder and run it with the project's classes
 $ javac -d {scratch}/out -cp target/classes {scratch}/Probe.java && java -cp target/classes:{scratch}/out Probe
 

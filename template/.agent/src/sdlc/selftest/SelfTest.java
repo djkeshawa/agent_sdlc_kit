@@ -99,6 +99,7 @@ public final class SelfTest {
             LineBreakNameTests.run();
             if (!quick) QuotedNameTests.run();
             GitNameTests.run();
+            NestedGitTests.run();
             VerifiedFilesTests.run();
             CliTests.run();
             OptionsTests.run();

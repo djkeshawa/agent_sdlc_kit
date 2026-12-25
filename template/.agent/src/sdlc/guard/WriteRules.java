@@ -222,6 +222,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
         Decision odd = g.files.oddName(expanded);
         if (odd != null) return odd;
         Locks.Snapshot locks = Locks.current(g.root);
+        List<String> redirected = redirects(c.words(), 0).stream().map(ShellRules::expandHome).toList();
         for (String t : expanded) {
             // a new temp folder: cp -r src "$(mktemp -d)/" writes nothing in the repository
             if (t.isBlank() || t.equals("/dev/null") || t.equalsIgnoreCase("nul") || newTemp(t)) continue;
@@ -237,16 +238,84 @@ record WriteRules(Guard g, Set<String> inputFiles) {
                 }
             }
             for (String alt : g.files.otherReadings(t)) {
-                if (g.files.isProtected(alt, locks)) return Decision.deny("`" + t + "` may name `" + alt + "`, a guardrail or state file. Only a human or the sdlc tool changes it.");
+                if (g.files.mayBeProtected(alt, locks)) return Decision.deny("`" + t + "` may name `" + alt + "`, a guardrail or state file. Only a human or the sdlc tool changes it.");
             }
             for (String rel : g.files.writeTargets(t)) {
-                if (g.files.isProtected(rel, locks)) return Decision.deny("`" + rel + "` is a guardrail or state file. Only a human or the sdlc tool changes it.");
+                // rm -rf vendor/x/.git after a clone or a scaffolder: remove() asks about it, and a person may say yes
+                boolean gitFolder = recursive(c) && FileRules.gitFolder(rel) && !redirected.contains(t)
+                        && !Files.isRegularFile(g.root.resolve(rel)) && !Files.isSymbolicLink(g.root.resolve(rel));
+                if (!gitFolder && g.files.otherRepository(rel)) return Decision.deny(FileRules.otherRepositoryReason(rel));
+                if (gitFolder ? g.files.listed(rel, locks) : g.files.isProtected(rel, locks)) return Decision.deny("`" + rel + "` is a guardrail or state file. Only a human or the sdlc tool changes it.");
                 if (rel.startsWith("..") || !Glob.any(g.cfg.list("paths.code"), rel) || Glob.any(g.cfg.list("paths.agentWritable"), rel)) continue;
                 Decision scope = g.files.scope(rel); // Shell writes here enforce scope denials only.
                 if (scope.denied()) return scope;
             }
         }
-        return null;
+        return carried(c);
+    }
+
+    private static final Set<String> MOVERS = Set.of("mv", "move", "move-item", "mi", "rename-item", "ren", "rename");
+
+    // A copy or move of a folder that holds a git folder or gitfile puts another repository's settings into the work tree, where
+    // git status of this repository may run the programs they name; the target alone does not show it (cp -R /tmp/x lib).
+    private Decision carried(ShellCommand c) {
+        String name = c.name();
+        boolean copy = ShellRules.COPIERS.contains(name);
+        if (!copy && !MOVERS.contains(name)) return null;
+        List<String> args = new ArrayList<>();
+        for (String a : c.args()) args.add(fixed(a));
+        int comment = 0;
+        while (comment < args.size() && !args.get(comment).startsWith("#")) comment++;
+        Decision all = carried(name, args, copy);
+        // cp -R x lib # /tmp/y: read with the words after # and, where # starts a comment, without them
+        if (comment == args.size() || all != null && all.denied()) return all;
+        Decision before = carried(name, args.subList(0, comment), copy);
+        return before == null ? all : before;
+    }
+
+    private Decision carried(String name, List<String> args, boolean copy) {
+        List<String> sources = new ArrayList<>(operands(args));
+        List<String> to;
+        if (name.equals("robocopy") || name.equals("xcopy")) {
+            sources.removeIf(a -> a.matches("/[A-Za-z+-]+(:.*)?"));
+            to = sources.size() > 1 ? List.of(sources.get(1)) : List.of(".");
+            sources = sources.isEmpty() ? sources : new ArrayList<>(sources.subList(0, 1));
+        } else {
+            to = destinations(args, sources);
+            // the first is the folder; of a group such as -vt DIR a the guard also gets a, which is a source then
+            int folder = to.isEmpty() ? -1 : sources.lastIndexOf(to.get(0));
+            if (folder >= 0) sources.remove(folder);
+        }
+        if (to.stream().allMatch(t -> newTemp(t) || g.files.writeTargets(ShellRules.expandHome(t)).stream().allMatch(rel -> rel.startsWith("..")))) return null;
+        Decision unknown = null;
+        for (String s : sources) {
+            for (String b : ShellWords.braces(ShellRules.expandHome(s))) {
+                List<Path> found = g.files.expandGlob(b);
+                if (found == null) return Decision.deny("`" + SafeOut.oneLine(s) + "` matches too many files to check.");
+                for (Path p : found) {
+                    // onto itself, as the COPY . . of a Dockerfile in a here-document reads
+                    if (to.stream().allMatch(t -> g.folders.standIn(ShellRules.expandHome(t)).normalize().equals(p.toAbsolutePath().normalize()))) continue;
+                    FileRules.Brings brings = g.files.bringsGit(p, copy);
+                    if (brings == FileRules.Brings.YES) {
+                        return Decision.deny("`" + SafeOut.oneLine(s) + "` holds a git folder or gitfile, the settings of another repository: " + (copy ? "copied" : "moved")
+                                + " into the work tree, git status of this repository could run the programs they name. Use git submodule or git mv instead"
+                                + (copy ? ", or remove that git folder in a command of its own first, not on this line." : "."));
+                    }
+                    if (brings == FileRules.Brings.NO && madeOnTheLine(s)) unknown = Decision.ask("the line writes into a git folder below `" + SafeOut.oneLine(s) + "` and then puts that folder into the work tree, "
+                            + "where git status of this repository could run the programs its settings name. Approve only if you know what it writes.");
+                    if (brings == FileRules.Brings.UNKNOWN) unknown = Decision.ask("`" + SafeOut.oneLine(s) + "` holds too many files, or a folder the guard cannot read, "
+                            + "to look for a git folder or gitfile in it. Approve only if it holds no other repository's git settings.");
+                }
+            }
+        }
+        return unknown;
+    }
+
+    // printf x > DIR/.git/config && cp -r DIR lib: the git folder is not there yet when the guard looks. rm -rf DIR/.git names no file in it.
+    private boolean madeOnTheLine(String source) {
+        String line = g.scratch.line, dir = Fs.stripTrailingSlashes(source.replace('\\', '/'));
+        if (line == null || dir.isEmpty()) return false;
+        return java.util.regex.Pattern.compile("(?i)" + java.util.regex.Pattern.quote(dir) + "/([^\\s;&|]*/)?(\\.git|git~1)/[^\\s;&|]").matcher(line.replaceAll("[\"']", "").replace('\\', '/')).find();
     }
 
     // A file created directly in the folder can also match a wildcard. A tree operation
@@ -440,10 +509,16 @@ record WriteRules(Guard g, Set<String> inputFiles) {
         return g.files.checkEdit(targets.stream().map(t -> prefix + t).toList());
     }
 
+    // rm -r and its like, which take a whole folder away
+    private static boolean recursive(ShellCommand c) {
+        return REMOVERS.contains(c.name())
+                && c.args().stream().anyMatch(a -> ShellCommand.shortFlag(a, "rR") || a.equalsIgnoreCase("--recursive") || a.equalsIgnoreCase("-recurse") || a.equalsIgnoreCase("/s"));
+    }
+
     Decision remove(ShellCommand c) {
         if (!REMOVERS.contains(c.name())) return null;
         List<String> args = c.args();
-        boolean recursive = args.stream().anyMatch(a -> ShellCommand.shortFlag(a, "rR") || a.equalsIgnoreCase("--recursive") || a.equalsIgnoreCase("-recurse") || a.equalsIgnoreCase("/s"));
+        boolean recursive = recursive(c);
         boolean buildOutput = true;
         for (String a : args) {
             if (a.startsWith("-") || g.scratch.removable(a, recursive) || newTemp(a)) continue;

@@ -97,15 +97,23 @@ public final class FileRules {
 
     public String relative(String path) {
         try {
-            Path abs = g.folders.resolve(path).normalize();
-            if (!abs.startsWith(g.root)) {
-                Path real = realish(abs, 0);
-                if (real.startsWith(g.root)) abs = real;
+            try {
+                return below(path);
+            } catch (java.nio.file.InvalidPathException e) { // *.ts after cd src names files of src on Windows too
+                return Folders.typed(below(Folders.valid(path)));
             }
-            return Fs.relative(g.root, abs);
         } catch (RuntimeException e) {
             return path.replace('\\', '/');
         }
+    }
+
+    private String below(String path) {
+        Path abs = g.folders.resolve(path).normalize();
+        if (!abs.startsWith(g.root)) {
+            Path real = realish(abs, 0);
+            if (real.startsWith(g.root)) abs = real;
+        }
+        return Fs.relative(g.root, abs);
     }
 
     private static Path realish(Path abs, int depth) {
@@ -382,9 +390,110 @@ public final class FileRules {
     }
 
     boolean isProtected(String rel, Locks.Snapshot locks) {
-        if (locks.isLocked(rel) || Glob.any(g.cfg.list("paths.protected"), rel) && !Glob.any(g.cfg.list("paths.agentWritable"), rel)) return true;
+        if (listed(rel, locks)) return true;
+        if (otherGitSettings(rel)) return true;
         String inGit = inGitFolder(rel);
-        return inGit != null && Glob.any(g.cfg.list("paths.protected"), inGit);
+        if (inGit != null) return otherGitSettings(inGit) || Glob.any(g.cfg.list("paths.protected"), inGit);
+        String[] parts = Glob.normalize(rel).split("/", 2); // .GIT/config is .git/config on macOS and Windows
+        return !parts[0].equals(".git") && dotGit(parts[0]) && Glob.any(g.cfg.list("paths.protected"), ".git" + (parts.length > 1 ? "/" + parts[1] : ""));
+    }
+
+    // Locked, or a protected path of the settings.
+    boolean listed(String rel, Locks.Snapshot locks) {
+        return locks.isLocked(rel) || Glob.any(g.cfg.list("paths.protected"), rel) && !Glob.any(g.cfg.list("paths.agentWritable"), rel);
+    }
+
+    // For another reading of a path (y/.git after a cd, read from the root): the git folder of another repository counts only where there is one.
+    boolean mayBeProtected(String rel, Locks.Snapshot locks) {
+        if (!isProtected(rel, locks)) return false;
+        if (listed(rel, locks) || !otherGitSettings(rel)) return true;
+        String[] parts = rel.split("/");
+        int git = 0;
+        while (git < parts.length - 1 && !dotGit(parts[git])) git++;
+        return Files.exists(g.root.resolve(String.join("/", List.of(parts).subList(0, git + 1))), java.nio.file.LinkOption.NOFOLLOW_LINKS);
+    }
+
+    boolean otherRepository(String rel) {
+        if (otherGitSettings(rel)) return true;
+        String inGit = inGitFolder(rel);
+        return inGit != null && otherGitSettings(inGit);
+    }
+
+    // The git folder of a repository below the project's root, not a file in it.
+    static boolean gitFolder(String rel) {
+        String name = Glob.normalize(rel);
+        return name.indexOf('/') > 0 && dotGit(name.substring(name.lastIndexOf('/') + 1)) && !dotGit(name.substring(0, name.indexOf('/')));
+    }
+
+    static String otherRepositoryReason(String rel) {
+        return "`" + rel + "` is the git folder or gitfile of another repository in the work tree (a submodule or a repository inside this one). "
+                + "git status of this repository can run the programs its settings name, so only a human changes it. Edit the files of the submodule instead, "
+                + "and use git submodule to change where it points.";
+    }
+
+    // The git folder or gitfile of another repository anywhere in the work tree (a submodule, a repository inside this one) and
+    // the submodules' git folders under .git/modules: git status of this repository reads the submodules with their own settings,
+    // and runs the programs they name (a clean filter, core.fsmonitor). Not a setting of sdlc.yml, so no list of protected paths drops it.
+    static boolean otherGitSettings(String rel) {
+        String[] parts = Glob.normalize(rel).split("/");
+        if (parts.length == 0 || parts[0].equals("..")) return false;
+        for (int i = 0; i < parts.length; i++) {
+            if (dotGit(parts[i]) && (i > 0 || parts.length > 1 && parts[1].equalsIgnoreCase("modules"))) return true;
+        }
+        return false;
+    }
+
+    // As git reads a name on the file systems it guards (is_ntfs_dotgit, is_hfs_dotgit): any letter case, trailing dots and spaces,
+    // an alternate data stream, and the short name of Windows.
+    static boolean dotGit(String name) {
+        if (name.length() < 4 || !name.regionMatches(true, 0, ".git", 0, 4) && !name.regionMatches(true, 0, "git~1", 0, 5)) return false;
+        String n = name.toLowerCase(java.util.Locale.ROOT);
+        if (n.indexOf(':') >= 0) n = n.substring(0, n.indexOf(':'));
+        n = n.replaceAll("[. ]+$", "");
+        return n.equals(".git") || n.equals("git~1");
+    }
+
+    // A folder that brings a git folder or gitfile with it when it is copied or moved: itself named so, or one anywhere inside it.
+    // UNKNOWN where the guard cannot tell: too many files to look through, or a folder it cannot read.
+    enum Brings { NO, YES, UNKNOWN }
+
+    // follow: a copy takes what a link names, a move takes the link itself.
+    Brings bringsGit(Path named, boolean follow) {
+        Path name = named.normalize().getFileName();
+        if (name != null && dotGit(name.toString())) return Brings.YES;
+        Path dir = follow ? realish(named.toAbsolutePath().normalize(), 0) : named;
+        if (!Files.isDirectory(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return Brings.NO;
+        Brings[] found = {Brings.NO};
+        int[] seen = {0};
+        try {
+            Files.walkFileTree(dir, new java.nio.file.SimpleFileVisitor<>() {
+                @Override
+                public java.nio.file.FileVisitResult preVisitDirectory(Path d, java.nio.file.attribute.BasicFileAttributes a) {
+                    return visit(d);
+                }
+
+                @Override
+                public java.nio.file.FileVisitResult visitFile(Path f, java.nio.file.attribute.BasicFileAttributes a) {
+                    return visit(f);
+                }
+
+                private java.nio.file.FileVisitResult visit(Path p) {
+                    if (!p.equals(dir) && dotGit(String.valueOf(p.getFileName()))) found[0] = Brings.YES;
+                    else if (++seen[0] > WALK_LIMIT) found[0] = Brings.UNKNOWN;
+                    else return java.nio.file.FileVisitResult.CONTINUE;
+                    return java.nio.file.FileVisitResult.TERMINATE;
+                }
+
+                @Override
+                public java.nio.file.FileVisitResult visitFileFailed(Path f, IOException e) {
+                    found[0] = Brings.UNKNOWN;
+                    return java.nio.file.FileVisitResult.TERMINATE;
+                }
+            });
+        } catch (IOException e) {
+            return Brings.UNKNOWN;
+        }
+        return found[0];
     }
 
     String inGitFolder(String rel) {
@@ -465,6 +574,7 @@ public final class FileRules {
                 return Decision.deny("`" + path + "` is outside the repository." + (named.isEmpty() ? "" : " Throwaway files belong in the session's scratch folder" + named + "."));
             }
             if (isSecret(path) || !path.equals(rel) && isSecret(rel)) return Decision.deny("`" + rel + "` holds credentials or hidden test data. Agents never touch it.");
+            if (otherRepository(rel)) return Decision.deny(otherRepositoryReason(rel));
             if (locks.isLocked(rel)) return Decision.deny("`" + rel + "` is an acceptance test locked by QE (" + Locks.DIR + "). Make the code pass it; if the test is wrong, ask QE to change and lock it again.");
             if (isProtected(rel, locks)) return Decision.deny("`" + rel + "` is a guardrail or state file. Only a human changes it (CODEOWNERS review), or the sdlc tool itself.");
             if (Glob.any(g.cfg.list("paths.agentWritable"), rel)) continue;
