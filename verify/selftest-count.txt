@@ -198,4 +198,5 @@
 # A target Windows has no path for: 1 check, 7251 here.
 # A program that writes a file it is given is judged like > on that file, and a command behind uv run like the bare one (ProgramOutputTests), with 10 entries of the must-pass list: 236 checks, 7487 here.
 # Values of the options of uv run and others, a build into an existing folder, tools behind pnpm and yarn, glued -oFILE, and very many programs in one line: 56 checks, 7543 here.
-7543
+# Usual spellings of strace, prettier, uv run -m, bun x and others, and what a program writes outside the repository: 40 checks, 7583 here.
+7583
