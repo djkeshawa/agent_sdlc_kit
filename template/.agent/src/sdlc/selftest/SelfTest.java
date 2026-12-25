@@ -100,12 +100,14 @@ public final class SelfTest {
             if (!quick) QuotedNameTests.run();
             GitNameTests.run();
             NestedGitTests.run();
+            GitSpellingTests.run();
             VerifiedFilesTests.run();
             CliTests.run();
             OptionsTests.run();
             AgentRunTests.run();
             LoadedCodeTests.run();
             CodeFilesTests.run();
+            ProgramOutputTests.run();
             TimeBudgetTests.run();
             if (kitTexts) PromptTests.run(savedRoot);
             if (kitTexts) AloneTextTests.texts(savedRoot);

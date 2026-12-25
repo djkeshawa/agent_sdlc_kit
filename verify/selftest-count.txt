@@ -216,9 +216,16 @@
 # A git folder removed when a person says so, one written on the line and then copied in, git init-db, and as another user than root a
 # folder the guard cannot read: 9 checks as root, 7325 here.
 # Joined: 7390 here.
-# Two lines above count two checks too many (see the line on java and javac): 7388 here.
-# Joined with the classes in the scratch folder itself and /dev/null: 7396 here.
-# A nested git folder below a guardrail folder, outside the task's scope and without -r, and what the refusal of a copy says: 5 checks, 7401 here.
-# A nested git folder after a cd, with two ordinary commands in the scratch folder: 5 checks, 7406 here.
-# A cd out of the project that fails does not hide a nested git folder: 3 checks, 7409 here.
-7409
+# The line above on the options of java and javac adds 36 checks, not 38: 7388 here.
+# A program that writes a file it is given is judged like > on that file, and a command behind uv run like the bare one (ProgramOutputTests), with 10 entries of the must-pass list: 236 checks, 7624 here.
+# Values of the options of uv run and others, a build into an existing folder, tools behind pnpm and yarn, glued -oFILE, and very many programs in one line: 56 checks, 7680 here.
+# Git in its other spellings (GitSpellingTests), with 12 entries of the must-pass list: 222 checks, 7902 here.
+# git format-patch --output: 1 check, 7903 here.
+# Usual spellings of strace, prettier, uv run -m, bun x and others, and what a program writes outside the repository: 40 checks, 7943 here.
+# A patch behind <, a folder judged by the guardrail files that are there or in the commit it is taken from, and git rm --cached . as a question: 23 checks, 7966 here.
+# Joined with the second fixes of the parts below, 13 checks: 7979 here.
+# Joined with a nested git folder after a cd and outputs beside a work tree: 7987 here.
+# Joined with three checks on a cd out of the project: 7990 here.
+# Joined with names in brackets outside the project: 7996 here.
+# Joined with the part below: 7997 here.
+7997
