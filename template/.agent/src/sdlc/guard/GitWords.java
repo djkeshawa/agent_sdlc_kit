@@ -142,6 +142,13 @@ record GitWords(Path root, String sub, List<String> args, String folder, List<St
         return commit ? out.subList(1, out.size()) : out;
     }
 
+    // The commit that checkout or restore takes the paths from, or "" for the index.
+    String commit() {
+        if (sub.equals("restore")) return values('s', "", "--source", 4).stream().findFirst().orElse("");
+        List<String> words = sub.equals("checkout") ? operands("bB", "--conflict", "--orphan") : List.of();
+        return words.size() > paths().size() ? words.get(0) : "";
+    }
+
     // The first word of checkout without `--`: a branch or commit, or a path. "" for any other command.
     String branchOrPath() {
         List<String> words = sub.equals("checkout") && !args.contains("--") ? operands("bB", "--conflict", "--orphan") : List.of();
