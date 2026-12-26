@@ -78,18 +78,12 @@ lesson is not proven or cannot be used.
 
 ## What counts as proof
 
-A lesson speaks only while all of this is true:
+The kept lines of the fix are the proof. A lesson speaks only while its check finds the mistake in the lines before (`-`)
+and not in the lines after (`+`). `lesson list` and `sdlc check` show any other lesson as not proven.
 
-- It holds the lines of the fix, and its check finds the mistake in the lines before (`-`) and not in the lines after (`+`).
-- The commit it names is in the repository. A lesson learned from open edits names no commit. Its lines are the proof.
-
-`lesson list` and `sdlc check` show any other lesson as not proven. The kit only looks that the commit is there. It does not compare
-the kept lines with it: that is for the person who reviews the file.
-
-- **Squash or rebase merges** make a new commit and drop the old one. Learn the lesson from the commit on the main branch, or
-  the lesson falls silent for everyone who does not have the old commit.
-- **A shallow clone** has only the newest commits, so a missing commit says nothing there. The kept lines are then proof enough: the
-  lesson speaks, and `lesson list` says that the commit was not looked at.
+The commit does not have to be there. A squash merge drops it, and a shallow clone does not have it. The lesson still
+speaks, and `lesson list` says in one line that the commit is not in the repository. The kit does not compare
+the kept lines with the commit: that is for the person who reviews the file.
 
 A section that the kit cannot read is named in one line, with its lesson: a file pattern such as `{a,`, a missing closing
 code fence, or markers that a merge left. The other lessons go on.

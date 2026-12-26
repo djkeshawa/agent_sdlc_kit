@@ -2,6 +2,7 @@ package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
 import static sdlc.selftest.TestRepo.commit;
+import static sdlc.selftest.TestRepo.commitStaged;
 import static sdlc.selftest.TestRepo.git;
 import static sdlc.selftest.TestRepo.write;
 
@@ -45,6 +46,7 @@ final class LessonTests {
             everywhere(lessons(repos.temp("sdlc-lesson-ci")));
             damaged(lessons(repos.temp("sdlc-lesson-damaged")));
             proof(lessons(repos.temp("sdlc-lesson-proof")), repos.temp("sdlc-lesson-shallow"));
+            squashed(repos.temp("sdlc-lesson-squash"));
             limits(lessons(repos.temp("sdlc-lesson-limits")), repos.temp("sdlc-lesson-elsewhere"));
         });
     }
@@ -468,10 +470,11 @@ final class LessonTests {
 
     private static void proof(Path repo, Path shallow) throws IOException {
         String text = Files.readString(repo.resolve(FILE)), id = sdlc.core.Git.commitId("HEAD~3").substring(0, 12), fix = "- fix: `" + id + "`";
-        for (String[] c : new String[][] {{text.substring(0, text.lastIndexOf("```diff")), "it does not hold the lines of a fix"}, {text.replace(fix, "- fix: `0123456789ab`"), "its commit 0123456789ab is not in this repository"}}) {
+        String bare = text.substring(0, text.lastIndexOf("```diff"));
+        for (String[] c : new String[][] {{bare, "it does not hold the lines of a fix"}, {bare.replace(fix, "- fix: `0123456789ab`"), "it does not hold the lines of a fix"}}) {
             write(repo, FILE, c[0]);
             write(repo, BONUS, "class Bonus {\n    Object o = new BigDecimal(0.02);\n}\n");
-            check("lesson: a lesson without proof says nothing to an agent: " + c[1], !edit(repo, c[1], "Write", BONUS).contains(TOLD));
+            check("lesson: a lesson without proof says nothing to an agent: " + c[1], !edit(repo, "bare " + c[0].length(), "Write", BONUS).contains(TOLD));
             checkIt(repo);
             check("lesson: the check says that it is not proven: " + c[1], code == 0 && !out.contains("REPEATED") && out.contains("not proven, so it says nothing: \"" + SAY + "\" (" + c[1] + ")"));
             sdlc(repo, "", "lesson", "list");
@@ -485,9 +488,9 @@ final class LessonTests {
         git(shallow, "clone", "-q", "--depth", "1", repo.toUri().toString(), "clone");
         Path clone = shallow.resolve("clone");
         write(clone, BONUS, "class Bonus {\n    Object o = new BigDecimal(0.02);\n}\n");
-        check("lesson: in a shallow clone, which lacks the commit, the kept lines are proof enough", edit(clone, "s1", "Write", BONUS).contains(SAY));
+        check("lesson: in a shallow clone, which lacks the commit, the lesson speaks", edit(clone, "s1", "Write", BONUS).contains(SAY));
         sdlc(clone, "", "lesson", "list");
-        check("lesson: and the list says what was not looked at", code == 0 && out.contains("its commit " + id + " is not in this shallow clone"));
+        check("lesson: and the list says that the commit is not there", code == 0 && out.contains(SAY + "\n  proven") && out.contains("  its commit " + id + " is not in this repository"));
         git(repo, "switch", "-q", "chore/SHOP-1-lessons");
         write(repo, TAX, "class Tax {\n    Object text = url(\"a\");\n    Object o = old(\"${{\");\n}\n");
         commit(repo, "Tax");
@@ -498,6 +501,29 @@ final class LessonTests {
         sdlc(repo, "", "lesson", "list");
         check("lesson: a pattern that names no kind of file keeps the proof of the code it was learned from", learned == 0 && code == 0 && out.contains("Use fresh.\n  proven"));
         TestRepo.reset(repo);
+    }
+
+    // The fix and its lesson are made on a branch, squashed into main, and main is cloned: the commit of the fix stays behind.
+    private static void squashed(Path folder) throws IOException {
+        Path team = folder.resolve("team"), clone = folder.resolve("clone");
+        Files.createDirectories(team);
+        shop(team);
+        git(team, "switch", "-q", "-c", "chore/SHOP-2-tax");
+        write(team, TAX, "class Tax {\n    Object o = new BigDecimal(\"0.08\");\n}\n");
+        commit(team, "Fix the tax");
+        learn(team, "HEAD", "--find", "new BigDecimal($NUMBER)", "--say", SAY);
+        String fix = sdlc.core.Git.commitId("HEAD").substring(0, 12);
+        commit(team, "Lesson");
+        git(team, "switch", "-q", "main");
+        git(team, "merge", "-q", "--squash", "chore/SHOP-2-tax");
+        commitStaged(team, "Fix the tax (squashed)");
+        git(folder, "clone", "-q", "--single-branch", "--branch", "main", team.toUri().toString(), "clone");
+        write(clone, BONUS, "class Bonus {\n    Object o = new BigDecimal(0.02);\n}\n");
+        check("lesson: after a squash merge, where the commit of the fix is gone, the lesson still speaks", edit(clone, "s1", "Write", BONUS).contains(SAY));
+        checkIt(clone);
+        check("lesson: also in the check", code == 0 && out.contains("REPEATED  " + BONUS + ":2") && !out.contains("not proven"));
+        sdlc(clone, "", "lesson", "list");
+        check("lesson: and the list says in one line that the commit is not there", code == 0 && out.contains(SAY + "\n  proven") && out.lines().filter(l -> l.startsWith("  its commit " + fix + " is not in this repository")).count() == 1);
     }
 
     private static void limits(Path repo, Path elsewhere) throws IOException {

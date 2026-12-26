@@ -179,8 +179,8 @@ public final class LessonCli {
             String why = l.unproven();
             lost |= !why.isEmpty();
             out.println(l.say());
-            out.println(!why.isEmpty() ? "  NOT PROVEN: " + why + ", so it says nothing" : "  proven by its check: " + l.find() + (l.without().isEmpty() ? "" : "  without: " + l.without())
-                    + (l.commitMissing() ? "\n  its commit " + l.fix() + " is not in this shallow clone, so only its lines were looked at" : ""));
+            out.println(!why.isEmpty() ? "  NOT PROVEN: " + why + ", so it says nothing" : "  proven by its check: " + l.find() + (l.without().isEmpty() ? "" : "  without: " + l.without()));
+            if (l.commitMissing()) out.println("  its commit " + l.fix() + " is not in this repository (a squash merge or a shallow clone?)");
             if (!today.get(i).isEmpty()) {
                 out.println("  " + count(today.get(i).size(), "place") + " in the code today:");
                 places(today.get(i));

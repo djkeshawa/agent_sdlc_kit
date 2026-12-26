@@ -242,5 +242,5 @@
 # Joined with the ticket check above: 8453 as root in the cloud container, where main alone counts 8337.
 # git checkout main as a switch, a function that switches, main of another repository, and the hint in the refusal: 20 checks, 8357 here.
 # Both joined: 8453 and 20.
-# Lessons that prove themselves (LessonTests): 167 checks. All joined as printed here: 8644.
-8644
+# Lessons that prove themselves (LessonTests): 167 checks. All joined as printed here: 8644. With a squash merge: 3 more, 8647.
+8647

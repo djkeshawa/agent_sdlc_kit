@@ -6,13 +6,11 @@ import java.util.Map;
 import java.util.function.Predicate;
 import java.util.regex.PatternSyntaxException;
 
-import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.core.UsageException;
 import sdlc.lesson.CodePattern.Hit;
 import sdlc.lesson.Tokens.Style;
 import sdlc.util.Glob;
-import sdlc.util.Proc;
 import sdlc.util.SafeOut;
 
 // One lesson that proved itself. say: what to do instead, in the team's words. files, except: globs. find: the wrong code. without: code that
@@ -90,21 +88,16 @@ record Lesson(String say, List<String> files, List<String> except, String find, 
         return diff.size() <= LINES && diff.stream().mapToInt(l -> l.length() + 1).sum() <= CHARS;
     }
 
-    // Why the lesson has no proof here and so says nothing; "" when it has one.
+    // Why the lesson has no proof and so says nothing; "" when it has one. The lines are the proof, not the commit: a squash merge drops that one.
     String unproven() {
         if (diff.isEmpty()) return "it does not hold the lines of a fix";
         Finder finder = finder();
-        if (files.stream().flatMap(g -> Tokens.samples(g).stream()).noneMatch(finder::shownByItsLines)) return "its check does not find the mistake in its own lines, or finds it in the corrected ones";
-        return commitMissing() && !shallow() ? "its commit " + fix + " is not in this repository" : "";
+        boolean shown = files.stream().flatMap(g -> Tokens.samples(g).stream()).anyMatch(finder::shownByItsLines);
+        return shown ? "" : "its check does not find the mistake in its own lines, or finds it in the corrected ones";
     }
 
     boolean commitMissing() {
         return !fix.isEmpty() && Git.commitId(fix).isEmpty();
-    }
-
-    // A shallow clone lacks old commits, so there a missing one says nothing about the lesson.
-    private static boolean shallow() {
-        return Proc.run(Ctx.root, "git", "rev-parse", "--is-shallow-repository").out().strip().equals("true");
     }
 
     void valid() {
