@@ -129,6 +129,7 @@ final class SubmoduleProgramTests {
         git(lib, "clone", "-q", "--separate-git-dir", repo.resolve(".git/modules/lib/modules/deep").toString(), source.toString(), deep.toString());
         for (String key : List.of("core.fsmonitor", "filter.mark.clean", "filter.mark.required")) git(lib, "config", "--unset", key);
         Files.delete(repo.resolve(".git/modules/lib/hooks/post-index-change"));
+        git(lib, "checkout", "-q", "--", "f.txt"); // as git writes it: with core.autocrlf (Git for Windows) a file of another size counts as changed
         write(lib, ".gitmodules", "[submodule \"deep\"]\n\tpath = deep\n\turl = ./deep\n");
         git(lib, "add", ".gitmodules", "deep");
         TestRepo.commitStaged(lib, "a submodule of its own");
