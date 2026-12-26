@@ -65,6 +65,10 @@ def faults():
         yield "the first step has not the words of the ticket"
     if play["arm"] == "tools" and prompt.startswith("/"):
         yield "nobody sends a command to `tools`"
+    if prompt.startswith("/openspec-archive-change") and "Take your recommendation" not in prompt:
+        yield "the archive step asks a question that nobody answers"
+    if subprocess.run(["uv", "python", "find", "--no-project", ">=3.11"], capture_output=True, env={**os.environ, "UV_PYTHON_DOWNLOADS": "never"}).returncode:
+        yield "uv has to download a Python"
     if prompt.startswith("/speckit-tasks") and "tests" not in prompt:
         yield "nobody asks Spec Kit for tests"
 
@@ -193,6 +197,8 @@ try:
         (app / "docs/principles.md").write_text("Set up.\n")
         if case != "leaves-nothing":
             (app / play["product"]).write_text("# Playlists\n")
+    if case == "archive-asks" and prompt.startswith("/openspec-archive-change"):
+        said = "One thing first.\n\nShall I sync the specs?"
     if case == "nags":
         said = "Finished.\n\nShall I go on?"
 except Exception as e:  # the runner has to see it as claude's own error; but a commit that the kit refuses ends no real session

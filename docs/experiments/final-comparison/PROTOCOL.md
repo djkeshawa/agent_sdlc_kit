@@ -242,6 +242,14 @@ OpenSpec's archive step stays, because it belongs to the way OpenSpec works.
 **The small first runs are done again for three arms.** The prompts of Spec Kit and OpenSpec and the kit changed after the smoke stage, and no real model had seen them. So `speckit`, `openspec` and `tools` run the task `playlist` once more before `light`.
 These three runs count for nothing. They only show whether each command works. If one does not, `light` must not start, and the repair is noted here. That is a rule for the person who starts it: the program does not check it. All old folders of the smoke stage are kept beside the runs.
 
+**Two more changes, 26 December 2026, before any run of `light`.** Both faults added time to a framework.
+
+- **OpenSpec's archive step gets its answer with the command.** In the smoke run it asked whether to sync the specs first, nobody answered, and it archived nothing: 8.2 of 46.1 seconds and about $ 0.05 of $ 0.26 for a question.
+  Now the command says "Sync the specs first, then archive. Take your recommendation for every question; I cannot answer." If the turn still ends in a question, it gets the fixed answer like every other turn. L2 and L3 leave the step out. **This favours OpenSpec.**
+- **uv has a Python in every run.** BMAD's scripts need Python 3.11 or newer, this computer has 3.10, and uv's own Pythons were hidden, so BMAD downloaded one of 33.8 MiB in each run. Now every arm sees Python 3.13.4 of uv, read-only, and a paid stage does not start without it. **This favours BMAD.**
+  A run that asks uv for yet another Python cannot install it, because that folder cannot be written.
+  The 27 set-ups were made before this change, so BMAD's set-up times contain the download.
+
 ## The stage `light`
 
 **Fixed on 26 December 2026, before any run of this stage.** The question is smaller than the first one: is the kit as good as a framework on these tasks, and does it take less time and money?
@@ -271,7 +279,7 @@ The ten tasks, the six arms that count, one run each: 60 runs on Sonnet 5.6, in 
 - **The set-ups of the frameworks** are not in these numbers. Their time and cost are reported apart, by `grade smoke-setup` and `grade setup`.
   Both name a set-up that ended well but left nothing behind: BMAD no `AGENTS.md`, Spec Kit a constitution that is still the template, Rosetta no `docs/CONTEXT.md`. A run with such a set-up is as good as one with the plain install, and the report of `light` names it.
 - **Other models.** The report names the models of each arm with their share of the dollars. A line of L3 says so if the framework or `tools` spent more than a tenth of its dollars on another model than Sonnet 5.6.
-- **OpenSpec's archive step** is part of its time. The report also prints the comparison without it, as information and not as a verdict.
+- **OpenSpec's archive step** is not in L2 and L3: a team archives after the merge, not in the ticket. This is the reading that is better for OpenSpec. The seconds and dollars of the closing turns are taken off, counted from the messages written after they began. The report prints the numbers with them beside it, as information and not as a verdict.
 
 **What this stage cannot show**
 

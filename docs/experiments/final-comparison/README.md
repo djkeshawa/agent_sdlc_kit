@@ -20,7 +20,7 @@ Three small tools against a plain agent and four frameworks, on ten new tasks. *
 ```
 python3 compare.py proof      # each hidden check on the starter, a correct and wrong solutions: about 40 s
 python3 compare.py install    # all arms in their pinned versions, about 1 minute
-python3 compare.py dry        # 74 runs with the stand-in, real repositories, real builds and real grading, about 4 minutes
+python3 compare.py dry        # 75 runs with the stand-in, real repositories, real builds and real grading, about 4 minutes
 python3 compare.py plan       # the number of runs
 python3 compare.py freeze     # writes FREEZE.json
 ```
@@ -57,6 +57,14 @@ The tasks ask for Node 22. A paid stage starts nothing if a run would get anothe
 export PATH="$HOME/.nvm/versions/node/v22.22.3/bin:$PATH"     # nvm; or wherever your Node 22 is
 node --version                                                # v22…
 sudo --preserve-env=CLAUDE_CODE_OAUTH_TOKEN env "PATH=$PATH" python3 compare.py run …
+```
+
+## The Python for uv
+
+BMAD's scripts need Python 3.11 or newer and would download one in each run. Every run therefore sees one Python of uv, read-only: 3.13.4, from `~/.local/share/uv/python` of root or of the person who calls `sudo`. A paid stage starts nothing without it; `dry` only warns:
+
+```
+uv python install 3.13.4
 ```
 
 ## The login

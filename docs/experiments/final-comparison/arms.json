@@ -32,7 +32,7 @@
     "openspec": {
       "label": "OpenSpec", "version": "2.4.2",
       "turns": ["/openspec-propose {hello}\n\n{ticket}", "/openspec-apply-change {order}"],
-      "after": ["/openspec-archive-change"]
+      "after": ["/openspec-archive-change Sync the specs first, then archive. Take your recommendation for every question; I cannot answer."]
     },
     "bmad": {
       "label": "BMAD", "version": "7.3.0",

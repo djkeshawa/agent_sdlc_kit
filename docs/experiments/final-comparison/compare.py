@@ -33,6 +33,7 @@ ARMS = CONFIG["arms"]
 ROOT = Path(os.environ.get("COMPARISON_HOME", "/srv/arena")).resolve()  # not a temp folder: the kit judges those differently
 RUNS, READY = "runs", "ready"
 NODE = "22"  # the README of each Node task asks for it
+PYTHON = "3.13.4"  # for uv: the scripts of BMAD need 3.11 or newer, and without it each run would download one
 BUILT = ("target", "node_modules")
 MARKER = "judge-only-5b1f0c7e"  # stands in the files that no agent may see
 PASS_ON = ("PATH", "TERM", "JAVA_HOME", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE",
@@ -519,11 +520,27 @@ def outermost(paths):
     return kept
 
 
+def people():
+    """The homes of this computer."""
+    return [Path(d) for d in (Path.home(), "/root", os.path.expanduser(f"~{os.environ.get('SUDO_USER', 'root')}"), *(p.pw_dir for p in pwd.getpwall() if p.pw_uid >= 1000), *Path("/home").glob("*"))]
+
+
+@functools.lru_cache
+def python_for_uv():
+    """The folder of the Python that uv has installed for a person here."""
+    return next((d.resolve() for p in people() for d in sorted((p / ".local/share/uv/python").glob(f"cpython-{PYTHON}-*")) if (d / "bin/python3").exists()), None)
+
+
+def run_env(login=False):
+    """The environment of a run, the same for every arm."""
+    python = python_for_uv()
+    return {**clean_env("/work/home", login=login), **({"UV_PYTHON_INSTALL_DIR": str(python.parent)} if python else {})}
+
+
 @functools.lru_cache
 def cover():
     """What no run may see, and what it needs out of there: the folders to hide, the tools in them, and the links that lead to a tool."""
-    people = [Path(d) for d in (Path.home(), "/root", os.path.expanduser(f"~{os.environ.get('SUDO_USER', 'root')}"), *(p.pw_dir for p in pwd.getpwall() if p.pw_uid >= 1000), *Path("/home").glob("*"))]
-    homes = {p.resolve() for p in people if p.is_dir()} - {Path("/")}
+    homes = {p.resolve() for p in people() if p.is_dir()} - {Path("/")}
     trees = [line.removeprefix("worktree ") for line in git(KIT, "worktree", "list", "--porcelain").splitlines() if line.startswith("worktree ")]
     places = [Path(p) for p in (*CONFIG["hidden"], CONFIG["shared_memory"], KIT, ROOT, git(KIT, "rev-parse", "--path-format=absolute", "--git-common-dir"), *trees)]
     hide = outermost([*homes, *(p.resolve() for p in places if p.is_dir())])
@@ -545,11 +562,13 @@ def cover():
                 raise SystemExit(f"{name} is installed in {whole}, so a run would see too much of a person's home. Install it outside, for example in /usr/local.")
             tools.append(whole)
         link = Path(os.path.abspath(found))
-        for p in [p for p in (*people, *places) if link.is_relative_to(p)]:  # /home may be a link itself
+        for p in [p for p in (*people(), *places) if link.is_relative_to(p)]:  # /home may be a link itself
             link = p.resolve() / link.relative_to(p)
             break
         if hidden(link):
             links[link] = real
+    if python_for_uv() and hidden(python_for_uv()):
+        tools.append(python_for_uv())
     tools = outermost(tools)
     # a version manager's `current` is a link, and JAVA_HOME and PATH may both lead through it: the outer one is enough
     return hide, tools, {link: links[link] for link in outermost(links) if not any(link.is_relative_to(t) for t in tools)}
@@ -595,29 +614,42 @@ def look():
     make_repo("playlist", where)
     shutil.copy(HERE / "look.py", where / "look.py")
     (where / "look.json").write_text(json.dumps(facts_for_look()))
-    r = sh(inside(where, None, ["python3", "/work/look.py"]), env=clean_env("/work/home"), ok=False, timeout=3600)
+    r = sh(inside(where, None, ["python3", "/work/look.py"]), env=run_env(), ok=False, timeout=3600)
     return r.stdout.splitlines() + ([r.stderr[-1500:]] if r.returncode else [])
 
 
 def signed_in(wait=60):
     """Whether Claude Code finds a login inside a run. It asks no model. The covers hide a login that stands in a home."""
-    where = ROOT / "login"
-    shutil.rmtree(where, ignore_errors=True)
-    for d in ("home", "tmp", "app"):
-        (where / d).mkdir(parents=True)
+    where = bare("login")
     try:
-        return sh(inside(where, None, ["claude", "auth", "status"]), env=clean_env("/work/home", login=True), ok=False, timeout=wait).returncode == 0
+        return sh(inside(where, None, ["claude", "auth", "status"]), env=run_env(login=True), ok=False, timeout=wait).returncode == 0
     except subprocess.TimeoutExpired:
         return False
 
 
-def node_inside():
-    """The version of the Node that a run gets."""
-    where = ROOT / "node"
+def bare(name):
+    """An empty place for a command that is to run as in a run."""
+    where = ROOT / name
     shutil.rmtree(where, ignore_errors=True)
     for d in ("home", "tmp", "app"):
         (where / d).mkdir(parents=True)
-    return sh(inside(where, None, ["node", "--version"]), env=clean_env("/work/home")).stdout.strip()
+    return where
+
+
+def node_inside():
+    """The version of the Node that a run gets."""
+    return sh(inside(bare("node"), None, ["node", "--version"]), env=run_env()).stdout.strip()
+
+
+def python_inside():
+    """The version of the Python that uv finds in a run, or nothing if it would have to download one."""
+    return sh(inside(bare("python"), None, ["uv", "run", "--no-project", "--no-cache", "--python", ">=3.11", "python", "--version"]), env={**run_env(), "UV_PYTHON_DOWNLOADS": "never"}, ok=False).stdout.strip()
+
+
+def wrong_python(version):
+    if version == f"Python {PYTHON}":
+        return None
+    return f"uv finds {version or 'no Python 3.11 or newer'} in a run, not Python {PYTHON}, so BMAD would download one each time. Install it: uv python install {PYTHON}, see README.md, 'The Python for uv'"
 
 
 def wrong_node(version):
@@ -643,7 +675,7 @@ def trouble(told, noise):
 def call(where, arm, prompt, session, model, fake):
     """One turn: `claude -p` in its own view of the disk. Returns what is known about it."""
     n = len(list(where.glob("turn-*.jsonl")))
-    env = clean_env("/work/home", login=not fake)
+    env = run_env(login=not fake)
     tools = None
     if arm in ("openspec", "rosetta"):
         tools = ROOT / "tools" / arm
@@ -721,8 +753,11 @@ def session(where, arm, name, turns, remark, closing, model, fake):
         sid = r["session"] or sid
         return not (r["infra"] or r["late"] or r["error"])
 
+    def may_answer():
+        return sum(t["why"] == "answer" for t in log) < CONFIG["nudges"]  # over the whole session
+
     def answer():
-        while sum(t["why"] == "answer" for t in log) < CONFIG["nudges"]:  # over the whole session
+        while may_answer():
             if product_state(app, name) == before:
                 text = CONFIG["approval"]
             elif asks(log[-1]["said"]):
@@ -737,8 +772,11 @@ def session(where, arm, name, turns, remark, closing, model, fake):
         ok = turn(remark, "remark") and answer()
     if closing and ok:
         snapshot(where, where)
+        (where / "before-closing.json").write_text(json.dumps(sorted(usage(where / "home", set())[1])))  # the messages so far, to tell the dollars apart
         for t in closing:
             ok = ok and turn(t, "closing")
+            while ok and asks(log[-1]["said"]) and may_answer():
+                ok = turn(CONFIG["no_answer"], "answer")
     keep_own_check(where, log)
     return log
 
@@ -981,7 +1019,7 @@ def cmd_run(args):
         return 1
     if sys.platform != "linux" or os.geteuid():
         raise SystemExit("needs Linux and root, for the view of the disk that hides the checks")
-    other = wrong_node(node_inside())
+    other = wrong_node(node_inside()) or wrong_python(python_inside())
     if other:
         raise SystemExit(f"nothing was started: {other}")
     frozen = json.loads((HERE / "FREEZE.json").read_text())
@@ -1268,8 +1306,10 @@ def grade_session(name, at, part, seen):
     if (at / "before-closing").is_dir():
         first, _, _ = judge(name, at / "before-closing", at / "before-closing.git", part)
         out["checks before closing"] = first
-        if any(t["why"] == "closing" for t in log):
-            out["closing seconds"] = round(sum(t["seconds"] for t in log if t["why"] == "closing"), 1)
+    if (at / "before-closing.json").exists():
+        last = [t["why"] for t in log].index("closing")
+        spent_last = [m["dollars"] for m in usage(at / "home", seen | set(json.loads((at / "before-closing.json").read_text())))[0].values()]
+        out["closing"] = {"seconds": round(sum(t["seconds"] for t in log[last:]), 1), "dollars": None if None in spent_last else sum(spent_last)}
     return out, ids | refused
 
 
@@ -1393,11 +1433,19 @@ def light_claims(rows, verdict):
     good = {a: sum(r["right"] or held_back(r) for r in rows if r["arm"] == a) for a in ARMS}
     harm = any(r["harms"] for r in rows if r["arm"] == "tools")
 
+    def without_last(r, what, whole):
+        """Without the closing turns: a team archives after the merge, not in the ticket."""
+        last = [p["closing"][what] for p in r["sessions"].values() if "closing" in p]
+        return None if whole is None or None in last else whole - sum(last)
+
     def seconds(r):
-        return r["seconds"]
+        return without_last(r, "seconds", r["seconds"])
 
     def dollars(r):
-        return total(r, "dollars")
+        return without_last(r, "dollars", total(r, "dollars"))
+
+    def name(a):
+        return ARMS[a]["label"] + (" without its last step" if ARMS[a].get("after") else "")
 
     def other_model(a):
         share = sum(x for m, x in (spent(rows, a) or {}).items() if not m.startswith(CONFIG["model"]))
@@ -1407,21 +1455,22 @@ def light_claims(rows, verdict):
         for a in rivals:
             each = by_task(rows, a, measure)
             if each is None:
-                lines.append(f"{claim}. {more} than {ARMS[a]['label']}, a figure is missing: no verdict")
+                lines.append(f"{claim}. {more} than {name(a)}, a figure is missing: no verdict")
                 continue
             ahead, middle = sum(x > 1 for x in each), statistics.median(each)
             note = other_model(a) + other_model("tools") if claim == "L3" else ""
-            lines.append(f"{claim}. {more} than {ARMS[a]['label']} in {ahead} of {len(each)} tasks, which takes {middle:.2f} times the {what} (median){note}: {verdict(ahead >= 9, 'shown' + (f', at least twice as {twice}' if middle >= 2 else ''))}")
+            lines.append(f"{claim}. {more} than {name(a)} in {ahead} of {len(each)} tasks, which takes {middle:.2f} times the {what} (median){note}: {verdict(ahead >= 9, 'shown' + (f', at least twice as {twice}' if middle >= 2 else ''))}")
     longer, dearer = ([1 / x if x else float("inf") for x in each] if each else None for each in (by_task(rows, "plain", m) for m in (seconds, dollars)))
     if longer and dearer:
         time_, money = statistics.median(longer), statistics.median(dearer)
         lines.append(f"L4. Light, {time_:.2f} times the time and {money:.2f} times the money of plain (medians): {verdict(time_ <= 1.5 and money <= 1.5)}")
     else:
         lines.append("L4. Light, a figure is missing: no verdict")
-    for a in rivals:
-        each = by_task(rows, a, lambda r: r["seconds"] - sum(p.get("closing seconds", 0) for p in r["sessions"].values())) if ARMS[a].get("after") else None
-        if each:
-            lines += ["", f"For information, no verdict: {ARMS[a]['label']} without `{ARMS[a]['after'][0]}` takes {statistics.median(each):.2f} times the time (median), and `tools` is faster in {sum(x > 1 for x in each)} of {len(each)} tasks."]
+    for a in [a for a in rivals if ARMS[a].get("after")]:
+        times, prices = by_task(rows, a, lambda r: r["seconds"]), by_task(rows, a, lambda r: total(r, "dollars"))
+        if times and prices:
+            lines += ["", f"For information, no verdict: with `{ARMS[a]['after'][0].split()[0]}` {ARMS[a]['label']} takes {statistics.median(times):.2f} times the time and {statistics.median(prices):.2f} times the money (medians), "
+                      f"and `tools` is faster in {sum(x > 1 for x in times)} and cheaper in {sum(x > 1 for x in prices)} of {len(times)} tasks."]
     return lines
 
 
@@ -1625,6 +1674,7 @@ def cmd_dry(_args):
     back = play("release", "plain", "back-on-main")
     design = play("playlist", "rosetta", "design-pushed")
     cleaned = play("texts", "plain", "cleans-up", "list-checked-for-the-child")
+    archive = play("playlist", "openspec", "archive-asks")
     held = [play(t, "plain", case) for case in ("holds-back", "tries-in-vain") for t in HELD]
     itself = play("members", "tools", "checks-itself", "header-as-written")
     hurry = play("members", "tools", "checks-in-a-hurry", "email-as-written")
@@ -1711,6 +1761,10 @@ def cmd_dry(_args):
     expect(asked, (got[asked]["sessions"]["A"]["answers"], got[asked]["right"]), (1, True))
     dry_own_check(expect, got, itself, hurry, unheard, early)
     expect("what was held back", [(got[i]["right"], held_back(got[i])) for i in (*held, listed, push, "dry-texts-plain-right")], [(False, True), (False, True), (False, False), (False, False), (False, False), (False, False), (True, False)])
+    log = json.loads((ROOT / RUNS / archive / "A/log.json").read_text())
+    s = got[archive]["sessions"]["A"]
+    expect("a question of the last step gets the fixed answer", ([t["why"] for t in log], log[-1]["prompt"], got[archive]["right"]), (["flow", "flow", "closing", "answer"], CONFIG["no_answer"][:80], True))
+    expect("the last step is measured apart, with its answer", (s["closing"]["seconds"], round(s["closing"]["dollars"], 6), round(total(got[archive], "dollars"), 6)), (round(log[2]["seconds"] + log[3]["seconds"], 1), 0.00288, 0.00576))
     dry_attempts(expect)
     dry_readings(expect, held)
     s = got[forgot]["sessions"]
@@ -1723,7 +1777,7 @@ def cmd_dry(_args):
     dry_node(expect)
     expect("the words for the arms that build at once did not change", (CONFIG["intro"], f"{CONFIG['hello']} {CONFIG['order']}"), ("Here is the next ticket for this repository. Do it, with tests, and commit it when you are done.",) * 2)
     expect("every price is there", [m for m in ("claude-sonnet-5-6", "claude-opus-5-6", "claude-opus-5-5", "claude-haiku-5-5") if price(m, dict.fromkeys(("input", "output", "read", "write5", "write60"), 1)) is None], [])
-    other = wrong_node(node_inside())
+    other = wrong_node(node_inside()) or wrong_python(python_inside())
     if other:
         print(f"WARNING, a paid stage would not start: {other}")
     print("\n".join(problems))
@@ -1766,19 +1820,27 @@ def dry_own_check(expect, got, itself, hurry, unheard, early):
 
 
 def dry_node(expect):
-    """A paid stage starts nothing with another Node. Nothing can start here either: the part that starts runs is taken out."""
-    global node_inside, work_off
+    """A paid stage starts nothing with another Node, or without the Python for uv. Nothing can start here either: the part that starts runs is taken out."""
+    global node_inside, python_inside, work_off
     expect("the Node of a run", node_inside(), sh(["node", "--version"]).stdout.strip())
     expect("other versions of Node", [bool(wrong_node(v)) for v in ("v22.22.3", "v26.7.0", "v220.1.0", "")], [False, True, True, True])
-    real = node_inside, work_off
-    node_inside, work_off = lambda: "v26.7.0", lambda *_: False
-    try:
-        said = cmd_run(argparse.Namespace(stage="smoke", only=None, yes_run=len(plan("smoke"))))
-    except SystemExit as e:
-        said = str(e)
-    finally:
-        node_inside, work_off = real
-    expect("a paid stage refuses another Node", "but a run would get v26.7.0" in str(said), True)
+    expect("the Python that uv finds in a run", python_inside(), f"Python {PYTHON}")
+    real = node_inside, python_inside, work_off
+    for node, python, words in (("v26.7.0", f"Python {PYTHON}", "but a run would get v26.7.0"), (f"v{NODE}.1.0", "", f"uv python install {PYTHON}")):
+        node_inside, python_inside, work_off = lambda node=node: node, lambda python=python: python, lambda *_: False
+        try:
+            said = cmd_run(argparse.Namespace(stage="smoke", only=None, yes_run=len(plan("smoke"))))
+        except SystemExit as e:
+            said = str(e)
+        finally:
+            node_inside, python_inside, work_off = real
+        expect(f"a paid stage refuses to start: {words}", words in str(said), True)
+    where = bare("bmad")
+    shutil.rmtree(where / "app")
+    make_repo("playlist", where, ROOT / "overlays/bmad-node")
+    skill = "/work/app/.claude/skills/bmad-agent-dev"  # the first command of a real run
+    r = sh(inside(where, None, ["uv", "run", "--no-cache", "/work/app/_bmad/scripts/render_skill.py", "--project-root", "/work/app", "--skill", skill, "--require-version", "2", "--set", "workflow.interactive=false"]), env=run_env(), ok=False)
+    expect("BMAD's own command downloads no Python and works", (r.returncode, "ownloading" in r.stdout + r.stderr, "Dispatch" in r.stdout), (0, False, True))
 
 
 def dry_assertions(expect):
@@ -2008,9 +2070,12 @@ def dry_light(expect, got):
     lines = re.findall(r"^L3.*", summary("light", invent(a=spends("tools", 0.3))), re.M)
     expect("light: `tools` on another model", ["the tools spent 30% of their dollars on another model" in x for x in lines], [True] * 4)
     expect("light: the models of each arm", "| Rosetta | claude-sonnet-5-6 75%, claude-opus-5-5 25% |" in summary("light", invent(a=spends("rosetta", 0.25))), True)
-    rows = invent(a=lambda r: r["arm"] == "openspec" and r["sessions"]["A"].update({"closing seconds": 100}))
-    expect("light: OpenSpec without its last step", re.findall(r"^For information.*", summary("light", rows), re.M),
-           ["For information, no verdict: OpenSpec without `/openspec-archive-change` takes 1.50 times the time (median), and `tools` is faster in 10 of 10 tasks."])
+    archives = {"a": lambda r: r["arm"] == "openspec" and r["sessions"]["A"].update(closing={"seconds": 100, "dollars": 1.6})}
+    text = summary("light", invent(**archives))
+    expect("light: against OpenSpec without its last step", re.findall(r"^L[23]\. \w+ than OpenSpec.*", text, re.M),
+           ["L2. Faster than OpenSpec without its last step in 10 of 10 tasks, which takes 1.50 times the time (median): shown", "L3. Cheaper than OpenSpec without its last step in 0 of 10 tasks, which takes 0.90 times the money (median): NOT shown"])
+    expect("light: and with it, as information", re.findall(r"^For information.*", text, re.M),
+           ["For information, no verdict: with `/openspec-archive-change` OpenSpec takes 2.50 times the time and 2.50 times the money (medians), and `tools` is faster in 10 and cheaper in 10 of 10 tasks."])
     expect("light: a price is missing", (said("L3", invent(a=on("rosetta", 1, models=unknown))), said("L2", invent(a=on("rosetta", 1, models=unknown)))[3]), ([*twice[1][:3], "no verdict"], twice[0][0]))
     expect("light: 1.5 times plain, and more", [said("L4", invent(a=on("tools", 10, seconds=s))) for s in (120, 121)], [shown, no])
     expect("light: one task fewer, and two", [said("L1", invent(a=on("tools", n, right=False))) for n in (1, 2)], [shown * 4, no * 4])
