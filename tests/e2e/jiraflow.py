@@ -123,3 +123,16 @@ admin("/__admin/faults", {"faults": [{"call": "POST .*/comment$", "status": 504,
 code, out = lead_sdlc("jira", "comment", STORY, "--file", ".sdlc/%s/inbox/note.md" % STORY)
 check("jira: a comment that never got there is sent once more", code == 0 and len(lead_said(STORY, "voucher tax is agreed")) == 1 and "it is not there. Sending it once more." in out, out)
 admin("/__admin/faults", {"faults": []})
+
+# The merge, seen from develop, where nobody has the story's branch checked out.
+run("git", "switch", "-q", "develop", cwd=LEAD)
+admin("/__gh/pr", {"branch": LEAD_BRANCH, "fields": {"state": "MERGED"}}, method="PUT")
+admin("/__admin/status", {"key": PART, "status": "Done"})
+code, out = lead_sdlc("sync", STORY)
+MERGED = "[sdlc-bot] Pull request merged: https://github.test/acme/payments/pull/7. Please move the tickets to Done."
+check("jira: the merge is found from develop by the pull request's number, told once, and a manual Done stays", code == 0 and lead_said(STORY, "merged") == [MERGED] and "is merged" in out
+      and (lead_status(STORY), lead_status(PART)) == ("In Review", "Done"), out)
+before = json.dumps([state()["comments"][STORY], state()["issues"][STORY], state()["history"], state()["links"]])
+code, out = lead_sdlc("sync", STORY)
+check("jira: a second sync after the merge changes nothing", before == json.dumps([state()["comments"][STORY], state()["issues"][STORY], state()["history"], state()["links"]])
+      and "Jira is up to date for %s." % STORY in out, out)

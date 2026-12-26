@@ -7,6 +7,7 @@ import java.util.Map;
 
 import sdlc.core.Console;
 import sdlc.core.Ctx;
+import sdlc.core.Git;
 import sdlc.core.Store;
 import sdlc.core.UsageException;
 import sdlc.core.Work;
@@ -18,20 +19,43 @@ public final class Sync {
     private final IssueTracker issues;
     private final Console console;
     private final java.time.Clock clock;
+    private final Ci.Gh gh;
 
     Sync(IssueTracker issues, Console console, java.time.Clock clock) {
+        this(issues, console, clock, Ci::gh);
+    }
+
+    /** gh: the self tests pass their own. */
+    public Sync(IssueTracker issues, Console console, java.time.Clock clock, Ci.Gh gh) {
+        this.gh = gh;
         this.clock = clock;
         this.console = console;
         this.issues = issues;
     }
 
-    static Map<String, Object> pr() {
-        return currentPr("number,url,state,headRefOid,title,isDraft");
+    // The story's pull request, from whichever branch: the one of this branch when it is the story's, else by the number that an earlier sync
+    // recorded, else by the story's own branch. Null when gh gives none.
+    private Map<String, Object> pr(String story, Map<String, Object> state) {
+        String fields = "number,url,state", here = Git.branch(), own = Json.str(state, "branch"), number = Json.str(state, "pr.number");
+        Map<String, Object> pr = null;
+        if (here.equals(own) || Tasks.names(here, story)) pr = view(gh, "", fields);
+        if (pr == null && !number.isEmpty()) pr = view(gh, number, fields);
+        // A pull request that was closed may have a successor from the same branch.
+        if ((pr == null || "CLOSED".equals(pr.get("state"))) && !own.isEmpty() && !here.equals(own)) {
+            Map<String, Object> next = view(gh, own, fields);
+            if (next != null) pr = next;
+        }
+        return pr;
     }
 
-    /** What gh sees now, or null if no pull request could be read. */
+    /** What gh sees now for this branch, or null if no pull request could be read. */
     public static Map<String, Object> currentPr(String fields) {
-        Proc p = Proc.run(Ctx.root, "gh", "pr", "view", "--json", fields);
+        return view(Ci::gh, "", fields);
+    }
+
+    // which: a number, a branch, or empty for the branch checked out here.
+    private static Map<String, Object> view(Ci.Gh gh, String which, String fields) {
+        Proc p = which.isEmpty() ? gh.run("pr", "view", "--json", fields) : gh.run("pr", "view", which, "--json", fields);
         if (!p.ok() || p.out().isBlank()) return null;
         try {
             return Json.obj(Json.parse(p.out()));
@@ -42,9 +66,10 @@ public final class Sync {
 
     // moved: what this sync changed. notes: what a person is told now, once for each cause. left: every issue that is not where the work is.
     // refused: those of them that Jira answered with an error.
-    public record Result(List<String> moved, List<String> notes, List<String> left, List<String> refused) {
+    // pr: what the sync command says of a pull request that is closed or could not be read.
+    public record Result(List<String> moved, List<String> notes, List<String> left, List<String> refused, List<String> pr) {
         public Result() {
-            this(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+            this(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
         }
 
         /** One text for a person or an agent; empty when nothing moved and nothing was left. */
@@ -60,8 +85,10 @@ public final class Sync {
     public int run(String story) {
         if (story.isBlank()) story = Work.currentStory();
         Result r = update(story);
+        r.pr().forEach(console::out);
         String text = r.text();
-        console.out(text.isEmpty() ? "Jira is up to date for " + story + "." : text);
+        if (!text.isEmpty()) console.out(text);
+        else if (r.pr().isEmpty()) console.out("Jira is up to date for " + story + ".");
         return r.refused().isEmpty() ? 0 : 4;
     }
 
@@ -95,9 +122,16 @@ public final class Sync {
         String done = Ctx.cfg.str("jira.statuses.done");
         Result r = new Result();
         List<String> moved = r.moved();
-        Map<String, Object> pr = pr();
-        String prState = pr == null ? "" : String.valueOf(pr.get("state"));
-        if (pr != null) state.put("pr", Store.map("number", Json.str(pr, "number"), "url", pr.get("url"), "state", prState, "linked", Json.str(state, "pr.linked").equals("true")));
+        Map<String, Object> pr = pr(story, state);
+        String prState = pr == null ? "" : String.valueOf(pr.get("state")), known = Json.str(state, "pr.number");
+        if (pr != null) {
+            boolean same = known.isEmpty() || known.equals(Json.str(pr, "number"));
+            if (!same) state.remove("mergedNoted");
+            state.put("pr", Store.map("number", Json.str(pr, "number"), "url", pr.get("url"), "state", prState, "linked", same && Json.str(state, "pr.linked").equals("true")));
+            if (prState.equals("CLOSED")) r.pr().add("Pull request #" + Json.str(pr, "number") + " was closed without a merge, so nothing moves in Jira for it.");
+        } else if (!known.isEmpty()) {
+            r.pr().add("Pull request #" + known + " could not be read with gh (is it installed and logged in?), so Jira does not hear whether it is merged.");
+        }
         List<String> keys = new ArrayList<>();
         var key = Ctx.cfg.keyPattern().matcher("");
         for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {

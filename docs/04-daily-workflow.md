@@ -358,8 +358,8 @@ story.
 ## 4. Human: review and merge
 
 Review the PR like any other (the template lists what to check), with CODEOWNERS for guardrail
-files. Merge when Jenkins and SonarQube are green. `sdlc sync` then comments "merged" on the
-story; moving tickets to Done stays with you unless `jira.agentMayClose: true`.
+files. Merge when Jenkins and SonarQube are green. `sdlc sync PAY-9` then comments "merged" on the
+story, from whichever branch you run it (it finds the pull request by its number); moving tickets to Done stays with you unless `jira.agentMayClose: true`.
 
 ## What Jira shows
 

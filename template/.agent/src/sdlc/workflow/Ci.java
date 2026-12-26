@@ -37,7 +37,7 @@ public final class Ci {
         Proc run(String... args);
     }
 
-    private static Proc gh(String... args) {
+    static Proc gh(String... args) {
         List<String> cmd = new ArrayList<>(List.of("gh"));
         cmd.addAll(List.of(args));
         return Proc.run(Ctx.root, cmd.toArray(String[]::new));

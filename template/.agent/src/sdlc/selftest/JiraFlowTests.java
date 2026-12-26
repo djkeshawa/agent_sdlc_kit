@@ -21,9 +21,11 @@ import sdlc.core.Work;
 import sdlc.integrations.Jira;
 import sdlc.util.Http;
 import sdlc.util.Json;
+import sdlc.util.Proc;
 import sdlc.workflow.Ci;
 import sdlc.workflow.IssueTracker;
 import sdlc.workflow.Stops;
+import sdlc.workflow.Sync;
 import sdlc.workflow.Workflow;
 
 // What a team lead sees in Jira: the kit moves an issue only where no person decided otherwise.
@@ -56,6 +58,7 @@ final class JiraFlowTests {
             otherStops();
             busy();
             lostAnswers();
+            otherBranch(repo);
         });
     }
 
@@ -466,6 +469,65 @@ final class JiraFlowTests {
             fails(() -> new Jira(Ctx.cfg, create).createSubtask(STORY, "x", "y"));
             check("jira: a create without an answer (" + status + ") is not sent again", create.count("POST") == 1);
         }
+    }
+
+    // gh as far as the sync uses it: pull requests by number and by branch.
+    private record Gh(Map<String, Map<String, Object>> prs, List<String> asked) implements Ci.Gh {
+        public Proc run(String... args) {
+            String which = args[2].startsWith("--") ? sdlc.core.Git.branch() : args[2];
+            asked.add(which);
+            Map<String, Object> pr = prs.get(which);
+            return pr == null ? new Proc(1, "", "no pull requests found") : new Proc(0, Json.write(pr), "");
+        }
+    }
+
+    private static Map<String, Object> pr(int number, String state) {
+        return Store.map("number", number, "url", "https://github.test/pull/" + number, "state", state);
+    }
+
+    private static void otherBranch(Path repo) {
+        Site site = new Site(STORY, TASK);
+        Fakes.Recorder said = new Fakes.Recorder();
+        Gh gh = new Gh(new LinkedHashMap<>(), new ArrayList<>());
+        Sync sync = new Sync(new Jira(Ctx.cfg, site), said, java.time.Clock.systemUTC(), gh);
+        started();
+        gh.prs().put("feature/PROJ-1-x", pr(7, "OPEN"));
+        sync.run(STORY);
+        check("merge: the open pull request of the story's branch moves both to In Review", site.status.equals(Map.of(STORY, "In Review", TASK, "In Review")) && site.said(STORY).size() == 1);
+        TestRepo.git(repo, "switch", "-q", "develop");
+        // The branch is gone after the merge: only the number finds it.
+        gh.prs().clear();
+        gh.prs().put("7", pr(7, "MERGED"));
+        said.out.clear();
+        sync.run(STORY);
+        List<String> comments = site.said(STORY);
+        check("merge: found by its number from develop, and told once: " + comments + said.out, comments.size() == 2 && comments.get(1).equals("[sdlc-bot] Pull request merged: https://github.test/pull/7. Please move the tickets to Done.")
+                && !String.join("", said.out).contains("up to date"));
+        sync.run(STORY);
+        check("merge: a second sync adds nothing", site.said(STORY).size() == 2 && site.status.get(STORY).equals("In Review"));
+
+        started();
+        Site other = new Site(STORY, TASK);
+        sync = new Sync(new Jira(Ctx.cfg, other), said, java.time.Clock.systemUTC(), gh);
+        TestRepo.git(repo, "switch", "-q", "-c", "feature/PROJ-10-other");
+        gh.prs().put("feature/PROJ-10-other", pr(8, "OPEN"));
+        sync.run(STORY);
+        check("merge: the pull request of another story's branch is not taken for this story's", other.said(STORY).isEmpty() && other.links.isEmpty() && other.status.get(STORY).equals("In Progress"));
+        gh.prs().put("feature/PROJ-1-x", pr(9, "OPEN"));
+        sync.run(STORY);
+        check("merge: without a number the story's own branch finds it", other.links.equals(List.of("https://github.test/pull/9")) && other.status.get(STORY).equals("In Review"));
+        gh.prs().clear();
+        said.out.clear();
+        sync.run(STORY);
+        check("merge: a known pull request that cannot be read is said: " + said.out, said.out.size() == 1 && said.out.get(0).startsWith("Pull request #9 could not be read with gh"));
+        gh.prs().put("9", pr(9, "CLOSED"));
+        said.out.clear();
+        sync.run(STORY);
+        check("merge: closed without a merge is said, and moves nothing: " + said.out, said.out.size() == 1 && said.out.get(0).contains("closed without a merge") && other.status.get(STORY).equals("In Review"));
+        gh.prs().put("feature/PROJ-1-x", pr(11, "MERGED"));
+        sync.run(STORY);
+        check("merge: the pull request that came after a closed one is found and told", other.said(STORY).stream().filter(c -> c.contains("merged: https://github.test/pull/11")).count() == 1);
+        TestRepo.git(repo, "switch", "-q", "feature/PROJ-1-x");
     }
 
     // A story with one started task.
