@@ -17,11 +17,20 @@ import sdlc.util.Yaml;
 
 public final class Config {
     private final Map<String, Object> root;
+    // The lines of paths.ask that the project's own files name, however they are spelled; the others are the kit's.
+    private final List<String> ownAsk;
     private final Map<String, Pattern> patterns = new ConcurrentHashMap<>();
 
-    private Config(Map<String, Object> root) {
+    private Config(Map<String, Object> root, List<String> ownAsk) {
         this.root = root;
+        this.ownAsk = ownAsk;
     }
+
+    private Config(Map<String, Object> root) {
+        this(root, List.of());
+    }
+
+    public List<String> ownAsk() { return ownAsk; }
 
     // The checkout's own rules are not valid: its message is the whole line for a person, with the file and what is wrong in it.
     // A line break the file puts in a value is shown as ?, so the file cannot add a line that reads like one of the tool's.
@@ -103,7 +112,11 @@ public final class Config {
         }
         // the stack shown and used is the one whose preset applies, not an empty stack: of sdlc.yml that left org.yml's
         merged.put("stack", stack);
-        return new Config(merged);
+        Map<String, Object> own = new LinkedHashMap<>();
+        own.put("paths", new LinkedHashMap<String, Object>());
+        merge(own, org);
+        merge(own, user);
+        return new Config(merged, new Config(own).list("paths.ask"));
     }
 
     // A stack that is named: empty or only blanks (the reader's: space and tab, not U+3000) is no stack.

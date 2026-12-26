@@ -21,8 +21,6 @@ import sdlc.util.Json;
 // no strict JSON) stays a question.
 final class Manifest {
     private static final String PACKAGE = "package.json", LOCK = "package-lock.json";
-    // The lines of paths.ask that name these files as such. A line of the team's own that covers one keeps its question.
-    private static final Set<String> OWN_LINES = Set.of(PACKAGE, "**/" + PACKAGE, LOCK, "**/" + LOCK);
     // An allow list: a field that is not here asks. homepage (the address some builds load their scripts from) and repository (where some
     // release tools push to) are left out on purpose.
     private static final Set<String> TEXTS = Set.of("description", "keywords", "author", "contributors", "maintainers", "license", "bugs", "funding");
@@ -42,7 +40,7 @@ final class Manifest {
     static boolean harmless(Guard g, String path, String rel, String tool, Map<String, Object> args) {
         String name = Fs.fileName(rel);
         if (!name.equals(PACKAGE) && !name.equals(LOCK) || !Fs.fileName(path.replace('\\', '/')).equals(name)) return false;
-        if (Glob.any(g.cfg.list("paths.ask").stream().filter(line -> !OWN_LINES.contains(line)).toList(), rel)) return false;
+        if (Glob.any(g.cfg.ownAsk(), rel)) return false; // a line of the team's own keeps its question
         try {
             // a name that is not a full path is read from the folder the shell is in; the tool may start elsewhere
             if (!Path.of(path).isAbsolute() && !g.folders.base().equals(g.root)) return false;
@@ -51,11 +49,24 @@ final class Manifest {
             before = before.replace("\r\n", "\n");
             String after = after(path, before, tool, args);
             if (after == null || after.length() > LARGEST) return false;
+            if (!blanksOfJson(before) || !blanksOfJson(after)) return false;
             Map<String, Object> was = Json.obj(Json.parseStrict(before)), is = Json.obj(Json.parseStrict(after));
             return name.equals(LOCK) ? versionOnly(was, is) : textsOnly(was, is, rel.equals(PACKAGE));
         } catch (IOException | RuntimeException e) {
             return false;
         }
+    }
+
+    // Json takes every blank of Unicode between two values, and npm only the four of JSON: a file with another one breaks every npm command.
+    private static boolean blanksOfJson(String text) {
+        boolean quoted = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (quoted && c == '\\') i++;
+            else if (c == '"') quoted = !quoted;
+            else if (!quoted && (c < ' ' && c != '\t' && c != '\n' && c != '\r' || c > '~')) return false;
+        }
+        return true;
     }
 
     // The version of a package below the root counts for npm: in a workspace it decides whether npm links that folder or fetches the package.

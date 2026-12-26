@@ -48,13 +48,13 @@ final class JavaGuardTests {
         expect("tag", shell("git tag v1.0.0"), Decision.Kind.DENY);
         for (String list : List.of("", "-n", "-n3", "-n 'v1*'", "-l", "-l 'v1*'", "--list 'v1*' 'v2*'", "-ln2", "-il 'V1*'", "--contains", "--contains HEAD", "--contains=HEAD~2", "--contains HEAD 'v1*'", "--no-contains HEAD",
                 "--merged", "--merged HEAD", "--no-merged=HEAD", "--points-at HEAD", "--points-at=HEAD 'v1*'", "--sort=-v:refname", "--sort -creatordate", "-l --sort=-v:refname 'v1*'", "--sort refname -l 'v1*'", "--format='%(refname:short) <%(taggername)>'",
-                "--format '%(refname)' --list", "--column=always -l", "--no-column", "--color=never -i -n1", "--omit-empty -l", "-l -- 'v1*'", "2>/dev/null", "--sort=-v:refname 2>/dev/null | head -1", "-l > build/tags.txt", "-n 2>&1 | head -3",
+                "--format '%(refname)' --list", "--column=always -l", "--no-column", "--color=never -i -n1", "-l --no-color", "--no-color --contains HEAD", "--omit-empty -l", "-l -- 'v1*'", "2>/dev/null", "--sort=-v:refname 2>/dev/null | head -1", "-l > build/tags.txt", "-n 2>&1 | head -3",
                 "--contains $COMMIT", "-l \"$PATTERN\"")) {
             expect("git tag that lists: " + list, shell("git tag " + list), Decision.Kind.ALLOW);
         }
         for (String make : List.of("v1 HEAD", "-a v1 -m x", "-am x v1", "-s v1", "-u KEY v1", "-f v1", "-F notes.md v1", "-d v1", "--delete v1", "--del v1", "-v v1", "-m -l v1", "-m --list v1", "-F -n v1", "-l -d v1", "-n -f v1", "--contains HEAD -d v1",
                 "--points-at HEAD --no-points-at v1", "--points-at HEAD --no-points-at -d v1", "--sort=refname v1", "--sort refname v1", "--sort -l v1", "--format=x v1", "--format -l v1", "--format --list v1", "--column v1", "--column=always v1",
-                "--no-column v1", "--color v1", "-i v1", "--ignore-case v1", "--omit-empty v1", "-- v1", "-- -l", "-e v1", "--create-reflog v1", "--not-known -l v1", "'>' v1", "'2>' v1", "--format > build/x -l v1", "--format >build/x -l v1", "--format >| build/x -l v1", "--format 2>&1 -l v1", "--sort &> build/x -l v1", "--points-at HEAD $MORE", "2>/dev/null v1", "v1 2>/dev/null",
+                "--no-column v1", "--color v1", "--no-color v1", "--no-color -m -l v1", "-i v1", "--ignore-case v1", "--omit-empty v1", "-- v1", "-- -l", "-e v1", "--create-reflog v1", "--not-known -l v1", "'>' v1", "'2>' v1", "--format > build/x -l v1", "--format >build/x -l v1", "--format >| build/x -l v1", "--format 2>&1 -l v1", "--sort &> build/x -l v1", "--points-at HEAD $MORE", "2>/dev/null v1", "v1 2>/dev/null",
                 "$ARGS", "$ARGS -l v1", "--points-at $COMMIT", "`cat x` -l")) {
             check("git tag that may make, move or delete one is refused: " + make, shell("git tag " + make).kind() != Decision.Kind.ALLOW);
         }

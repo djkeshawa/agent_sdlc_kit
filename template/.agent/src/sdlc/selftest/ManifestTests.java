@@ -82,6 +82,7 @@ final class ManifestTests {
             unsure(repo);
             patches(repo);
             around(repo);
+            ownLines(repo);
         });
     }
 
@@ -95,6 +96,7 @@ final class ManifestTests {
             expect(repo, "package.json", PACKAGE.replace(c[1], c[2]), true, c[0]);
         }
         expect(repo, "package.json", PACKAGE.replace("0.9.1", "0.9.2").replace("  ", "\t"), true, "the version, with other blanks between the fields");
+        expect(repo, "package.json", PACKAGE.replace("Berths and moorings", "Berths\u2028and\u00a0\u2003 \\\"moorings\\\\"), true, "such signs inside a text");
         expect(repo, "berth/package.json", PACKAGE.replace("moorings", "buoys"), true, "the description of a package below the root");
         expect(repo, "package-lock.json", LOCK.replace("0.9.1", "0.10.0"), true, "the project's version in both places of the lock file");
         write(repo, "package.json", PACKAGE.replace("\n", "\r\n"));
@@ -132,6 +134,9 @@ final class ManifestTests {
         cases.put("no version any more", PACKAGE.replace("  \"version\": \"0.9.1\",\n", ""));
         cases.put("text that is no JSON", next.replace("\"license\"", "license"));
         cases.put("a comment in the file", next.replace("  \"license\"", "  // free\n  \"license\""));
+        for (String blank : List.of("\f", "\u2028", "\u2003", "\u001c", "\u000b")) {
+            cases.put("a sign between two fields that npm takes for no blank: " + (int) blank.charAt(0), next.replace("  \"license\"", blank + "  \"license\""));
+        }
         cases.put("an empty file", "\n");
         cases.put("a list", "[]\n");
         for (Map.Entry<String, String> c : cases.entrySet()) {
@@ -194,6 +199,10 @@ final class ManifestTests {
         cases.put("lines only added", head + "@@\n+  \"version\": \"0.9.2\",\n");
         cases.put("blocks in the wrong order", head + "@@\n-  \"license\": \"MIT\",\n+  \"license\": \"ISC\",\n" + version);
         cases.put("a line with no sign", head + version + "x\n");
+        String license = "@@\n-  \"license\": \"MIT\",\n+  \"license\": \"ISC\",\n";
+        cases.put("two harmless edits under two spellings of the file's name", head + version + "*** Update File: ./package.json\n" + license);
+        cases.put("two harmless edits, each under the file's name", head + version + head + license);
+        cases.put("the file deleted and made again", "*** Delete File: package.json\n*** Add File: package.json\n+" + PACKAGE.replace("0.9.1", "0.9.2").strip().replace("\n", "\n+") + "\n");
         cases.forEach((what, text) -> check("manifest: a patch of Codex asks: " + what, asks(codex(repo, text))));
         write(repo, "package.json", PACKAGE.replace("    \"boats\"\n", "    \"boats\",\n      \"ms\": \"2.1.3\"\n"));
         check("manifest: a patch of Codex asks where its lines stand in a second place with other blanks", asks(codex(repo, head + "@@\n-      \"ms\": \"2.1.3\"\n+      \"sea\"\n")));
@@ -210,6 +219,26 @@ final class ManifestTests {
         Ctx.init(repo);
         check("manifest: a change of the version, the lock file and the changelog alone needs no test", !Checks.testsMissing(List.of("package.json", "package-lock.json", "CHANGELOG.md"))
                 && Checks.testsMissing(List.of("package.json", "src/index.js")));
+    }
+
+    // A line of the team's own keeps its question, also where it is spelled as a default is.
+    private static void ownLines(Path repo) throws IOException {
+        String next = PACKAGE.replace("0.9.1", "0.9.2"), lock = LOCK.replace("0.9.1", "0.9.2"), off = "workflow:\n  enabled: false\n";
+        for (String own : List.of("stack: java-maven\npaths:\n  ask+: [package.json, package-lock.json]\n", "stack: java-gradle\npaths:\n  ask+: [\"**/package.json\", \"**/package-lock.json\"]\n",
+                "stack: node\npaths:\n  ask: [package.json, package-lock.json]\n", "stack: node\npaths:\n  ask+: [package.json, package-lock.json]\n", "stack: node\npaths:\n  ask+: \"**/package*.json\"\n")) {
+            write(repo, ".agent/sdlc.yml", own + off);
+            Ctx.init(repo);
+            expect(repo, "package.json", next, false, "the version, by a line of the team's own: " + own.replace("\n", " "));
+            expect(repo, "package-lock.json", lock, false, "the lock file's version, by a line of the team's own: " + own.replace("\n", " "));
+        }
+        write(repo, ".agent/sdlc.yml", "stack: node\npaths:\n  ask+: [ledger.txt]\n" + off);
+        write(repo, ".agent/org.yml", "paths:\n  ask+: [package.json]\n");
+        Ctx.init(repo);
+        expect(repo, "package.json", next, false, "the version, by a line of the organization's rules");
+        expect(repo, "package-lock.json", lock, true, "the lock file's version, which the organization's line does not name");
+        Files.delete(repo.resolve(".agent/org.yml"));
+        Ctx.init(repo);
+        expect(repo, "package.json", next, true, "the version, where the team's own line names another file");
     }
 
     // The same change by each tool that edits: the whole file written, and the whole text replaced.

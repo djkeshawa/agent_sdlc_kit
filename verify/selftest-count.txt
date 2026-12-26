@@ -246,4 +246,5 @@
 # An edit of package.json or package-lock.json judged by what it changes: 144 checks, 8641 here.
 # git tag that only lists, and its neighbours that make, move or delete one: 95 checks, 8736 here.
 # The Stop hook asks once for a build that failed on the same files: 13 checks, 8749 here.
-8749
+# The repairs of the test of these changes (own lines of paths.ask, blanks of JSON, a file named twice, --no-color): 31 checks, 8780 here.
+8780

@@ -224,7 +224,7 @@ record GitRules(Guard g) {
     }
 
     private static final java.util.regex.Pattern TAG_LIST = java.util.regex.Pattern.compile("--list|-i*l?i*n[0-9]*|-i*li*|--(contains|no-contains|merged|no-merged|points-at)(=.*)?", java.util.regex.Pattern.DOTALL),
-            TAG_LOOK = java.util.regex.Pattern.compile("-i+|--ignore-case|--omit-empty|--(sort|format)(=.*)?|--(column|color)(=.*)?|--no-column", java.util.regex.Pattern.DOTALL),
+            TAG_LOOK = java.util.regex.Pattern.compile("-i+|--ignore-case|--omit-empty|--(sort|format)(=.*)?|--(column|color)(=.*)?|--no-(column|color)", java.util.regex.Pattern.DOTALL),
             FILE_NEXT = java.util.regex.Pattern.compile("[\\w{}]*&?[<>].*", java.util.regex.Pattern.DOTALL);
     private static final Set<String> TAG_VALUED = Set.of("--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--sort", "--format");
 
