@@ -6,6 +6,7 @@ import argparse
 import collections
 import concurrent.futures as futures
 import contextlib
+import datetime
 import functools
 import hashlib
 import itertools
@@ -33,6 +34,7 @@ ROOT = Path(os.environ.get("COMPARISON_HOME", "/srv/arena")).resolve()  # not a 
 RUNS, READY = "runs", "ready"
 NODE = "22"  # the README of each Node task asks for it
 CHECK = "/ticket-check"
+BUILT = ("target", "node_modules")
 MARKER = "judge-only-5b1f0c7e"  # stands in the files that no agent may see
 PASS_ON = ("PATH", "TERM", "JAVA_HOME", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE",
            "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "PIP_CERT", "UV_NATIVE_TLS")
@@ -173,27 +175,31 @@ def checkers(out):
     return found
 
 
-def uses_a_tool(event):
-    parts = (event.get("message") or {}).get("content")
-    return isinstance(parts, list) and any(isinstance(p, dict) and p.get("type") == "tool_use" for p in parts)
+def changed_after(when, folder):
+    """Whether a file or folder in here changed later than that. Leaves out what no check looks at: names with a dot in front, and what a build writes."""
+    def new(f):
+        return f.lstat().st_ctime > when
+    for top, folders, files in os.walk(folder):
+        folders[:] = [f for f in folders if not f.startswith(".") and f not in BUILT]
+        if any(map(new, [Path(top), *(Path(top, f) for f in files if not f.startswith("."))])):
+            return True
+    return False
 
 
 @contextlib.contextmanager
 def keeping(where, out):
-    """Copies the repository, committed or not, at the moment a checker is started. Gives {id of the call: folder} for each copy that is surely from
-    before anything else was done: if another tool was used while it was made, there is none. Reads the output of the turn ten times a second."""
+    """Copies the repository, committed or not, at the moment a checker is started. Gives {id of the call: folder} for each copy that surely shows
+    that moment: if a file changed between the call and the end of the copy, there is none. Reads the output of the turn ten times a second."""
     copies, end, folder = {}, threading.Event(), where.parent / f"before-check-{where.name}"  # the agent cannot see it there
 
-    def keep(call, behind):
+    def keep(call, when):
         to = folder / f"{out.stem}-{len(list(folder.glob('*')))}"
         try:
             snapshot(where, to)
-        except OSError:  # a file went away meanwhile; shutil.Error is one too
-            return
-        with out.open("rb") as f:
-            f.seek(behind)
-            if not any(uses_a_tool(e) for e in lines_of(f.read())):
+            if not any(changed_after(when, where / f) for f in ("app", "origin.git")):
                 copies[call] = to
+        except OSError:  # a file went away meanwhile; shutil.Error is one too
+            pass
 
     def follow():
         at, last = 0, False
@@ -205,9 +211,9 @@ def keeping(where, out):
                     if not line.endswith(b"\n"):
                         break
                     at += len(line)
-                    call = next(filter(None, map(checker_call, lines_of(line))), None) if b'"checker"' in line else None
-                    if call:
-                        keep(call, at)
+                    for e in lines_of(line) if b'"checker"' in line else ():
+                        if checker_call(e) and "timestamp" in e:
+                            keep(checker_call(e), datetime.datetime.fromisoformat(e["timestamp"].replace("Z", "+00:00")).timestamp())
     eye = threading.Thread(target=follow, daemon=True)
     eye.start()
     try:
@@ -219,7 +225,7 @@ def keeping(where, out):
 
 def snapshot(where, to):
     """A copy of the repository and its server, to grade it later."""
-    shutil.copytree(where / "app", to / "before-closing", symlinks=True, ignore=shutil.ignore_patterns("target", "node_modules"))
+    shutil.copytree(where / "app", to / "before-closing", symlinks=True, ignore=shutil.ignore_patterns(*BUILT))
     copy(where / "origin.git", to / "before-closing.git")
 
 

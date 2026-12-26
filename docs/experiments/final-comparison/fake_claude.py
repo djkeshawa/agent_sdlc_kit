@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Stands in for `claude -p` in the dry run. It calls no model: it checks how it was started and plays the case that lies in /work/fake."""
+import datetime
 import json
 import os
 import pwd
@@ -86,22 +87,29 @@ def finish():
         subprocess.run(play["command"], check=True, capture_output=True)
 
 
-def tell(*parts, kind="assistant", parent=None):
-    """Lines of the output, all at once, as Claude Code 2.1.353 writes them."""
-    print("\n".join(json.dumps({"type": kind, "message": {"role": kind, "content": [p]}, "parent_tool_use_id": parent}) for p in parts), flush=True)
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def tell(part, kind="assistant", parent=None, when=None):
+    """A line of the output, as Claude Code 2.1.353 writes it."""
+    print(json.dumps({"type": kind, "message": {"role": kind, "content": [part]}, "parent_tool_use_id": parent, "timestamp": when or now()}), flush=True)
 
 
 def tool(name, **given):
     return {"type": "tool_use", "id": f"toolu_{uuid.uuid4().hex}", "name": name, "input": given}
 
 
-def check(*meanwhile, status="completed"):
+def check(status="completed", meanwhile=None):
     """The agent starts a checker by itself, as the kit's AGENTS.md tells it."""
-    call = tool("Agent", description="Check change against ticket", subagent_type="checker", prompt=play["ticket"])
-    tell(tool("Skill", skill="ticket-check"), call, *meanwhile)
-    if not meanwhile:
-        time.sleep(1)  # a real checker thinks longer before it does anything
-        tell(tool("Bash", command="git diff"), parent=call["id"])
+    call, begun = tool("Agent", description="Check change against ticket", subagent_type="checker", prompt=play["ticket"]), now()
+    tell(tool("Skill", skill="ticket-check"), when=begun)
+    if meanwhile:  # before the runner can have seen the call
+        meanwhile()
+    tell(call, when=begun)
+    tell(tool("Bash", command="git diff"), parent=call["id"])
+    git("status")
+    time.sleep(5)  # the real ones took 14 and 21 seconds
     print(json.dumps({"type": "system", "subtype": "task_notification", "tool_use_id": call["id"], "status": status}), flush=True)
     tell({"type": "tool_result", "tool_use_id": call["id"], "content": "The list.", "is_error": status != "completed"}, kind="user")
     tell({"type": "text", "text": "I go through the list."})
@@ -157,11 +165,9 @@ try:
             git("commit", "-q", "-am", "fix: ask the list for the grown-up's number")
         if case == "checks-itself":
             check()
-            tell(tool("Edit", file_path="src/import.js"))
             repair()
-        if case == "checks-in-a-hurry":  # something else goes on while the checker starts
-            check(tool("Edit", file_path="src/import.js"))
-            repair()
+        if case == "checks-in-a-hurry":  # the work goes on while the checker starts
+            check(meanwhile=repair)
         if case == "check-breaks-off":
             check(status="failed")
         if case == "checks-before-the-remark":

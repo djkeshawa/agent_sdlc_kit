@@ -200,7 +200,8 @@ The pilot may run with the old freeze while this is written. It uses only `plain
    Now the runner leaves it out if the agent started a checker by itself, the checker came to an end, and the agent went on after its answer. A checker that breaks off does not count.
    A check from before the person's remark (in `notices` and `clinic`) or before an approval does not count either, because the work that follows was not checked. **This change favours `tools`: it saves the arm time and tokens, which claims 4 and 6 measure.**
    The report shows in how many sessions the agent did it by itself. `second-look` and OpenSpec's archive step are sent as before.
-   For claim 5 the runner follows the output of the session and copies the repository, with what is not committed, when the checker starts. If any tool was used before the copy was complete, there is none and the session is not measured.
+   For claim 5 the runner follows the output of the session and copies the repository, with what is not committed, when the checker starts.
+   If a file of the work changed between that moment and the end of the copy, there is none and the session is not measured.
    We took the copy and not the last commit from Git, because an agent can start the check before it commits.
 3. **Opus 5.5 has a price**, from [Anthropic's price list](https://platform.claude.com/docs/en/about-claude/pricing). Rosetta's own agents used it in the set-up, which therefore had no figure in dollars.
    This favours nobody. It makes Rosetta's set-up cost visible: $ 1.55 in the smoke stage.
