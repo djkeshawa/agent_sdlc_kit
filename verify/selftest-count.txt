@@ -239,5 +239,5 @@
 # Commands that options and variables carry (HiddenCommandTests), the actions and scripts of GitHub, and the programs a submodule names (SubmoduleProgramTests), with 6 entries of the must-pass list: 81 checks, 8411 here.
 # A NUL character in a command or in the name of a file to read (HiddenCommandTests): 15 checks, 8426 here.
 # A credentials file given to an MCP tool (HiddenCommandTests): 20 checks, 8446 here.
-# Joined with the ticket check above: 8457 here, less the same 3.
-8454
+# Joined with the ticket check above: 8453 as root in the cloud container, where main alone counts 8337.
+8453
