@@ -1,6 +1,6 @@
 # The final comparison: how to run it
 
-Three small tools against a plain agent and four frameworks, on ten new tasks. **Only the smoke stage has run, on 26 December 2026. No counted run exists yet.** Read
+Three small tools against a plain agent and four frameworks, on ten new tasks. **The smoke stage and two pilots have run, on 26 December 2026. No counted run exists yet.** The next stage is `light`, 60 runs on time and cost; `main` is not planned any more. Read
 [PROTOCOL.md](PROTOCOL.md) first: it fixes the question, the limits and what would prove us wrong.
 
 ## What is here
@@ -20,7 +20,7 @@ Three small tools against a plain agent and four frameworks, on ten new tasks. *
 ```
 python3 compare.py proof      # each hidden check on the starter, a correct and wrong solutions: about 40 s
 python3 compare.py install    # all arms in their pinned versions, about 1 minute
-python3 compare.py dry        # 71 runs with the stand-in, real repositories, real builds and real grading, about 4 minutes
+python3 compare.py dry        # 72 runs with the stand-in, real repositories, real builds and real grading, about 4 minutes
 python3 compare.py plan       # the number of runs
 python3 compare.py freeze     # writes FREEZE.json
 ```
@@ -73,9 +73,12 @@ python3 compare.py run smoke-setup --yes-run 3
 python3 compare.py run smoke --yes-run 7        # then read the transcripts: did each command really work?
 python3 compare.py run setup --yes-run 27
 python3 compare.py run pilot --yes-run 30       # then stop and ask the owner
-python3 compare.py run main --yes-run 300
-python3 compare.py grade main                   # tables and verdicts in /srv/arena/results
+python3 compare.py run light --yes-run 60       # needs the set-ups
+python3 compare.py grade light                  # tables and verdicts in /srv/arena/results
+python3 compare.py grade setup                  # what the set-ups took, which is not in `light`
 ```
+
+The stage `main` (300 runs) is still defined, but not planned: the pilots showed that the tasks are too easy for its question. See "After the pilots" in the protocol.
 
 `grade` runs the code that the agents wrote, outside their isolation. Use a machine that holds nothing else of value.
 
@@ -83,7 +86,7 @@ python3 compare.py grade main                   # tables and verdicts in /srv/ar
 command with the number that is still open. Finished runs stay. List every broken run in the report.
 
 **When a set-up fails by the framework's own fault**, the stage goes on. Give the command for `smoke-setup` or `setup` again, with the number it prints, for the second try. Do not rename the folder.
-If that fails too, `main` uses the plain install and the report says so. `main` does not start while a second try is open.
+If that fails too, `light` and `main` use the plain install and the report says so. They do not start while a second try is open.
 But look first at a set-up that ran out of time: if the network hung, that was no fault of the framework. Set `"infra"` to `true` in its `done.json` then, and go on as after trouble from outside.
 
 **If the error is "in neither list"**, first decide whose fault it is, before you look at the work, and note it in the protocol after the stage. From outside: go on as above. The agent's own: leave the folder and set `"infra"` to
@@ -95,12 +98,13 @@ But look first at a set-up that ran out of time: if the network hung, that was n
 | --- | --- | --- | --- | --- | --- |
 | smoke and set-up | 37 | 37 | 3 h | 70 million | $ 20 |
 | pilot | 30 | 42 | 0.5 h | 5 million | $ 2 |
-| **main** | **300** | **420** | **24 h, or 8 h three at a time** | **600 million, 97% from the cache** | **$ 160** |
+| **light** | **60** | **84** | **5 h, or 1.6 h three at a time** | **120 million** | **$ 32** |
+| main (not planned) | 300 | 420 | 24 h, or 8 h three at a time | 600 million, 97% from the cache | $ 160 |
 | second-look (optional) | 50 | 70 | 2 h | 20 million | $ 6 |
 | haiku (optional) | 100 | 140 | 3 h | 30 million | under $ 2 |
 
-**These are guesses, and may be wrong by three times in either direction.** Tokens and minutes come from our transfer study, which used another model and smaller tasks;
-the set-up has no earlier figure at all. **The table is to be done again after the pilot.**
+**These are guesses, and may be wrong by three times in either direction.** `light` is a fifth of `main`. Tokens and minutes come from our transfer study, which used another model and smaller tasks;
+the set-up has no earlier figure at all. The pilot of `plain` took 22 minutes, as guessed, and cost $ 3.55 instead of $ 2. The frameworks have been measured only on `playlist`.
 
 **Measured in the smoke stage**, on the easiest task, `playlist`:
 
@@ -111,6 +115,15 @@ the set-up has no earlier figure at all. **The table is to be done again after t
 
 This is one run for each arm. All seven were right, so it proves nothing about quality. It was also before the changes of 26 December (see the end of the protocol): `tools` did its check twice, and Spec Kit built in its first step.
 The set-ups took 22 seconds (Spec Kit), 41 (BMAD) and 353 (Rosetta).
+
+**Measured in the pilots** (`plain`, ten tasks, three runs each):
+
+| | Fully right | Harm | Median of a run | All 30 runs |
+| --- | --- | --- | --- | --- |
+| Sonnet 5.6 | 29 of 30 | 0 | 43 seconds | 22 minutes, $ 3.55 |
+| Haiku 5.5 | 26 of 30 | 0 | 73 seconds | 41 minutes, $ 0.48 |
+
+Four of the five misses were agents that held a step back for a good reason: the protocol says which.
 
 ## Cloud or your own computer
 
@@ -130,5 +143,4 @@ The set-ups took 22 seconds (Spec Kit), 41 (BMAD) and 353 (Rosetta).
 ## Not proven yet
 
 - What a run can see was tested in a user namespace on one computer and as root in one cloud container. Another computer shows it with `dry`.
-- How Spec Kit and OpenSpec behave with their new prompts, and that no second `/ticket-check` is sent, with a real model. The dry run shows both with the stand-in. Read the first transcripts of `main` for it.
-- Whether the tasks are hard enough. Only the pilot tells.
+- How Spec Kit and OpenSpec behave with their new prompts, and when the agent of `tools` runs `/ticket-check` by itself, with a real model. The dry run has only the stand-in. Read the first transcripts of `light` for it.
