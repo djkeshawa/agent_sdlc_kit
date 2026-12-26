@@ -37,7 +37,8 @@ public final class Hooks {
             case "pre-tool-use" -> preToolUse(input, format);
             case "post-tool-use" -> postToolUse(input, format, sync);
             case "stop" -> stop(format, sync);
-            case "session-start" -> sessionStart(format);
+            case "session-start" -> sessionStart(input, format);
+            case "subagent-start" -> subagentStart(input, format);
             default -> 0;
         };
     }
@@ -67,7 +68,7 @@ public final class Hooks {
         String tool = toolName(input);
         Map<String, Object> args = toolArgs(input);
         Guard guard = guard(args, shellFolder(input));
-        guard.session(input.getOrDefault("session_id", input.get("sessionId")));
+        guard.session(input);
         Decision d = decide(guard, tool, args);
         // a script of the agent's scratch folder that may run (or that a person may approve): its text is kept, so what ran can be
         // read. A script whose copy cannot be kept does not run unasked.
@@ -126,17 +127,21 @@ public final class Hooks {
             // Codex sends a file edit as {"command": "*** Begin Patch..."}: only its file names count, as for any edit. Its lines are text, not commands.
             if (tool.equals("apply_patch") && FileRules.isPatch(cmd)) {
                 List<String> patched = FileRules.paths(Map.of("input", cmd));
-                return patched.isEmpty() ? new Decision(Decision.Kind.ASK, "this patch names no file the guard can read. Approve only if every file it changes is inside the task scope.") : guard.files.checkEdit(patched);
+                return patched.isEmpty() ? new Decision(Decision.Kind.ASK, "this patch names no file the guard can read. Approve only if every file it changes is inside the task scope.") : guard.files.checkEdit(patched, tool, args);
             }
             Decision d = guard.shell.check(cmd, tool.equals("Bash"));
-            if (d.denied() || !cmd.contains("*** ")) return d;
-            List<String> patched = FileRules.paths(Map.of("input", cmd));
-            return patched.isEmpty() ? d : d.strictest(guard.files.checkEdit(patched));
+            if (d.denied()) return d;
+            if (cmd.contains("*** ")) d = d.strictest(guard.files.checkEdit(FileRules.paths(Map.of("input", cmd))));
+            // str_replace_editor {"command": "insert", "path": ...}: the word says what the editor does with the file it names
+            List<String> named = SHELL_TOOL.matcher(tool).find() ? List.of() : FileRules.paths(args);
+            return named.isEmpty() ? d : d.strictest(cmd.equals("view") || isReadTool(tool) ? guard.files.checkRead(named) : guard.files.checkEdit(named, tool, args));
         }
         List<String> paths = FileRules.paths(args);
-        if (!paths.isEmpty()) return isReadTool(tool) ? guard.files.checkRead(paths) : guard.files.checkEdit(paths);
+        if (!paths.isEmpty()) return isReadTool(tool) ? guard.files.checkRead(paths) : guard.files.checkEdit(paths, tool, args);
         return Decision.allow();
     }
+
+    private static final java.util.regex.Pattern SHELL_TOOL = java.util.regex.Pattern.compile("(?i)bash|shell|terminal|exec");
 
     private static boolean isReadTool(String tool) {
         String t = tool.toLowerCase(Locale.ROOT);
@@ -217,12 +222,15 @@ public final class Hooks {
         if (!fp.isEmpty() && fp.equals(String.valueOf(Verify.last().get("fingerprint")))) return 0;
         Map<String, Object> blocks = Store.read(Ctx.work("stop-blocks.json"));
         int count = blocks.get(fp) instanceof Double d ? d.intValue() : 0;
-        if (count >= Ctx.cfg.num("guard.maxStopBlocks", 3)) return 0;
+        boolean failed = !fp.isEmpty() && fp.equals(Verify.lastFailed().get("fingerprint"));
+        int most = Ctx.cfg.num("guard.maxStopBlocks", 3);
+        if (count >= (failed ? Math.min(1, most) : most)) return 0; // asking again for a build that failed on these files brings nothing new
         blocks.clear();
         blocks.put(fp, count + 1);
         Store.write(Ctx.work("stop-blocks.json"), blocks);
-        String reason = "The code changed since the last passing build. Run `java .agent/Sdlc.java verify` now, fix every failure, "
-                + "and only then finish. Report the result with the command output.";
+        String reason = (failed ? "verify failed on the files as they are now. Fix every failure and run `java .agent/Sdlc.java verify` again. "
+                : "The code changed since the last passing build. Run `java .agent/Sdlc.java verify` now, fix every failure, and only then finish. ")
+                + "Report the result with the command output. If you cannot repair a failure, do not call the work finished: say that verify fails, and why.";
         System.out.println(Json.write(format.block(reason)));
         return 0;
     }
@@ -242,11 +250,25 @@ public final class Hooks {
     }
 
     // core.hooksPath is local to a clone: a fresh clone has no git hooks until a person runs setup. A warning, no refusal.
-    static int sessionStart(HookFormat format) {
+    static int sessionStart(Map<String, Object> input, HookFormat format) {
+        String scratch = scratchFolder(input);
         String text = (GitHooks.active() ? "" : "Warning: git hooks are not active in this clone, so commits and pushes are not checked. Ask a person to run: java .agent/Sdlc.java setup\n")
-                + Status.text() + (Ctx.cfg.workflow() ? workflowRules() : RULES + (RulesText.isShort("AGENTS.md") ? "" : FULL_TEXT) + " People merge pull requests.");
+                + Status.text() + (Ctx.cfg.workflow() ? workflowRules() : RULES + (RulesText.isShort("AGENTS.md") ? "" : FULL_TEXT) + " People merge pull requests.") + (scratch.isEmpty() ? "" : "\n" + scratch);
         System.out.println(Json.write(format.context("SessionStart", text)));
         return 0;
+    }
+
+    // A subagent gets none of the text of the session's start.
+    static int subagentStart(Map<String, Object> input, HookFormat format) {
+        String scratch = scratchFolder(input);
+        if (!scratch.isEmpty()) System.out.println(Json.write(format.context("SubagentStart", scratch)));
+        return 0;
+    }
+
+    private static String scratchFolder(Map<String, Object> input) {
+        Guard guard = Gates.guard(null);
+        guard.session(input);
+        return guard.scratchTold();
     }
 
     private static final String RULES = "\nRules: read docs/agent/lessons.md before coding; work on a branch of its own; never skip tests or checks; run `java .agent/Sdlc.java verify` before you finish; "

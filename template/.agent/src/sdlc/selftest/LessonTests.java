@@ -260,7 +260,8 @@ final class LessonTests {
         check("lesson: an edit that repeats the mistake in another file gets the place, the sentence and how it was corrected", code == 0 && note.contains(TOLD) && note.contains(BONUS + ":5  return new BigDecimal(0.02);")
                 && note.contains(SAY) && note.contains("+BigDecimal rate = new BigDecimal(\\\"0.15\\\");"));
         check("lesson: the same place is said once in a session", !edit(repo, "s1", "Edit", BONUS).contains(TOLD));
-        check("lesson: another session hears it", edit(repo, "s2", "Edit", BONUS).contains(TOLD));
+        sdlc(repo, "{\"session_id\":\"editor\",\"tool_name\":\"str_replace_editor\",\"tool_input\":{\"command\":\"insert\",\"path\":" + Json.quote(repo.resolve(BONUS).toString()) + "}}", "hook", "post-tool-use", "--for", "claude");
+        check("lesson: another session hears it, also from an editor tool that names its file beside a command", out.contains(TOLD) && edit(repo, "s2", "Edit", BONUS).contains(TOLD));
         sdlc(repo, "", "check", "--no-run", "--base", "HEAD");
         check("lesson: sdlc check names a repeated mistake, only the new place, and does not fail for it", code == 0 && out.contains("REPEATED  " + BONUS + ":5") && !out.contains(TAX));
         git(repo, "add", "-A");

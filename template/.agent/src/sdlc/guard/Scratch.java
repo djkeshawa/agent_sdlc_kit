@@ -35,28 +35,40 @@ final class Scratch {
     private final Map<Path, byte[]> runs = new LinkedHashMap<>();
     String line; // the whole line the agent typed (ShellRules sets it for the outermost check)
     private String session; // the id of the agent's session, when it is a plain word
+    private String given; // the session's scratch folder as the agent's program names it (Claude Code: scratchpad_dir)
 
     Scratch(Guard g) {
         this.g = g;
     }
 
-    // A subagent is not told where the session's scratch folder is, so a refusal names one, made from the session's id.
-    void session(Object id) {
+    // A subagent's program does not tell it where the session's scratch folder is. The hook at its start does, and so does a refusal:
+    // the folder the program names to the hook, else one made from the session's id.
+    void session(Object id, Object folder) {
         if (id instanceof String s && s.matches("[A-Za-z0-9][A-Za-z0-9_-]{0,79}")) session = s;
+        if (folder instanceof String s && s.matches("/[A-Za-z0-9._/-]{1,400}") && Path.of(s).normalize().toString().equals(s)) given = s;
     }
 
-    // The folder a refusal names, or null. It is named only when this guard would let a script there run: below temp by its real
+    // The folder the agent is told, or null. It is named only when this guard would let a script there run: below temp by its real
     // path, and written by the user who owns the repository. Not on Windows, where a POSIX shell names such a folder in its own way.
     private String own() {
-        if (session == null || java.io.File.separatorChar == '\\') return null;
+        if (java.io.File.separatorChar == '\\') return null;
         try {
-            String folder = "/tmp/claude-" + Files.getAttribute(g.root, "unix:uid") + "/" + session + "/scratchpad";
+            String folder = given != null && below(given + "/x") != null ? given
+                    : session == null ? null : "/tmp/claude-" + Files.getAttribute(g.root, "unix:uid") + "/" + session + "/scratchpad";
+            if (folder == null) return null;
             Path self = Path.of("/proc/self"); // belongs to the user this program runs as; macOS has none
             String user = Files.exists(self) ? Files.getOwner(self).getName() : System.getProperty("user.name");
             return below(folder + "/x") != null && Files.getOwner(g.root).getName().equals(user) ? folder : null;
         } catch (IOException | RuntimeException e) {
             return null; // no user number on this file system
         }
+    }
+
+    // What an agent hears at its start, so that its first script is not refused; empty when no folder can be named.
+    String told() {
+        String own = own();
+        return own == null ? "" : "Scratch folder: put throwaway scripts in `" + own + "`. Write each one with the file-writing tool, with full paths to the project's files in it, "
+                + "then run it in a command of its own, with nothing before it on the line. The guard refuses throwaway files in other places outside the repository.";
     }
 
     // The same for a refused write outside the repository.
