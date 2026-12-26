@@ -244,4 +244,5 @@
 # Both joined: 8453 and 20.
 # A person's status in Jira stays, and a status that cannot be reached is named (JiraFlowTests): 66 checks, 8539 here.
 # What waits for a person is one comment in Jira (JiraFlowTests): 12 checks, 8551 here.
-8551
+# A busy Jira is waited for, and a lost answer is looked up (JiraFlowTests): 23 checks, 8574 here.
+8574

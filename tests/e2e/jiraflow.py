@@ -104,3 +104,22 @@ check("jira: a green CI after it says that the work goes on, and that the pull r
 before = len(lead_said(STORY))
 code, out = lead_sdlc("sync", STORY)
 check("jira: a sync with nothing new writes nothing", "Jira is up to date for %s." % STORY in out and len(lead_said(STORY)) == before, out)
+
+# A Jira that is busy, and one whose answers get lost on the way.
+admin("/__admin/faults", {"faults": [{"call": "GET /rest/api/2/issue/%s$" % STORY, "status": 429, "times": 1, "headers": {"Retry-After": "1"}}]})
+code, out = lead_sdlc("sync", STORY)
+check("jira: sync waits for a busy Jira as long as it asks, says so and goes on", code == 0 and "[sdlc] Jira is busy (429). Waiting 1 s, then trying again." in out and "Jira is up to date" in out, out)
+admin("/__admin/faults", {"faults": [{"call": "GET /rest/api/2/issue/%s$" % STORY, "status": 429, "times": 9, "headers": {"Retry-After": "3600"}}]})
+code, out = lead_sdlc("sync", STORY)
+check("jira: sync does not wait an hour, and says what to do", code == 4 and "Jira is busy (429) and asks to wait 3600 s" in out and "Run the same command again later." in out, out)
+note = LEAD / ".sdlc" / STORY / "inbox/note.md"
+note.parent.mkdir(parents=True, exist_ok=True)
+note.write_text("The voucher text is agreed: see [the page|https://wiki.test/x].\n")
+admin("/__admin/faults", {"faults": [{"call": "POST .*/comment$", "status": 504, "times": 1, "done": True}]})
+code, out = lead_sdlc("jira", "comment", STORY, "--file", ".sdlc/%s/inbox/note.md" % STORY)
+check("jira: a comment that Jira has but whose answer was lost is there once", code == 0 and len(lead_said(STORY, "voucher text is agreed")) == 1, out)
+note.write_text("The voucher tax is agreed.\n")
+admin("/__admin/faults", {"faults": [{"call": "POST .*/comment$", "status": 504, "times": 1}]})
+code, out = lead_sdlc("jira", "comment", STORY, "--file", ".sdlc/%s/inbox/note.md" % STORY)
+check("jira: a comment that never got there is sent once more", code == 0 and len(lead_said(STORY, "voucher tax is agreed")) == 1 and "it is not there. Sending it once more." in out, out)
+admin("/__admin/faults", {"faults": []})

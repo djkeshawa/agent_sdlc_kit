@@ -54,6 +54,8 @@ final class JiraFlowTests {
             oneFails();
             ciStop();
             otherStops();
+            busy();
+            lostAnswers();
         });
     }
 
@@ -67,7 +69,12 @@ final class JiraFlowTests {
         int shown = Integer.MAX_VALUE;
         // Before the call is done: throws for one that Jira refused. After it: throws for one that Jira did and whose answer is lost.
         BiFunction<String, String, RuntimeException> before = (method, path) -> null, after = (method, path) -> null;
+        final List<Long> pauses = new ArrayList<>();
         private int ids = 1000;
+
+        public void pause(long seconds) {
+            pauses.add(seconds);
+        }
 
         Site(String... keys) {
             for (String key : keys) status.put(key, "To Do");
@@ -374,6 +381,91 @@ final class JiraFlowTests {
         check("stops: nothing waits once the pull request is merged", merged.said(STORY).isEmpty());
         Ctx.cfg = saved;
         Files.deleteIfExists(Ctx.work("current.json"));
+    }
+
+    // Fails the first calls that start with one of these words.
+    private static BiFunction<String, String, RuntimeException> first(int times, String start, RuntimeException e) {
+        int[] left = {times};
+        return (method, path) -> (method + " " + path).startsWith(start) && left[0]-- > 0 ? e : null;
+    }
+
+    private static String fails(Runnable r) {
+        try {
+            r.run();
+            return "";
+        } catch (Http.ApiException e) {
+            return e.getMessage();
+        }
+    }
+
+    private static void busy() {
+        java.time.Instant now = java.time.Instant.parse("2026-12-24T12:00:00Z");
+        check("http: Retry-After is a number of seconds or a date, and anything else is none", Http.retryAfter("30", now) == 30 && Http.retryAfter("Thu, 24 Dec 2026 12:00:45 GMT", now) == 45
+                && Http.retryAfter("Thu, 24 Dec 2026 11:00:00 GMT", now) == 0 && Http.retryAfter("soon", now) == -1 && Http.retryAfter("", now) == -1 && Http.retryAfter(null, now) == -1);
+        for (int status : new int[] {429, 503}) {
+            Site site = new Site(STORY);
+            site.before = first(2, "GET", new Http.ApiException(status, "busy", 7));
+            TestOutput t = TestOutput.both(() -> new Jira(Ctx.cfg, site).forward(STORY, "In Progress").moved() ? 0 : 1);
+            check("jira: a " + status + " with Retry-After is waited for, with a message: " + t.err(), t.code() == 0 && site.pauses.equals(List.of(7L, 7L))
+                    && t.err().startsWith("[sdlc] Jira is busy (" + status + "). Waiting 7 s, then trying again.") && site.status.get(STORY).equals("In Progress"));
+        }
+        Site site = new Site(STORY);
+        site.before = first(1, "POST", new Http.ApiException(429, "busy", 2));
+        TestOutput.both(() -> say(new Jira(Ctx.cfg, site), "Hello"));
+        check("jira: a write that a 429 refused is sent again after the wait, once", site.said(STORY).equals(List.of("Hello")) && site.pauses.equals(List.of(2L)));
+        Site silent = new Site(STORY);
+        silent.before = first(99, "GET", new Http.ApiException(429, "Too Many Requests"));
+        String[] said = {""};
+        TestOutput.both(() -> { said[0] = fails(() -> new Jira(Ctx.cfg, silent).comments(STORY)); return 0; });
+        check("jira: without Retry-After a few short tries, then what to do: " + said[0], silent.pauses.equals(List.of(1L, 2L, 4L)) && said[0].contains("Jira is busy (429). The tool waited 7 s and stops here")
+                && said[0].contains("Run the same command again later."));
+        Site long1 = new Site(STORY);
+        long1.before = first(99, "GET", new Http.ApiException(429, "Too Many Requests", 40));
+        TestOutput.both(() -> { said[0] = fails(() -> new Jira(Ctx.cfg, long1).comments(STORY)); return 0; });
+        check("jira: the wait has a limit for the whole command: " + said[0], long1.pauses.equals(List.of(40L)) && said[0].contains("asks to wait 40 s. The tool waited 40 s and stops here (at most 60 s in one command)"));
+        Site hook = new Site(STORY);
+        hook.before = first(99, "GET", new Http.ApiException(429, "Too Many Requests", 10));
+        TestOutput.both(() -> { said[0] = fails(() -> new Jira(Ctx.cfg, hook).inHook().comments(STORY)); return 0; });
+        check("jira: a hook does not wait so long: " + said[0], hook.pauses.isEmpty() && said[0].contains("asks to wait 10 s") && said[0].contains("at most 5 s"));
+    }
+
+    private static int say(Jira jira, String text) {
+        jira.comment(STORY, text, false);
+        return 0;
+    }
+
+    private static void lostAnswers() {
+        for (int status : new int[] {0, 408, 502, 503, 504}) {
+            Site site = new Site(STORY);
+            site.after = first(1, "POST", new Http.ApiException(status, "no answer"));
+            TestOutput.both(() -> say(new Jira(Ctx.cfg, site), "*Hello*, see [the page|https://x.test/p]"));
+            check("jira: a comment that Jira has and whose answer was lost (" + status + ") is not sent again", site.said(STORY).size() == 1 && site.count("POST") == 1);
+            Site other = new Site(STORY);
+            other.before = first(1, "POST", new Http.ApiException(status, "no answer"));
+            other.say(STORY, "Hello", "Ann Lee");
+            TestOutput.both(() -> say(new Jira(Ctx.cfg, other), "Hello"));
+            check("jira: a comment that is not there (" + status + ") is sent once more, and the same words of another person are not taken for it", other.said(STORY).size() == 2 && other.count("POST") == 2);
+        }
+        Site old = new Site(STORY);
+        old.say(STORY, "Hello", "bot");
+        old.comments.get(STORY).get(0).put("created", "2020-01-01T10:00:00.000+0000");
+        old.before = first(1, "POST", new Http.ApiException(504, "no answer"));
+        TestOutput.both(() -> say(new Jira(Ctx.cfg, old), "Hello"));
+        check("jira: the same words of long ago are not taken for the comment", old.said(STORY).size() == 2);
+        Site site = new Site(STORY);
+        site.after = first(1, "POST", new Http.ApiException(504, "no answer"));
+        TestOutput.both(() -> new Jira(Ctx.cfg, site).forward(STORY, "In Progress").moved() ? 0 : 1);
+        check("jira: a move whose answer was lost is not made twice", site.count("POST") == 1 && site.status.get(STORY).equals("In Progress"));
+        Site down = new Site(STORY);
+        down.before = (method, path) -> new Http.ApiException(0, "cannot reach jira.test");
+        String said = fails(() -> say(new Jira(Ctx.cfg, down), "Hello"));
+        check("jira: when it cannot be read either, that is said, and nothing is sent again: " + said, said.contains("cannot be read whether it is there. cannot reach jira.test") && down.count("POST") == 1);
+        for (int status : new int[] {0, 503, 504}) {
+            Site create = new Site(STORY);
+            create.before = (method, path) -> new Http.ApiException(status, "no answer");
+            fails(() -> new Jira(Ctx.cfg, create).createSubtask(STORY, "x", "y"));
+            check("jira: a create without an answer (" + status + ") is not sent again", create.count("POST") == 1);
+        }
     }
 
     // A story with one started task.

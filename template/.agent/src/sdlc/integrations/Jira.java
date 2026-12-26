@@ -22,10 +22,26 @@ public final class Jira implements IssueTracker {
     // What a call to Jira answers. The self tests give their own in place of HTTP.
     public interface Transport {
         Object call(String method, String path, Object body);
+
+        default void pause(long seconds) {
+            try {
+                Thread.sleep(seconds * 1000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new Http.ApiException(0, "interrupted");
+            }
+        }
     }
+
+    // How long one command waits in all for a Jira that is busy; a hook has less, as it holds up the agent's turn and is ended after 30 s.
+    private static final int MOST_WAIT = 60, MOST_WAIT_IN_HOOK = 5;
+    // Tries without a Retry-After: after 1, 2 and 4 seconds.
+    private static final int SHORT_TRIES = 3;
 
     private final Config cfg;
     private final Transport transport;
+    private int mostWait = MOST_WAIT;
+    private long waited;
     private final String epic;
     private final String parentFields;
 
@@ -35,7 +51,7 @@ public final class Jira implements IssueTracker {
 
     public Jira(Config cfg, Transport transport) {
         this.cfg = cfg;
-        this.transport = transport;
+        this.transport = transport != null ? transport : (method, path, body) -> Http.json(method, cfg.serviceUrl("jira") + path, auth(), body);
         epic = cfg.str("jira.epicLinkField");
         parentFields = epic.isBlank() ? "parent" : "parent," + epic;
     }
@@ -46,8 +62,60 @@ public final class Jira implements IssueTracker {
         return "Bearer " + token;
     }
 
+    public Jira inHook() {
+        mostWait = MOST_WAIT_IN_HOOK;
+        return this;
+    }
+
+    // Waits for a Jira that is busy. 429: it did not take the call, so any call is sent again. 503: only a read, as a write may have been done.
     private Object call(String method, String path, Object body) {
-        return transport != null ? transport.call(method, path, body) : Http.json(method, cfg.serviceUrl("jira") + path, auth(), body);
+        boolean read = method.equals("GET") || path.contains("/search");
+        for (int tries = 0;; tries++) {
+            try {
+                return transport.call(method, path, body);
+            } catch (Http.ApiException e) {
+                if (e.status != 429 && !(e.status == 503 && read)) throw e;
+                boolean named = e.retryAfter >= 0;
+                long wait = named ? Math.max(1, e.retryAfter) : 1L << tries;
+                if (waited + wait > mostWait || !named && tries == SHORT_TRIES) {
+                    throw new Http.ApiException(e.status, "Jira is busy (" + e.status + ")" + (named ? " and asks to wait " + wait + " s" : "") + ". The tool waited " + waited + " s and stops here (at most "
+                            + mostWait + " s in one command). Run the same command again later. Jira said: " + e.getMessage(), e.retryAfter);
+                }
+                System.err.println("[sdlc] Jira is busy (" + e.status + "). Waiting " + wait + " s, then trying again.");
+                pause(wait);
+            }
+        }
+    }
+
+    private void pause(long seconds) {
+        transport.pause(seconds);
+        waited += seconds;
+    }
+
+    // A write that has no answer may have been done or not: a timeout, or an error of the server or of a proxy before it.
+    private static boolean lost(Http.ApiException e) {
+        return e.status == 0 || e.status == 408 || e.status >= 500;
+    }
+
+    // Sends a write. When its answer is lost, looks first whether Jira has it, and sends it once more only when it is not there.
+    private Object write(String path, Object body, String what, java.util.function.BooleanSupplier there) {
+        for (boolean again = false;; again = true) {
+            try {
+                return call("POST", path, body);
+            } catch (Http.ApiException e) {
+                if (!lost(e)) throw e;
+                boolean done;
+                try {
+                    pause(1); // a slow server may still be at it
+                    done = there.getAsBoolean();
+                } catch (Http.ApiException unread) {
+                    throw new Http.ApiException(e.status, "Jira gave no answer to " + what + ", and it cannot be read whether it is there. " + e.getMessage(), e.retryAfter);
+                }
+                if (done) return null;
+                if (again) throw e;
+                System.err.println("[sdlc] Jira gave no answer to " + what + ", and it is not there. Sending it once more.");
+            }
+        }
     }
 
     private Map<String, Object> issue(String key, String fields) {
@@ -144,8 +212,31 @@ public final class Jira implements IssueTracker {
         if (fromAgent && body.toUpperCase(Locale.ROOT).contains(Markers.APPROVAL_WORD)) {
             throw new UsageException("Refused: approvals are posted by a human in the Jira web page, never through this tool.");
         }
-        Map<String, Object> r = Json.obj(call("POST", "/rest/api/2/issue/" + Http.enc(key) + "/comment", Store.map("body", body)));
-        Store.log("atlassian", Store.map("action", "jira-comment", "key", key, "id", r.get("id")));
+        Object r = write("/rest/api/2/issue/" + Http.enc(key) + "/comment", Store.map("body", body), "the comment on " + key, () -> commented(key, body));
+        Store.log("atlassian", Store.map("action", "jira-comment", "key", key, "id", Json.str(r, "id")));
+    }
+
+    // Whether this account wrote these words in the last minutes. Without the right to read its own name, the words and the time decide.
+    private boolean commented(String key, String body) {
+        String me = "";
+        try {
+            me = accountId(Json.obj(call("GET", "/rest/api/2/myself", null)));
+        } catch (Http.ApiException e) {
+            if (e.status != 401 && e.status != 403) throw e;
+        }
+        for (Comment c : comments(key)) {
+            if ((me.isEmpty() || me.equals(c.authorId())) && IssueTracker.words(c.body()).equals(IssueTracker.words(body)) && recent(c.created())) return true;
+        }
+        return false;
+    }
+
+    private static boolean recent(String created) {
+        try {
+            java.time.Instant at = java.time.OffsetDateTime.parse(created.replaceFirst("([+-]\\d\\d)(\\d\\d)$", "$1:$2")).toInstant();
+            return at.isAfter(java.time.Instant.now().minus(java.time.Duration.ofMinutes(10)));
+        } catch (java.time.format.DateTimeParseException e) {
+            return true;
+        }
     }
 
     @Override
@@ -190,7 +281,7 @@ public final class Jira implements IssueTracker {
     private String move(String key, Place p, String target, List<Transition> offered) {
         for (Transition t : offered) {
             if (!target.equalsIgnoreCase(t.name()) && !target.equalsIgnoreCase(t.to())) continue;
-            call("POST", "/rest/api/2/issue/" + Http.enc(key) + "/transitions", Store.map("transition", Store.map("id", t.id())));
+            write("/rest/api/2/issue/" + Http.enc(key) + "/transitions", Store.map("transition", Store.map("id", t.id())), "the move of " + key + " to " + t.to(), () -> place(key).status().equalsIgnoreCase(t.to()));
             Store.log("atlassian", Store.map("action", "jira-transition", "key", key, "to", target));
             return "";
         }
@@ -392,7 +483,8 @@ public final class Jira implements IssueTracker {
 
     @Override
     public void link(String key, String url, String title) {
-        call("POST", "/rest/api/2/issue/" + Http.enc(key) + "/remotelink", Store.map("globalId", url, "object", Store.map("url", url, "title", title)));
+        // The same globalId takes the place of a link that is there, so it can be sent again without a look.
+        write("/rest/api/2/issue/" + Http.enc(key) + "/remotelink", Store.map("globalId", url, "object", Store.map("url", url, "title", title)), "the link on " + key, () -> false);
         Store.log("atlassian", Store.map("action", "jira-link", "key", key, "url", url));
     }
 }

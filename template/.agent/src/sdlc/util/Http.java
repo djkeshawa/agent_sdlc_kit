@@ -24,10 +24,29 @@ public final class Http {
     public static final class ApiException extends RuntimeException {
         private static final long serialVersionUID = 1L;
         public final int status;
+        /** The seconds a busy server asked to wait (Retry-After), or -1 when it named none. */
+        public final long retryAfter;
 
         public ApiException(int status, String m) {
+            this(status, m, -1);
+        }
+
+        public ApiException(int status, String m, long retryAfter) {
             super(m);
             this.status = status;
+            this.retryAfter = retryAfter;
+        }
+    }
+
+    /** Retry-After as seconds from now: it holds a number of seconds or a date. -1 when it holds neither. */
+    public static long retryAfter(String value, java.time.Instant now) {
+        String v = value == null ? "" : value.strip();
+        if (v.matches("[0-9]{1,9}")) return Long.parseLong(v);
+        try {
+            java.time.Instant at = java.time.ZonedDateTime.parse(v, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant();
+            return Math.max(0, Duration.between(now, at).toSeconds());
+        } catch (java.time.format.DateTimeParseException e) {
+            return -1;
         }
     }
 
@@ -132,7 +151,7 @@ public final class Http {
         if (s == 401) throw new ApiException(s, "401 Unauthorized at " + where + ": the token or user is wrong or expired, or a scoped token lacks this scope." + detail);
         if (s == 403) throw new ApiException(s, "403 Forbidden at " + where + ": the account lacks permission for this, or the site is restricted." + detail);
         if (s == 404) throw new ApiException(s, "404 Not Found at " + where + ": check the key/id and the base URL (Confluence Cloud ends in /wiki).");
-        if (s >= 300) throw new ApiException(s, s + " at " + where + ": " + abbreviate(r.body(), 500));
+        if (s >= 300) throw new ApiException(s, s + " at " + where + ": " + abbreviate(r.body(), 500), retryAfter(r.headers().firstValue("Retry-After").orElse(""), java.time.Instant.now()));
         return r.body();
     }
 

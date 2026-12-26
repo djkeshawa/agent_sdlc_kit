@@ -390,6 +390,10 @@ pass, the last failed CI round, and a time budget that is used up. When the work
 comment says that too. No command repeats a comment that is there, also not from another copy of the
 repository.
 
+**A slow Jira makes no doubles.** When Jira is busy, the tool waits as long as Jira asks (at most 60
+seconds in one command) and says so. When the answer to a comment or a move gets lost, it first looks
+whether Jira has it, and only then sends it once more.
+
 **No comment for each CI round.** A failed round that the agent may still fix is in `sdlc retro` and in
 the pull request, not in Jira. Jira hears once that CI is green and the pull request waits for a review.
 

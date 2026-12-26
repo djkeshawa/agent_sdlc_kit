@@ -256,7 +256,8 @@ public final class Main {
     }
 
     private static int workflow(String[] a, String c1, String stdin, Map<String, String> opt) throws IOException, InterruptedException {
-        Workflow w = new Workflow(new Jira(Ctx.cfg), new Confluence(Ctx.cfg), Console.TERMINAL);
+        Jira issues = new Jira(Ctx.cfg);
+        Workflow w = new Workflow(a[0].equals("hook") ? issues.inHook() : issues, new Confluence(Ctx.cfg), Console.TERMINAL);
         return switch (a[0]) {
             case "hook" -> Hooks.run(c1, stdin, HookFormat.of(opt.get("for")), w.sync);
             case "doctor" -> Setup.doctor(w.issues, w.wiki);
