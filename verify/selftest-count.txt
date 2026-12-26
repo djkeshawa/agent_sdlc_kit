@@ -240,4 +240,6 @@
 # A NUL character in a command or in the name of a file to read (HiddenCommandTests): 15 checks, 8426 here.
 # A credentials file given to an MCP tool (HiddenCommandTests): 20 checks, 8446 here.
 # Joined with the ticket check above: 8453 as root in the cloud container, where main alone counts 8337.
-8453
+# git checkout main as a switch, a function that switches, main of another repository, and the hint in the refusal: 20 checks, 8357 here.
+# Both joined: 8453 and 20.
+8473
