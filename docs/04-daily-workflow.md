@@ -368,11 +368,12 @@ the author's page or reasons, which may repeat the author's misreading. Then you
 example again, corrects what is wrong, with a test, and leaves the rest.
 
 **When to use it.** When the code is finished and committed. It takes about as long as the work
-itself, so it pays only where a careful agent still goes wrong: a ticket with five or more rules or
-special cases, rules that stand in other files, or a mistake that could do harm. With
-`workflow.enabled: false` the rules file says so, and the agent starts the check by itself in these
-cases and not in others. You can always ask for it. In the flow above, run it before the
-review: a correction after the reviewer's APPROVE needs a new review. It also runs in a project that
+itself, so it pays only where a careful agent still goes wrong: a ticket with many rules or special
+cases (about eight or more), rules that stand in other files, or a mistake that cannot be taken
+back, such as money paid or a message sent. With `workflow.enabled: false` the rules file says so,
+and the agent starts the check by itself in these cases and not in others. You can always ask for it.
+In the flow above, run it before the review: a correction after the reviewer's APPROVE needs a new
+review. It also runs in a project that
 uses nothing else of the workflow, with no Jira, story, task or page. There, set
 [`workflow.enabled: false`](03-configuration.md#workflow-on-or-off), or the guard refuses the
 corrections and the git hooks ask for an issue key in each branch name and commit. If the
@@ -418,11 +419,19 @@ its present wording it repaired 23 of 23 on one task and left 5 of 5 right chang
 before that it had repaired 29 of 30, and one run also made a right part wrong: it followed a decision
 that a newer one had replaced. So read the corrections like any other change.
 
-With `workflow.enabled: false` the agent decides by itself, by the three cases above. On Haiku 5.5 it
-started the check in 20 of 20 runs on four tickets with many rules and in 0 of 15 on three tiny ones.
-All 35 changes were right in the end, as were 35 without the check, so this shows when it runs and not
-that it helps: it found one real mistake in the 20. On the four larger tickets the median time went
-from 97, 99, 127 and 147 seconds to 119, 113, 169 and 126.
+With `workflow.enabled: false` the agent decides by itself, by the three cases above. This was tried
+on small practice tickets:
+
+| Check started | before the file named the cases | now |
+| --- | --- | --- |
+| Sonnet 5.6, four small tickets with three to six rules | 2 of 12 | 0 of 12 |
+| Sonnet 5.6, two tickets with many rules | 4 of 4 | 6 of 6 |
+| Haiku 5.5, three tickets with many rules | 0 of 15 | 9 of 9 |
+| Haiku 5.5, a bug report with few rules and one line about a document | 0 of 5 | 0 of 3 |
+
+All these changes were right in the end, with the check and without it. So this shows when the check
+runs, not that it makes more work right. On Haiku the three tickets took 98 to 148 seconds without the
+check and 185 to 212 with it.
 
 ## Useful commands
 
