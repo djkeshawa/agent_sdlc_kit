@@ -119,7 +119,7 @@ public final class Hooks {
     private static Decision decide(Guard guard, String tool, Map<String, Object> args) {
         Decision sub = guard.mcp.subagent(tool, args);
         if (sub != null) return sub;
-        if (guard.mcp.isExternal(tool)) return guard.mcp.check(tool);
+        if (guard.mcp.isExternal(tool)) return guard.mcp.check(tool).strictest(guard.mcp.files(args));
         Object command = args.get("command");
         if (command instanceof List<?> argv) command = ShellWords.join(argv.stream().map(String::valueOf).toList());
         if (command instanceof String cmd) {

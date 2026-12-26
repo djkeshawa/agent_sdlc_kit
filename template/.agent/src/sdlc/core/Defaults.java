@@ -140,6 +140,10 @@ public final class Defaults {
                 - .github/copilot-instructions.md
                 - .github/CODEOWNERS
                 - .github/workflows/**
+                - .github/actions/**
+                - .github/scripts/**
+                - .github/dependabot.yml
+                - .github/dependabot.yaml
                 - AGENTS.md
                 - CLAUDE.md
                 - .claude/**

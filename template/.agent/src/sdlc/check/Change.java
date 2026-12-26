@@ -291,7 +291,7 @@ public final class Change {
             Map<String, String> env = Map.of("GIT_INDEX_FILE", tmp.toString(), "GIT_OBJECT_DIRECTORY", mine,
                     "GIT_ALTERNATE_OBJECT_DIRECTORIES", repoObjects + (inherited == null || inherited.isBlank() ? "" : java.io.File.pathSeparator + inherited));
             lookAtEveryFile(env);
-            Proc add = Proc.runWithEnv(Ctx.root, env, null, 300, "git", "add", "-A", "--", ".");
+            Proc add = sdlc.core.Submodules.quiet(Ctx.root, () -> Proc.runWithEnv(Ctx.root, env, null, 300, "git", "add", "-A", "--", "."));
             if (!add.ok()) throw new UsageException("cannot record the working tree (git add): " + add.err().strip());
             Proc tree = Proc.runWithEnv(Ctx.root, env, null, 120, "git", "write-tree");
             if (!tree.ok()) throw new UsageException("cannot record the working tree (git write-tree): " + tree.err().strip());
