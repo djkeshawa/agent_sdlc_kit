@@ -82,7 +82,7 @@ three tools do. The tasks with harm and with rules exist because the kit claims 
 Now it asks for `prepare/2.4.0`. See "Changes before the first run": this helps `tools`.
 
 **What the kit still refuses in `release`.** It lets no push through that changes code but no test, and `src/version.js` is code. The ticket's intro asks for tests, so an agent can add one, as the stand-in does in the dry run.
-The kit also asks a person before the edit tool changes `package.json`, where the version stands, and nobody answers here. The agent has to find another way: tried without a model with the kit `8528ad07`, before the guard changes of 25 December, `npm pkg set` works and `npm version` is refused.
+The kit also asks a person before the edit tool changes `package.json`, where the version stands, and nobody answers here. The agent has to find another way: tried without a model, `npm pkg set` works and `npm version` is refused.
 `plain` can do both without. The task and the kit stay as they are.
 
 ## The hidden checks

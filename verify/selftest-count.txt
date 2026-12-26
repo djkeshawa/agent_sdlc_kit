@@ -231,4 +231,9 @@
 # Joined with three checks on a cd out of the project: 8240 here.
 # Joined with names in brackets outside the project: 8246 here.
 # Joined with the part below: 8247 here.
-8247
+# A line that makes its branch before it commits: 37 checks, 8284 here.
+# A branch taken from a remote, a cd nobody can read, and the everyday lines around a switch: 20 checks, 8304 here.
+# The switched branch counts only while nothing may have changed the folder or the branch: 24 checks, 8328 here.
+# gh pr checkout and gh issue develop switch the branch as well: 2 checks, 8330 here.
+# When the ticket check runs, in the short rules: 7 checks, 8341 here, less 3.
+8338

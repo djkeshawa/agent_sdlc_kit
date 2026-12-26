@@ -59,6 +59,8 @@ public final class Guard {
         return scratch.keep(folder);
     }
 
+    LineBranch line = new LineBranch();
+
     String branch() {
         if (branch == null) branch = repo.branch();
         return branch;
