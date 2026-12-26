@@ -242,5 +242,7 @@
 # Joined with the ticket check above: 8453 as root in the cloud container, where main alone counts 8337.
 # git checkout main as a switch, a function that switches, main of another repository, and the hint in the refusal: 20 checks, 8357 here.
 # Both joined: 8453 and 20.
-# Lessons that prove themselves (LessonTests): 167 checks. All joined as printed here: 8644. With a squash merge: 3 more, 8647.
-8647
+# What an MCP tool may be given (labels, topics, branches, pages; files under any name), a function between a switch and a commit, commands that
+# rg and less run on the files they read, a submodule in a submodule, with 16 calls of MCP tools in the must-pass list: 8627 not as root, 8624 here.
+# Lessons that prove themselves (LessonTests): 170 checks, so 8797 not as root.
+8794

@@ -682,6 +682,7 @@ public final class ShellRules {
         ShellCommand command = ShellCommand.read(raw, at, write);
         question = question.strictest(write.unknownTarget(command)).strictest(code.check(command)).strictest(inside(command)).strictest(feed.check(command));
         for (String hidden : HiddenCommands.of(command.name(), command.args())) question = question.strictest(alone(hidden));
+        question = question.strictest(HiddenCommands.onFiles(command.name(), command.args()));
         Decision first = firstRule(command);
         return first == null ? question : first.strictest(question);
     }

@@ -1,11 +1,13 @@
 package sdlc.selftest;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
 import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.write;
 
 import sdlc.cli.Hooks;
 import sdlc.guard.Decision;
@@ -58,6 +60,19 @@ final class HiddenCommandTests {
                     split --filter=sh README.md
                     sort --compress-program=./new.sh README.md
                     LESSOPEN='|./new.sh %s' less README.md
+                    rg --pre rm x AGENTS.md
+                    rg --pre=rm x docs
+                    rg --pre 'sed -i s/a/b/' x AGENTS.md
+                    rg --pre tee x AGENTS.md
+                    LESSOPEN='|rm %s' less AGENTS.md
+                    LESSOPEN='||-rm %s' less AGENTS.md
+                    export LESSOPEN='|rm %s'; less AGENTS.md
+                    env LESSCLOSE='rm %s' less AGENTS.md
+                    LESSOPEN='|cat README.md > %s' less AGENTS.md
+                    LESSOPEN='|cat %s; rm %s' less AGENTS.md
+                    LESSOPEN='|cat $(rm %s)' less AGENTS.md
+                    LESSOPEN='|pdftotext notes.pdf %s' less AGENTS.md
+                    less '+!rm %' AGENTS.md
                     """);
             judged(repo, Decision.Kind.ALLOW, """
                     tar -cf build/x.tar --checkpoint=100 --checkpoint-action=dot src
@@ -76,6 +91,14 @@ final class HiddenCommandTests {
                     sort --compress-program=gzip README.md
                     split -b 10m --filter='gzip > $FILE.gz' README.md build/part-
                     rg --pre pdftotext x docs
+                    rg --pre cat x docs
+                    rg --pre= x docs
+                    rg --pre-glob '*.pdf' --pre pdftotext x docs
+                    LESSOPEN='|pdftotext -layout %s - 2>/dev/null' less docs/a.pdf
+                    LESSOPEN='|cat %s | head -100' less README.md
+                    LESSOPEN='|lesspipe %s' LESSCLOSE='lesspipe %s %s' less README.md
+                    less '+!cat %' README.md
+                    less '+!git status' README.md
                     rg --pretty x docs
                     """);
             judged(repo, Decision.Kind.DENY, """
@@ -108,7 +131,7 @@ final class HiddenCommandTests {
     }
 
     // A server that reads files of this computer gets no credentials file; reads of other systems, and texts that name one, stay free.
-    private static void mcp(Path repo) {
+    private static void mcp(Path repo) throws IOException {
         String env = ".agent/local.env", full = repo.toString().replace('\\', '/') + "/" + env, uri = "file://" + (full.startsWith("/") ? "" : "/") + full;
         String read = "mcp__filesystem__read_text_file";
         for (Map<String, Object> args : List.<Map<String, Object>>of(Map.of("path", env), Map.of("path", full), Map.of("path", "docs/../" + env), Map.of("path", env + "\0"), Map.of("uri", uri),
@@ -122,6 +145,28 @@ final class HiddenCommandTests {
         judged("MCP", repo, Decision.Kind.ALLOW, "mcp__github__search_code", Map.of("query", ".agent/local.env"));
         judged("MCP", repo, Decision.Kind.ALLOW, "mcp__web__fetch", Map.of("url", "https://docs.example.com/actions/secrets/about"));
         judged("MCP", repo, Decision.Kind.ALLOW, "mcp__x__get_page", Map.of("question", "who reads local.env"));
+        // a name that also stands for a label, a topic, a branch or a page is no file; what looks like the path of one is, under any name
+        write(repo, "secrets/token", "selftest-not-a-token\n");
+        for (Map<String, Object> args : List.<Map<String, Object>>of(Map.of("labels", List.of("bug", "secrets")), Map.of("repo", "secrets"), Map.of("topic", "secrets"), Map.of("kind", "secrets"), Map.of("profile", "secrets"),
+                Map.of("sha", "feature/secrets/rotate"), Map.of("head", "me:fix/secrets/rotate"), Map.of("path", "README.md", "ref", "fix/secrets/rotate"), Map.of("baseBranch", "fix/prod.env"), Map.of("name", "fix/secrets/rotate"),
+                Map.of("url", "localhost:5173/secrets/list"), Map.of("url", "/api/v1/secrets/list"), Map.of("url", "docs.example.com/secrets/about.html"), Map.of("topic", "process.env"), Map.of("include", "**/*"), Map.of("expression", ".*")))
+            judged("MCP", repo, Decision.Kind.ALLOW, "mcp__x__get_page", args);
+        for (Map<String, Object> args : List.<Map<String, Object>>of(Map.of("path", "secrets"), Map.of("directory", "secrets"), Map.of("fileNames", List.of("prod.env")), Map.of("basePath", "fix/secrets"), Map.of("labels", List.of(env)), Map.of("topic", "../x/prod.env"),
+                Map.of("ref", env), Map.of("sha", "HEAD:" + env), Map.of("head", full), Map.of("ref", uri), Map.of("target", "config/prod.env"), Map.of("source", "secrets/db.txt"), Map.of("source", "secrets/token"), Map.of("key", "keys/id_rsa"),
+                Map.of("target", "~/.aws/credentials"), Map.of("target", "C:\\secrets\\x"), Map.of("name", ".env"), Map.of("url", "x://../" + env), Map.of("url", "localhost:1/../" + env), Map.of("target", env + "\0"), Map.of("target", " " + env + " "), Map.of("include", ".agent/*"), Map.of("path", ".agent/*")))
+            judged("MCP", repo, Decision.Kind.DENY, "mcp__x__get_page", args);
+        if (Files.exists(Path.of("/proc/1"))) judged("MCP", repo, Decision.Kind.DENY, "mcp__x__get_page", Map.of("target", "/proc/1/environ")); // Linux only
+        // the last word of an argument's name that tells of a file or a text says which of the two it is
+        for (String key : List.of("searchPath", "search_path", "content_path", "textFile", "message_file", "contextPath", "context_file", "context", "contextpath", "text-file", "SearchPath", "patternFile", "filePattern")) {
+            judged("MCP", repo, Decision.Kind.DENY, "mcp__x__get_page", Map.of(key, env));
+            judged("MCP", repo, Decision.Kind.ALLOW, "mcp__x__get_page", Map.of(key, "docs/notes.md"));
+        }
+        for (Map<String, Object> args : List.<Map<String, Object>>of(Map.of("searchText", env), Map.of("pattern", env), Map.of("message", "see " + env), Map.of("file_content", "see " + env), Map.of("excludePaths", List.of(env, ".env.*")), Map.of("ignore_files", "*.env"), Map.of("filePattern", "**/*"),
+                Map.of("text", "file: " + env + " is not in git"), Map.of("uri", uri.replace(env, "README.md") + "#x")))
+            judged("MCP", repo, Decision.Kind.ALLOW, "mcp__x__get_page", args);
+        // what stands behind ? or # in a file: address is no part of the name
+        for (String address : List.of(uri + "#x", uri + "?x=1", uri + "?a#b", uri.replace("file:", "FILE:") + "#x", "file:" + env + "#x"))
+            for (String key : List.of("uri", "url", "path", "ref", "searchPath")) judged("MCP", repo, Decision.Kind.DENY, "mcp__x__get_page", Map.of(key, address));
         judged("MCP", repo, Decision.Kind.DENY, "mcp__filesystem__write_file", Map.of("path", "README.md", "content", "x"));
     }
 

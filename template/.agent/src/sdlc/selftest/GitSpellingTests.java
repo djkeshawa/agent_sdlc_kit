@@ -153,11 +153,15 @@ final class GitSpellingTests {
             TestRepo.git(repo, "switch", "-q", "-c", "feature/PAY-202-line");
             each("on a feature branch, a line that goes to main", List.of("git switch main && git commit -m x", "git switch -q main && git merge feature/PAY-202-line", "git switch -t origin/develop && git commit -m x",
                     "git switch main && HUSKY=1 git commit -m x", "git switch main && command git commit -m x", "git switch main && A=1 git revert --no-edit HEAD",
-                    "git checkout main && git commit -m x", "git checkout -q main && git add -A && git commit -m x", "git checkout develop 2>/dev/null && git merge feature/PAY-202-line", "git checkout release/1 && git commit -m x"), repo, Decision.Kind.DENY);
+                    "git checkout main && git commit -m x", "git checkout -q main && git add -A && git commit -m x", "git checkout develop 2>/dev/null && git merge feature/PAY-202-line", "git checkout release/1 && git commit -m x",
+                    // a function called in between does not hide the switch, whatever it does
+                    "check() { npm test; }; git switch main && check && git merge feature/PAY-202-line && git push", "check() { npm test; }; git switch main && check && git commit -m x", "function check { npm test; }; git checkout main && time check && git commit -m x",
+                    "check() { npm test; }; git switch -c feature/PAY-203-y && check && git switch main && check && git commit -m x"), repo, Decision.Kind.DENY);
             // git checkout x takes the file where there is one, and another repository has branches of its own
             String elsewhere = other.toString().replace('\\', '/'); // a shell reads the \ of a Windows path as a quote
             write(repo, "release/notes.md", "x\n");
             each("on a feature branch, a line that stays there", List.of("git checkout release/notes.md && git commit -m x", "git checkout main -- docs/readme.txt && git commit -m x", "git checkout main && git pull && git checkout -b feature/PAY-203-y && git commit -m x",
+                    "check() { npm test; }; check && git commit -m x", "check() { npm test; }; git switch main && check && git switch -c feature/PAY-203-y && git commit -m x",
                     "git checkout notes && git commit -m x", "cd " + elsewhere + " && git checkout main && git commit -m x", "mkdir -p /tmp/t && cd /tmp/t && git init -q && git checkout -q -b main && git add -A && git commit -qm x"), repo, Decision.Kind.ALLOW);
             TestRepo.git(repo, "worktree", "add", "-q", "--detach", other + "/tree");
             each("on a feature branch, a second work tree that goes to main", List.of("cd " + elsewhere + "/tree && git switch main && git commit -m x"), repo, Decision.Kind.DENY);
