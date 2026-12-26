@@ -116,7 +116,7 @@ But look first at a set-up that ran out of time: if the network hung, that was n
 | haiku (optional) | 100 | 140 | 3 h | 30 million | under $ 2 |
 
 **These are guesses, and may be wrong by three times in either direction.** `light` is a fifth of `main`. Tokens and minutes come from our transfer study, which used another model and smaller tasks;
-the set-up has no earlier figure at all. The pilot of `plain` took 22 minutes, as guessed, and cost $ 3.55 instead of $ 2. The frameworks have been measured only on `playlist`.
+the set-up has no earlier figure at all. The pilot of `plain` took 22 minutes, as guessed, and cost $ 3.55 instead of $ 2. What `light` really took stands in [RESULTS.md](RESULTS.md).
 
 **Measured in the smoke stage**, on the easiest task, `playlist`:
 

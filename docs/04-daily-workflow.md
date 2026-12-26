@@ -440,8 +440,8 @@ check and 185 to 212 with it.
 
 **Beside a plain agent and four frameworks** ([60 runs](experiments/final-comparison/RESULTS.md), Sonnet 5.6, ten small
 tickets, one run each): plain Claude Code was right in 10 of 10, the kit with `workflow.enabled: false` in 9 of 10. The kit
-took 2.3 times the time and 2.6 times the money of plain, and nearly all of that was this check. The agent ran it in 8 of
-14 sessions, by the three cases above, and it found one real fault. So even in those cases it mostly finds nothing on a small
+took 2.3 times the time and 2.5 times the money of plain (medians). About four fifths of the extra time and two thirds of
+the extra money came after this check started. The agent ran it in 8 of 14 sessions, by the three cases above, and it found one real fault. So even in those cases it mostly finds nothing on a small
 ticket: it is worth its price where a mistake would be expensive.
 
 ## Useful commands
