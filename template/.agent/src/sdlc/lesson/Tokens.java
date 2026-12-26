@@ -40,6 +40,13 @@ final class Tokens {
         return ext.equals("sql") ? Style.SQL : Style.TEXT;
     }
 
+    // Paths to try a check on for a glob: the glob itself, or one of each style where it names no kind of file (src/main/**).
+    static List<String> samples(String glob) {
+        String name = glob.substring(glob.lastIndexOf('/') + 1), end = name.substring(name.lastIndexOf('.') + 1);
+        boolean kind = style(glob) != Style.TEXT || name.contains(".") && !end.endsWith("*");
+        return kind ? List.of(glob) : List.of("x.java", "x.ts", "x.yml", "x.xml", "x.sql", "x.txt");
+    }
+
     private final String s;
     private final Style style;
     private final boolean pattern;

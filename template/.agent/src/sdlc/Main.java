@@ -59,12 +59,10 @@ public final class Main {
             check --stop-hook                    report blocking findings once to an agent at Stop
 
             Turn a corrected mistake into a check
-            lesson learn [<fix commit>]          read checks off a fix; without a commit: your open edits, else the last commit
-              --find CODE                       prove a check of your own on the code before and after the fix ("..." and $X stand for anything)
-              --without CODE                    the code that, in the same file, makes it right
-              --except GLOBS                    files where that code is right, such as the one helper that does it well
-              --test FILE                       prove the lesson by a test of the fix, in place of --find
-              --files GLOBS --say TEXT --many   where it counts | keep it, with what to do instead | keep it though many places match
+            lesson learn [<fix commit>] --find CODE  prove that a check finds a mistake before its fix and not after; without a commit: your open edits, else the last commit
+              --without CODE                    the code that makes it right where it is there too
+              --files GLOBS --except GLOBS      where it counts | files where that code is right, such as the one helper that does it well
+              --say TEXT --many                 keep it, with what to do instead | keep it though many places match
             lesson list                          the proven lessons, and where each mistake still is
 
             Verify an agreed plan
@@ -238,7 +236,11 @@ public final class Main {
         Map<String, String> opt = Options.parse(a);
         sdlc.core.AgentRun.check(a);
         return switch (c0) {
-            case "check" -> sdlc.lesson.Reminder.check(opt, sdlc.check.Check.run(opt));
+            case "check" -> {
+                int result = sdlc.check.Check.run(opt);
+                sdlc.lesson.Reminder.check(opt);
+                yield result;
+            }
             case "lesson" -> sdlc.lesson.LessonCli.run(a, opt);
             case "mandate" -> sdlc.mandate.MandateCli.run(a, opt);
             case "git-hook" -> GitHooks.run(c1, Arrays.copyOfRange(a, 2, a.length), stdin);

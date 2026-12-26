@@ -18,7 +18,7 @@ import sdlc.util.Proc;
 // the change, finds less of it after, and finds none in what the change wrote.
 final class Fix {
     static final int MAX_FILES = 400, MAX_CHARS = 1 << 20;
-    private static final int SHORT = 12, LONG = 40;
+    private static final int SHORT = 12;
 
     record Place(String path, Hit hit) {}
 
@@ -45,7 +45,12 @@ final class Fix {
     }
 
     private static void put(Map<String, String> texts, String path, String text) {
-        if (text != null && text.length() <= MAX_CHARS && text.indexOf('\0') < 0) texts.put(path, text);
+        if (usable(text) != null) texts.put(path, text);
+    }
+
+    // null for what is no text, or a very large one.
+    static String usable(String text) {
+        return text != null && text.length() <= MAX_CHARS && text.indexOf('\0') < 0 ? text : null;
     }
 
     // ref empty: what is not committed, else the last commit.
@@ -85,8 +90,8 @@ final class Fix {
         return places.stream().filter(p -> !left.remove(p.hit.code())).toList();
     }
 
-    List<ChangeHunk.Hunk> hunks(int context) {
-        Proc diff = Proc.run(Ctx.root, "git", "-c", "core.quotePath=false", "-c", "diff.algorithm=myers", "diff", "--unified=" + context, "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv",
+    private List<ChangeHunk.Hunk> hunks() {
+        Proc diff = Proc.run(Ctx.root, "git", "-c", "core.quotePath=false", "-c", "diff.algorithm=myers", "diff", "--unified=3", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv",
                 "--no-renames", "--ignore-submodules=all", "--src-prefix=a/", "--dst-prefix=b/", change.base, change.head);
         if (!diff.ok()) throw new UsageException("git diff failed: " + diff.err().strip());
         return ChangeHunk.parse(diff.out()).hunks();
@@ -94,7 +99,7 @@ final class Fix {
 
     // The few lines of the fix that show the mistake and its correction by themselves: the check finds it in the - side and not in the + side.
     List<String> lines(Lesson lesson, Proof proof) {
-        List<ChangeHunk.Hunk> hunks = hunks(3);
+        List<ChangeHunk.Hunk> hunks = hunks();
         for (Place p : proof.gone) for (ChangeHunk.Hunk h : hunks) {
             if (!h.path().equals(p.path) || p.hit.line() < h.oldStart() || p.hit.lastLine() >= h.oldStart() + h.oldCount()) continue;
             int from = at(h, p.hit.line()), to = at(h, p.hit.lastLine()) + 1;
@@ -102,9 +107,9 @@ final class Fix {
             while (from > 0 && all.get(from - 1).charAt(0) != ' ') from--;
             while (to < all.size() && all.get(to).charAt(0) != ' ') to++;
             if (to - from <= SHORT && shows(lesson, p.path, all.subList(from, to))) return dedent(all.subList(from, to));
-            if (all.size() <= LONG && shows(lesson, p.path, all)) return dedent(all);
+            if (all.size() <= Lesson.LINES && shows(lesson, p.path, all)) return dedent(all);
             int first = at(h, p.hit.line()), last = at(h, p.hit.lastLine()) + 1;
-            for (int more = 0; more < LONG; more++) {
+            for (int more = 0; more < Lesson.LINES; more++) {
                 List<String> part = all.subList(Math.max(0, first - more / 2), Math.min(all.size(), last + more));
                 if (shows(lesson, p.path, part) && part.stream().anyMatch(l -> l.charAt(0) == '+')) return dedent(part);
             }
@@ -119,7 +124,8 @@ final class Fix {
     }
 
     private static boolean shows(Lesson l, String path, List<String> lines) {
-        return new Lesson(l.say(), l.files(), l.except(), l.find(), l.without(), l.test(), l.fix(), lines).finder().shownByItsLines(path);
+        Lesson with = l.with(lines);
+        return with.linesFit() && with.finder().shownByItsLines(path);
     }
 
     private static List<String> dedent(List<String> lines) {

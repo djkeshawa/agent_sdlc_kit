@@ -386,24 +386,6 @@ public final class Check {
         return out;
     }
 
-    // Whether a test file of a change proves a lesson: the names of its tests that fail before the change and pass after it, in each of the runs; with
-    // none, why: what its first test did, or that no runner here runs it.
-    public record TestProof(List<String> tests, String why) {}
-
-    public static TestProof testProof(Change change, String test, int runs, int timeoutSeconds) {
-        Witness.Result w = Witness.run(change, proofRunners.equals("stand-in") ? List.of(new SelfTestRunner()) : Runners.withJest(), runs, timeoutSeconds, Witness.Limits.NONE);
-        List<Verdict> of = w.verdicts().stream().filter(v -> v.file().equals(test)).toList();
-        List<String> names = of.stream().filter(v -> FAIL_BEFORE.contains(v.kind())).map(v -> v.name().isBlank() ? test : v.name()).toList();
-        if (!names.isEmpty()) return new TestProof(names, "");
-        if (of.isEmpty()) return new TestProof(names, "nothing here can run it: the kit runs the tests of Maven, Gradle, Jest and Vitest");
-        Verdict first = of.get(0);
-        return new TestProof(names, (first.name().isBlank() ? "" : first.name() + ": ") + switch (first.kind()) {
-            case PASSES_ON_BOTH, EXISTING_PASSES_ON_BOTH -> "it passes before the fix too, so it does not notice the mistake";
-            case FAILS_AFTER, OLD_FAILS_AFTER -> "it fails after the fix";
-            default -> first.bare();
-        });
-    }
-
     public static void order(int how) {
         SelfTestRunner.order = how;
     }
