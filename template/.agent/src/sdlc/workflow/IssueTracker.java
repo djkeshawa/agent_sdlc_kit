@@ -12,7 +12,7 @@ public interface IssueTracker {
     // parent: the issue it is under, blank when the tracker did not say.
     record Issue(String key, String summary, String status, String type, String parent) {}
 
-    record Transition(String id, String name, String to) {}
+    record Transition(String id, String name, String to, String toId) {}
 
     // What a move forward came to. note: for a person, why the issue was not moved although the work is further; else empty.
     // where: the status it was left in (and the wanted one it cannot reach), so that a note is new only when that changes.
@@ -48,8 +48,8 @@ public interface IssueTracker {
     // Moves an issue as asked; a UsageException says why it was not.
     void transition(String key, String status, boolean fromAgent);
 
-    // Moves an issue on to target, unless it is there or further, or in a status that the kit did not set.
-    Move forward(String key, String target);
+    // Moves an issue on to target, unless it is there or further, or a person put it elsewhere. start: the work on it starts now.
+    Move forward(String key, String target, boolean start);
 
     // Every child of an issue. A read that cannot get all of them throws: nothing is decided on a part.
     List<Issue> children(String parent);

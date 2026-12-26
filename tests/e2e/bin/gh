@@ -139,8 +139,10 @@ if args[:2] == ["pr", "create"]:
     print(pr["url"])
     sys.exit(0)
 if args[:2] == ["pr", "view"]:
-    number = args[2] if len(args) > 2 and not args[2].startswith("-") else ""
-    pr = call("GET", "/__gh/pr?" + ("number=" + urllib.parse.quote(number) if number else "branch=" + branch))
+    which = args[2] if len(args) > 2 and not args[2].startswith("-") else ""
+    number = which if which.isdigit() else ""
+    branch = branch if number else which or branch
+    pr = call("GET", "/__gh/pr?" + ("number=" + number if number else "branch=" + urllib.parse.quote(branch)))
     if number and not pr:
         fail("GraphQL: Could not resolve to a PullRequest with the number of %s. (repository.pullRequest)" % number)
     if not pr:

@@ -346,7 +346,7 @@ final class ChildrenTests {
                 && Work.tasks(Work.state("PROJ-243")).keySet().equals(java.util.Set.of("PROJ-101", "PROJ-102")));
     }
 
-    // Jira refused the create (400, 403): it made nothing, so the rerun creates without --create-anyway. A 429 may still have made it.
+    // Jira refused the create (400, 403): it made nothing, so the rerun creates without --create-anyway. The same for a 429: Jira refused every try. A 408 may still have made it.
     private static void refusedCreate() throws IOException {
         start();
         lld("PROJ-244", 1);
@@ -361,8 +361,16 @@ final class ChildrenTests {
         tracker.createFails = summary -> new Http.ApiException(429, "429 at issue: Too Many Requests");
         check("refused: a create Jira answers with 429 stops the run", failsRemote(() -> w.tasks.create("PROJ-245")));
         tracker.createFails = summary -> null;
-        check("refused: a 429 keeps the mark, and the rerun asks to check Jira", Json.map(Work.state("PROJ-245").get("creating")).containsKey("T1")
-                && w.tasks.create("PROJ-245") == 1 && tracker.created.isEmpty());
+        check("refused: a 429 leaves no mark, and the same command run again goes on", !Json.map(Work.state("PROJ-245").get("creating")).containsKey("T1")
+                && w.tasks.create("PROJ-245") == 0 && tracker.created.size() == 1);
+        start();
+        lld("PROJ-249", 1);
+        tracker.childrenRead = l -> List.of();
+        tracker.createFails = summary -> new Http.ApiException(408, "408 at issue: Request Timeout");
+        check("refused: a create Jira answers with 408 stops the run", failsRemote(() -> w.tasks.create("PROJ-249")));
+        tracker.createFails = summary -> null;
+        check("refused: a 408 keeps the mark, and the rerun asks to check Jira", Json.map(Work.state("PROJ-249").get("creating")).containsKey("T1")
+                && w.tasks.create("PROJ-249") == 1 && tracker.created.isEmpty());
     }
 
     // The search lagged at the read after creating, so two workspaces kept different keys. A later run prints the same conflict in both,

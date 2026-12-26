@@ -23,6 +23,7 @@ public final class Defaults {
                 inProgress: In Progress
                 inReview: In Review
                 done: Done
+                ready: []
               agentMayClose: false
             confluence:
               url: ""

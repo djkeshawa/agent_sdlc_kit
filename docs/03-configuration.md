@@ -141,6 +141,7 @@ a person may have edited, or an older kit made. To clear that list:
 | `jira.issueTypes.story` | `Story` | issue type `stories create <EPIC>` creates per component of a solution design |
 | `jira.epicLinkField` | `""` | Data Center only: the epic link custom field, to find a story's epic |
 | `jira.statuses.inProgress` / `inReview` / `done` | `In Progress` / `In Review` / `Done` | exact status names of your workflow |
+| `jira.statuses.ready` | `[]` | more statuses from which `task start` may move an issue, beside the one it was created with and the usual ones ([docs/04](04-daily-workflow.md#what-jira-shows)) |
 | `jira.agentMayClose` | `false` | `true` lets `sync` move tickets to Done after the merge |
 
 ## Confluence

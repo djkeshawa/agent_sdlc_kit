@@ -51,6 +51,9 @@ final class JiraFlowTests {
             Ctx.cfg = Config.parse(RULES.formatted("cloud"));
             longHistory();
             names();
+            buttonNames();
+            twoSteps();
+            languages();
             noWay();
             told();
             oneFails();
@@ -64,7 +67,10 @@ final class JiraFlowTests {
 
     // Jira as far as the kit uses it: statuses with their category, the history of each issue, transitions and comments.
     static final class Site implements Jira.Transport {
-        final Map<String, String> status = new LinkedHashMap<>();
+        // Every status by its name in the history; Jira may show another one (shownAs: renamed, or in the reader's language).
+        final Map<String, String> status = new LinkedHashMap<>(), shownAs = new LinkedHashMap<>(), buttons = new LinkedHashMap<>();
+        final List<String> known = new ArrayList<>(List.of("To Do", "In Progress", "In Review", "Done"));
+        boolean ids = true, marks = true, noHistory;
         final Map<String, List<Map<String, Object>>> history = new LinkedHashMap<>();
         final Map<String, List<Map<String, Object>>> comments = new LinkedHashMap<>();
         final List<String> links = new ArrayList<>(), calls = new ArrayList<>();
@@ -73,7 +79,8 @@ final class JiraFlowTests {
         // Before the call is done: throws for one that Jira refused. After it: throws for one that Jira did and whose answer is lost.
         BiFunction<String, String, RuntimeException> before = (method, path) -> null, after = (method, path) -> null;
         final List<Long> pauses = new ArrayList<>();
-        private int ids = 1000;
+        java.util.function.Function<Object, RuntimeException> beforeBody = body -> null;
+        private int last = 1000;
 
         public void pause(long seconds) {
             pauses.add(seconds);
@@ -83,9 +90,24 @@ final class JiraFlowTests {
             for (String key : keys) status.put(key, "To Do");
         }
 
+        String id(String name) {
+            if (!known.contains(name)) known.add(name);
+            return String.valueOf(10 + known.indexOf(name));
+        }
+
+        String shown(String name) {
+            return shownAs.getOrDefault(name, name);
+        }
+
         void set(String key, String to, String who) {
-            Map<String, Object> h = Store.map("id", String.valueOf(++ids), "author", Store.map("displayName", who, "accountId", who),
+            set(key, to, who, null);
+        }
+
+        private void set(String key, String to, String who, Object mark) {
+            Map<String, Object> h = Store.map("id", String.valueOf(++last), "author", Store.map("displayName", who, "accountId", who),
                     "items", new ArrayList<>(List.of(Store.map("field", "status", "fromString", status.get(key), "toString", to))));
+            if (ids) Json.obj(Json.list(h.get("items")).get(0)).putAll(Map.of("from", id(status.get(key)), "to", id(to)));
+            if (marks && mark != null) h.put("historyMetadata", mark);
             history.computeIfAbsent(key, k -> new ArrayList<>()).add(h);
             status.put(key, to);
         }
@@ -100,7 +122,7 @@ final class JiraFlowTests {
 
         void say(String key, String body, String who) {
             String now = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSZ"));
-            comments.computeIfAbsent(key, k -> new ArrayList<>()).add(Store.map("id", String.valueOf(++ids), "body", body,
+            comments.computeIfAbsent(key, k -> new ArrayList<>()).add(Store.map("id", String.valueOf(++last), "body", body,
                     "author", Store.map("displayName", who, "accountId", who), "created", now, "updated", now));
         }
 
@@ -111,6 +133,7 @@ final class JiraFlowTests {
         public Object call(String method, String path, Object body) {
             calls.add(method + " " + path);
             RuntimeException refused = before.apply(method, path);
+            if (refused == null && body != null) refused = beforeBody.apply(body);
             if (refused != null) throw refused;
             Object answer = answer(method, path, body);
             RuntimeException lost = after.apply(method, path);
@@ -120,6 +143,11 @@ final class JiraFlowTests {
 
         private Object answer(String method, String path, Object body) {
             if (path.equals("/rest/api/2/myself")) return Store.map("accountId", "bot");
+            if (path.equals("/rest/api/2/project/PROJ/statuses")) {
+                List<Object> all = new ArrayList<>();
+                for (String name : known) all.add(Store.map("id", ids ? id(name) : "", "name", shown(name)));
+                return ids ? new ArrayList<>(List.of(Store.map("name", "Story", "statuses", all))) : new ArrayList<>();
+            }
             String[] parts = path.replaceFirst("\\?.*", "").substring("/rest/api/2/issue/".length()).split("/");
             String key = parts[0], sub = parts.length > 1 ? parts[1] : "";
             if (!status.containsKey(key)) throw new Http.ApiException(404, "404 Not Found");
@@ -130,11 +158,12 @@ final class JiraFlowTests {
             }
             if (sub.equals("transitions") && method.equals("GET")) {
                 List<Object> out = new ArrayList<>();
-                for (int i = 0; i < offered.size(); i++) out.add(Store.map("id", String.valueOf(i), "name", "Go to " + offered.get(i), "to", Store.map("name", offered.get(i))));
+                for (int i = 0; i < offered.size(); i++) out.add(Store.map("id", String.valueOf(i), "name", buttons.getOrDefault(offered.get(i), "Go to " + offered.get(i)),
+                        "to", ids ? Store.map("name", shown(offered.get(i)), "id", id(offered.get(i))) : Store.map("name", offered.get(i))));
                 return Store.map("transitions", out);
             }
             if (sub.equals("transitions")) {
-                set(key, offered.get(Integer.parseInt(Json.str(body, "transition.id"))), "bot");
+                set(key, offered.get(Integer.parseInt(Json.str(body, "transition.id"))), "bot", Json.at(body, "historyMetadata"));
                 return null;
             }
             if (sub.equals("comment") && method.equals("GET")) {
@@ -151,8 +180,11 @@ final class JiraFlowTests {
             }
             List<Map<String, Object>> part = new ArrayList<>(past.subList(Math.max(0, past.size() - shown), past.size()));
             if (Ctx.cfg.cloud()) java.util.Collections.reverse(part);
-            return Store.map("key", key, "fields", Store.map("status", Store.map("name", status.get(key), "statusCategory", Store.map("key", category(status.get(key))))),
-                    "changelog", Store.map("histories", part, "total", past.size()));
+            Map<String, Object> now = Store.map("name", shown(status.get(key)), "statusCategory", Store.map("key", category(status.get(key))));
+            if (ids) now.put("id", id(status.get(key)));
+            Map<String, Object> out = Store.map("key", key, "fields", Store.map("status", now));
+            if (!noHistory) out.put("changelog", Store.map("histories", part, "total", past.size()));
+            return out;
         }
     }
 
@@ -166,49 +198,52 @@ final class JiraFlowTests {
     }
 
     private static void moves(String on) {
+        forget();
         Site site = new Site(STORY);
         Jira jira = new Jira(Ctx.cfg, site);
-        check("jira, " + on + ": the ordinary way is moved as before, and a second time nothing", jira.forward(STORY, "In Progress").moved() && jira.forward(STORY, "In Review").moved()
-                && jira.forward(STORY, "In Review").equals(IssueTracker.Move.NOTHING) && jira.forward(STORY, "In Progress").equals(IssueTracker.Move.NOTHING) && site.status.get(STORY).equals("In Review"));
+        check("jira, " + on + ": the ordinary way is moved as before, and a second time nothing", jira.forward(STORY, "In Progress", false).moved() && jira.forward(STORY, "In Review", false).moved()
+                && jira.forward(STORY, "In Review", false).equals(IssueTracker.Move.NOTHING) && jira.forward(STORY, "In Progress", false).equals(IssueTracker.Move.NOTHING) && site.status.get(STORY).equals("In Review"));
         for (String set : List.of("Blocked", "Cancelled", "Won't Do", "Ready for QA")) {
             Site s = new Site(STORY);
+            forget();
             // A new object each time, as a second copy of the repository has: only Jira knows whose status it is.
-            new Jira(Ctx.cfg, s).forward(STORY, "In Progress");
+            new Jira(Ctx.cfg, s).forward(STORY, "In Progress", false);
             s.set(STORY, set, "Ann Lee");
             for (String target : List.of("In Progress", "In Review", "Done")) {
-                IssueTracker.Move m = new Jira(Ctx.cfg, s).forward(STORY, target);
+                IssueTracker.Move m = new Jira(Ctx.cfg, s).forward(STORY, target, false);
                 check("jira, " + on + ": " + set + " set by a person stays when the work wants " + target + ", with who set it and what lets it go on: " + m.note(), !m.moved()
                         && s.status.get(STORY).equals(set) && m.note().contains(STORY + " is '" + set + "' in Jira, set by Ann Lee.") && m.note().contains("To let the work go on, move " + STORY + " to In Progress in Jira."));
             }
             String no = refusal(() -> new Jira(Ctx.cfg, s).transition(STORY, "In Progress", true));
             check("jira, " + on + ": jira transition leaves " + set + " as well: " + no, no.contains("set by Ann Lee") && s.status.get(STORY).equals(set));
+            forget();
             s.set(STORY, "In Progress", "Ann Lee");
-            check("jira, " + on + ": back in In Progress after " + set + " the kit goes on", new Jira(Ctx.cfg, s).forward(STORY, "In Review").moved() && s.status.get(STORY).equals("In Review"));
+            check("jira, " + on + ": back in In Progress after " + set + " the kit goes on", new Jira(Ctx.cfg, s).forward(STORY, "In Review", false).moved() && s.status.get(STORY).equals("In Review"));
         }
         site.set(STORY, "In Progress", "Ann Lee");
-        IssueTracker.Move back = jira.forward(STORY, "In Review");
+        IssueTracker.Move back = jira.forward(STORY, "In Review", false);
         check("jira, " + on + ": a reviewer's move back to In Progress stays: " + back.note(), !back.moved() && back.note().contains("moved back from 'In Review' to 'In Progress' in Jira by Ann Lee.")
                 && back.note().contains("move " + STORY + " to In Review in Jira") && site.status.get(STORY).equals("In Progress"));
         site.set(STORY, "To Do", "Ann Lee");
-        back = jira.forward(STORY, "In Progress");
-        check("jira, " + on + ": a move back to To Do stays: " + back.note(), !back.moved() && back.note().contains("moved back to 'To Do' in Jira by Ann Lee.") && site.status.get(STORY).equals("To Do"));
+        back = jira.forward(STORY, "In Progress", false);
+        check("jira, " + on + ": a move back to To Do stays: " + back.note(), !back.moved() && back.note().contains("moved back from 'In Review' to 'To Do' in Jira by Ann Lee.") && site.status.get(STORY).equals("To Do"));
         site.set(STORY, "Done", "Ann Lee");
-        check("jira, " + on + ": a manual Done stays, with nothing to say", jira.forward(STORY, "In Review").equals(IssueTracker.Move.NOTHING) && site.status.get(STORY).equals("Done"));
+        check("jira, " + on + ": a manual Done stays, with nothing to say", jira.forward(STORY, "In Review", false).equals(IssueTracker.Move.NOTHING) && site.status.get(STORY).equals("Done"));
         String no = refusal(() -> jira.transition(STORY, "In Progress", true));
         check("jira, " + on + ": jira transition takes no issue back out of Done: " + no, no.contains("moves an issue only forward") && site.status.get(STORY).equals("Done"));
         site.set(STORY, "In Progress", "Ann Lee");
-        check("jira, " + on + ": an issue that a person opened again stays In Progress", !jira.forward(STORY, "In Review").moved() && site.status.get(STORY).equals("In Progress"));
+        check("jira, " + on + ": an issue that a person opened again stays In Progress", !jira.forward(STORY, "In Review", false).moved() && site.status.get(STORY).equals("In Progress"));
     }
 
     // Cloud shows only the newest part of a long history with the issue.
     private static void longHistory() {
         Site site = new Site(STORY);
         Jira jira = new Jira(Ctx.cfg, site);
-        jira.forward(STORY, "In Progress");
+        jira.forward(STORY, "In Progress", false);
         site.set(STORY, "To Do", "Ann Lee");
         for (int i = 0; i < 4; i++) site.history.get(STORY).add(Store.map("id", String.valueOf(5000 + i), "items", List.of(Store.map("field", "summary", "toString", "x"))));
         site.shown = 2;
-        check("jira: a move back behind many later edits is still seen", !jira.forward(STORY, "In Progress").moved() && site.status.get(STORY).equals("To Do")
+        check("jira: a move back behind many later edits is still seen", !jira.forward(STORY, "In Progress", false).moved() && site.status.get(STORY).equals("To Do")
                 && site.count("GET /rest/api/2/issue/PROJ-1/changelog") == 3);
     }
 
@@ -217,7 +252,7 @@ final class JiraFlowTests {
         Jira jira = new Jira(Ctx.cfg, site);
         site.status.put(STORY, "Backlog");
         site.set(STORY, "To Do", "Ann Lee");
-        check("jira: a person's way through the statuses before the work is no stop", jira.forward(STORY, "In Progress").moved());
+        check("jira: a person's way through the statuses before the work is no stop", jira.forward(STORY, "In Progress", false).moved());
         Jira bare = new Jira(Ctx.cfg, new Jira.Transport() {
             private final Site old = new Site(STORY);
 
@@ -227,15 +262,111 @@ final class JiraFlowTests {
                 return answer;
             }
         });
-        check("jira: a status without a category, before the work, is the start of the way", bare.forward(STORY, "In Progress").moved());
+        check("jira: a status without a category, before the work, is the start of the way", bare.forward(STORY, "In Progress", false).moved());
         site = new Site(STORY);
-        site.set(STORY, "On Hold", "Ann Lee");
-        check("jira: On Hold stays before the work began, also where the workflow counts it as to do", !new Jira(Ctx.cfg, site).forward(STORY, "In Progress").moved() && site.status.get(STORY).equals("On Hold"));
+        for (String parked : List.of("Parked", "On Hold", "Waiting for customer", "Blockiert")) {
+            site = new Site(STORY);
+            site.set(STORY, parked, "Ann Lee");
+            String note = new Jira(Ctx.cfg, site).forward(STORY, "In Progress", true).note();
+            check("jira: " + parked + " is no status that work starts from, whatever Jira counts it as, and the setting for it is named: " + note, site.status.get(STORY).equals(parked)
+                    && note.contains("is '" + parked + "' in Jira, set by Ann Lee.") && note.endsWith("If work may start from '" + parked + "', a person adds it to jira.statuses.ready in .agent/sdlc.yml."));
+        }
+        Config ready = Config.parse(RULES.formatted("cloud") + "  statuses:\n    ready: [Blockiert]\n");
+        check("jira: a status of jira.statuses.ready is one", new Jira(ready, site).forward(STORY, "In Progress", true).moved());
         site = new Site(STORY);
-        site.set(STORY, "In Progress", "bot");
-        site.status.put(STORY, "Doing"); // renamed: the history keeps the old name
-        String note = new Jira(Ctx.cfg, site).forward(STORY, "In Review").note();
-        check("jira: a renamed status is named with the setting to change: " + note, note.contains("a status that was called 'In Progress' before") && note.contains("sets jira.statuses.inProgress in .agent/sdlc.yml"));
+        site.status.put(STORY, "Neu");
+        check("jira: work starts from the status that an issue was created with", new Jira(Ctx.cfg, site).forward(STORY, "In Progress", true).moved());
+        site.set(STORY, "Done", "Ann Lee");
+        site.set(STORY, "Neu", "Ann Lee");
+        check("jira: a task start takes a reopened issue, a sync does not", !new Jira(Ctx.cfg, site).forward(STORY, "In Progress", false).moved() && new Jira(Ctx.cfg, site).forward(STORY, "In Progress", true).moved());
+        check("jira: and then the work goes on, though it was Done before", new Jira(Ctx.cfg, site).forward(STORY, "In Review", false).moved());
+        site = new Site(STORY);
+        for (String s : List.of("In Progress", "Backlog", "Selected for Development")) site.set(STORY, s, "Ann Lee");
+        check("jira: a task start takes an issue that was planned anew", new Jira(Ctx.cfg, site).forward(STORY, "In Progress", true).moved());
+        site = new Site(STORY);
+        site.noHistory = true;
+        site.set(STORY, "Blocked", "Ann Lee");
+        check("jira: without a history nobody knows how an issue was created, so Blocked stays", !new Jira(Ctx.cfg, site).forward(STORY, "In Progress", true).moved());
+    }
+
+    // This copy of the repository forgets what it moved: what is left is what a second copy knows, which is Jira's own history.
+    private static void forget() {
+        try {
+            Files.deleteIfExists(Ctx.work("jira-moves.json"));
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    // A button "In Progress" that leads to a status "Doing", as the kit finds it by the button's name.
+    private static void buttonNames() {
+        for (int copy = 0; copy < 3; copy++) {
+            forget();
+            Site site = new Site(STORY);
+            site.ids = copy != 2;
+            site.marks = copy == 1;
+            site.offered = List.of("To Do", "Doing", "Checking", "Done");
+            site.buttons.putAll(Map.of("Doing", "In Progress", "Checking", "In Review"));
+            String how = List.of(" (this copy remembers)", " (a second copy)", " (without ids)").get(copy);
+            boolean started = new Jira(Ctx.cfg, site).forward(STORY, "In Progress", true).moved() && site.status.get(STORY).equals("Doing");
+            if (copy == 1) forget();
+            check("jira: the kit knows the status that its move led to" + how, started && new Jira(Ctx.cfg, site).forward(STORY, "In Progress", false).equals(IssueTracker.Move.NOTHING));
+            check("jira: and goes on from it" + how, new Jira(Ctx.cfg, site).forward(STORY, "In Review", false).moved() && site.status.get(STORY).equals("Checking"));
+            if (copy == 1) forget();
+            check("jira: and leaves it at the next status as well" + how, new Jira(Ctx.cfg, site).forward(STORY, "In Review", false).equals(IssueTracker.Move.NOTHING));
+            site.set(STORY, "To Do", "Ann Lee");
+            site.set(STORY, "Doing", "Ann Lee");
+            check("jira: a person's move back to it stays" + how, !new Jira(Ctx.cfg, site).forward(STORY, "In Review", false).moved() && site.status.get(STORY).equals("Doing"));
+        }
+        forget();
+        Site site = new Site(STORY);
+        site.offered = List.of("Doing", "In Progress");
+        site.buttons.put("Doing", "In Progress");
+        check("jira: the name of a status counts before the name of a button", new Jira(Ctx.cfg, site).forward(STORY, "In Progress", true).moved() && site.status.get(STORY).equals("In Progress"));
+        Site strict = new Site(STORY);
+        strict.beforeBody = body -> Json.at(body, "historyMetadata") != null ? new Http.ApiException(400, "400: historyMetadata") : null;
+        check("jira: a Jira that takes no mark still gets the move", new Jira(Ctx.cfg, strict).forward(STORY, "In Progress", true).moved() && strict.status.get(STORY).equals("In Progress"));
+    }
+
+    // In Review -> To Do -> In Progress: each change alone looks like a step forward.
+    private static void twoSteps() {
+        for (String between : List.of("To Do", "Changes Requested")) {
+            for (boolean marks : new boolean[] {true, false}) {
+                forget();
+                Site site = new Site(STORY);
+                site.marks = marks;
+                Jira jira = new Jira(Ctx.cfg, site);
+                jira.forward(STORY, "In Progress", true);
+                jira.forward(STORY, "In Review", false);
+                site.set(STORY, between, "Ann Lee");
+                site.set(STORY, "In Progress", "Ann Lee");
+                String note = jira.forward(STORY, "In Review", false).note();
+                check("jira: a move back by " + between + " to In Progress stays, " + (marks ? "with" : "without") + " the mark in the history: " + note, site.status.get(STORY).equals("In Progress")
+                        && note.contains("moved back from 'In Review' to 'In Progress' in Jira by Ann Lee.") && note.contains("move " + STORY + " to In Review in Jira"));
+                site.set(STORY, "In Review", "Ann Lee");
+                check("jira: put to In Review by the person, it is in step again (" + between + ")", jira.forward(STORY, "In Review", false).equals(IssueTracker.Move.NOTHING));
+            }
+        }
+    }
+
+    // The history keeps the names of the site's language, the issue has those of the reader's.
+    private static void languages() {
+        Config german = Config.parse(RULES.formatted("cloud") + "  statuses:\n    inProgress: In Arbeit\n    inReview: In Pr\u00fcfung\n    done: Fertig\n");
+        for (boolean marks : new boolean[] {true, false}) {
+            forget();
+            Site site = new Site(STORY);
+            site.marks = marks;
+            site.shownAs.putAll(Map.of("To Do", "Zu erledigen", "In Progress", "In Arbeit", "In Review", "In Pr\u00fcfung", "Done", "Fertig"));
+            Jira jira = new Jira(german, site);
+            check("jira: the ordinary way with translated names", jira.forward(STORY, "In Arbeit", true).moved() && jira.forward(STORY, "In Pr\u00fcfung", false).moved());
+            site.set(STORY, "In Progress", "Ann Lee");
+            forget();
+            check("jira: a move back is seen by the ids of a history in another language", !new Jira(german, site).forward(STORY, "In Pr\u00fcfung", false).moved() && site.status.get(STORY).equals("In Progress"));
+        }
+        Site renamed = new Site(STORY);
+        renamed.set(STORY, "In Progress", "Ann Lee");
+        renamed.shownAs.put("In Progress", "Doing");
+        check("jira: a status that has another name since then is still known by its id", new Jira(Ctx.cfg, renamed).forward(STORY, "In Review", false).moved());
     }
 
     private static void noWay() {
@@ -339,6 +470,7 @@ final class JiraFlowTests {
                 && said.get(2).equals("[sdlc-bot] CI is green for pull request #7. Waiting for a person: review and merge it."));
         w.sync.run(STORY);
         check("ci: a sync after it adds nothing", site.said(STORY).size() == 3);
+        turns();
 
         started();
         Site down = new Site(STORY, TASK);
@@ -351,6 +483,43 @@ final class JiraFlowTests {
         down.before = (method, path) -> null;
         new Workflow(new Jira(Ctx.cfg, down), new Fakes.Wiki(), new Fakes.Recorder()).sync.run(STORY);
         check("ci: the next sync says it", down.said(STORY).size() == 1 && down.said(STORY).get(0).contains("CI failed 3 time(s)"));
+    }
+
+    // Green, red, red, green, as rounds that the state holds; each is followed by a sync.
+    private static void turns() {
+        Config saved = Ctx.cfg;
+        Ctx.cfg = Config.parse(RULES.formatted("cloud") + "loops:\n  ci: {max: 9}\n");
+        started();
+        Site site = new Site(STORY, TASK);
+        Workflow w = new Workflow(new Jira(Ctx.cfg, site), new Fakes.Wiki(), new Fakes.Recorder());
+        List<Integer> comments = new ArrayList<>();
+        List<Object> rounds = new ArrayList<>();
+        for (String result : List.of("failed", "green", "green", "failed", "failed", "green")) {
+            int n = rounds.size() + 1;
+            rounds.add(Store.map("round", n, "commit", "c" + n, "result", result, "pr", "7", "at", "2026-12-24T0" + n + ":00:00Z"));
+            Map<String, Object> state = Work.state(STORY);
+            state.put("ci", rounds);
+            Work.save(STORY, state);
+            if (n == 4) {
+                site.before = (method, path) -> new Http.ApiException(0, "cannot reach jira.test");
+                Stops.afterRound(new Jira(Ctx.cfg, site), STORY);
+                site.before = (method, path) -> null;
+            }
+            w.sync.run(STORY);
+            w.sync.run(STORY);
+            comments.add(site.said(STORY).size());
+        }
+        List<String> said = site.said(STORY);
+        check("ci: only a turn is a comment, and a red round before any green one is none: " + comments + said, comments.equals(List.of(0, 1, 1, 2, 2, 3))
+                && said.get(1).equals("[sdlc-bot] CI was green and has failed since for pull request #7 (commit c4, 2026-12-24 04:00 UTC). Please do not merge it yet.")
+                && said.get(2).equals("[sdlc-bot] CI is green again for pull request #7 (commit c6, 2026-12-24 06:00 UTC). Waiting for a person: review and merge it."));
+        Map<String, Object> state = Work.state(STORY);
+        rounds.add(Store.map("round", 7, "commit", "c7", "result", "failed", "pr", "8", "at", "2026-12-24T07:00:00Z"));
+        state.put("ci", rounds);
+        Work.save(STORY, state);
+        w.sync.run(STORY);
+        check("ci: a green round of another pull request says nothing of this one: " + site.said(STORY), site.said(STORY).size() == 3);
+        Ctx.cfg = saved;
     }
 
     private static void otherStops() throws IOException {
@@ -408,7 +577,7 @@ final class JiraFlowTests {
         for (int status : new int[] {429, 503}) {
             Site site = new Site(STORY);
             site.before = first(2, "GET", new Http.ApiException(status, "busy", 7));
-            TestOutput t = TestOutput.both(() -> new Jira(Ctx.cfg, site).forward(STORY, "In Progress").moved() ? 0 : 1);
+            TestOutput t = TestOutput.both(() -> new Jira(Ctx.cfg, site).forward(STORY, "In Progress", false).moved() ? 0 : 1);
             check("jira: a " + status + " with Retry-After is waited for, with a message: " + t.err(), t.code() == 0 && site.pauses.equals(List.of(7L, 7L))
                     && t.err().startsWith("[sdlc] Jira is busy (" + status + "). Waiting 7 s, then trying again.") && site.status.get(STORY).equals("In Progress"));
         }
@@ -457,7 +626,7 @@ final class JiraFlowTests {
         check("jira: the same words of long ago are not taken for the comment", old.said(STORY).size() == 2);
         Site site = new Site(STORY);
         site.after = first(1, "POST", new Http.ApiException(504, "no answer"));
-        TestOutput.both(() -> new Jira(Ctx.cfg, site).forward(STORY, "In Progress").moved() ? 0 : 1);
+        TestOutput.both(() -> new Jira(Ctx.cfg, site).forward(STORY, "In Progress", false).moved() ? 0 : 1);
         check("jira: a move whose answer was lost is not made twice", site.count("POST") == 1 && site.status.get(STORY).equals("In Progress"));
         Site down = new Site(STORY);
         down.before = (method, path) -> new Http.ApiException(0, "cannot reach jira.test");
@@ -528,6 +697,70 @@ final class JiraFlowTests {
         sync.run(STORY);
         check("merge: the pull request that came after a closed one is found and told", other.said(STORY).stream().filter(c -> c.contains("merged: https://github.test/pull/11")).count() == 1);
         TestRepo.git(repo, "switch", "-q", "feature/PROJ-1-x");
+        nextBranch(repo);
+        renamedBranch(repo);
+    }
+
+    private static Map<String, Object> pr(int number, String state, String head) {
+        Map<String, Object> pr = pr(number, state);
+        pr.put("headRefName", head);
+        return pr;
+    }
+
+    // The first part of the story is merged, and the next task goes on in a new branch with its own pull request.
+    private static void nextBranch(Path repo) {
+        Site site = new Site(STORY, TASK, "PROJ-3");
+        Gh gh = new Gh(new LinkedHashMap<>(), new ArrayList<>());
+        Sync sync = new Sync(new Jira(Ctx.cfg, site), new Fakes.Recorder(), java.time.Clock.systemUTC(), gh);
+        started();
+        gh.prs().put("feature/PROJ-1-x", pr(7, "MERGED", "feature/PROJ-1-x"));
+        gh.prs().put("7", pr(7, "MERGED", "feature/PROJ-1-x"));
+        sync.run(STORY);
+        TestRepo.git(repo, "switch", "-q", "-c", "feature/PROJ-1-part2");
+        Map<String, Object> state = Work.state(STORY);
+        state.put("branch", "feature/PROJ-1-part2");
+        Work.tasks(state).put("PROJ-3", Store.map("id", "T2", "title", "Next", "status", "started", "reviews", new ArrayList<>()));
+        Work.save(STORY, state);
+        sync.run(STORY);
+        check("merge: the merge of the first part does not put the next task to In Review: " + site.status, site.status.equals(Map.of(STORY, "In Review", TASK, "In Review", "PROJ-3", "In Progress")));
+        state = Work.state(STORY);
+        state.put("qa", rounds("verdict", "FAIL", 3));
+        Work.save(STORY, state);
+        sync.run(STORY);
+        check("merge: nor does it hide that the next part waits for a person", site.said(STORY).stream().filter(c -> c.contains("the QA scenarios failed")).count() == 1);
+        state = Work.state(STORY);
+        state.remove("qa");
+        Work.save(STORY, state);
+        gh.prs().put("feature/PROJ-1-part2", pr(8, "OPEN", "feature/PROJ-1-part2"));
+        TestRepo.git(repo, "switch", "-q", "develop");
+        sync.run(STORY);
+        check("merge: the pull request of the next part is found from develop", site.links.contains("https://github.test/pull/8") && site.status.get("PROJ-3").equals("In Review"));
+        gh.prs().put("8", pr(8, "MERGED", "feature/PROJ-1-part2"));
+        sync.run(STORY);
+        sync.run(STORY);
+        List<String> merges = site.said(STORY).stream().filter(c -> c.contains("Pull request merged")).toList();
+        check("merge: the merge of the second pull request is told as well, each once: " + merges, merges.size() == 2 && merges.get(0).contains("/pull/7.") && merges.get(1).contains("/pull/8."));
+        TestRepo.git(repo, "switch", "-q", "feature/PROJ-1-x");
+        TestRepo.git(repo, "branch", "-q", "-D", "feature/PROJ-1-part2");
+    }
+
+    private static void renamedBranch(Path repo) {
+        Site site = new Site(STORY, TASK);
+        Gh gh = new Gh(new LinkedHashMap<>(), new ArrayList<>());
+        Sync sync = new Sync(new Jira(Ctx.cfg, site), new Fakes.Recorder(), java.time.Clock.systemUTC(), gh);
+        started();
+        TestRepo.git(repo, "switch", "-q", "-c", "spike");
+        gh.prs().put("spike", pr(5, "OPEN", "spike"));
+        sync.run(STORY);
+        check("merge: a branch without a key beside the story's own is not the story's", site.links.isEmpty() && site.status.get(STORY).equals("In Progress"));
+        TestRepo.git(repo, "switch", "-q", "feature/PROJ-1-x");
+        TestRepo.git(repo, "branch", "-m", "refunds-v2");
+        gh.prs().put("refunds-v2", pr(6, "OPEN", "refunds-v2"));
+        sync.run(STORY);
+        check("merge: the story's branch, renamed without the key, still finds its pull request", site.links.equals(List.of("https://github.test/pull/6")) && site.status.get(STORY).equals("In Review")
+                && Json.str(Work.state(STORY), "branch").equals("refunds-v2"));
+        TestRepo.git(repo, "branch", "-m", "feature/PROJ-1-x");
+        TestRepo.git(repo, "branch", "-q", "-D", "spike");
     }
 
     // A story with one started task.

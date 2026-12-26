@@ -40,6 +40,7 @@ jira:
     inProgress: In Progress
     inReview: In Review
     done: Done
+    ready: []                     # more statuses from which work may start, beside To Do, Open, Backlog and such
   agentMayClose: false            # true = the tool moves tickets to Done when the PR is merged
 
 # ---------------------------------------------------------------------------------------

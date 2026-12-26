@@ -105,6 +105,55 @@ before = len(lead_said(STORY))
 code, out = lead_sdlc("sync", STORY)
 check("jira: a sync with nothing new writes nothing", "Jira is up to date for %s." % STORY in out and len(lead_said(STORY)) == before, out)
 
+admin("/__admin/ci", {"round": 1})
+(LEAD / "note.txt").write_text("one more commit\n")
+run("git", "add", "note.txt", cwd=LEAD)
+run("git", "commit", "-q", "--no-verify", "-m", "docs(%s): note" % STORY, cwd=LEAD)
+SAVED = json.loads(LEAD_STATE.read_text())
+SAVED["ci"] = SAVED["ci"][-1:]
+LEAD_STATE.write_text(json.dumps(SAVED))
+code, out = lead_sdlc("ci", "wait")
+lead_sdlc("sync", STORY)
+check("jira: a red CI after the green one takes back that the pull request can be merged, once", code == 1 and len(lead_said(STORY)) == before + 1
+      and "CI was green and has failed since for pull request #7" in lead_said(STORY)[-1] and lead_said(STORY)[-1].endswith("Please do not merge it yet."), out + str(lead_said(STORY)))
+admin("/__admin/ci", {"round": 2})
+code, out = lead_sdlc("ci", "wait")
+check("jira: green again is told as well", code == 0 and len(lead_said(STORY)) == before + 2 and "CI is green again for pull request #7" in lead_said(STORY)[-1], out + str(lead_said(STORY)))
+
+# A person who sends the work back, in one step or in two.
+for steps in (["In Progress"], ["To Do", "In Progress"]):
+    for step in steps:
+        admin("/__admin/status", {"key": STORY, "status": step})
+    code, out = lead_sdlc("sync", STORY)
+    check("jira: a move back by %s stays while the pull request is open" % ", ".join(steps), lead_status(STORY) == "In Progress"
+          and "%s was moved back from 'In Review' to 'In Progress' in Jira by Ann Lee." % STORY in out, out)
+    admin("/__admin/status", {"key": STORY, "status": "In Review"})
+    lead_sdlc("sync", STORY)
+code, out = lead_sdlc("jira", "transition", STORY, "In Progress")
+check("jira: jira transition moves nothing back, and does not say that somebody else set In Review", code == 3 and lead_status(STORY) == "In Review"
+      and "the kit moves an issue only forward" in out and "did not set" not in out, out)
+
+
+# A stop of the review and one of QA: the command that records the last round tells it, without a sync.
+def lead_report(kind, text):
+    p = LEAD / ".sdlc" / STORY / "inbox" / (kind + ".md")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text)
+    return lead_sdlc(kind, "record", STORY, "--file", ".sdlc/%s/inbox/%s.md" % (STORY, kind))
+
+
+LEAD_HEAD = run("git", "rev-parse", "HEAD", cwd=LEAD)[1].strip()
+KEPT = LEAD_STATE.read_text()
+SAVED = json.loads(KEPT)
+SAVED["tasks"][PART]["reviews"] = [{"round": n, "commit": "c%d" % n, "verdict": "CHANGES_REQUESTED", "blocking": 4 - n, "at": "2026-01-0%dT09:00:00Z" % n} for n in (1, 2)]
+SAVED["qa"] = [{"round": n, "commit": "c%d" % n, "verdict": "FAIL", "at": "2026-01-0%dT09:00:00Z" % n} for n in (1, 2)]
+LEAD_STATE.write_text(json.dumps(SAVED))
+code, out = lead_report("review", "Review\n- BLOCKING src/main/java/com/acme/payments/voucher/A.java:1 wrong value, cites correctness. repro: `x` -> 1\nVERDICT: CHANGES_REQUESTED\nREVIEWED_COMMIT: %s\n" % LEAD_HEAD)
+check("jira: review record tells at once that the review waits for a person", len(lead_said(STORY, "the review of %s ended without an approval" % PART)) == 1, out)
+code, out = lead_report("qa", "| QE-01 | FAIL | wrong amount |\nVERDICT: FAIL\n")
+check("jira: qa record tells at once that QA waits for a person", len(lead_said(STORY, "the QA scenarios failed 3 time(s)")) == 1, out)
+LEAD_STATE.write_text(KEPT)
+
 # A Jira that is busy, and one whose answers get lost on the way.
 admin("/__admin/faults", {"faults": [{"call": "GET /rest/api/2/issue/%s$" % STORY, "status": 429, "times": 1, "headers": {"Retry-After": "1"}}]})
 code, out = lead_sdlc("sync", STORY)
@@ -112,6 +161,10 @@ check("jira: sync waits for a busy Jira as long as it asks, says so and goes on"
 admin("/__admin/faults", {"faults": [{"call": "GET /rest/api/2/issue/%s$" % STORY, "status": 429, "times": 9, "headers": {"Retry-After": "3600"}}]})
 code, out = lead_sdlc("sync", STORY)
 check("jira: sync does not wait an hour, and says what to do", code == 4 and "Jira is busy (429) and asks to wait 3600 s" in out and "Run the same command again later." in out, out)
+admin("/__admin/faults", {"faults": [{"call": "GET /rest/api/2/issue/", "status": 429, "times": 9, "headers": {"Retry-After": "10"}}]})
+out = lead_stop()
+log = "".join(p.read_text() for p in (LEAD / ".sdlc").glob("**/sync*.jsonl"))
+check("jira: the end of a turn does not wait as long as a command does", "Waiting 10 s" not in out and "asks to wait 10 s. The tool waited 0 s" in log, out + log[-600:])
 note = LEAD / ".sdlc" / STORY / "inbox/note.md"
 note.parent.mkdir(parents=True, exist_ok=True)
 note.write_text("The voucher text is agreed: see [the page|https://wiki.test/x].\n")
@@ -136,3 +189,30 @@ before = json.dumps([state()["comments"][STORY], state()["issues"][STORY], state
 code, out = lead_sdlc("sync", STORY)
 check("jira: a second sync after the merge changes nothing", before == json.dumps([state()["comments"][STORY], state()["issues"][STORY], state()["history"], state()["links"]])
       and "Jira is up to date for %s." % STORY in out, out)
+
+# A workflow whose buttons have the names that the kit knows, and whose statuses have others.
+OTHER = lead_issue("Refunds by post", "Story")
+OTHER_PART = lead_issue("[T1] Letter", "Sub-task", OTHER)
+run("git", "switch", "-q", "-c", "feature/%s-post" % OTHER, "origin/develop", cwd=LEAD)
+OTHER_STATE = LEAD / ".sdlc" / OTHER / "state.json"
+OTHER_STATE.parent.mkdir(parents=True, exist_ok=True)
+OTHER_STATE.write_text(json.dumps({"story": OTHER, "tasks": {OTHER_PART: {"id": "T1", "title": "Letter", "status": "new", "scope": ["src/main/java/com/acme/payments/post/**"],
+                                                                      "acceptance": ["Given x, then y"], "reviews": []}}, "qa": [], "ci": []}))
+admin("/__admin/offered", {"statuses": ["To Do", "Doing", "Checking", "Done"], "buttons": {"Doing": "In Progress", "Checking": "In Review"}})
+admin("/__admin/status", {"key": OTHER, "status": "Parked"})
+code, out = lead_sdlc("task", "start", OTHER_PART)
+check("jira: task start takes the button's way, and leaves a parked story with the setting named", code == 0 and (lead_status(OTHER), lead_status(OTHER_PART)) == ("Parked", "Doing")
+      and "If work may start from 'Parked', a person adds it to jira.statuses.ready in .agent/sdlc.yml." in out, out)
+admin("/__admin/status", {"key": OTHER, "status": "To Do"})
+lead_sdlc("sync", OTHER)
+code, out = lead_sdlc("sync", OTHER)
+check("jira: the kit knows its own move again, whatever the status is called", (lead_status(OTHER), lead_status(OTHER_PART)) == ("Doing", "Doing") and "Jira is up to date for %s." % OTHER in out, out)
+shutil.rmtree(second, ignore_errors=True)
+shutil.copytree(LEAD, second, symlinks=True)
+(second / ".sdlc/jira-moves.json").unlink(missing_ok=True)
+admin("/__gh/pr", {"branch": "feature/%s-post" % OTHER, "title": "feat(%s): post" % OTHER, "head": ""})
+admin("/__gh/pr", {"branch": "feature/%s-post" % OTHER, "fields": {"number": 8, "url": "https://github.test/acme/payments/pull/8"}}, method="PUT")
+run("git", "switch", "-q", "develop", cwd=second)
+code, out = run("sh", ".agent/bin/sdlc", "sync", OTHER, cwd=second)
+check("jira: a second copy goes on from it, and finds the pull request by the story's branch", code == 0 and (lead_status(OTHER), lead_status(OTHER_PART)) == ("Checking", "Checking"), out)
+admin("/__admin/offered", {"statuses": ["To Do", "In Progress", "In Review", "Done"]})

@@ -34,18 +34,38 @@ public final class Sync {
     }
 
     // The story's pull request, from whichever branch: the one of this branch when it is the story's, else by the number that an earlier sync
-    // recorded, else by the story's own branch. Null when gh gives none.
+    // recorded, else by the story's own branch, else that of a branch without any issue key which took the place of the story's own (renamed).
+    // Null when gh gives none.
     private Map<String, Object> pr(String story, Map<String, Object> state) {
-        String fields = "number,url,state", here = Git.branch(), own = Json.str(state, "branch"), number = Json.str(state, "pr.number");
+        String fields = "number,url,state,headRefName", here = Git.branch(), own = Json.str(state, "branch"), number = Json.str(state, "pr.number");
         Map<String, Object> pr = null;
-        if (here.equals(own) || Tasks.names(here, story)) pr = view(gh, "", fields);
+        if (here.equals(own) || Tasks.names(here, story)) pr = ofHere(state, here, fields);
         if (pr == null && !number.isEmpty()) pr = view(gh, number, fields);
-        // A pull request that was closed may have a successor from the same branch.
-        if ((pr == null || "CLOSED".equals(pr.get("state"))) && !own.isEmpty() && !here.equals(own)) {
+        // A pull request that was closed may have a successor from the same branch, and one that was merged may have one from the next branch.
+        if ((pr == null || "CLOSED".equals(pr.get("state")) || past(pr, own)) && !own.isEmpty() && !here.equals(own)) {
             Map<String, Object> next = view(gh, own, fields);
             if (next != null) pr = next;
         }
+        boolean renamed = pr == null && !here.isEmpty() && !Ctx.cfg.isProtectedBranch(here) && !Ctx.cfg.keyPattern().matcher(here).find()
+                && !Proc.run(Ctx.root, "git", "show-ref", "--verify", "--quiet", "refs/heads/" + own).ok();
+        return renamed ? ofHere(state, here, fields) : pr;
+    }
+
+    private Map<String, Object> ofHere(Map<String, Object> state, String here, String fields) {
+        Map<String, Object> pr = view(gh, "", fields);
+        if (pr != null) state.put("branch", here);
         return pr;
+    }
+
+    // Merged from an earlier branch of the story, while its work goes on in another one.
+    private static boolean past(Map<String, Object> pr, String own) {
+        String head = Json.str(pr, "headRefName");
+        return "MERGED".equals(pr.get("state")) && !own.isEmpty() && !head.isEmpty() && !head.equals(own);
+    }
+
+    /** Whether the story's present work is merged. */
+    static boolean merged(Map<String, Object> state) {
+        return "MERGED".equals(Json.str(state, "pr.state")) && !past(Json.map(state.get("pr")), Json.str(state, "branch"));
     }
 
     /** What gh sees now for this branch, or null if no pull request could be read. */
@@ -93,11 +113,11 @@ public final class Sync {
     }
 
     // Moves one issue on and says what a person must know. state keeps what was said, so that the next command does not say it again.
-    void move(Map<String, Object> state, String key, String target, Result r) {
+    void move(Map<String, Object> state, String key, String target, boolean start, Result r) {
         Map<String, Object> said = new LinkedHashMap<>(Json.map(state.get("left")));
         IssueTracker.Move m;
         try {
-            m = issues.forward(key, target);
+            m = issues.forward(key, target, start);
         } catch (Http.ApiException e) {
             // Jira answered for this issue only (a required field, a permission, an issue that is gone): the others still move.
             if (!List.of(400, 403, 404, 409).contains(e.status)) throw e;
@@ -127,7 +147,7 @@ public final class Sync {
         if (pr != null) {
             boolean same = known.isEmpty() || known.equals(Json.str(pr, "number"));
             if (!same) state.remove("mergedNoted");
-            state.put("pr", Store.map("number", Json.str(pr, "number"), "url", pr.get("url"), "state", prState, "linked", same && Json.str(state, "pr.linked").equals("true")));
+            state.put("pr", Store.map("number", Json.str(pr, "number"), "url", pr.get("url"), "state", prState, "headRefName", Json.str(pr, "headRefName"), "linked", same && Json.str(state, "pr.linked").equals("true")));
             if (prState.equals("CLOSED")) r.pr().add("Pull request #" + Json.str(pr, "number") + " was closed without a merge, so nothing moves in Jira for it.");
         } else if (!known.isEmpty()) {
             r.pr().add("Pull request #" + known + " could not be read with gh (is it installed and logged in?), so Jira does not hear whether it is merged.");
@@ -140,9 +160,9 @@ public final class Sync {
             keys.add(e.getKey());
         }
         if (key.reset(story).matches() && (!keys.isEmpty() || pr != null)) keys.add(story);
-        boolean merged = prState.equals("MERGED"), close = merged && Ctx.cfg.bool("jira.agentMayClose", false);
-        String target = close ? done : Ctx.cfg.str(merged || prState.equals("OPEN") ? "jira.statuses.inReview" : "jira.statuses.inProgress");
-        for (String k : keys) move(state, k, target, r);
+        boolean merged = prState.equals("MERGED"), over = merged && merged(state), close = over && Ctx.cfg.bool("jira.agentMayClose", false);
+        String target = close ? done : Ctx.cfg.str(over || prState.equals("OPEN") ? "jira.statuses.inReview" : "jira.statuses.inProgress");
+        for (String k : keys) move(state, k, target, false, r);
         moved.addAll(Stops.tell(issues, story, state, clock.instant()));
         if (pr != null && prState.equals("OPEN") && !Json.str(state, "pr.linked").equals("true")) {
             issues.link(story, String.valueOf(pr.get("url")), "Pull request #" + Json.str(pr, "number"));
@@ -150,8 +170,8 @@ public final class Sync {
             Json.obj(state.get("pr")).put("linked", "true");
             moved.add("linked PR #" + Json.str(pr, "number"));
         }
-        if (merged && !close && !Json.str(state, "mergedNoted").equals("true")) {
-            if (issues.commentOnce(story, Approvals.BOT_MARK + " Pull request merged: " + pr.get("url") + ". Please move the tickets to " + done + ".")) moved.add("commented on " + story + " that PR #" + Json.str(pr, "number") + " is merged");
+        if (merged && !Json.str(state, "mergedNoted").equals("true")) {
+            if (!close && issues.commentOnce(story, Approvals.BOT_MARK + " Pull request merged: " + pr.get("url") + ". Please move the tickets to " + done + ".")) moved.add("commented on " + story + " that PR #" + Json.str(pr, "number") + " is merged");
             state.put("mergedNoted", "true");
         }
         Work.save(story, state);

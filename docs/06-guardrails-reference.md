@@ -112,8 +112,10 @@ a tool that is given a credentials file (`paths.secret`) by path or `file:` addr
 as a server may read files of this computer (a search or a text that only names one is free);
 writes go through the tool, which can only: comment (never an approval line; its own comments say what
 was published, opened or merged, and once for each stop what waits for a person), move issues forward to
-In Progress / In Review (Done only with `jira.agentMayClose`) and never out of a status that a person
-chose ([docs/04](04-daily-workflow.md#what-jira-shows)), create sub-tasks from the approved
+In Progress / In Review (Done only with `jira.agentMayClose`). `task start` moves an issue only from a
+ready status: the one it was created with, a usual one (To Do, Todo, Open, New, Reopened, Backlog, Ready,
+Ready for Development, Selected for Development) or one of `jira.statuses.ready`. Any other status stays,
+and so does a move back by a person ([docs/04](04-daily-workflow.md#what-jira-shows)), create sub-tasks from the approved
 LLD, add a remote link, and publish the test design and the team's LLD. Every write is logged
 in `.sdlc/logs/atlassian.jsonl`. The generated `.vscode/mcp.json` also starts the Data Center,
 GitHub Enterprise and SonarQube servers in read-only mode.

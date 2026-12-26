@@ -194,21 +194,12 @@ public final class Ci {
                     .append(" of ").append(Ctx.cfg.num("loops.ci.max", 3)).append(".)\n");
             if (red && Gates.failedCi(rounds) >= Ctx.cfg.num("loops.ci.max", 3)) sb.append("STOP: the CI fix loop used all its failed rounds (loops.ci.max). Fix nothing more: hand over to the human (java .agent/Sdlc.java retro ").append(story).append(").\n");
             System.out.println(sb);
-            // Jira gets no comment for each round: the agent's tries tell a reader nothing to act on. It hears of the first green and of a stop.
+            // Jira gets no comment for each round: the agent's tries tell a reader nothing to act on. It hears of a green CI, when that is over, and of a stop.
             Stops.afterRound(issues, story);
-            if (green) greenNoted(issues, story, pr);
             return green ? 0 : 1;
         }
         System.out.println(sb);
         return green ? 0 : red ? 1 : 2;
-    }
-
-    private static void greenNoted(IssueTracker issues, String story, String pr) {
-        try {
-            if (Ctx.cfg.workflow()) issues.commentOnce(story, Approvals.BOT_MARK + " CI is green for pull request #" + pr + ". Waiting for a person: review and merge it.");
-        } catch (RuntimeException e) {
-            System.out.println("(Could not comment on Jira: " + e.getMessage() + ")");
-        }
     }
 
     private static String shortId(String id) {

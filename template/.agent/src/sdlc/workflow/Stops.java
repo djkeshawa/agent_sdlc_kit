@@ -17,7 +17,7 @@ import sdlc.util.Json;
 // Where the work of a story waits for a person, and that Jira says so: one comment for each stop, and a short one when the work goes on.
 // The recorded rounds say what is stopped. The story's state keeps what Jira was told, so a second sync does not say it again.
 public final class Stops {
-    private static final String FIELD = "stops";
+    private static final String FIELD = "stops", CI = "ciSaid";
 
     // id: the kind and the time, so that a later stop of the same kind is a new one.
     record Stop(String kind, String since, String text) {
@@ -31,7 +31,7 @@ public final class Stops {
     // Waits for the merge are no stop: the comment on a green CI says that.
     static List<Stop> open(String story, Map<String, Object> state, Instant now) {
         List<Stop> out = new ArrayList<>();
-        if ("MERGED".equals(Json.str(state, "pr.state"))) return out;
+        if (Sync.merged(state)) return out;
         // One review of the story is a round of each of its tasks: that is one stop.
         Map<String, List<String>> reviews = new LinkedHashMap<>();
         List<String> waiting = new ArrayList<>();
@@ -61,9 +61,31 @@ public final class Stops {
         return out;
     }
 
-    /** Whether Jira must be told of a stop, or that one is over. */
+    // What a reader must know of the CI: that it is green, and when that is no longer so. id: the round that turned it.
+    // Empty while no round was green: the agent's own tries tell a reader nothing to act on.
+    private static Map.Entry<String, String> ci(Map<String, Object> state) {
+        Map<String, Object> last = Gates.last(Work.list(state, "ci")), turn = Map.of();
+        String pr = Json.str(last, "pr");
+        int greens = 0;
+        boolean green = false;
+        for (Object o : Work.list(state, "ci")) {
+            Map<String, Object> round = Json.obj(o);
+            boolean now = "green".equals(round.get("result"));
+            if (!Json.str(round, "pr").equals(pr) || now == green) continue;
+            green = now;
+            turn = round;
+            if (now) greens++;
+        }
+        if (turn.isEmpty() || Sync.merged(state)) return Map.entry("", "");
+        String of = " for pull request #" + pr, commit = " (commit " + Json.str(turn, "commit") + ", " + time(Json.str(turn, "at")) + ").";
+        return Map.entry("#" + pr + " round " + Json.str(turn, "round"), !green ? "CI was green and has failed since" + of + commit + " Please do not merge it yet."
+                : greens == 1 ? "CI is green" + of + ". Waiting for a person: review and merge it." : "CI is green again" + of + commit + " Waiting for a person: review and merge it.");
+    }
+
+    /** Whether Jira must be told of a stop, that one is over, or that the CI turned. */
     static boolean news(String story, Map<String, Object> state, Instant now) {
-        return !List.copyOf(Json.map(state.get(FIELD)).keySet()).equals(open(story, state, now).stream().map(Stop::id).toList());
+        String ci = ci(state).getKey();
+        return !ci.isEmpty() && !ci.equals(Json.str(state, CI)) || !List.copyOf(Json.map(state.get(FIELD)).keySet()).equals(open(story, state, now).stream().map(Stop::id).toList());
     }
 
     /** Tells Jira what waits for a person, and what goes on. The caller saves the state. Returns what was told, for the terminal. */
@@ -76,7 +98,7 @@ public final class Stops {
             if (!before.containsKey(s.id()) && issues.commentOnce(story, Approvals.BOT_MARK + " Waiting for a person since " + time(s.since()) + ": " + s.text())) told.add("commented on " + story + " that a person is needed (" + s.kind() + ")");
             after.put(s.id(), s.kind());
         }
-        boolean merged = "MERGED".equals(Json.str(state, "pr.state"));
+        boolean merged = Sync.merged(state);
         for (Map.Entry<String, Object> e : before.entrySet()) {
             // A newer stop of the same kind says more than that the older one is over, and so does a merge.
             if (merged || after.containsKey(e.getKey()) || after.containsValue(e.getValue())) continue;
@@ -85,6 +107,12 @@ public final class Stops {
         }
         if (after.isEmpty()) state.remove(FIELD);
         else state.put(FIELD, after);
+        Map.Entry<String, String> ci = ci(state);
+        if (!ci.getKey().isEmpty() && !ci.getKey().equals(Json.str(state, CI))) {
+            // A stop of the CI says already that it failed.
+            if (!after.containsValue("CI") && issues.commentOnce(story, Approvals.BOT_MARK + " " + ci.getValue())) told.add("commented on " + story + " how the CI stands");
+            state.put(CI, ci.getKey());
+        }
         return told;
     }
 

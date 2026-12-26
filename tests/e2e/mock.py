@@ -37,6 +37,8 @@ S = {
     "auth_seen": [],
     "history": {},
     "offered": ["To Do", "In Progress", "In Review", "Done"],
+    "buttons": {},
+    "statuses": [],
     "faults": [],
     "requests": [],
 }
@@ -55,14 +57,22 @@ def add_comment(key, body, account, name, edited=False):
 
 def status_json(name):
     kind = "new" if name in ("To Do", "Backlog") else "done" if name in ("Done", "Cancelled", "Won't Do") else "indeterminate"
-    return {"name": name, "statusCategory": {"key": kind}}
+    return {"name": name, "id": status_id(name), "statusCategory": {"key": kind}}
 
 
-def move_issue(key, to, account, name):
+def status_id(name):
+    if name not in S["statuses"]:
+        S["statuses"].append(name)
+    return str(10000 + S["statuses"].index(name))
+
+
+def move_issue(key, to, account, name, mark=None):
     """A change of status, with its line in the issue's history: who made it, from where to where."""
     next_comment[0] += 1
+    was = S["issues"][key]["status"]
     S["history"].setdefault(key, []).append({"id": str(next_comment[0]), "author": {"accountId": account, "displayName": name}, "created": now(),
-                                             "items": [{"field": "status", "fromString": S["issues"][key]["status"], "toString": to}]})
+                                             "items": [{"field": "status", "from": status_id(was), "fromString": was, "to": status_id(to), "toString": to}],
+                                             **({"historyMetadata": mark} if mark else {})})
     S["issues"][key]["status"] = to
 
 
@@ -182,7 +192,8 @@ class H(BaseHTTPRequestHandler):
             move_issue(data["key"], data["status"], data.get("accountId", "lead-1"), data.get("name", "Ann Lee"))
             return self.send({})
         if path == "/__admin/offered":
-            S["offered"] = data["statuses"]
+            # buttons: the name of the button that leads to a status, where it is not the status' own
+            S["offered"], S["buttons"] = data["statuses"], data.get("buttons", {})
             return self.send({})
         if path == "/__admin/faults":
             # [{"call": pattern of "METHOD path", "status": 429, "times": 1, "headers": {...}, "done": true when Jira did the work and only the answer is lost}]
@@ -206,7 +217,7 @@ class H(BaseHTTPRequestHandler):
             return self.send(next((p for p in S["prs"].values() if str(p["number"]) == q["number"]), {}))
         if path == "/__gh/pr":
             if m == "POST":
-                S["prs"][data["branch"]] = {"number": 1, "url": "https://github.test/acme/payments/pull/1", "state": "OPEN", "title": data["title"], "headRefOid": data["head"], "isDraft": False}
+                S["prs"][data["branch"]] = {"number": 1, "url": "https://github.test/acme/payments/pull/1", "state": "OPEN", "title": data["title"], "headRefOid": data["head"], "headRefName": data["branch"], "isDraft": False}
             elif m == "PUT":
                 S["prs"][data["branch"]].update(data["fields"])
             return self.send(S["prs"].get(q.get("branch", data.get("branch", "")), {}))
@@ -255,6 +266,8 @@ class H(BaseHTTPRequestHandler):
         if path == "/rest/api/2/myself":
             acc, name = self.user()
             return self.send({"accountId": acc, "displayName": name})
+        if re.match(r"^/rest/api/2/project/[A-Z]+/statuses$", path):
+            return self.send([{"name": "Story", "statuses": [status_json(n) for n in S["statuses"]]}])
         mt = re.match(r"^/rest/api/2/issue/([^/]+)(/(comment|transitions|remotelink))?$", path)
         if mt:
             key, sub = unquote(mt.group(1)), mt.group(3)
@@ -270,10 +283,10 @@ class H(BaseHTTPRequestHandler):
                 acc, name = self.user()
                 return self.send(add_comment(key, data["body"], acc, name), 201)
             if sub == "transitions" and m == "GET":
-                return self.send({"transitions": [{"id": str(i), "name": n, "to": {"name": n}} for i, n in enumerate(S["offered"], 11)]})
+                return self.send({"transitions": [{"id": str(i), "name": S["buttons"].get(n, n), "to": status_json(n)} for i, n in enumerate(S["offered"], 11)]})
             if sub == "transitions":
                 tid = int(data["transition"]["id"])
-                move_issue(key, S["offered"][tid - 11], *self.user())
+                move_issue(key, S["offered"][tid - 11], *self.user(), data.get("historyMetadata"))
                 return self.send(None, 204, text="")
             if sub == "remotelink":
                 # as Jira: a second link with the same globalId takes the place of the first

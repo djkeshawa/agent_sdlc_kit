@@ -184,8 +184,8 @@ and their statuses, unless an earlier run of this workspace recorded one of them
 workspace recorded is looked up in Jira directly when the search does not list it yet, and is
 used whenever Jira confirms it, also with `--create-anyway`. Before each create it notes the
 attempt in `.sdlc/<STORY>/state.json`, and drops the note when Jira refuses the create with an
-error that says nothing was made (a 4xx other than 408 and 429): the next run then simply creates
-it. When the create got no answer (a timeout, 408, 429 or a 5xx), the next run creates that task
+error that says nothing was made (a 4xx other than 408): the next run then simply creates
+it. When the create got no answer (a timeout, 408 or a 5xx), the next run creates that task
 only after you checked the story's children in Jira and run
 `sdlc tasks create PAY-9 --create-anyway`, since Jira's search can lag behind a create that worked.
 
@@ -364,14 +364,25 @@ story, from whichever branch you run it (it finds the pull request by its number
 ## What Jira shows
 
 **A person's status wins.** The kit moves an issue only forward: to In Progress at `task start`, to In
-Review when the pull request is open, to Done only with `jira.agentMayClose`. If you set an issue to
-Blocked, Cancelled or any other status, or move it back, no command and no hook moves it again. The kit
-sees this in the issue's history in Jira, so it holds in every copy of the repository. It tells you
-once, for example:
+Review when the pull request is open, to Done only with `jira.agentMayClose`.
+
+- **Work starts from a ready status.** `task start` moves an issue when its status is the one it was
+  created with, a usual one (To Do, Todo, Open, New, Reopened, Backlog, Ready, Ready for Development,
+  Selected for Development), or one that you name in `jira.statuses.ready`. This holds also after you
+  opened the issue again or planned it anew. `sync` moves an issue from there only if it was never
+  further.
+- **Any other status stays**, for example Blocked, Parked or Waiting for customer, also when Jira counts
+  it as "to do". No command and no hook moves the issue until you put it back on the way.
+- **A move back stays**, in one step or in several (In Review to To Do to In Progress). What you changed
+  since the kit's own last move counts. When the issue is ready again, you move it forward yourself.
+
+The kit sees this in the issue's history in Jira, so it holds in every copy of the repository. It knows
+its own moves there, also when your workflow calls the status "Doing" and only the button "In
+Progress". It tells you once what it leaves, for example:
 
 ```
 PAY-9 is 'Blocked' in Jira, set by Ann Lee. The kit did not set that and leaves it: it did not move PAY-9
-to In Review. To let the work go on, move PAY-9 to In Progress in Jira.
+to In Review. To let the work go on, move PAY-9 to In Review in Jira.
 ```
 
 When a status cannot be reached (renamed, or a step lies between), `sync` and `task start` name the
@@ -395,7 +406,8 @@ seconds in one command) and says so. When the answer to a comment or a move gets
 whether Jira has it, and only then sends it once more.
 
 **No comment for each CI round.** A failed round that the agent may still fix is in `sdlc retro` and in
-the pull request, not in Jira. Jira hears once that CI is green and the pull request waits for a review.
+the pull request, not in Jira. Jira hears that CI is green and the pull request waits for a review, and
+one comment more when CI fails after that, so that nobody merges on old news.
 
 ## The ticket check
 

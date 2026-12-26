@@ -40,7 +40,7 @@ links the PR automatically.
 
 `To Do` -> `In Progress` (tool, at `task start`) -> `In Review` (tool, when the PR is open) ->
 `Done` (human, after merge, unless `jira.agentMayClose` is set). Agents never close tickets.
-A status that a person chose (Blocked, Cancelled, moved back) stays: the tool does not move the
+A status that a person chose (Blocked, Parked, moved back) stays: the tool does not move the
 issue and says so. Tell the person, and do not look for a way around it.
 
 ## Comment style

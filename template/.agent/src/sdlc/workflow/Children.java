@@ -76,8 +76,8 @@ final class Children {
             try {
                 key = create.apply(id);
             } catch (Http.ApiException e) {
-                // Jira said no (400 a field, 403 a permission): nothing was created, so the mark goes. A timeout, 408, 429 or 5xx leaves it.
-                if (e.status >= 400 && e.status < 500 && e.status != 408 && e.status != 429) {
+                // Jira said no (400 a field, 403 a permission): nothing was created, so the mark goes. The same for a 429: Jira refused every try. A timeout, 408 or 5xx leaves it.
+                if (e.status >= 400 && e.status < 500 && e.status != 408) {
                     creating.remove(id);
                     save(parent, creating);
                 }

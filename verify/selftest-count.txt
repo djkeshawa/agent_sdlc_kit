@@ -246,4 +246,6 @@
 # What waits for a person is one comment in Jira (JiraFlowTests): 12 checks, 8551 here.
 # A busy Jira is waited for, and a lost answer is looked up (JiraFlowTests): 23 checks, 8574 here.
 # The merge is found by the pull request's number from any branch (JiraFlowTests): 8 checks, 8582 here.
-8582
+# The kit knows its own moves by Jira's history, ready statuses, a CI that turned red again, a create refused with 429, and the pull request of a
+# next or a renamed branch (JiraFlowTests 43, ChildrenTests 2): 45 checks, 8627 here.
+8627
