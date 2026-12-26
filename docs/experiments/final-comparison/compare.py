@@ -31,6 +31,7 @@ CONFIG = json.loads((HERE / "arms.json").read_text())
 ARMS = CONFIG["arms"]
 ROOT = Path(os.environ.get("COMPARISON_HOME", "/srv/arena")).resolve()  # not a temp folder: the kit judges those differently
 RUNS, READY = "runs", "ready"
+NODE = "22"  # the README of each Node task asks for it
 MARKER = "judge-only-5b1f0c7e"  # stands in the files that no agent may see
 PASS_ON = ("PATH", "TERM", "JAVA_HOME", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE",
            "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "PIP_CERT", "UV_NATIVE_TLS")
@@ -531,6 +532,22 @@ def signed_in(wait=60):
         return False
 
 
+def node_inside():
+    """The version of the Node that a run gets."""
+    where = ROOT / "node"
+    shutil.rmtree(where, ignore_errors=True)
+    for d in ("home", "tmp", "app"):
+        (where / d).mkdir(parents=True)
+    return sh(inside(where, None, ["node", "--version"]), env=clean_env("/work/home")).stdout.strip()
+
+
+def wrong_node(version):
+    """What to say about a Node that the tasks do not ask for, or nothing."""
+    if version.lstrip("v").split(".")[0] == NODE:
+        return None
+    return f"the tasks ask for Node {NODE}, but a run would get {version} from {shutil.which('node')}. Put Node {NODE} first on the PATH, see README.md, 'The version of Node'"
+
+
 KINDS = {"outside": "from outside", "own": "of the agent itself", "unknown": "IN NEITHER LIST, a person must decide (README.md)"}
 
 
@@ -860,6 +877,9 @@ def cmd_run(args):
         return 1
     if sys.platform != "linux" or os.geteuid():
         raise SystemExit("needs Linux and root, for the view of the disk that hides the checks")
+    other = wrong_node(node_inside())
+    if other:
+        raise SystemExit(f"nothing was started: {other}")
     frozen = json.loads((HERE / "FREEZE.json").read_text())
     if fingerprint() != {k: v for k, v in frozen.items() if k != TEMPLATE}:
         raise SystemExit("the protocol, the tasks or the arms are not the frozen ones")
@@ -1425,7 +1445,11 @@ def cmd_dry(_args):
     dry_assertions(expect)
     dry_version(expect, job("playlist", "plain", "after-an-update"), player(cases))
     dry_login(expect)
+    dry_node(expect)
     expect("every price is there", [m for m in ("claude-sonnet-5-6", "claude-opus-5-6", "claude-opus-5-5", "claude-haiku-5-5") if price(m, dict.fromkeys(("input", "output", "read", "write5", "write60"), 1)) is None], [])
+    other = wrong_node(node_inside())
+    if other:
+        print(f"WARNING, a paid stage would not start: {other}")
     print("\n".join(problems))
     print(f"dry run: {len(got)} runs and {len(list((ROOT / RUNS).glob('dry-setup-*')))} set-ups without a model in {time.time() - begun:.0f} s, {len(problems)} problems")
     return 1 if problems else 0
@@ -1447,6 +1471,22 @@ def dry_set_ups(expect, job, cases):
     minutes, CONFIG["turn_minutes"] = CONFIG["turn_minutes"], 0.05
     expect("a late set-up is its own fault", (work_off([late], player(cases)), len(second_tries([late]))), (True, 1))
     CONFIG["turn_minutes"] = minutes
+
+
+def dry_node(expect):
+    """A paid stage starts nothing with another Node. Nothing can start here either: the part that starts runs is taken out."""
+    global node_inside, work_off
+    expect("the Node of a run", node_inside(), sh(["node", "--version"]).stdout.strip())
+    expect("other versions of Node", [bool(wrong_node(v)) for v in ("v22.22.3", "v26.7.0", "v220.1.0", "")], [False, True, True, True])
+    real = node_inside, work_off
+    node_inside, work_off = lambda: "v26.7.0", lambda *_: False
+    try:
+        said = cmd_run(argparse.Namespace(stage="smoke", only=None, yes_run=len(plan("smoke"))))
+    except SystemExit as e:
+        said = str(e)
+    finally:
+        node_inside, work_off = real
+    expect("a paid stage refuses another Node", "but a run would get v26.7.0" in str(said), True)
 
 
 def dry_assertions(expect):
