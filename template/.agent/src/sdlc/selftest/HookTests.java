@@ -17,6 +17,7 @@ import sdlc.cli.Hooks;
 import sdlc.core.AgentRun;
 import sdlc.core.Config;
 import sdlc.core.Ctx;
+import sdlc.guard.Decision;
 import sdlc.util.Json;
 import sdlc.util.Proc;
 import sdlc.workflow.IssueTracker;
@@ -41,6 +42,7 @@ final class HookTests {
             Files.writeString(repo.resolve("src/main/java/a/A.java"), "package a;\nclass A {}\n");
             Files.writeString(repo.resolve("src/test/java/a/ATest.java"), "package a;\nclass ATest {\n    @org.junit.jupiter.api.Disabled\n    @org.junit.jupiter.api.Test\n    void t() {}\n}\n");
             fileNotes(repo);
+            editorTool(repo);
             prNotes(repo);
             registered(repo);
             questions(repo);
@@ -64,6 +66,31 @@ final class HookTests {
         post(repo, "Write", "{\"file_path\":" + Json.quote(test) + "}");
         check("hooks: after a write of a test file with a disabled test, the note says the git hook refuses it",
                 code == 0 && out.contains("Test file src/test/java/a/ATest.java contains a disabled or focused test"));
+    }
+
+    // An editor whose argument `command` is what it does, not a shell line: the file it names is judged as with every other edit.
+    private static void editorTool(Path repo) {
+        for (String verb : List.of("str_replace", "create", "insert", "undo_edit", "delete")) {
+            for (String file : List.of(".agent/sdlc.yml", "AGENTS.md", ".agent/local.env", "../elsewhere/a.txt")) {
+                Decision d = editor(repo, "str_replace_editor", verb, file);
+                check("hooks: the editor's " + verb + " of " + file + " is refused as any edit", d.denied() && d.reason().equals(Hooks.decide("Edit", Map.of("path", repo.resolve(file).normalize().toString()), repo).reason()));
+            }
+            check("hooks: the editor's " + verb + " of a draft is free, and of a document judged as any edit", editor(repo, "str_replace_editor", verb, ".sdlc/PROJ-1/drafts/tide.md").kind() == Decision.Kind.ALLOW
+                    && editor(repo, "str_replace_editor", verb, "docs/tide.md").equals(Hooks.decide("Edit", Map.of("path", repo + "/docs/tide.md"), repo)));
+        }
+        check("hooks: another editor's edit of a guardrail file is refused", editor(repo, "str_replace_based_edit_tool", "insert", ".agent/sdlc.yml").denied()
+                && editor(repo, "text_editor", "write", ".agent/sdlc.yml").denied() && Hooks.decide("editor", Map.of("command", List.of("create"), "path", ".agent/sdlc.yml"), repo).denied());
+        check("hooks: the editor may look at a guardrail file, and at no credential file", editor(repo, "str_replace_editor", "view", ".agent/sdlc.yml").kind() == Decision.Kind.ALLOW
+                && editor(repo, "str_replace_editor", "view", ".agent/local.env").denied() && editor(repo, "read_lines", "tail", ".agent/sdlc.yml").kind() == Decision.Kind.ALLOW);
+        for (String shell : List.of("Bash", "bash", "shell", "local_shell", "run_in_terminal", "PowerShell", "exec_command")) {
+            check("hooks: a shell tool is judged by its command: " + shell, Hooks.decide(shell, Map.of("command", "git status", "path", ".agent"), repo).kind() == Decision.Kind.ALLOW
+                    && Hooks.decide(shell, Map.of("command", "git push --force", "path", "docs/tide.md"), repo).denied() && Hooks.decide(shell, Map.of("command", "echo x > .agent/sdlc.yml"), repo).denied());
+        }
+        check("hooks: a command stays judged as one where the tool is not known and names a file too", Hooks.decide("runner", Map.of("command", "git push --force", "path", "docs/tide.md"), repo).denied());
+    }
+
+    private static Decision editor(Path repo, String tool, String verb, String file) {
+        return Hooks.decide(tool, Map.of("command", verb, "path", repo.resolve(file).normalize().toString()), repo);
     }
 
     // After `gh pr create` the note says what the sync found and moved, not what it hoped for. Here no pull request can be found:

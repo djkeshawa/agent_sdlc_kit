@@ -247,4 +247,5 @@
 # git tag that only lists, and its neighbours that make, move or delete one: 95 checks, 8736 here.
 # The Stop hook asks once for a build that failed on the same files: 13 checks, 8749 here.
 # The repairs of the test of these changes (own lines of paths.ask, blanks of JSON, a file named twice, --no-color): 31 checks, 8780 here.
-8780
+# An editor tool whose argument command is a word such as insert, judged by its file: 35 checks, 8815 here.
+8815

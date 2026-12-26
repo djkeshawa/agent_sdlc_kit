@@ -130,14 +130,18 @@ public final class Hooks {
                 return patched.isEmpty() ? new Decision(Decision.Kind.ASK, "this patch names no file the guard can read. Approve only if every file it changes is inside the task scope.") : guard.files.checkEdit(patched, tool, args);
             }
             Decision d = guard.shell.check(cmd, tool.equals("Bash"));
-            if (d.denied() || !cmd.contains("*** ")) return d;
-            List<String> patched = FileRules.paths(Map.of("input", cmd));
-            return patched.isEmpty() ? d : d.strictest(guard.files.checkEdit(patched));
+            if (d.denied()) return d;
+            if (cmd.contains("*** ")) d = d.strictest(guard.files.checkEdit(FileRules.paths(Map.of("input", cmd))));
+            // str_replace_editor {"command": "insert", "path": ...}: the word says what the editor does with the file it names
+            List<String> named = SHELL_TOOL.matcher(tool).find() ? List.of() : FileRules.paths(args);
+            return named.isEmpty() ? d : d.strictest(cmd.equals("view") || isReadTool(tool) ? guard.files.checkRead(named) : guard.files.checkEdit(named, tool, args));
         }
         List<String> paths = FileRules.paths(args);
         if (!paths.isEmpty()) return isReadTool(tool) ? guard.files.checkRead(paths) : guard.files.checkEdit(paths, tool, args);
         return Decision.allow();
     }
+
+    private static final java.util.regex.Pattern SHELL_TOOL = java.util.regex.Pattern.compile("(?i)bash|shell|terminal|exec");
 
     private static boolean isReadTool(String tool) {
         String t = tool.toLowerCase(Locale.ROOT);
