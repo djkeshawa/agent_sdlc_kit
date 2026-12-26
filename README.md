@@ -90,6 +90,7 @@ Maven and Jest builds, try `--parallel` to run both copies concurrently. Teams c
 | Would these tests catch the bug? | [Local check](docs/09-check.md) or the [portable trial](#try-one-change) | Changed tests run against both versions, with findings for missing, skipped or inconclusive tests. No tracker required. |
 | How do we stop agents repeating a mistake? | [Proven lessons](docs/13-lessons.md) | Give the kit the fix. It checks that it can tell the mistake from the correction, then tells an agent that repeats it, right after the edit. |
 | Did the change stay within the agreed plan? | [Mandates](docs/10-mandate.md) | A person records the intended scope and tests to preserve. The report separates scope from test evidence. |
+| Did a fix miss other places? | [Where else?](docs/14-where-else.md) | After a bug fix it lists the functions that do a similar job and lack the correction, also as a note at the commit. |
 | How does our team deliver an approved story? | [Guided setup](#installing-the-full-workflow) and [daily workflow](docs/04-daily-workflow.md) | Jira and Confluence approvals, scoped tasks, a second review, QA and CI for Copilot, Claude Code or Codex. |
 
 ## What the kit can enforce
@@ -148,7 +149,7 @@ agent_sdlc_kit/
     ├── .agent/
     │   ├── sdlc.yml               <- the ONE file you configure
     │   ├── Sdlc.java              <- java .agent/Sdlc.java <command>  (JDK 17+, no build step)
-    │   ├── src/sdlc/              <- the tool, in layers: util, core, check, lesson, mandate, guard, workflow, integrations, cli, selftest
+    │   ├── src/sdlc/              <- the tool, in layers: util, core, check, lesson, sister, mandate, guard, workflow, integrations, cli, selftest
     │   ├── bin/sdlc, sdlc.cmd     <- fast launchers for hooks
     │   ├── templates/             <- test design, LLD, project profile, solution design, catalog-info.yaml
     │   └── local.env.example      <- your tokens go in local.env (git-ignored, use scoped credentials)
@@ -188,6 +189,7 @@ agent_sdlc_kit/
 | 11 | [How the kit itself is verified](docs/11-verification.md) - for people who change the kit: the layers of checks and `sh verify/run.sh` | 5 min |
 | 12 | [Team pilot](docs/12-team-pilot.md) - handoff, feedback and adoption decision | pilot lead |
 | 13 | [Lessons that prove themselves](docs/13-lessons.md) - turn a corrected mistake into a check that speaks up when an agent repeats it | 5 min |
+| 14 | [Where else?](docs/14-where-else.md) - after a fix, the other places that may have the same mistake | 3 min |
 
 ## Installing the full workflow
 

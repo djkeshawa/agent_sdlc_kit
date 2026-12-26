@@ -4,14 +4,15 @@ Work in your own way. These rules hold for every change.
 
 ## What this team has learned
 Read `docs/agent/lessons.md` before coding, and `docs/agent/project-profile.md` if there is one.
-- When a person tells you a rule of the team, add it to `docs/agent/lessons.md` and commit it at once,
-  before other work: one line with the file or folder, the rule, and any start date or version.
-- When you fix a bug in merged code, add one line there too: the file, what went wrong and how to
-  prevent it. Add a test that fails without the fix.
+- When a person tells you a rule of the team, add it to `docs/agent/lessons.md` and commit it at once:
+  one line with file or folder, rule and any start date or version.
+- When you fix a bug in merged code, add one line there too: the file, failure and prevention.
+  Add a test that fails without the fix.
+- A fix mends every place with the same mistake, not only the reported one.
 
 ## Check against the ticket
 `/ticket-check` lets a fresh agent compare the committed change with its ticket. Then you correct what
-it finds; "only report" is for a person to say. It takes about as long as the work itself.
+it finds; "only report" is for a person to say. It doubles the time.
 Run it once, after the commit, when one of these is true:
 - the ticket has many rules or special cases, about eight or more;
 - rules for this work stand in other files, such as docs or decisions;

@@ -65,6 +65,9 @@ public final class Main {
               --say TEXT --many                 keep it, with what to do instead | keep it though many places match
             lesson list                          the proven lessons, and where each mistake still is
 
+            Look for sisters of a mistake
+            where-else [<fix commit>]            after a fix: the other functions that do a similar job; without a commit: your open edits, else the last commit
+
             Verify an agreed plan
             mandate draft <ID>                   finish a drafted mandate (version, id, locked tests' blob ids) and check it; never approves
             mandate check|show <ID>              what one change may do (docs/mandates/<ID>.json): is it valid | print it as a card
@@ -249,6 +252,7 @@ public final class Main {
             case "selftest" -> SelfTest.run(opt.containsKey("quick"), opt.containsKey("kit-texts"));
             case "config" -> c1.equals("apply") ? Setup.configApply() : Setup.configCheck();
             case "status" -> Status.run();
+            case "where-else" -> sdlc.sister.WhereElse.run(a);
             case "analyse", "analyze" -> Analyse.facts();
             case "verify" -> Verify.run();
             case "trace" -> Trace.run(pos(a, 1));

@@ -79,6 +79,7 @@ public final class SelfTest {
             if (!quick) NamedFilesTests.run();
             if (!quick) GradleTests.run();
             if (!quick) IntegrityTests.run();
+            WhereElseTests.run();
             MandateTests.run();
             if (!quick) MandateFlowTests.run();
             if (!quick) BuildLogicTests.run();
