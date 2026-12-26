@@ -109,7 +109,9 @@ create, update, delete, transition, comment, merge, push, approve, publish, run,
 (the action is the name's first verb, so `get_pull_request` is a read and `get_or_create_branch` a write);
 an MCP tool with no verb the guard knows needs your approval;
 a tool that is given a credentials file (`paths.secret`) by path or `file:` address is denied whatever its name,
-as a server may read files of this computer (a search or a text that only names one is free);
+as a server may read files of this computer (a search or a text that only names one is free, and so is a label, a topic,
+a branch or a page of the running app called `secrets`: under an argument that is not for files only a value that looks like
+the path of a file counts, `.agent/local.env` or `secrets/db.txt`, or one there is a file of);
 writes go through the tool, which can only: comment (never an approval line), move issues to
 In Progress / In Review (Done only with `jira.agentMayClose`), create sub-tasks from the approved
 LLD, add a remote link, and publish the test design and the team's LLD. Every write is logged

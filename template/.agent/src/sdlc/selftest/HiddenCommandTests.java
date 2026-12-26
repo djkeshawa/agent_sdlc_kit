@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.write;
 
 import sdlc.cli.Hooks;
 import sdlc.guard.Decision;
@@ -108,7 +109,7 @@ final class HiddenCommandTests {
     }
 
     // A server that reads files of this computer gets no credentials file; reads of other systems, and texts that name one, stay free.
-    private static void mcp(Path repo) {
+    private static void mcp(Path repo) throws IOException {
         String env = ".agent/local.env", full = repo.toString().replace('\\', '/') + "/" + env, uri = "file://" + (full.startsWith("/") ? "" : "/") + full;
         String read = "mcp__filesystem__read_text_file";
         for (Map<String, Object> args : List.<Map<String, Object>>of(Map.of("path", env), Map.of("path", full), Map.of("path", "docs/../" + env), Map.of("path", env + "\0"), Map.of("uri", uri),
@@ -122,6 +123,16 @@ final class HiddenCommandTests {
         judged("MCP", repo, Decision.Kind.ALLOW, "mcp__github__search_code", Map.of("query", ".agent/local.env"));
         judged("MCP", repo, Decision.Kind.ALLOW, "mcp__web__fetch", Map.of("url", "https://docs.example.com/actions/secrets/about"));
         judged("MCP", repo, Decision.Kind.ALLOW, "mcp__x__get_page", Map.of("question", "who reads local.env"));
+        // a name that also stands for a label, a topic, a branch or a page is no file; what looks like the path of one is, under any name
+        write(repo, "secrets/token", "selftest-not-a-token\n");
+        for (Map<String, Object> args : List.<Map<String, Object>>of(Map.of("labels", List.of("bug", "secrets")), Map.of("repo", "secrets"), Map.of("topic", "secrets"), Map.of("kind", "secrets"), Map.of("profile", "secrets"),
+                Map.of("sha", "feature/secrets/rotate"), Map.of("head", "me:fix/secrets/rotate"), Map.of("path", "README.md", "ref", "fix/secrets/rotate"), Map.of("baseBranch", "fix/prod.env"), Map.of("name", "fix/secrets/rotate"),
+                Map.of("url", "localhost:5173/secrets/list"), Map.of("url", "/api/v1/secrets/list"), Map.of("url", "docs.example.com/secrets/about.html"), Map.of("topic", "process.env"), Map.of("include", "**/*"), Map.of("expression", ".*")))
+            judged("MCP", repo, Decision.Kind.ALLOW, "mcp__x__get_page", args);
+        for (Map<String, Object> args : List.<Map<String, Object>>of(Map.of("path", "secrets"), Map.of("directory", "secrets"), Map.of("fileNames", List.of("prod.env")), Map.of("basePath", "fix/secrets"), Map.of("labels", List.of(env)), Map.of("topic", "../x/prod.env"),
+                Map.of("ref", env), Map.of("sha", "HEAD:" + env), Map.of("head", full), Map.of("ref", uri), Map.of("target", "config/prod.env"), Map.of("source", "secrets/db.txt"), Map.of("source", "secrets/token"), Map.of("key", "keys/id_rsa"),
+                Map.of("target", "~/.aws/credentials"), Map.of("target", "C:\\secrets\\x"), Map.of("name", ".env"), Map.of("url", "x://../" + env), Map.of("url", "localhost:1/../" + env), Map.of("target", env + "\0"), Map.of("target", " " + env + " "), Map.of("include", ".agent/*"), Map.of("target", "/proc/1/environ")))
+            judged("MCP", repo, Decision.Kind.DENY, "mcp__x__get_page", args);
         judged("MCP", repo, Decision.Kind.DENY, "mcp__filesystem__write_file", Map.of("path", "README.md", "content", "x"));
     }
 
