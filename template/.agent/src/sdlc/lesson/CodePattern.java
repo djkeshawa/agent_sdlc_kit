@@ -26,6 +26,25 @@ final class CodePattern {
     private static final Set<String> NOT_IN_EXPRESSION = Set.of(",", ";", "=", "->", "=>", "{");
     private static final Set<String> BEFORE_WORD = Set.of("new", "await", "instanceof", "typeof", "not", "and", "or", "in", "is");
 
+    // What a search over many files and checks may still cost, counted in signs read and tokens compared, about 50 million a second. No clock, so the
+    // same change gives the same answer on every machine.
+    static final class Work {
+        static final long SECOND = 50_000_000;
+        private long left;
+
+        Work(long left) {
+            this.left = left;
+        }
+
+        void take(long n) {
+            left -= n;
+        }
+
+        boolean spent() {
+            return left <= 0;
+        }
+    }
+
     private enum Type { TOKEN, TEXT, NUMBER, STRING, NAME, EXPRESSION, ANYTHING }
 
     // inside: the bracket of the check the part stands in, "" for none. A hole inside { } may hold whole statements, and one inside any bracket more lines.
@@ -104,12 +123,15 @@ final class CodePattern {
         return parts.stream().anyMatch(p -> p.type == Type.ANYTHING);
     }
 
-    List<Hit> find(String text) {
+    // Nothing where the work is spent: ask it before the answer counts.
+    List<Hit> find(String text, Work work) {
         if (!possible(text)) return List.of();
+        work.take(text.length());
+        if (work.spent()) return List.of();
         List<Token> tokens = Tokens.of(text, style);
         List<Hit> hits = new ArrayList<>();
-        Search search = new Search(tokens);
-        for (int at = 0; at < tokens.size(); at++) {
+        Search search = new Search(tokens, work);
+        for (int at = 0; at < tokens.size() && !work.spent(); at++) {
             search.steps = STEPS;
             search.bound.clear();
             int end = search.match(0, at);
@@ -125,16 +147,19 @@ final class CodePattern {
     private final class Search {
         private final List<Token> tokens;
         private final Map<String, int[]> bound = new HashMap<>();
+        private final Work work;
         private int steps;
 
-        Search(List<Token> tokens) {
+        Search(List<Token> tokens, Work work) {
             this.tokens = tokens;
+            this.work = work;
         }
 
         // The token after the match of the parts from p on at t, or -1.
         int match(int p, int t) {
             if (p == parts.size()) return t;
-            if (steps-- <= 0) return -1;
+            work.take(1);
+            if (steps-- <= 0 || work.spent()) return -1;
             Part part = parts.get(p);
             int none = noArgument(p);
             if (none > 0) {
@@ -211,6 +236,7 @@ final class CodePattern {
             if (CLOSE.contains(tokens.get(t).text())) return -1;
             int depth = 0;
             for (int i = t; i < tokens.size() && i - t <= 10 * REACH; i++) {
+                work.take(1);
                 if (tokens.get(i).kind() == Kind.SIGN) depth += OPEN.contains(tokens.get(i).text()) ? 1 : CLOSE.contains(tokens.get(i).text()) ? -1 : 0;
                 if (depth == 0) return i + 1;
             }
@@ -232,6 +258,7 @@ final class CodePattern {
 
         private boolean equal(int[] a, int from, int to) {
             if (a[1] - a[0] != to - from) return false;
+            work.take(to - from);
             for (int i = 0; i < to - from; i++) {
                 Token x = tokens.get(a[0] + i), y = tokens.get(from + i);
                 if (x.kind() != y.kind() || !x.text().equals(y.text())) return false;

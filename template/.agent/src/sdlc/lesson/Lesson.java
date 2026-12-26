@@ -9,6 +9,7 @@ import java.util.regex.PatternSyntaxException;
 import sdlc.core.Git;
 import sdlc.core.UsageException;
 import sdlc.lesson.CodePattern.Hit;
+import sdlc.lesson.CodePattern.Work;
 import sdlc.lesson.Tokens.Style;
 import sdlc.util.Glob;
 import sdlc.util.SafeOut;
@@ -51,12 +52,16 @@ record Lesson(String say, List<String> files, List<String> except, String find, 
         }
 
         List<Hit> hits(String path, String text) {
+            return hits(path, text, new Work(Long.MAX_VALUE));
+        }
+
+        List<Hit> hits(String path, String text, Work work) {
             CodePattern wrong = pattern(find, lesson.find, path);
-            List<Hit> hits = wrong == null ? List.of() : wrong.find(text);
+            List<Hit> hits = wrong == null ? List.of() : wrong.find(text, work);
             CodePattern right = hits.isEmpty() || lesson.without.isEmpty() ? null : pattern(without, lesson.without, path);
             if (right == null) return hits;
-            if (wrong.open()) return hits.stream().filter(h -> right.find(h.source()).isEmpty()).toList();
-            return right.find(text).isEmpty() ? hits : List.of();
+            if (wrong.open()) return hits.stream().filter(h -> right.find(h.source(), work).isEmpty()).toList();
+            return right.find(text, work).isEmpty() ? hits : List.of();
         }
 
         // null in a language whose brackets or quotes the check does not fit: there it finds nothing.

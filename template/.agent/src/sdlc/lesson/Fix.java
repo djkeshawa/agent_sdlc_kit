@@ -1,6 +1,8 @@
 package sdlc.lesson;
 
 import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -90,11 +92,25 @@ final class Fix {
         return places.stream().filter(p -> !left.remove(p.hit.code())).toList();
     }
 
+    private static Proc diff(int context, List<String> range) {
+        List<String> command = new ArrayList<>(List.of("git", "-c", "core.quotePath=false", "-c", "diff.algorithm=myers", "diff", "--unified=" + context, "--inter-hunk-context=0", "--no-color", "--no-ext-diff",
+                "--no-textconv", "--no-renames", "--ignore-submodules=all", "--src-prefix=a/", "--dst-prefix=b/"));
+        command.addAll(range);
+        return Proc.run(Ctx.root, command.toArray(new String[0]));
+    }
+
     private List<ChangeHunk.Hunk> hunks() {
-        Proc diff = Proc.run(Ctx.root, "git", "-c", "core.quotePath=false", "-c", "diff.algorithm=myers", "diff", "--unified=3", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv",
-                "--no-renames", "--ignore-submodules=all", "--src-prefix=a/", "--dst-prefix=b/", change.base, change.head);
+        Proc diff = diff(3, List.of(change.base, change.head));
         if (!diff.ok()) throw new UsageException("git diff failed: " + diff.err().strip());
         return ChangeHunk.parse(diff.out()).hunks();
+    }
+
+    // The lines that a change wrote, by file, numbered as after it. A file git does not track is not in it; empty where git gives no answer.
+    static Map<String, BitSet> written(List<String> range) {
+        Map<String, BitSet> lines = new HashMap<>();
+        Proc diff = diff(0, range);
+        if (diff.ok()) for (ChangeHunk.Hunk h : ChangeHunk.parse(diff.out()).hunks()) lines.computeIfAbsent(h.path(), p -> new BitSet()).set(h.newStart(), h.newStart() + h.newCount());
+        return lines;
     }
 
     // The few lines of the fix that show the mistake and its correction by themselves: the check finds it in the - side and not in the + side.

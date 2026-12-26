@@ -69,7 +69,8 @@ lessons, an agent that adds a plain line is told once how to prove it.
 
 **Only a place that the change adds counts.** The kit counts the places that match before and after the change, over all
 its files together. When the number does not rise, it says nothing. So you can edit an old place, move it to another file
-or rename its file, and hear nothing. After an edit, the change is everything that is not committed yet.
+or rename its file, and hear nothing. After an edit, the change is everything that is not committed yet, and only places in the
+edited file are named. When the number rises, the kit names the lines that the change wrote, and not the same old code beside them.
 
 The lessons are read from the working files, also in CI. A change can edit or remove a lesson: `sdlc check` names each one.
 
@@ -120,7 +121,9 @@ A sentence has at most 300 signs, and the kept lines at most 40 lines and 2000 s
 - **A swap.** A change that mends one place and adds another keeps the number the same, so the new place is not named.
 - **Code, not meaning.** The Kafka check above misses a listener that calls `repository.persist`, or that saves in a
   method of its own. Comments are not seen either: a check cannot tell a place that explains itself in a comment.
-- **Large or knotty files.** A file over 1 MB is not looked at. A place that takes too many steps to compare is given up.
+- **Large or knotty files.** A file over 1 MB is not looked at. A place that takes too many steps to compare is given up. After an edit and
+  at a commit the kit searches for about one second for all lessons together, and `sdlc check` for about thirty. Then it leaves the rest out
+  and says in one line how many lessons that were.
 - **A wrong lesson.** The proof shows that the check separates one mistake from one fix. It does not show that the fix was right.
 - **Most mistakes.** Of 35 small fixes in this kit's own history, 7 gave a check worth keeping. See [the trial](experiments/lessons.md).
 
