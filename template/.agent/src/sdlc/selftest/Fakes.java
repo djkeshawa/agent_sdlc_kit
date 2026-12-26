@@ -80,7 +80,9 @@ final class Fakes {
             comments.computeIfAbsent(key, k -> new ArrayList<>()).add(new Comment(body, who, who, at, edited ? at + "-edited" : at));
         }
 
-        public String text(String key, int maxComments) { return "# " + key; }
+        final Map<String, String> texts = new LinkedHashMap<>();
+
+        public String text(String key, int maxComments) { return texts.getOrDefault(key, "# " + key); }
         int parentReads;
         boolean parentsDown;
         public List<String> parents(String key) {

@@ -9,6 +9,13 @@ Read `docs/agent/lessons.md` before coding, and `docs/agent/project-profile.md` 
 - When you fix a bug in merged code, add one line there too: the file, what went wrong and how to
   prevent it. Add a test that fails without the fix.
 
+## Before you write code for a ticket
+Read the ticket against itself, against the team's rules and decisions, and against what the code does today.
+- They agree: say nothing about it and start. That a ticket changes what the code does is no conflict.
+- Two lines cannot both hold, or you would have to write "I read the ticket that way" about a result: ask
+  before you build, not after. Follow `.github/prompts/ticket-ask.prompt.md` (`/ticket-ask`). It shows a
+  person the lines and one short question.
+
 ## Check against the ticket
 `/ticket-check` lets a fresh agent compare the committed change with its ticket. Then you correct what
 it finds; "only report" is for a person to say. It takes about as long as the work itself.

@@ -322,6 +322,36 @@ final class PromptTests {
                     "put your scripts in the session's scratch folder, which the text at your start names. Write each script with the file-writing tool, not with a shell command. Only if no text named that folder: the guard's refusal of a file elsewhere names it."),
             List.of("AGENTS.md", "the ticket check runs without the flow and approves nothing",
                     "`/ticket-check` has a fresh agent compare a finished change with its ticket. It works without this flow and approves nothing."),
+            List.of(".github/prompts/ticket-ask.prompt.md", "a question needs its proof, and most tickets get none",
+                    "Most tickets can: they get no question. A question costs a person's time, so each one needs its proof."),
+            List.of(".github/prompts/ticket-ask.prompt.md", "typed by a person the command writes no code; elsewhere the flow's rules hold",
+                    "If a person typed this command, they want the questions only: write no code. If you follow it on the way to building the ticket, go on with the work where a step says so. Where this repository works by the flow in AGENTS.md, those rules hold: an edit of code still needs its task."),
+            List.of(".github/prompts/ticket-ask.prompt.md", "a key that cannot be read is no ticket",
+                    "For a key, `java .agent/Sdlc.java jira get <KEY>` must print the ticket. If it does not, ask the person for the ticket's words and wait."),
+            List.of(".github/prompts/ticket-ask.prompt.md", "what a person answered is never asked again",
+                    "what a person answered there is settled, never ask it again."),
+            List.of(".github/prompts/ticket-ask.prompt.md", "an assumption that the last message would name is asked before the code",
+                    "a sentence like \"I read the ticket that way\" or \"if they meant the other, it needs a correction\" is a question now."),
+            List.of(".github/prompts/ticket-ask.prompt.md", "a changed behaviour is the work, no conflict",
+                    "- the ticket asks for something other than the code does today: that is the work;"),
+            List.of(".github/prompts/ticket-ask.prompt.md", "a newer decision and a convention of the code settle a question",
+                    "- the ticket says that it changes the rule, or a newer decision has replaced the rule; - a rule, a document or the way the code does the same thing elsewhere settles it: do it that way;"),
+            List.of(".github/prompts/ticket-ask.prompt.md", "a clear ticket gets no file and no question",
+                    "4. If nothing is left, write no file and go on with the work."),
+            List.of(".github/prompts/ticket-ask.prompt.md", "the words of a line are copied, and one line needs the places that were read",
+                    "Copy the words of each line exactly. A and B say what comes out for the example, in one short sentence each. `Take` is the one you would choose, with one reason. Where the ticket leaves something out there is only one line: then add `- Looked: <files where the answer could stand>`."),
+            List.of(".github/prompts/ticket-ask.prompt.md", "the tool reads the lines before a person sees a question",
+                    "6. Run `java .agent/Sdlc.java ticket-ask <that file>`. It reads the lines itself and shows a person nothing that is not proven."),
+            List.of(".github/prompts/ticket-ask.prompt.md", "the session waits for the answer before any code",
+                    "7. Give the person the questions as it prints them, with nothing added, and end your turn. Write no code before the answer."),
+            List.of(".github/prompts/ticket-ask.prompt.md", "the answer is kept in the person's words with name and day",
+                    "put their words in `- Answer:` with their name and the day, such as `B (Ann, 2026-01-31)`."),
+            List.of(".github/prompts/ticket-ask.prompt.md", "without a person the agent's choice is named as its own",
+                    "write `- Answer: nobody to ask: B`, build that, and put the question into your last message and the pull request."),
+            List.of(".github/agents/checker.agent.md", "a person's answer counts like the ticket's words, the agent's own choice does not",
+                    "a person's answer counts like the words of the ticket. One that it calls ASK AGAIN, or that says `nobody to ask`, does not: list it as unclear."),
+            List.of("AGENTS.md", "a ticket is read against the rules and the code before the code",
+                    "`/ticket-ask` reads a ticket against itself, the team's rules and the code before any code is written, and asks only where two lines cannot both hold."),
             List.of(".agent/templates/test-design.md", "the page opens with the approver's overview", OVERVIEW),
             List.of(".agent/templates/test-design.md", "a published page leaves open only what a person said to leave open",
                     "- Still open: none <!-- only a question a person said to leave open, with its default -->"),
@@ -438,7 +468,24 @@ final class PromptTests {
                         && read(repo.resolve(".agents/skills/analyse/SKILL.md")).contains("Start the `analyst` agent")
                         && read(repo.resolve(".claude/commands/feature.md")).contains("You are the orchestrator for: $ARGUMENTS"));
         ticketCheck(kit, repo);
+        ticketAsk(kit, repo);
         return body;
+    }
+
+    // The command that asks before the code is whole in every program, and the example in its text is one the tool accepts.
+    private static void ticketAsk(Path kit, Path repo) throws IOException {
+        String prompt = read(kit.resolve(".github/prompts/ticket-ask.prompt.md")).replace("\r\n", "\n"), body = AgentTools.frontMatter(prompt)[1].strip() + "\n";
+        Map<String, String> head = AgentTools.fields(AgentTools.frontMatter(prompt)[0]);
+        check("ticket ask: Copilot's command runs in the chat and starts no agent", AgentTools.OWN_INSTRUCTIONS.equals(head.get("agent")) && AgentTools.listValue(head.getOrDefault("tools", "")).equals(List.of("read", "search", "edit", "execute")));
+        check("ticket ask: Claude Code's command and Codex's skill have the whole instructions", body.length() > 1 && read(repo.resolve(".claude/commands/ticket-ask.md")).replace("\r\n", "\n").endsWith("The user typed after the command: $ARGUMENTS\n\n" + body)
+                && read(repo.resolve(".agents/skills/ticket-ask/SKILL.md")).replace("\r\n", "\n").endsWith("-->\n" + body));
+        String example = body.substring(body.indexOf("   Ticket: <KEY"), body.indexOf("   ```\n\n   Copy the words")).replace("<KEY, the file's path, or typed>", "ticket.md");
+        write(repo, "ticket.md", "Free shipping\n\nWhy\nOrders of 50 EUR or more ship free.\n");
+        write(repo, "docs/decisions/0007-totals.md", "All limits count after discounts.\n");
+        write(repo, "docs/agent/ticket-answers/free.md", example);
+        Proc.run(repo, "git", "add", "-f", "docs/decisions/0007-totals.md");
+        TestOutput said = TestOutput.both(() -> new sdlc.workflow.TicketAsk(new Fakes.Tracker()).run("docs/agent/ticket-answers/free.md"));
+        check("ticket ask: the example of the instructions is a question the tool shows: " + said, said.code() == 1 && said.out().contains("     B: 46.80 counts, it pays 4.90   <- I would take this: the decision holds for every limit\n"));
     }
 
     // The command of the ticket check and its agent in every program, from sources with either line end (Git for Windows checks the kit out with \r\n).

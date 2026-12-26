@@ -319,13 +319,14 @@ final class AloneTextTests {
             Done off = apply(repo, OFF);
             String rules = off.text(RULES).replace("\r\n", "\n");
             int words = rules.trim().split("\\s+").length;
-            check("short rules: 200 to 340 words: " + words, words >= 200 && words <= 340 && rules.equals(shipped.get(ALONE + "rules.md").replace("\r\n", "\n")));
+            check("short rules: 200 to 430 words: " + words, words >= 200 && words <= 430 && rules.equals(shipped.get(ALONE + "rules.md").replace("\r\n", "\n")));
             for (String text : List.of(rules, off.text(COPILOT))) {
                 check("short rules: no word of a step that does not hold", !Pattern.compile("(?i)\\b(stor(y|ies)|pages?|tasks?|approv\\w*|roles?|LLD|test design|Jira|Confluence|orchestrator)\\b").matcher(text).find());
                 check("short rules: the first line is not in the full text, so that an edited short text is known", !shipped.get(RULES).contains(text.lines().findFirst().orElse("")) && !shipped.get(COPILOT).contains(text.lines().findFirst().orElse("")));
             }
             for (String rule : List.of("Read `docs/agent/lessons.md` before coding, and `docs/agent/project-profile.md` if there is one.", "When a person tells you a rule of the team, add it to `docs/agent/lessons.md` and commit it at once",
-                    "When you fix a bug in merged code, add one line there too", "`/ticket-check` lets a fresh agent compare the committed change with its ticket.", "Then you correct what\nit finds; ", "\"only report\" is for a person to say.", "\nRun it once, after the commit, when one of these is true:\n- ",
+                    "When you fix a bug in merged code, add one line there too", "Read the ticket against itself, against the team's rules and decisions, and against what the code does today.\n- They agree: say nothing about it and start. That a ticket changes what the code does is no conflict.",
+                    "- Two lines cannot both hold, or you would have to write \"I read the ticket that way\" about a result: ask\n  before you build, not after. Follow `.github/prompts/ticket-ask.prompt.md` (`/ticket-ask`).", "`/ticket-check` lets a fresh agent compare the committed change with its ticket.", "Then you correct what\nit finds; ", "\"only report\" is for a person to say.", "\nRun it once, after the commit, when one of these is true:\n- ",
                     "- the ticket has many rules or special cases, about eight or more;", "- rules for this work stand in other files, such as docs or decisions;", "- a mistake could not be taken back: money paid, a message sent, data deleted, access given.",
                     "For any other change your own tests are enough: do not run it, unless a person asks for it.", "Never skip or weaken checks (", "Never read or print secrets (", "Never edit guardrail or state files (",
                     "Never work around it.", "Never merge, tag or push to protected branches: people merge.", "Before you finish, run `java .agent/Sdlc.java verify`.", "Report honestly: what changed, the exact verify result, what is not done or not verified.")) {
@@ -333,7 +334,7 @@ final class AloneTextTests {
             }
             Set<String> agents = names(off, ".claude/agents/", ".md"), commands = names(off, ".claude/commands/", ".md"), codex = names(off, ".codex/agents/", ".toml");
             check("workflow off: of the kit's agents the checker and the CI fixer are made: " + agents + codex, agents.equals(Set.of("checker", "ci-fixer")) && codex.equals(agents));
-            check("workflow off: of the kit's commands /ticket-check and /fix-ci are made: " + commands, commands.equals(Set.of("ticket-check", "fix-ci")));
+            check("workflow off: of the kit's commands /ticket-ask, /ticket-check and /fix-ci are made: " + commands, commands.equals(Set.of("ticket-ask", "ticket-check", "fix-ci")));
             boolean free = true;
             for (String name : List.of(".claude/agents/ci-fixer.md", ".codex/agents/ci-fixer.toml", ".claude/commands/fix-ci.md", ".agents/skills/fix-ci/SKILL.md"))
                 free &= !Pattern.compile("task start|<STORY>|<TASK>|orchestrator|review record|\\.sdlc/").matcher(off.text(name)).find();

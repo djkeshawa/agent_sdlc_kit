@@ -43,6 +43,7 @@ import sdlc.workflow.Loops;
 import sdlc.workflow.MindMap;
 import sdlc.workflow.Mistakes;
 import sdlc.workflow.TestLocks;
+import sdlc.workflow.TicketAsk;
 import sdlc.workflow.Trace;
 import sdlc.workflow.Verify;
 import sdlc.workflow.Workflow;
@@ -103,6 +104,9 @@ public final class Main {
             check --pr-report [--mandate <ID>] [--reports DIR] [--out FILE]   in CI: an advisory report on a pull request; runs nothing of it
                   [--pull FILE --reviews FILE [--events FILE] [--commits FILE]]   the host's files: whether a review approved the mandate
             check --landed [--records DIR] [--since COMMIT] [--max N] [--out FILE]   in CI: each commit that landed on the base branch, against the records of verdicts
+
+            Ask before the code
+            ticket-ask <FILE>                    the questions a ticket leaves open (docs/agent/ticket-answers/<KEY>.md): shown only if their quoted lines are there
 
             Work with Jira and Confluence
             jira get <KEY> [--comments N] | jira search "<JQL>" [--max N] | jira comment <KEY> --file F | --text T
@@ -273,6 +277,7 @@ public final class Main {
         return switch (a[0]) {
             case "hook" -> Hooks.run(c1, stdin, HookFormat.of(opt.get("for")), w.sync);
             case "doctor" -> Setup.doctor(w.issues, w.wiki);
+            case "ticket-ask" -> new TicketAsk(w.issues).run(need(a, 1, "FILE"));
             case "check-pr" -> Checks.printPolicy(Checks.prPolicy(w, opt.get("title"), opt.getOrDefault("story", "")));
             case "docs" -> switch (c1) {
                 case "find" -> w.docs.printFind(need(a, 2, "KEY"));

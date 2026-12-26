@@ -108,6 +108,7 @@ public final class SelfTest {
             VerifiedFilesTests.run();
             CliTests.run();
             OptionsTests.run();
+            TicketAskTests.run();
             AgentRunTests.run();
             LoadedCodeTests.run();
             CodeFilesTests.run();

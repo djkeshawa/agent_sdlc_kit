@@ -28,7 +28,7 @@
     "git log": true,
     "git show": true,
     "git branch --show-current": true,
-    "/^java \\.agent/Sdlc\\.java (status|verify|trace|selftest|doctor|analyse|tasks list|docs (find|pull)|approval (check|line)|jira (get|search|transitions)|confluence get|ci (status|failures))\\b/": true,
+    "/^java \\.agent/Sdlc\\.java (status|verify|trace|selftest|doctor|analyse|tasks list|docs (find|pull)|approval (check|line)|ticket-ask|jira (get|search|transitions)|confluence get|ci (status|failures))\\b/": true,
     "/^sh \\.agent/bin/sdlc (status|verify|trace|selftest)\\b/": true,
     "/^\\.agent\\\\bin\\\\sdlc\\.cmd (status|verify|trace|selftest)\\b/": true,
     "/^(\\./mvnw|mvnw\\.cmd) -B -ntp (-q )?(test|verify)( |$)/": true,

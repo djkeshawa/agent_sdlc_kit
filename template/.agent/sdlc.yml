@@ -20,7 +20,7 @@ project:
 
 # ---------------------------------------------------------------------------------------
 # The workflow: test design, LLD, approvals, tasks, reviews. false = only the guard, the checks,
-# /ticket-check and the team's lessons file; Jira and Confluence below are then not needed.
+# /ticket-ask, /ticket-check and the team's lessons file; Jira and Confluence below are then not needed.
 # ---------------------------------------------------------------------------------------
 workflow:
   enabled: true

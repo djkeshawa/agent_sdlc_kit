@@ -124,6 +124,7 @@ and the skills in their formats (`tools` in `sdlc.yml`, [docs/02 step 8](02-setu
 | `author` | `/story KEY` | A bug or a small story from its one page to a green pull request: page, test, code, fixes | `.sdlc/*/drafts`, the task's scope |
 | `reviewer` | orchestrator, author, `/review TASK` | Blind review against LLD, test design, profile | only its report |
 | `checker` | `/ticket-check [KEY]` | Compares a finished change with its ticket, with small examples of its own ([docs/04](04-daily-workflow.md#the-ticket-check)); no approval, no gate | nothing (its scripts lie in the scratch folder) |
+| none, the session itself | `/ticket-ask [KEY]` | Before any code: asks a person where the ticket conflicts with itself, a team rule or today's code ([docs/04](04-daily-workflow.md#before-the-code-ticket-ask)) | `docs/agent/ticket-answers/` |
 | `qa-verifier` | orchestrator, author | Runs integration / contract / e2e scenarios | tests in scope |
 | `ci-fixer` | orchestrator, `/fix-ci STORY` | Fixes a red Jenkins build or Sonar gate | the task's scope |
 | `architect` | `/solution EPIC` | Solution design for a feature across components: requirements, impact analysis, contracts, order | `.sdlc/*/drafts` |

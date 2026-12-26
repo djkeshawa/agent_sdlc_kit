@@ -82,8 +82,8 @@ no line break at its end.
 ## Workflow on or off
 
 `workflow.enabled` (default `true`). With `false` the kit is a set of small tools around an agent that
-works in its own way: the guard, the checks before a commit and a pull request, `/ticket-check` and
-`docs/agent/lessons.md`. A value that is neither yes nor no keeps the workflow on, and `config check`
+works in its own way: the guard, the checks before a commit and a pull request, `/ticket-ask`,
+`/ticket-check` and `docs/agent/lessons.md`. A value that is neither yes nor no keeps the workflow on, and `config check`
 names it. `config check` also says whether the workflow is on. `lanes.enabled` needs the workflow.
 
 | | `true` | `false` |
@@ -102,9 +102,9 @@ Your coding agent then reads and finds only what holds:
 
 | | `true` | `false` |
 | --- | --- | --- |
-| `AGENTS.md`, `.github/copilot-instructions.md` | the full text | a short one (`.agent/templates/alone/`): the team's lessons, the hard rules, `/ticket-check` |
+| `AGENTS.md`, `.github/copilot-instructions.md` | the full text | a short one (`.agent/templates/alone/`): the team's lessons, the hard rules, `/ticket-ask`, `/ticket-check` |
 | Agents for Claude Code and Codex | all | `checker` and `ci-fixer` |
-| Commands for Claude Code and Codex | all | `/ticket-check` and `/fix-ci`. The CI fixer has its own words here, with no task and no story |
+| Commands for Claude Code and Codex | all | `/ticket-ask`, `/ticket-check` and `/fix-ci`. The CI fixer has its own words here, with no task and no story |
 | Skills | all | without `jira-confluence` and `code-review` |
 
 Agents, prompts and skills that your team added in `.github` stay, except a prompt that starts an

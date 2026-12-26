@@ -437,6 +437,58 @@ whether Jira has it, and only then sends it once more.
 the pull request, not in Jira. Jira hears that CI is green and the pull request waits for a review, and
 one comment more when CI fails after that, so that nobody merges on old news.
 
+## Before the code: `/ticket-ask`
+
+`/ticket-ask [KEY | file | the ticket's words]` asks one question before anything is built: can this ticket
+be built as it stands? The agent reads the ticket against itself, against the team's rules and decisions,
+and against what the code does today. If all three agree, nobody hears about it and the work starts. If two
+lines cannot both hold, a person gets both lines and one short question.
+
+With `workflow.enabled: false` the rules file tells the agent to do this by itself for every ticket. It
+needs no second agent: nothing is written yet, so there is no work of its own to defend. You can also type
+the command on a ticket that nobody works on yet, before a sprint: then it asks and writes no code.
+
+**The proof.** A model that is asked to look for conflicts finds some everywhere. So the agent only writes
+the question down, and the tool decides whether a person sees it. `sdlc ticket-ask <file>` opens each quoted
+file itself. It refuses a question when a quoted line is not there, when both answers give the same result,
+or when a part is too long to read at a glance. It shows the whole sentence of the file, so a "not" cannot be
+lost on the way, and it marks a line that the agent itself added on this branch.
+
+**An example.** What the person sees:
+
+    One question before any code (PAY-42):
+
+    1. Does the 50 EUR count before or after the voucher?
+       ticket:4  "Orders of 50 EUR or more ship free."
+       docs/decisions/0007-totals.md:12  "All limits count after discounts."
+       Example: an order of 52 EUR with a voucher of 10 %
+         A: 52.00 counts, it ships free
+         B: 46.80 counts, it pays 4.90   <- I would take this: the decision holds for every limit
+       Answer A, B or in your own words.
+
+The person answers `B`. The agent keeps the answer with the name and the day in
+`docs/agent/ticket-answers/PAY-42.md`, builds it that way and commits the file with the change. So the
+reviewer sees who decided what, and `/ticket-check` reads it as part of the ticket. When the ticket or the
+decision changes later, the tool says `ASK AGAIN`.
+
+**When nobody can answer**, as in a run without a person, the agent takes the way it would choose, marks it
+`nobody to ask: B`, and names the question in the pull request. `/ticket-check` then lists it as unclear.
+
+**What it is not.** It is no approval and no gate, and a ticket without a question is no proof that the
+ticket is right. The tool proves that the lines stand there and that the two results differ. Whether they
+matter is for the person to say. It cannot prove who answered either: the answer stands in the change with a
+name, so the reviewer sees it.
+
+**Measured** on 24 practice tickets for one small Spring Boot and Kafka service, one run each, with a strong
+model. Of 12 tickets with a planted problem, 11 got the right question before any code, after half a minute in
+the middle. The 12 tickets without one got no question. The same model without the kit named the same 11
+problems, but it built first on 10 of the 12 tickets and told the person at the end.
+
+**The one it missed** says that a partner over 500 parcels gets a discount, and not whether it holds for the
+first 500 too. Three runs out of three built one reading without asking. The lines do not contradict each
+other there, something is not said, and that is harder to see. So write an example on each side of a limit
+into the ticket. Smaller models and Copilot have not been measured.
+
 ## The ticket check
 
 `/ticket-check [KEY | file | the ticket's words]` asks one question: does the program do what the

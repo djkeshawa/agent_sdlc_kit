@@ -57,6 +57,9 @@ The texts follow the switch too. After `config apply` the kit's part of `AGENTS.
 `/fix-ci` with its CI fixer. `/review` is not among them: its reviewer reads approved pages, and
 `review record` needs a story.
 
+The early question of the first sketch below is built since 26 December 2026, as
+[`/ticket-ask`](../04-daily-workflow.md#before-the-code-ticket-ask).
+
 Still open: Copilot reads its agents and prompts from `.github` itself, so it still lists those of the workflow.
 The short text was tried in small runs on 26 December 2026; [docs/04](../04-daily-workflow.md#the-ticket-check)
 has the numbers on when agents start the check.

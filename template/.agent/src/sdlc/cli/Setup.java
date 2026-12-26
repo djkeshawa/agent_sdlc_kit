@@ -142,7 +142,7 @@ public final class Setup {
         if (Files.exists(kit)) System.out.println("Kit: " + sdlc.core.Store.read(kit).getOrDefault("version", "?") + " (sdlc upgrade)");
         System.out.println("Jira: " + Ctx.cfg.str("jira.url") + " " + Ctx.cfg.projectKeys() + " (" + (Ctx.cfg.cloud() ? "cloud" : "data center") + ")");
         System.out.println("Confluence: " + Ctx.cfg.str("confluence.url") + " search " + Ctx.cfg.list("confluence.searchSpaces"));
-        System.out.println("Workflow: " + (Ctx.cfg.workflow() ? "on" : "off (workflow.enabled: false): only the guard, the checks, /ticket-check and " + LESSONS));
+        System.out.println("Workflow: " + (Ctx.cfg.workflow() ? "on" : "off (workflow.enabled: false): only the guard, the checks, /ticket-ask, /ticket-check and " + LESSONS));
         if (Ctx.cfg.workflow()) System.out.println("Gates: test design " + Ctx.cfg.str("gates.testDesign") + ", LLD " + Ctx.cfg.str("gates.lld"));
         if (Ctx.cfg.workflow()) System.out.println("Loops: review " + Ctx.cfg.num("loops.review.min", 1) + ".." + Ctx.cfg.num("loops.review.max", 3) + " per " + (Ctx.cfg.reviewEachTask() ? "task" : "story") + ", QA max " + Ctx.cfg.num("loops.qa.max", 3) + ", CI max " + Ctx.cfg.num("loops.ci.max", 3));
         problems.forEach(p -> System.out.println("PROBLEM " + p));
