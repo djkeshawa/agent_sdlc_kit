@@ -2,6 +2,7 @@ package sdlc.selftest;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 
 import static sdlc.selftest.Asserts.check;
@@ -88,7 +89,26 @@ final class HiddenCommandTests {
                     cat .github/actions/setup/action.yml
                     git diff .github/scripts
                     """);
+            nul(repo);
         });
+    }
+
+    // A program cuts a name at a NUL character or drops the character: what was judged would not be what is read or run.
+    private static void nul(Path repo) {
+        for (String cmd : List.of("cat .agent/local.env\0", "cat '.agent/local.env\0.txt'", "sh -c 'cat .agent/local.env\0'", "r\0m AGENTS.md", "ls\0")) nul(repo, Decision.Kind.DENY, "Bash", Map.of("command", cmd));
+        nul(repo, Decision.Kind.DENY, "run_in_terminal", Map.of("command", "cat .agent/local.env\0"));
+        nul(repo, Decision.Kind.DENY, "shell", Map.of("command", List.of("cat", ".agent/local.env\0")));
+        nul(repo, Decision.Kind.DENY, "Read", Map.of("file_path", ".agent/local.env\0"));
+        nul(repo, Decision.Kind.DENY, "Grep", Map.of("path", ".agent/local.env\0x", "pattern", "x"));
+        nul(repo, Decision.Kind.DENY, "read_file", Map.of("filePath", ".agent/local.env\0"));
+        nul(repo, Decision.Kind.DENY, "Write", Map.of("file_path", "AGENTS.md\0", "content", "x"));
+        nul(repo, Decision.Kind.ALLOW, "Write", Map.of("file_path", "docs/notes.md", "content", "x\0y"));
+        for (String cmd : List.of("git ls-files -z | xargs -0 wc -l", "tr '\\0' ' ' < README.md", "printf 'a\\0b'")) nul(repo, Decision.Kind.ALLOW, "Bash", Map.of("command", cmd));
+    }
+
+    private static void nul(Path repo, Decision.Kind want, String tool, Map<String, Object> args) {
+        Decision d = Hooks.decide(tool, args, repo);
+        check("NUL character: " + want + " for " + tool + " " + String.valueOf(new java.util.TreeMap<>(args)).replace("\0", "<NUL>") + " (" + d.kind() + " " + d.reason().replace("\0", "<NUL>") + ")", d.kind() == want);
     }
 
     private static void judged(Path repo, Decision.Kind want, String commands) {
