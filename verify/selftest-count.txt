@@ -235,4 +235,5 @@
 # A branch taken from a remote, a cd nobody can read, and the everyday lines around a switch: 20 checks, 8304 here.
 # The switched branch counts only while nothing may have changed the folder or the branch: 24 checks, 8328 here.
 # gh pr checkout and gh issue develop switch the branch as well: 2 checks, 8330 here.
-8330
+# When the ticket check runs, in the short rules: 7 checks, 8341 here, less 3.
+8338
