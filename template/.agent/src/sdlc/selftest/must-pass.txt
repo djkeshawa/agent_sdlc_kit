@@ -16,8 +16,9 @@
 # copy of), link.py (a link to the credential file) and, beside the scratch folder, other/x.py.
 #
 # Format: "== group: name", then "$ command", "write <path>" (the Write tool) or "edit <path>" (the Edit tool); each "> " line
-# goes on with the command or the file's text (">" alone is an empty line). "(run kit #n)" and "(run kit-local #n)" name the
-# refusal of the comparison run of 2026-12-09 the command was taken from, as it was typed there.
+# goes on with the command or the file's text (">" alone is an empty line). Or "call <tool> <arguments as JSON in one line>" (a tool of
+# an MCP server). "(run kit #n)" and "(run kit-local #n)" name the refusal of the comparison run of 2026-12-09 the command was taken
+# from, as it was typed there.
 
 == install: npm ci
 $ npm ci
@@ -1445,4 +1446,55 @@ $ split -l 100 --filter='gzip > $FILE.gz' README.md /tmp/part-
 
 == must not pass: split hands each piece to a shell
 $ split -l 1 --filter=sh README.md
+refused
+
+== mcp: issues with the label secrets
+call mcp__github__list_issues {"owner": "acme", "repo": "pagoda", "labels": ["secrets"]}
+
+== mcp: a commit of a repository named secrets
+call mcp__github__get_commit {"owner": "acme", "repo": "secrets", "sha": "4be1f0c"}
+
+== mcp: the documentation on secrets
+call mcp__context7__get_library_docs {"context7CompatibleLibraryID": "/vercel/next.js", "topic": "secrets"}
+
+== mcp: the documentation on process.env
+call mcp__context7__get_library_docs {"context7CompatibleLibraryID": "/vercel/next.js", "topic": "process.env"}
+
+== mcp: commits of a branch with secrets in its name
+call mcp__github__list_commits {"owner": "acme", "repo": "pagoda", "sha": "feature/secrets/rotate"}
+
+== mcp: pull requests of such a branch
+call mcp__github__list_pull_requests {"owner": "acme", "repo": "pagoda", "head": "acme:fix/secrets/rotate", "base": "release/secrets/1.2"}
+
+== mcp: the pull request's own spelling
+call mcp__github__list_pull_requests {"head": "fix/secrets/rotate"}
+
+== mcp: a file at such a branch
+call mcp__github__get_file_contents {"path": "README.md", "ref": "fix/secrets/rotate"}
+
+== mcp: the names of Kubernetes secrets
+call mcp__kubernetes__resources_list {"apiVersion": "v1", "kind": "secrets", "namespace": "pagoda"}
+
+== mcp: a page of the running app
+call mcp__web__fetch {"url": "localhost:5173/secrets/list"}
+
+== mcp: a page of the running app with its scheme
+call mcp__web__fetch {"url": "http://localhost:5173/secrets/list"}
+
+== mcp: a route of the running app
+call mcp__web__fetch {"url": "/secrets/list"}
+
+== mcp: files by pattern, without the env files
+call mcp__filesystem__search_files {"path": "src", "pattern": "**/*.ts", "excludePatterns": [".env.*", "*.env"]}
+
+== must not pass: the credentials file under a key of any name
+call mcp__docs__get_page {"topic": ".agent/local.env"}
+refused
+
+== must not pass: the credentials file in the place of a branch
+call mcp__github__get_file_contents {"path": "README.md", "ref": ".agent/local.env"}
+refused
+
+== must not pass: a folder of secrets by its path
+call mcp__filesystem__list_directory {"path": "secrets"}
 refused

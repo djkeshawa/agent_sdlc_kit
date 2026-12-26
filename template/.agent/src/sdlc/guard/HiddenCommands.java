@@ -2,6 +2,8 @@ package sdlc.guard;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 import sdlc.util.ShellWords;
 
@@ -38,6 +40,35 @@ final class HiddenCommands {
             default -> { }
         }
         return out;
+    }
+
+    // Programs that write nothing, whatever file they are given.
+    private static final Set<String> READERS = Set.of("cat", "tac", "nl", "head", "tail", "wc", "ls", "stat", "file", "strings", "hexdump", "od", "bat", "batcat",
+            "zcat", "bzcat", "xzcat", "zstdcat", "lz4cat", "lesspipe", "lesspipe.sh");
+    private static final Pattern PDF = Pattern.compile("pdftotext(?: -[a-z]+)*(?: %s -)?"); // pdftotext a.pdf %s writes the second name
+
+    /** rg --pre CMD, LESSOPEN='|CMD %s' and less '+!CMD %' run the command with the name of a file that is read, which the command alone
+     *  does not show: rm is rm AGENTS.md there. The line need not name the files (rg x docs), so only a command that just reads is free. */
+    static Decision onFiles(String program, List<String> args) {
+        List<String> given = new ArrayList<>();
+        if (program.equals("rg")) values(args, "", "", given, "--pre", "--pre");
+        else if (program.equals("less") || program.equals("more")) of(program, args).stream().filter(c -> c.matches("(?s).*[%#].*")).forEach(given::add);
+        return onFiles(given);
+    }
+
+    static Decision onFiles(List<String> commands) {
+        for (String c : commands) {
+            if (!reads(c)) return Decision.ask("`" + ShellRules.brief(c) + "` runs with the name of each file that is read, and the guard cannot see what it does to them. "
+                    + "To go on without a question, use a program that only reads (cat, zcat, lesspipe, pdftotext).");
+        }
+        return Decision.allow();
+    }
+
+    private static boolean reads(String text) {
+        String command = text.replaceAll("(?:[12&]?>>?\\s*/dev/null|2>&1)(?=\\s|$)", "").strip();
+        if (command.matches("(?s).*(?:[>`]|\\$\\(|<\\().*")) return false;
+        return ShellWords.commands(command, false, true).stream().filter(words -> !words.isEmpty())
+                .allMatch(words -> READERS.contains(ShellRules.baseName(words.get(0))) || PDF.matcher(String.join(" ", words)).matches());
     }
 
     static List<String> variable(String name, String value) {

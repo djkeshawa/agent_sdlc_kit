@@ -57,6 +57,7 @@ public final class EnvRules {
         if (build != null) return Decision.deny(build);
         Decision hidden = Decision.allow();
         for (String text : HiddenCommands.variable(name, value)) hidden = hidden.strictest(g.shell.alone(text));
+        if (name.equals("LESSOPEN") || name.equals("LESSCLOSE")) hidden = hidden.strictest(HiddenCommands.onFiles(HiddenCommands.variable(name, value)));
         if (hidden.kind() != Decision.Kind.ALLOW) return hidden;
         // CLASSPATH=/tmp/x java Main, JDK_JAVA_OPTIONS='-cp /tmp/x' java Main: java loads the code from there as with -cp
         Decision loads = name.equals("CLASSPATH") ? g.shell.classPath(value.replaceAll("\\$(CLASSPATH\\b|\\{CLASSPATH\\})", "")) : JVM_VAR.matcher(name).matches() ? g.shell.javaLoads(SPACES.splitAsStream(plain).toList()) : g.shell.program(name, value);
