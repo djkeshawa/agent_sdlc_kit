@@ -2,6 +2,9 @@
 
 A trial of [`lesson learn`](../13-lessons.md) on this repository's own history, 26 December 2026.
 
+The tool of the trial could do more than the one that was kept. It also suggested checks by itself, searched past commits
+and could prove a lesson by a test (`--test`). These three were taken out after the trial.
+
 ## How it was done
 
 From the 1,151 commits of `main`, a script took every small fix: its message speaks of a bug, a fix or
@@ -19,28 +22,16 @@ one by one, chosen by their place in the list and not by their content: 20 by th
 | Neither: wording, or no mistake at all | 2 | 2 | 4 |
 
 So about one fix in five gave a check worth keeping. Most mistakes here were in logic, where the proof is the test of the
-fix. The tests of this repository are no Maven, Gradle, Jest or Vitest tests, so `--test` could not run on
-these 14, and the trial says nothing on how well it would do. It was tried on a made-up shop only.
+fix.
 
-Without `--find` the tool reads checks off the fix by itself. It had one to offer for 17 of the 52 fixes. The agents
-saw one for 4 of their fixes, and none of those was the mistake. They are a start, no more.
+The tool had a check of its own to suggest for 17 of the 52 fixes. The agents
+saw one for 4 of their fixes, and none of those was the mistake.
 
 ## The best case
 
 On 16 November a fix replaced `path.getFileName().toString()`, which fails for a path without a name, by a
-helper. The same code was written again in **8 commits** in the five weeks after, and taken out again by later fixes:
-
-```text
-$ java .agent/Sdlc.java lesson learn e9a12a41 --find '.getFileName().toString()'
-Proven: the check finds the mistake before e9a12a418397 and not after it.
-...
-The code today has no other place like it.
-In the last 1000 commits: written in 3 commits before the fix and again in 8 commits after it:
-  7b93024a3  2026-12-23  Name the scratch folder only where a script there would run
-  7e2a98420  2026-12-21  Share closed directory listings and reuse file attributes during tree scans
-  5e35800d7  2026-12-21  Share path expansion across guard checks and bound wildcard walks
-  ...
-```
+helper. The same code was written again in **8 commits** in the five weeks after, such as 7b93024a, 7e2a9842 and
+5e35800d, and taken out again by later fixes. The check `--find '.getFileName().toString()'` finds all of them.
 
 Some of the eight checked for null first, so they would not have failed, but they broke the static analysis of the
 kit, and later fixes took them out. A lesson would have said so at the edit.

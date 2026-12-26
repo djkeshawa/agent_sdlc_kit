@@ -3,11 +3,12 @@
 An agent makes a mistake, someone corrects it, and weeks later another agent makes it again in another file.
 A written rule helps only if the agent reads it and thinks of it at the right moment.
 
-A **proven lesson** is a corrected mistake that the kit watches for. You give the kit the fix. The kit
-checks that the lesson finds the mistake in the code before the fix, and not in the code after it. From
-then on nobody has to read or remember it: the kit says the lesson when a change repeats the mistake,
-and shows how it was corrected the first time.
+A **proven lesson** is a corrected mistake that the kit watches for. You give the kit the fix and the code of
+the mistake. The kit checks that it finds this code before the fix, and not after it. From then on nobody has to
+read or remember the lesson: the kit says it when a change repeats the mistake, and shows how it was corrected
+the first time.
 
+**It only informs.** It never fails a check and never stops a commit.
 It works for Copilot, Claude Code and Codex, needs a JDK 17+ and git, and calls no model.
 
 ## Learn from a fix
@@ -29,7 +30,6 @@ Kept with the lesson as its proof:
   +ack.acknowledge();
 It watches **/src/main/**/*.java.
 The code today has no other place like it.
-In the last 1000 commits: written in 1 commit before the fix, never again after it.
 So far it has found only this one place. Would it also find the mistake in another file, with other names? If not, cut more out of it.
 Saved in docs/agent/proven-lessons.md. Commit it with your change: a person reviews it there.
 ```
@@ -47,52 +47,52 @@ It was corrected like this in 8b71d7ffe44f:
 Correct it now in the same way. If this place is right as it is, leave it and tell the person why.
 ```
 
-Three things to look at when you learn a lesson:
+When the check also finds the corrected code, or finds nothing in the old code, nothing is saved and the kit
+says why. It also lists the places **still in the code today** that the fix did not reach.
 
-- **Proven** or not. When the check also finds the corrected code, or finds nothing in the old code,
-  nothing is saved and the kit says why.
-- **Still in the code today.** Other places with the same mistake that the fix did not reach.
-- **Again after it.** Commits that made the mistake again. That is what the lesson would have caught.
+Without a commit the kit takes your open edits, or the last commit when nothing is open. Without `--say` nothing
+is saved, so try a few checks first.
 
-Without a commit the kit takes your open edits, or the last commit when nothing is open. Without `--find`
-it suggests checks that it can read off a small fix. Without `--say` nothing is saved, so try a few checks first.
-An agent can do all of this: when it adds a line to `docs/agent/lessons.md`, the kit tells it how.
-
-### When code cannot show the mistake
-
-Most mistakes in logic have no code to look for. Then the test of the fix is the proof:
-
-```bash
-java .agent/Sdlc.java lesson learn 6e4b0a4 --test src/test/java/shop/PaymentListenerTest.java \
-  --say "Kafka can send a message twice: charge an order once."
-```
-
-```text
-Running src/test/java/shop/PaymentListenerTest.java on the code before 6e4b0a4072aa and after it...
-Proven: 1 test of it fails before the fix and passes after it: aMessageThatComesTwiceIsChargedOnce
-When a change touches src/main/java/shop/PaymentListener.java, the agent is told the lesson and this test.
-```
-
-The test must be added or edited by the fix, and run with Maven, Gradle, Jest or Vitest as in
-[`sdlc check`](09-check.md#which-tests-it-can-run).
-
-A rule that neither can show, such as "ask the owner before you change this table", stays a plain line in
-[`docs/agent/lessons.md`](02-setup.md#the-lessons-file), which agents read before they code.
+A rule that code cannot show, such as "ask the owner before you change this table", stays a plain line in
+[`docs/agent/lessons.md`](02-setup.md#the-lessons-file), which agents read before they code. Where the team has proven
+lessons, an agent that adds a plain line is told once how to prove it.
 
 ## When the kit speaks
 
 | Moment | What happens |
 | --- | --- |
-| An agent edits a file and repeats the mistake | It gets the line, the lesson and the old fix at once, once per session. It corrects the line in the same turn. |
-| An agent edits code that a lesson with a test is about | It gets the lesson and the test to run, once per session. |
+| An agent edits a file and repeats the mistake | It gets the line, the lesson and the old fix at once, once per session. |
 | Someone commits | A warning names the line. The commit goes on. |
-| `sdlc check`, on your machine or in CI | A repeated mistake is a `PROBLEM` and the exit code is 1. In CI the lessons of the base branch count, so a change cannot remove the lesson it breaks. |
+| `sdlc check`, on your machine or in CI | A part "Lessons of this team" names the line. The result and the exit code stay as they are. |
 
-Only what a change adds counts. Old places with the same mistake are not held against it, and
-a file that only moved repeats nothing.
+`check --pr-report`, `check --mandate`, `--since`, `--landed` and `--stop-hook` do not look at lessons.
+
+**Only a place that the change adds counts.** The kit counts the places that match before and after the change, over all
+its files together. When the number does not rise, it says nothing. So you can edit an old place, move it to another file
+or rename its file, and hear nothing. After an edit, the change is everything that is not committed yet.
+
+The lessons are read from the working files, also in CI. A change can edit or remove a lesson: `sdlc check` names each one.
 
 `java .agent/Sdlc.java lesson list` shows every lesson and where its mistake still is. It exits with 1 when a
-lesson lost its proof, for example because someone edited its check. Such a lesson says nothing until it is repaired.
+lesson is not proven or cannot be used.
+
+## What counts as proof
+
+A lesson speaks only while all of this is true:
+
+- It holds the lines of the fix, and its check finds the mistake in the lines before (`-`) and not in the lines after (`+`).
+- The commit it names is in the repository. A lesson learned from open edits names no commit. Its lines are the proof.
+
+`lesson list` and `sdlc check` show any other lesson as not proven. The kit only looks that the commit is there. It does not compare
+the kept lines with it: that is for the person who reviews the file.
+
+- **Squash or rebase merges** make a new commit and drop the old one. Learn the lesson from the commit on the main branch, or
+  the lesson falls silent for everyone who does not have the old commit.
+- **A shallow clone** has only the newest commits, so a missing commit says nothing there. The kept lines are then proof enough: the
+  lesson speaks, and `lesson list` says that the commit was not looked at.
+
+A section that the kit cannot read is named in one line, with its lesson: a file pattern such as `{a,`, a missing closing
+code fence, or markers that a merge left. The other lessons go on.
 
 ## Write a check
 
@@ -112,7 +112,6 @@ package in front of a type do not matter.
 | --- | --- |
 | money from a double | `--find 'new BigDecimal($NUMBER)'` |
 | a listener whose failures nobody handles | `--find '@KafkaListener(...)' --without 'errorHandler'` |
-| a caught error that disappears | `--find 'catch ($TYPE $E) { }'` |
 | a new consumer group that skips old messages | `--find 'auto-offset-reset: latest'` |
 | a query put together from text | `--find 'createQuery("..." + $X)'` |
 
@@ -120,17 +119,22 @@ package in front of a type do not matter.
 the fix changed. When more than 20 places match today, the check is likely too wide and is not saved, unless
 you add `--many` because they are all wrong and only new ones matter.
 
-## What a proof does not say
+A sentence has at most 300 signs, and the kept lines at most 40 lines and 2000 signs. A fix that needs more is not saved.
 
-- **The check separates one mistake from one fix. It does not show that the lesson is right.** The fix itself
-  can be wrong, and a check can be proven and still too wide or too narrow. A person reviews a new lesson in the
-  pull request. The line for `docs/agent/proven-lessons.md` in `.github/CODEOWNERS` asks a tech lead.
-- **A check sees code, not meaning.** The Kafka check above misses a listener that calls
-  `repository.persist`, or that saves in a method of its own.
-- **Not every mistake fits.** Of 35 small fixes in this kit's own history, 7 gave a check worth keeping, 10 a check so narrow
-  that it helps little, 14 needed a test and 4 fitted neither. See [the trial](experiments/lessons.md).
-- **An agent may still disagree.** The note after an edit asks it to correct the line or to tell the person
-  why it is right. Only `sdlc check` fails.
+## What it misses
 
-To stop a lesson, delete its section in `docs/agent/proven-lessons.md`. For one place that is right as it is,
+- **A swap.** A change that mends one place and adds another keeps the number the same, so the new place is not named.
+- **Code, not meaning.** The Kafka check above misses a listener that calls `repository.persist`, or that saves in a
+  method of its own. Comments are not seen either: a check cannot tell a place that explains itself in a comment.
+- **Large or knotty files.** A file over 1 MB is not looked at. A place that takes too many steps to compare is given up.
+- **A wrong lesson.** The proof shows that the check separates one mistake from one fix. It does not show that the fix was right.
+- **Most mistakes.** Of 35 small fixes in this kit's own history, 7 gave a check worth keeping. See [the trial](experiments/lessons.md).
+
+## Review the file like code
+
+`docs/agent/proven-lessons.md` is text that agents read and are asked to follow. A sentence or a line of a diff in it can tell an agent
+to do something harmful, and the kit cannot judge that. So a person reviews every change of it, as with code. The line for it
+in `.github/CODEOWNERS` asks a tech lead.
+
+To stop a lesson, delete its section. For one place that is right as it is,
 add its file to the section, as `` - except: `src/main/java/shop/Legacy.java` ``.
