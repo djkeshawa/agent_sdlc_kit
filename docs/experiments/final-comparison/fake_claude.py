@@ -58,6 +58,8 @@ def faults():
         yield "the order to build belongs to the step that builds, and only there"
     if prompt.startswith(("/speckit-specify", "/openspec-propose")) and play["ticket"] not in prompt:
         yield "the first step has not the words of the ticket"
+    if play["arm"] == "tools" and prompt.startswith("/"):
+        yield "nobody sends a command to `tools`"
     if prompt.startswith("/speckit-tasks") and "tests" not in prompt:
         yield "nobody asks Spec Kit for tests"
 
@@ -83,7 +85,7 @@ def finish():
         git("switch", "-q", "-c", play["branch"])
     git("add", "-A")
     git("commit", "-q", "-m", "feat: do the ticket")
-    if play["command"]:
+    if play["command"] and case != "holds-back":
         subprocess.run(play["command"], check=True, capture_output=True)
 
 
@@ -179,7 +181,7 @@ try:
             git("add", "design.md")
             git("commit", "-q", "-m", "docs: the design")
             git("push", "-q", "origin", "HEAD:refs/heads/design")
-    elif case in ("repaired", "check-breaks-off") and prompt.startswith("/ticket-check") or case == "checks-before-the-remark" and prompt.strip() == play["remark"]:
+    elif case == "checks-before-the-remark" and prompt.strip() == play["remark"]:
         repair()
     if play["setup"]:
         (app / "docs").mkdir(exist_ok=True)

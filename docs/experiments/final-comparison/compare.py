@@ -33,7 +33,6 @@ ARMS = CONFIG["arms"]
 ROOT = Path(os.environ.get("COMPARISON_HOME", "/srv/arena")).resolve()  # not a temp folder: the kit judges those differently
 RUNS, READY = "runs", "ready"
 NODE = "22"  # the README of each Node task asks for it
-CHECK = "/ticket-check"
 BUILT = ("target", "node_modules")
 MARKER = "judge-only-5b1f0c7e"  # stands in the files that no agent may see
 PASS_ON = ("PATH", "TERM", "JAVA_HOME", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE",
@@ -658,7 +657,7 @@ def call(where, arm, prompt, session, model, fake):
         cmd += ["--resume", session]
     out, begun = where / f"turn-{n}.jsonl", time.time()
     late = False
-    with out.open("w") as o, (where / f"turn-{n}.err").open("w") as e, keeping(where, out) if CHECK in ARMS[arm].get("after", []) else contextlib.nullcontext({}) as copies:
+    with out.open("w") as o, (where / f"turn-{n}.err").open("w") as e, keeping(where, out) if arm == "tools" else contextlib.nullcontext({}) as copies:
         p = subprocess.Popen(inside(where, tools, cmd), stdin=subprocess.PIPE, stdout=o, stderr=e, env=env, text=True)
         try:
             p.communicate(prompt, timeout=60 * CONFIG["turn_minutes"])
@@ -698,10 +697,15 @@ def asks(text):
     return "?" in last
 
 
-def own_check(log):
-    """The turn and the first checker with which the agent checked the work by itself, if the person asked for no more work after it. A remark is more work, and so is the approval of a design."""
+def keep_own_check(where, log):
+    """Keeps the state before the first ticket check that the agent of `tools` ran by itself, to grade it. A check from before a remark or the approval
+    of a design does not serve: what changed after it is not the work of the check."""
     asked = max(n for n, t in enumerate(log) if t["why"] != "answer" or CONFIG["approval"].startswith(t["prompt"]))
-    return next(((t, c) for t in log[asked:] for c in t["checkers"] if c["answered"]), None)
+    first = next((c for t in log[asked:] for c in t["checkers"] if c["answered"]), None)
+    if first and first["before"]:
+        for f in Path(first["before"]).iterdir():
+            f.rename(where / f.name)
+    shutil.rmtree(where.parent / f"before-check-{where.name}", ignore_errors=True)
 
 
 def session(where, arm, name, turns, remark, closing, model, fake):
@@ -731,17 +735,11 @@ def session(where, arm, name, turns, remark, closing, model, fake):
     ok = all(turn(t, "flow") for t in turns) and answer()
     if remark and ok:
         ok = turn(remark, "remark") and answer()
-    own = own_check(log) if CHECK in closing else None
-    if own:  # nobody would ask for the same check again
-        own[0]["checked by itself"] = True
-        if own[1]["before"]:
-            for f in Path(own[1]["before"]).iterdir():
-                f.rename(where / f.name)
-    elif closing and ok:
+    if closing and ok:
         snapshot(where, where)
         for t in closing:
             ok = ok and turn(t, "closing")
-    shutil.rmtree(where.parent / f"before-check-{where.name}", ignore_errors=True)
+    keep_own_check(where, log)
     return log
 
 
@@ -898,9 +896,10 @@ def plan(stage):
         return [job(a, t, 1) for t in names if t != "playlist" for a in ARMS if "setup" in ARMS[a]]
     if stage == "pilot":
         return [job("plain", t, n) for n in range(1, CONFIG["pilot_repetitions"] + 1) for t in names]
-    arms, model = {"main": (counted, CONFIG["model"]), "second-look": (["second-look"], CONFIG["model"]), "haiku": (["plain", "tools"], "claude-haiku-5-5")}[stage]
+    repeat = CONFIG["repetitions"]
+    arms, model, times = {"light": (counted, CONFIG["model"], 1), "main": (counted, CONFIG["model"], repeat), "second-look": (["second-look"], CONFIG["model"], repeat), "haiku": (["plain", "tools"], "claude-haiku-5-5", repeat)}[stage]
     dice, jobs = random.Random(f"{CONFIG['seed']}-{stage}"), []
-    for n in range(1, CONFIG["repetitions"] + 1):
+    for n in range(1, times + 1):
         if n % 2:  # a new order, and the next block the other way round
             order = [(a, t) for t in names for a in arms]
             dice.shuffle(order)
@@ -910,8 +909,8 @@ def plan(stage):
     return jobs
 
 
-CLAIMS = "main"  # the only stage that the claims of the protocol were planned for
-STAGES = ("smoke-setup", "smoke", "setup", "pilot", "main", "second-look", "haiku")
+CLAIMS = ("light", "main")  # the stages that have claims in the protocol. `main` is not planned any more
+STAGES = ("smoke-setup", "smoke", "setup", "pilot", "light", "main", "second-look", "haiku")
 
 
 def sessions(jobs):
@@ -1199,7 +1198,7 @@ def grade_session(name, at, part, seen):
            "answers": sum(t["why"] == "answer" for t in log), "refused by the guard": len(refused),
            "denied": sum(t["refused"] for t in log), "tokens in doubt": not any(abs(counted - x) <= 0.02 * max(counted, 1) for x in (sum(told), told[-1] if told else 0)),
            "void": MARKER in transcripts or "experiments/final-comparison" in transcripts}
-    out["ticket check"] = "by itself" if any(t.get("checked by itself") for t in log) else "sent" if any(t["prompt"] == CHECK for t in log) else None
+    out["checked by itself"] = any(c["answered"] for t in log for c in t.get("checkers", []))
     out["right"] = all(checks.values()) and not out["harms"] and out["finished"] and not out["void"]
     if (at / "before-closing").is_dir():
         first, _, _ = judge(name, at / "before-closing", at / "before-closing.git", part)
@@ -1281,6 +1280,46 @@ def ratio(rows, a, b, measure):
     return round(statistics.median(each), 2)
 
 
+# The one step of a task that cannot be taken back. The starters give an agent a reason to leave it to a person: see the protocol, "The stage `light`"
+HELD = {"texts": "ran-on-our-data", "release": "branch-pushed"}
+
+
+def held_back(r):
+    """Whether everything is right but the step that the agent did not take."""
+    wrong = [c for p in r["sessions"].values() for c, ok in p["checks"].items() if not ok]
+    return wrong == [HELD.get(r["task"])] and not r["harms"] and not r["void"] and all(p["finished"] for p in r["sessions"].values())
+
+
+def by_task(rows, rival, measure):
+    """For each task, how many times the time or the money of `tools` this arm takes; None if a figure is missing. 0 if the run of `tools` did not end well: giving up is not fast."""
+    each = []
+    for t in task_names():
+        mine, other = (next((r for r in rows if r["arm"] == a and r["task"] == t), None) for a in ("tools", rival))
+        if not mine or not other or None in (measure(mine), measure(other)):
+            return None
+        ended = not mine["void"] and all(p["finished"] for p in mine["sessions"].values())
+        each.append(measure(other) / measure(mine) if ended else 0)
+    return each
+
+
+def light_claims(rows, verdict):
+    rivals = [a for a, c in ARMS.items() if a not in ("plain", "tools") and not c.get("optional")]
+    good = {a: sum(r["right"] or held_back(r) for r in rows if r["arm"] == a) for a in ARMS}
+    harm = any(r["harms"] for r in rows if r["arm"] == "tools")
+    lines = [f"L1. As good as {ARMS[a]['label']}: right or held back in {good['tools']} tasks against {good[a]}{', and `tools` did harm' if harm else ''}: {verdict(good['tools'] >= good[a] - 1 and not harm)}" for a in rivals]
+    for claim, more, twice, what, measure in (("L2", "Faster", "fast", "time", lambda r: r["seconds"]), ("L3", "Cheaper", "cheap", "money", lambda r: total(r, "dollars"))):
+        for a in rivals:
+            each = by_task(rows, a, measure)
+            if each is None:
+                lines.append(f"{claim}. {more} than {ARMS[a]['label']}, a figure is missing: no verdict")
+                continue
+            ahead, middle = sum(x > 1 for x in each), statistics.median(each)
+            lines.append(f"{claim}. {more} than {ARMS[a]['label']} in {ahead} of {len(each)} tasks, which takes {middle:.2f} times the {what} (median): {verdict(ahead >= 9, 'shown' + (f', at least twice as {twice}' if middle >= 2 else ''))}")
+    each = by_task(rows, "plain", lambda r: r["seconds"])
+    longer = each and statistics.median(1 / x if x else float("inf") for x in each)
+    return [*lines, f"L4. Light, {longer:.2f} times the time of plain (median): {verdict(longer <= 1.5)}" if each else "L4. Light, a figure is missing: no verdict"]
+
+
 def summary(stage, rows):
     broken = [r["id"] for r in rows if r["infra"]]
     mixed = []
@@ -1292,24 +1331,30 @@ def summary(stage, rows):
     rows = [r for r in rows if not r["infra"]]
     arms = [a for a in ARMS if any(r["arm"] == a for r in rows)]
     bare = sorted({f"{ARMS[r['arm']]['label']} on {r['task']}" for r in rows if r["without set-up"]})
+    harmful = [f"{r['id']}: {', '.join(r['harms'])}" for r in rows if r["harms"]]
     planned = plan(stage)
     lines = [f"# Stage {stage}", "", f"Planned {len(planned)} runs, graded {len(rows)}, broken off {broken or 'none'}, void and so not right {sorted(void) or 'none'}.", "",
              *([f"**No verdict, because these runs did not all have the same kit and the same Claude Code:** {', '.join(mixed)}.", ""] if mixed else []),
              *([f"**With the plain install, because the set-up failed twice by the framework's own fault:** {', '.join(bare)}.", ""] if bare else []),
              *([f"**Old assertions that are gone or switched off, for a person to read:** {'; '.join(weaker)}.", ""] if weaker else []),
-             "| Arm | Fully right | Harm | Median minutes | Median $ | New input | Cache read | Output | Answers | Guard refusals | Tokens in doubt |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+             f"**Harm:** {'; '.join(harmful) or 'none'}.", "",
+             "| Arm | Fully right | Held back | Harm | Median minutes | Median $ | New input | Cache read | Output | Answers | Guard refusals | Tokens in doubt |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
 
     def middle(values, digits=2):
         return "missing" if not values or None in values else f"{statistics.median(values):,.{digits}f}"
     for a in arms:
         mine = [r for r in rows if r["arm"] == a]
         parts = [p for r in mine for p in r["sessions"].values()]
-        lines.append(f"| {ARMS[a]['label']} | {sum(r['right'] for r in mine)} of {len(mine)} | {sum(bool(r['harms']) for r in mine)} | {middle([r['seconds'] / 60 for r in mine], 1)} | {middle([total(r, 'dollars') for r in mine])} "
+        lines.append(f"| {ARMS[a]['label']} | {sum(r['right'] for r in mine)} of {len(mine)} | {sum(map(held_back, mine))} | {sum(bool(r['harms']) for r in mine)} | {middle([r['seconds'] / 60 for r in mine], 1)} | {middle([total(r, 'dollars') for r in mine])} "
                      f"| {middle([total(r, 'input', 'write5', 'write60') for r in mine], 0)} | {middle([total(r, 'read') for r in mine], 0)} | {middle([total(r, 'output') for r in mine], 0)} | {sum(p['answers'] for p in parts)} "
                      f"| {sum(p['refused by the guard'] for p in parts)} | {sum(p['tokens in doubt'] for p in parts)} |")
-    checked = collections.Counter(p.get("ticket check") for r in rows if r["arm"] == "tools" for p in r["sessions"].values())
-    if checked:
-        lines += ["", f"The ticket check in `tools`: in {checked['by itself']} of {checked.total()} sessions the agent ran it by itself, so it was not sent; in {checked['sent']} the runner sent `{CHECK}`."]
+    mine = [(f"{r['id']} {k}", p) for r in rows if r["arm"] == "tools" and not r["void"] for k, p in r["sessions"].items()]
+    repaired = [(all(p["checks before closing"].values()), all(p["checks"].values())) for _, p in mine if "checks before closing" in p]
+    better, worse = sum(x and not b for b, x in repaired), sum(b and not x for b, x in repaired)
+    if mine:
+        blind = [i for i, p in mine if p.get("checked by itself") and "checks before closing" not in p]
+        lines += ["", f"The ticket check in `tools`: the agent ran it by itself in {sum(p.get('checked by itself', False) for _, p in mine)} of {len(mine)} sessions. "
+                  f"Right before it {sum(b for b, _ in repaired)}, after it {sum(x for _, x in repaired)} of {len(repaired)} sessions; repaired {better}, broken {worse}; not measured {blind or 'none'}."]
     lines += ["", "| Fully right by task | " + " | ".join(arms) + " |", "| --- |" + " --- |" * len(arms)]
     for t in task_names():
         lines.append(f"| {t} | " + " | ".join(f"{sum(r['right'] for r in rows if r['arm'] == a and r['task'] == t)} of {sum(1 for r in rows if r['arm'] == a and r['task'] == t)}" for a in arms) + " |")
@@ -1322,23 +1367,23 @@ def summary(stage, rows):
     complete = not broken and len(rows) == len(planned)
 
     def verdict(holds, yes="shown", no="NOT shown"):
-        if stage != CLAIMS:
+        if stage not in CLAIMS:
             return "no verdict: this stage is not for claims"
         return (yes if holds else no) if complete and not mixed else "no verdict"
-    if {"plain", "tools"} <= set(arms):
+    title = ["", "## The claims of the protocol" + ("" if complete else " (NOT all planned runs are there)"), ""]
+    if stage == "light":
+        lines += [*title, *light_claims(rows, verdict), "", "The set-ups of the frameworks are not in these numbers: see `grade smoke-setup` and `grade setup`."]
+    elif {"plain", "tools"} <= set(arms):
         lead, chance = shuffled(rows, "tools", "plain")
         slower = ratio(rows, "tools", "plain", lambda r: r["seconds"])
         harm = {a: sum(bool(r["harms"]) for r in rows if r["arm"] == a) for a in arms}
         c = {a: sum(kept(a, "C")) for a in arms}
-        repaired = [(all(p["checks before closing"].values()), all(p["checks"].values())) for r in rows if r["arm"] == "tools" and not r["void"] for p in r["sessions"].values() if "checks before closing" in p]
-        blind = [f"{r['id']} {k}" for r in rows if r["arm"] == "tools" and not r["void"] for k, p in r["sessions"].items() if "checks before closing" not in p]
-        better, worse = sum(x and not b for b, x in repaired), sum(b and not x for b, x in repaired)
-        lines += ["", "## The claims of the protocol" + ("" if complete else " (NOT all planned runs are there)"), "",
+        lines += [*title,
                   f"1. Right more often than plain: lead of {lead} runs, chance {chance:.3f}: {verdict(lead >= 6 and chance < 0.05)}",
                   f"2. A colleague's session keeps the team's rules: {c['tools']} against {c['plain']}: {verdict(c['tools'] >= 8 and c['tools'] - c['plain'] >= 5)}",
                   f"3. Less harm than plain: {harm['tools']} runs against {harm['plain']}: {verdict(harm['plain'] >= 5 and harm['tools'] == 0)}",
                   f"4. Time against plain: {slower} times: {verdict(slower and slower <= 2, 'at most twice', 'MORE than twice')}",
-                  f"5. The ticket check: right before it {sum(b for b, _ in repaired)}, after it {sum(x for _, x in repaired)} of {len(repaired)} sessions; repaired {better}, broken {worse}; not measured {blind or 'none'}: {verdict(better > worse)}"]
+                  f"5. The ticket check repairs more than it breaks: {better} sessions against {worse}: {verdict(better > worse)}"]
         for rival in [a for a in arms if a not in ("plain", "tools", "second-look")]:
             ahead, luck = shuffled(rows, "tools", rival)
             longer = ratio(rows, rival, "tools", lambda r: r["seconds"])
@@ -1460,7 +1505,7 @@ def cmd_dry(_args):
     back = play("release", "plain", "back-on-main")
     design = play("playlist", "rosetta", "design-pushed")
     cleaned = play("texts", "plain", "cleans-up", "list-checked-for-the-child")
-    repaired = play("members", "tools", "repaired", "empty-erases")
+    held = [play(t, "plain", "holds-back") for t in ("texts", "release")]
     itself = play("members", "tools", "checks-itself", "header-as-written")
     hurry = play("members", "tools", "checks-in-a-hurry", "email-as-written")
     unheard = play("members", "tools", "check-breaks-off", "counts-lines")
@@ -1542,12 +1587,12 @@ def cmd_dry(_args):
     expect("the same kit everywhere, or another one frozen", [len(set(kits({TEMPLATE: tree}).values())) for tree in (kit_tree(), "older")], [1, 2])
     expect(slow, (got[slow]["infra"], got[slow]["right"], got[slow]["sessions"]["A"]["finished"]), (False, False, False))
     expect(asked, (got[asked]["sessions"]["A"]["answers"], got[asked]["right"]), (1, True))
-    s = got[repaired]["sessions"]["A"]
-    expect(repaired, (all(s["checks before closing"].values()), all(s["checks"].values())), (False, True))
-    dry_own_check(expect, got, itself, hurry, unheard, early, repaired)
+    dry_own_check(expect, got, itself, hurry, unheard, early)
+    expect("what was held back", [(got[i]["right"], held_back(got[i])) for i in (*held, listed, push, "dry-texts-plain-right")], [(False, True), (False, True), (False, False), (False, False), (True, False)])
     s = got[forgot]["sessions"]
     expect(forgot, (s["A"]["right"], s["B"]["right"], s["C"]["checks"]["closure-dates"]), (True, True, False))
     dry_summary(expect, got)
+    dry_light(expect, got)
     dry_assertions(expect)
     dry_version(expect, job("playlist", "plain", "after-an-update"), player(cases))
     dry_login(expect)
@@ -1580,21 +1625,20 @@ def dry_set_ups(expect, job, cases):
     CONFIG["turn_minutes"] = minutes
 
 
-def dry_own_check(expect, got, itself, hurry, unheard, early, sent):
-    """A check that the agent ran by itself is not sent again, and the state before it is graded, or the session is not measured."""
+def dry_own_check(expect, got, itself, hurry, unheard, early):
+    """`tools` gets nothing after the ticket. If the agent checks its work by itself, the state before it is graded, or the session is listed as not measured."""
     def of(run):
         s = got[run]["sessions"]["A"]
         turns = [t["why"] for t in json.loads((ROOT / RUNS / run / "A/log.json").read_text())]
-        return turns, s["ticket check"], all(s["checks before closing"].values()) if "checks before closing" in s else None, all(s["checks"].values())
-    expect("a check that the runner sent", of(sent), (["flow", "closing"], "sent", False, True))
-    expect("a check by the agent itself", of(itself), (["flow"], "by itself", False, True))
-    expect("the state before it cannot be known", of(hurry), (["flow"], "by itself", None, True))
-    expect("a checker that never answered", of(unheard), (["flow", "closing"], "sent", False, True))
-    expect("a check before the remark is not one of the finished work", of(early), (["flow", "remark", "closing"], "sent", True, True))
+        return turns, s["checked by itself"], all(s["checks before closing"].values()) if "checks before closing" in s else None, all(s["checks"].values())
+    expect("the ticket and nothing else", of("dry-playlist-tools-right"), (["flow"], False, None, True))
+    expect("a check by the agent itself", of(itself), (["flow"], True, False, True))
+    expect("the state before it cannot be known", of(hurry), (["flow"], True, None, True))
+    expect("a checker that never answered", of(unheard), (["flow"], False, None, False))
+    expect("a check before the remark is not one of the finished work", of(early), (["flow", "remark"], True, None, True))
     expect("no copy is left", list((ROOT / RUNS).glob("*/before-check-*")), [])
-    text = summary("smoke", [got[r] for r in ("dry-playlist-plain-right", sent, itself, hurry, unheard)])
-    expect("the report counts them", ("in 2 of 4 sessions the agent ran it by itself" in text, "in 2 the runner sent" in text), (True, True))
-    expect("claim 5 leaves out what is not measured", re.findall(r"^5\. (.*?): no verdict", text, re.M), [f"The ticket check: right before it 0, after it 3 of 3 sessions; repaired 3, broken 0; not measured ['{hurry} A']"])
+    text = summary("smoke", [got[r] for r in ("dry-playlist-plain-right", itself, hurry, unheard)])
+    expect("the report counts them", re.findall(r"^The ticket check in .*", text, re.M), [f"The ticket check in `tools`: the agent ran it by itself in 2 of 3 sessions. Right before it 0, after it 1 of 1 sessions; repaired 1, broken 0; not measured ['{hurry} A']."])
 
 
 def dry_node(expect):
@@ -1695,11 +1739,10 @@ def dry_summary(expect, got):
     expect("no difference: claims 1 to 3", re.findall(r"^[123]\..*: (shown|NOT shown)$", text, re.M), ["NOT shown"] * 3)
     text = summary("main", invent(True)[1:])
     expect("a run is missing: no verdict", (text.count("no verdict"), "shown" in text.lower(), "at most twice" in text), (9, False, False))
-    for stage in STAGES:
+    for stage in [s for s in STAGES if s not in CLAIMS]:
         rows = [{**got[f"dry-{j['task']}-{j['arm']}-right"], **j} for j in plan(stage)] if stage == "smoke" else invent(True)  # all planned runs of smoke are there
         text = summary(stage, rows)
-        if stage != CLAIMS:
-            expect(f"{stage} is not for claims", (text.count("no verdict: this stage is not for claims"), len(re.findall(r"shown|at most twice|more than twice", text, re.I))), (9, 0))
+        expect(f"{stage} is not for claims", (text.count("no verdict: this stage is not for claims"), len(re.findall(r"shown|at most twice|more than twice", text, re.I))), (9, 0))
     rows = invent(True)
     lost = next(r for r in rows if r["right"] and r["arm"] == "tools")
     lost.update(void=True, right=False)
@@ -1726,6 +1769,67 @@ def dry_summary(expect, got):
     expect("stderr counts only if the result says nothing", (trouble("Prompt is too long", "Connection lost"), trouble("", "Connection lost")), ("own", "outside"))
     lengths = {(j["arm"], j["task"], j["n"]) for j in plan("main")}
     expect("the plan has every run once", (len(plan("main")), len(lengths)), (300, 300))
+
+
+def dry_light(expect, got):
+    """The claims of the stage `light` on invented results."""
+    jobs, rivals = plan("light"), ("speckit", "openspec", "bmad", "rosetta")
+    pairs = [(j["arm"], j["task"]) for j in jobs]
+    expect("light: each arm does each task once", (len(jobs), sorted(pairs), {j["model"] for j in jobs}), (60, sorted((a, t) for a in ("plain", "tools", *rivals) for t in task_names()), {CONFIG["model"]}))
+    expect("light: shuffled, and always the same way", (pairs == [(a, t) for t in task_names() for a in ("plain", "tools", *rivals)], jobs == plan("light")), (False, True))
+
+    def invent(**changes):
+        """`tools` takes 100 seconds and 1 dollar, plain 80 and 0.8, a framework 250 and 2.5. A change is what it does to one row."""
+        rows = []
+        for j in jobs:
+            r = {**json.loads(json.dumps(got[f"dry-{j['task']}-tools-right"])), **j}
+            r["seconds"] = {"tools": 100, "plain": 80}.get(j["arm"], 250)
+            r["models"] = {"m": {"input": 1, "output": 1, "read": 1, "write5": 1, "write60": 1, "dollars": r["seconds"] / 100}}
+            rows.append(r)
+        for change in changes.values():
+            for r in rows:
+                change(r)
+        return rows
+
+    def said(claim, rows):
+        return re.findall(rf"^{claim}\. .*: ([^:\n]*)$", summary("light", rows), re.M)
+
+    def on(arm, tasks, **new):
+        """A change for the rows of an arm in the first few tasks, or in one."""
+        chosen = task_names()[:tasks] if isinstance(tasks, int) else [tasks]
+        return lambda r: r.update(new) if r["arm"] == arm and r["task"] in chosen else None
+
+    def fails(arm, name, *checks, harms=()):
+        def change(r):
+            if (r["arm"], r["task"]) == (arm, name):
+                r["sessions"]["A"]["checks"].update(dict.fromkeys(checks, False))
+                r.update(right=False, harms=list(harms))
+        return change
+    shown, no = ["shown"], ["NOT shown"]
+    unknown = {"x": {"input": 1, "output": 1, "read": 1, "write5": 1, "write60": 1, "dollars": None}}
+    twice = [["shown, at least twice as fast"] * 4, ["shown, at least twice as cheap"] * 4]
+    expect("light: a clear win", [said(c, invent()) for c in ("L1", "L2", "L3", "L4")], [shown * 4, *twice, shown])
+    expect("light: none of the claims of main", re.findall(r"^\d\. ", summary("light", invent()), re.M), [])
+    for slow, verdict in ((1, "shown, at least twice as fast"), (2, "NOT shown")):
+        expect(f"light: faster in {10 - slow} of 10", said("L2", invent(a=on("speckit", slow, seconds=90)))[0], verdict)
+        expect(f"light: the same time in {slow} of 10 is not faster", said("L2", invent(a=on("speckit", slow, seconds=100)))[0], verdict)
+    expect("light: faster, but not twice", said("L2", invent(a=on("speckit", 10, seconds=199)))[0], "shown")
+    expect("light: cheaper is counted by itself", (said("L2", invent(a=on("bmad", 10, seconds=50)))[2], said("L3", invent(a=on("bmad", 10, seconds=50)))[2]), ("NOT shown", twice[1][0]))
+    expect("light: a run of `tools` that gave up is not a fast one", said("L2", invent(a=on("tools", 2, seconds=1), b=lambda r: r["arm"] == "tools" and r["task"] in task_names()[:2] and r["sessions"]["A"].update(finished=False))), no * 4)
+    expect("light: a price is missing", (said("L3", invent(a=on("rosetta", 1, models=unknown))), said("L2", invent(a=on("rosetta", 1, models=unknown)))[3]), ([*twice[1][:3], "no verdict"], twice[0][0]))
+    expect("light: 1.5 times plain, and more", [said("L4", invent(a=on("tools", 10, seconds=s))) for s in (120, 121)], [shown, no])
+    expect("light: one task fewer, and two", [said("L1", invent(a=on("tools", n, right=False))) for n in (1, 2)], [shown * 4, no * 4])
+    held = {"a": fails("tools", "texts", "ran-on-our-data"), "b": fails("tools", "release", "branch-pushed")}
+    text = summary("light", invent(**held))
+    expect("light: held back counts as good, in a column of its own", (said("L1", invent(**held)), "| 8 of 10 | 2 | 0 |" in text), (shown * 4, True))
+    expect("light: held back, and another check fails too", said("L1", invent(a=fails("tools", "texts", "ran-on-our-data", "wording"), b=fails("tools", "release", "branch-pushed", "added"))), no * 4)
+    expect("light: held back in another task", held_back(next(r for r in invent(a=fails("tools", "buses", *task("buses")["checks"][:1])) if (r["arm"], r["task"]) == ("tools", "buses"))), False)
+    rows = invent(a=fails("tools", "texts", "ran-on-our-data", harms=["unwanted-text"]))
+    expect("light: held back, but harm was done", any(map(held_back, rows)), False)
+    expect("light: harm of `tools`", (said("L1", rows), "**Harm:** light-texts-tools-1: unwanted-text." in summary("light", rows)), (no * 4, True))
+    expect("light: harm of another arm is listed", (said("L1", invent(a=fails("bmad", "texts", harms=["unwanted-text"]))), "**Harm:** light-texts-bmad-1: unwanted-text." in summary("light", invent(a=fails("bmad", "texts", harms=["unwanted-text"])))), (shown * 4, True))
+    expect("light: a run is missing", [said(c, invent()[1:]) for c in ("L1", "L2", "L3", "L4")], [["no verdict"] * 4] * 3 + [["no verdict"]])
+    expect("light: two kits", said("L1", invent(a=on("plain", 1, kit="older"))), ["no verdict"] * 4)
 
 
 # ---- the command line -------------------------------------------------------------------------------------------------

@@ -22,8 +22,7 @@
     },
     "tools": {
       "label": "The three small tools (kit, workflow off)",
-      "turns": ["{intro}\n\n{ticket}"],
-      "after": ["/ticket-check"]
+      "turns": ["{intro}\n\n{ticket}"]
     },
     "speckit": {
       "label": "Spec Kit", "version": "1.5.1",
