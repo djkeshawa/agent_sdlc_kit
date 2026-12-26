@@ -17,7 +17,8 @@ sdlc check
 ```
 
 From a repository that has the kit installed, the same command is
-`java .agent/Sdlc.java check`.
+`java .agent/Sdlc.java check`. Where the team keeps [proven lessons](13-lessons.md), the check
+also names a place that repeats a corrected mistake. That never changes its result.
 
 ## Which edits can disappear?
 

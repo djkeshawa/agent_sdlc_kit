@@ -19,6 +19,7 @@ public final class Options {
             options("check", "--base V --runs V --timeout V --no-run --no-lines --since V --max V --stop-hook --mandate V --require-approval --require-evidence"
                     + " --standalone --isolate ! --linked ! --acceptance V --strict-review ! --review-plan V --parallel --pr-report --reports V --out V --pull V --reviews V --events V"
                     + " --commits V --landed --records V"),
+            options("lesson learn", "--find V --without V --except V --files V --say V --many"), options("lesson list", ""),
             options("mandate check", ""), options("mandate show", ""), options("mandate draft", ""), options("mandate list", ""), options("mandate approve", ""),
             options("upgrade", "--from V --version V --check"),
             options("doctor", ""),

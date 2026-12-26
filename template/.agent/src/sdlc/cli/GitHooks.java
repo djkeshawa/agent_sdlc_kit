@@ -77,9 +77,11 @@ public final class GitHooks {
             if (protectedPath.test(f)) guardrails++;
         }
         if (guardrails > 0) warnings.add(guardrails + " guardrail file(s) changed; a tech lead reviews them (CODEOWNERS)");
-        for (String b : stagedLockProblems(staged, index == null ? staged("D") : index.deleted())) {
+        List<String> deleted = index == null ? staged("D") : index.deleted();
+        for (String b : stagedLockProblems(staged, deleted)) {
             errors.add("Locked acceptance test " + SafeOut.oneLine(b) + ". The code must pass it as QE locked it; if the test is wrong, QE changes it and runs tests lock again.");
         }
+        warnings.addAll(sdlc.lesson.Reminder.atCommit(java.util.stream.Stream.concat(staged.stream(), deleted.stream()).toList()));
         if (Checks.testsMissing(staged)) warnings.add("Main code changed without a test change in this commit.");
         String quick = Ctx.WINDOWS ? Ctx.cfg.str("build.preCommitWindows", Ctx.cfg.str("build.preCommit")) : Ctx.cfg.str("build.preCommit");
         if (errors.isEmpty() && !quick.isBlank()) {

@@ -74,7 +74,7 @@ record GitRules(Guard g) {
                     ? Decision.deny("`git maintenance " + first + "` changes git settings outside this repository.") : Decision.allow();
             case "daemon", "instaweb" -> Decision.deny("serves the repository on the network.");
             case "send-email" -> Decision.ask("sends commits by e-mail.");
-            case "tag" -> rest.isEmpty() || rest.contains("-l") || rest.contains("--list") ? Decision.allow() : Decision.deny("tags are made by the release process.");
+            case "tag" -> listsTags(rest) ? Decision.allow() : Decision.deny("tags are made by the release process. To list them: git tag --list, --contains COMMIT or --points-at COMMIT.");
             case "config" -> config(rest);
             case "reset" -> rest.contains("--hard") || words.has("--hard", 3) ? Decision.ask("`git reset --hard` throws away uncommitted work.")
                     : words.has("--merge", 4) ? Decision.ask("`git reset --merge` throws away staged work.") : Decision.allow();
@@ -221,6 +221,41 @@ record GitRules(Guard g) {
             else if (!a.startsWith("-")) words++;
         }
         return words > 1 ? Decision.deny("rewrites git history or refs.") : Decision.allow();
+    }
+
+    private static final java.util.regex.Pattern TAG_LIST = java.util.regex.Pattern.compile("--list|-i*l?i*n[0-9]*|-i*li*|--(contains|no-contains|merged|no-merged|points-at)(=.*)?", java.util.regex.Pattern.DOTALL),
+            TAG_LOOK = java.util.regex.Pattern.compile("-i+|--ignore-case|--omit-empty|--(sort|format)(=.*)?|--(column|color)(=.*)?|--no-(column|color)", java.util.regex.Pattern.DOTALL),
+            FILE_NEXT = java.util.regex.Pattern.compile("[\\w{}]*&?[<>].*", java.util.regex.Pattern.DOTALL);
+    private static final Set<String> TAG_VALUED = Set.of("--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--sort", "--format");
+
+    // Only a listing: every option is one of a listing, and one of them makes git list (the words are patterns then) or there is no word, which
+    // would be a tag to make. An option git takes as another's value (-m -l v1, --sort -l v1) lists nothing; --no-points-at takes a listing back.
+    private static boolean listsTags(List<String> rest) {
+        List<String> words = new ArrayList<>();
+        for (int i = 0; i < rest.size(); i++) {
+            if (rest.get(i).equals("2>") && i + 1 < rest.size() && rest.get(i + 1).equals("/dev/null")) i++;
+            else if (!rest.get(i).equals("2>&1")) words.add(rest.get(i));
+        }
+        boolean lists = false, sure = false, named = false;
+        for (int i = 0; i < words.size(); i++) {
+            String a = words.get(i);
+            if (!lists && FILE_NEXT.matcher(a).matches()) return false; // the word behind it is a file, or an option's value: not known
+            if (!sure && GitWords.unknown(a)) return false;
+            if (a.equals("--")) {
+                named |= i + 1 < words.size();
+                break;
+            }
+            if (!a.startsWith("-") || a.equals("-")) {
+                named = true;
+                continue;
+            }
+            boolean list = TAG_LIST.matcher(a).matches();
+            if (!list && !TAG_LOOK.matcher(a).matches()) return false;
+            lists |= list;
+            sure |= list && !a.startsWith("--points-at");
+            if (TAG_VALUED.contains(a) && ++i < words.size() && !sure && (GitWords.unknown(words.get(i)) || FILE_NEXT.matcher(words.get(i)).matches())) return false;
+        }
+        return lists || !named;
     }
 
     private static final java.util.regex.Pattern REDIRECT = java.util.regex.Pattern.compile("^[0-9]*(>>?|&>>?|<<?<?)$");

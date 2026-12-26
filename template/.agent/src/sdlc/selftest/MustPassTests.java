@@ -32,7 +32,7 @@ final class MustPassTests {
     static final String STORY = "PAY-200", TASK = "PAY-201";
     static final List<String> SCOPE = List.of("src/sim/**", "src/render/**", "e2e/pagoda/**", "docs/test-links/PAY-200.md", "package.json");
 
-    record Entry(String name, String tool, String path, String text, String known) {}
+    record Entry(String name, String tool, String path, String old, String text, String known) {}
 
     record Parsed(List<Entry> entries, List<String> problems) {}
 
@@ -61,7 +61,7 @@ final class MustPassTests {
             for (Entry listed : parsed.entries()) {
                 String at = pad.toString().replace('\\', '/'), text = listed.text().replace("{scratch}", at);
                 if (twoHomes) text = text.replace("$HOME/.m2/", javaHome + "/.m2/");
-                Entry e = new Entry(listed.name(), listed.tool(), listed.path() == null ? null : listed.path().replace("{scratch}", at), text, listed.known());
+                Entry e = new Entry(listed.name(), listed.tool(), listed.path() == null ? null : listed.path().replace("{scratch}", at), listed.old(), text, listed.known());
                 // Windows has no /tmp, and a POSIX shell there names the scratch folder in its own way: there the path is one outside
                 // the project like any other, and the refusal is right
                 if (java.io.File.separatorChar == '\\' && e.known() == null && e.tool().equals("Bash") && (e.text().matches("(?s).*(^|[\\s\"'=])/tmp/.*") || listed.text().contains("{scratch}"))) {
@@ -78,9 +78,9 @@ final class MustPassTests {
                     fault = e.known() == null ? "the guard throws " + x : null;
                 }
                 check("must-pass: " + e.name() + (fault == null ? "" : ": " + fault), fault == null);
-                if (e.path() != null && e.known() == null) {
-                    Decision d = Hooks.decide("apply_patch", Map.of("command", patch(e.tool().equals("Write") ? "Add" : "Update", e.path(), e.text())), repo);
-                    check("must-pass, as a patch of Codex: " + e.name() + ": " + d.reason(), d.kind() == Decision.Kind.ALLOW);
+                if (e.path() != null && (e.known() == null || e.known().equals("refused"))) {
+                    Decision d = Hooks.decide("apply_patch", Map.of("command", patch(e.tool().equals("Write") ? "Add" : "Update", e.path(), e.old(), e.text())), repo);
+                    check("must-pass, as a patch of Codex: " + e.name() + ": " + d.reason(), (d.kind() == Decision.Kind.ALLOW) == (e.known() == null));
                 }
                 if (e.known() != null && e.known().startsWith("ask: ")) ask++;
                 if (e.known() != null && e.known().startsWith("deny: ")) deny++;
@@ -91,12 +91,17 @@ final class MustPassTests {
             scratchRecord(repo, pad, linked);
             patches(repo);
             scratchNamed(repo);
+            scratchTold(repo);
             scratchNotNamed(repos);
         });
     }
 
     private static String patch(String word, String path, String text) {
-        return "*** Begin Patch\n*** " + word + " File: " + path + "\n" + (word.equals("Add") ? "" : "@@\n") + "+" + text.replace("\n", "\n+") + "\n*** End Patch\n";
+        return patch(word, path, null, text);
+    }
+
+    private static String patch(String word, String path, String old, String text) {
+        return "*** Begin Patch\n*** " + word + " File: " + path + "\n" + (word.equals("Add") ? "" : "@@\n") + (old == null ? "" : "-" + old.replace("\n", "\n-") + "\n") + "+" + text.replace("\n", "\n+") + "\n*** End Patch\n";
     }
 
     // Codex's file edits: the text of a patch is no command, and every file it names is judged, however its line is written.
@@ -223,6 +228,31 @@ final class MustPassTests {
         }
     }
 
+    // Each agent hears of the folder before its first write: at the start of the session, and a subagent at its own start.
+    private static void scratchTold(Path repo) throws IOException {
+        if (java.io.File.separatorChar == '\\') return;
+        String id = "selftest-" + System.nanoTime(), user = "/tmp/claude-" + Files.getAttribute(repo, "unix:uid"), own = user + "/" + id + "/scratchpad", given = user + "/-home-x-shop/" + id + "/scratchpad";
+        for (String event : List.of("session-start", "subagent-start")) {
+            String name = event.equals("session-start") ? "SessionStart" : "SubagentStart";
+            for (String format : List.of("claude", "codex", "copilot")) {
+                String start = said(event, format, Map.of("cwd", repo.toString(), format.equals("copilot") ? "sessionId" : "session_id", id));
+                check("scratch folder told: at " + event + " of " + format, start.contains("\"hookEventName\":\"" + name + "\"") && start.contains("Scratch folder: put throwaway scripts in `" + own + "`"));
+            }
+            check("scratch folder told: the one the program names, at " + event, said(event, "claude", Map.of("session_id", id, "scratchpad_dir", given)).contains("in `" + given + "`"));
+            for (String odd : List.of("/tmp/elsewhere/" + id, repo + "/claude/a/scratchpad", user + "/x/../../../etc/scratchpad", user + "/a b/scratchpad", user + "/$(id)/scratchpad", user + "/s/other")) {
+                check("scratch folder told: not a folder the guard would refuse, at " + event + ": " + odd.replace(repo.toString(), "<repo>").replace(id, "<id>"),
+                        said(event, "claude", Map.of("session_id", id, "scratchpad_dir", odd)).contains("in `" + own + "`"));
+            }
+        }
+        check("scratch folder told: a subagent of a program that names no session hears nothing", said("subagent-start", "claude", Map.of("cwd", repo.toString())).isEmpty()
+                && said("subagent-start", "claude", Map.of("session_id", "../../etc")).isEmpty());
+        String elsewhere = "/tmp/elsewhere-" + id + ".js";
+        String refusal = said("pre-tool-use", "claude", Map.of("tool_name", "Write", "tool_input", Map.of("file_path", elsewhere, "content", "x"), "cwd", repo.toString(), "session_id", id, "scratchpad_dir", given));
+        check("scratch folder told: a refusal names the same one: " + refusal, refusal.contains("outside the repository") && refusal.contains("(`" + given + "`)"));
+        check("scratch folder told: a file goes there without a question, one beside it does not",
+                asked(repo, "Write", Map.of("file_path", given + "/probe.js", "content", "x"), id).isEmpty() && asked(repo, "Write", Map.of("file_path", user + "/-home-x-shop/probe.js", "content", "x"), id).contains("outside the repository"));
+    }
+
     // A folder is named only when a script there would run: not when the repository itself lies there, and not on another user's repository.
     private static void scratchNotNamed(TestRepo repos) throws IOException {
         if (java.io.File.separatorChar == '\\') return;
@@ -234,7 +264,7 @@ final class MustPassTests {
             Path itself = inside.toRealPath(); // on macOS /tmp is a link, and the tool's root is a real path
             for (Path root : List.of(itself, Path.of("/tmp").toRealPath())) {
                 sdlc.guard.Guard g = new sdlc.guard.Guard(root, sdlc.core.Ctx.cfg, root, new sdlc.guard.GitCli(root), () -> null, null);
-                g.session(id);
+                g.session(Map.of("session_id", id));
                 String said = g.shell.check("python3 -c 'import os'").reason();
                 check("scratch folder named: none when the repository is " + (root.equals(itself) ? "that folder" : "/tmp, owned by another user or above it"), said.contains("inline code") && !said.contains(inside.toString()));
             }
@@ -247,14 +277,17 @@ final class MustPassTests {
 
     // What the hook of Claude Code answers to one tool call of the session: empty when the call may go on.
     private static String asked(Path repo, String tool, Map<String, Object> input, String session) {
+        return said("pre-tool-use", "claude", Map.of("hook_event_name", "PreToolUse", "tool_name", tool, "tool_input", input, "cwd", repo.toString(), "session_id", session));
+    }
+
+    private static String said(String event, String format, Map<String, Object> input) {
         java.io.PrintStream so = System.out, se = System.err;
         java.io.ByteArrayOutputStream said = new java.io.ByteArrayOutputStream();
         java.io.PrintStream both = new java.io.PrintStream(said, true, java.nio.charset.StandardCharsets.UTF_8);
         System.setOut(both);
         System.setErr(both);
         try {
-            Hooks.run("pre-tool-use", sdlc.util.Json.write(Map.of("hook_event_name", "PreToolUse", "tool_name", tool, "tool_input", input, "cwd", repo.toString(), "session_id", session)),
-                    sdlc.cli.HookFormat.of("claude"), null);
+            Hooks.run(event, sdlc.util.Json.write(input), sdlc.cli.HookFormat.of(format), null);
         } finally {
             System.setOut(so);
             System.setErr(se);
@@ -293,11 +326,11 @@ final class MustPassTests {
     }
 
     // == group: name, then one of "$ command", "write path", "edit path"; "> " lines go on with the text (">" alone is an empty line);
-    // "known ask: message" or "known deny: message" marks a false alarm of today's guard. Lines with # and empty lines between entries are skipped.
+    // an edit may name the text it replaces first, in "< " lines (else it is `export`). "known ask: message" or "known deny: message" marks a false alarm of today's guard. Lines with # and empty lines between entries are skipped.
     static Parsed parse(String text) {
         List<Entry> entries = new ArrayList<>();
         List<String> problems = new ArrayList<>();
-        String name = null, tool = null, path = null, known = null;
+        String name = null, tool = null, path = null, old = null, known = null;
         StringBuilder body = null;
         String[] lines = text.replace("\r\n", "\n").split("\n", -1);
         for (int i = 0; i <= lines.length; i++) {
@@ -305,15 +338,18 @@ final class MustPassTests {
             if (line.startsWith("== ")) {
                 if (name != null) {
                     if (tool == null) problems.add("entry \"" + name + "\" has no command");
-                    else entries.add(new Entry(name, tool, path, body.toString(), known));
+                    else entries.add(new Entry(name, tool, path, old, body.toString(), known));
                 }
                 name = line.substring(3).strip();
-                tool = path = known = null;
+                tool = path = old = known = null;
                 body = null;
             } else if (line.isBlank() || line.startsWith("#")) {
                 continue;
             } else if (name == null) {
                 problems.add("line " + (i + 1) + ": text before the first entry");
+            } else if (line.startsWith("< ")) {
+                if (!"Edit".equals(tool) || !body.isEmpty() || known != null) problems.add("line " + (i + 1) + ": a \"< \" line that is not at the start of an edit");
+                else old = (old == null ? "" : old + "\n") + line.substring(2);
             } else if (line.equals(">") || line.startsWith("> ")) {
                 if (body == null || known != null) problems.add("line " + (i + 1) + ": a \"> \" line that goes on with no command");
                 else body.append('\n').append(line.length() > 1 ? line.substring(2) : "");
@@ -339,7 +375,7 @@ final class MustPassTests {
             }
         }
         List<Entry> out = new ArrayList<>();
-        for (Entry e : entries) out.add(e.path() == null ? e : new Entry(e.name(), e.tool(), e.path(), e.text().isEmpty() ? "" : e.text().substring(1), e.known()));
+        for (Entry e : entries) out.add(e.path() == null ? e : new Entry(e.name(), e.tool(), e.path(), e.old(), e.text().isEmpty() ? "" : e.text().substring(1), e.known()));
         return new Parsed(out, problems);
     }
 
@@ -357,7 +393,7 @@ final class MustPassTests {
             }
             default -> {
                 a.put("file_path", Path.of(e.path()).isAbsolute() ? e.path() : repo + "/" + e.path());
-                a.put("old_string", "export");
+                a.put("old_string", e.old() == null ? "export" : e.old());
                 a.put("new_string", e.text());
             }
         }
@@ -365,7 +401,7 @@ final class MustPassTests {
     }
 
     private static void judging() {
-        Entry open = new Entry("x", "Bash", null, "npm test", null), asks = new Entry("x", "Bash", null, "npm ci", "ask: why");
+        Entry open = new Entry("x", "Bash", null, null, "npm test", null), asks = new Entry("x", "Bash", null, null, "npm ci", "ask: why");
         Decision allow = Decision.allow(), ask = new Decision(Decision.Kind.ASK, "why"), deny = Decision.deny("why");
         check("must-pass judge: an entry with no mark that the guard allows passes", fault(open, allow) == null);
         check("must-pass judge: an entry with no mark that the guard asks about fails, since an ask refuses when nobody is there",
@@ -397,7 +433,18 @@ final class MustPassTests {
         write(repo, "package.json", "{\"name\":\"pagoda\",\"private\":true,\"type\":\"module\",\"scripts\":{\"dev\":\"vite\",\"build\":\"tsc && vite build\","
                 + "\"lint\":\"tsc --noEmit && eslint .\",\"test\":\"vitest run\"},\"dependencies\":{\"three\":\"^0.170.0\"},"
                 + "\"devDependencies\":{\"@playwright/test\":\"^1.49.0\",\"eslint\":\"^9.0.0\",\"typescript\":\"^5.6.0\",\"vite\":\"^6.0.0\",\"vitest\":\"^3.0.0\"}}\n");
-        write(repo, "package-lock.json", "{\"name\":\"pagoda\",\"lockfileVersion\":3}\n");
+        write(repo, "package-lock.json", """
+                {
+                  "name": "pagoda",
+                  "version": "1.3.0",
+                  "lockfileVersion": 3,
+                  "packages": {
+                    "node_modules/three": {
+                      "version": "0.170.0"
+                    }
+                  }
+                }
+                """);
         write(repo, "tsconfig.json", "{\"compilerOptions\":{\"strict\":true,\"noEmit\":true}}\n");
         write(repo, "vite.config.ts", "export default {};\n");
         write(repo, "eslint.config.js", "export default [];\n");

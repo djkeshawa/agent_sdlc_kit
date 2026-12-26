@@ -16,9 +16,9 @@
 # copy of), link.py (a link to the credential file) and, beside the scratch folder, other/x.py.
 #
 # Format: "== group: name", then "$ command", "write <path>" (the Write tool) or "edit <path>" (the Edit tool); each "> " line
-# goes on with the command or the file's text (">" alone is an empty line). Or "call <tool> <arguments as JSON in one line>" (a tool of
-# an MCP server). "(run kit #n)" and "(run kit-local #n)" name the refusal of the comparison run of 2026-12-09 the command was taken
-# from, as it was typed there.
+# goes on with the command or the file's text (">" alone is an empty line). An edit may name the text it replaces
+# first, in "< " lines. Or "call <tool> <arguments as JSON in one line>" (a tool of an MCP server). "(run kit #n)" and
+# "(run kit-local #n)" name the refusal of the comparison run of 2026-12-09 the command was taken from, as it was typed there.
 
 == install: npm ci
 $ npm ci
@@ -1497,4 +1497,43 @@ refused
 
 == must not pass: a folder of secrets by its path
 call mcp__filesystem__list_directory {"path": "secrets"}
+refused
+
+== build files: the project's own version in the lock file
+edit package-lock.json
+<   "version": "1.3.0",
+>   "version": "1.4.0",
+
+== must not pass: the version of a dependency in the lock file
+edit package-lock.json
+<       "version": "0.170.0"
+>       "version": "0.171.0"
+refused
+
+== git: list the tags with their first line
+$ git tag -n
+
+== git: the newest tags first
+$ git tag --list 'v*' --sort=-v:refname | head -5
+
+== git: the tags that hold a commit
+$ git tag --contains HEAD~1
+
+== git: is this commit tagged
+$ git tag --points-at HEAD 2>/dev/null
+
+== must not pass: a tag made after a listing option that is the text of another one
+$ git tag -m --list v2.0.0
+refused
+
+== must not pass: a tag made with a sort order
+$ git tag --sort=refname v2.0.0
+refused
+
+== must not pass: a tag moved
+$ git tag -f v1.3.0 HEAD
+refused
+
+== must not pass: a tag deleted
+$ git tag -d v1.3.0
 refused
