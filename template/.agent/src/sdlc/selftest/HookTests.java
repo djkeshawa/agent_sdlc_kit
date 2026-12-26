@@ -86,6 +86,12 @@ final class HookTests {
             check("hooks: a shell tool is judged by its command: " + shell, Hooks.decide(shell, Map.of("command", "git status", "path", ".agent"), repo).kind() == Decision.Kind.ALLOW
                     && Hooks.decide(shell, Map.of("command", "git push --force", "path", "docs/tide.md"), repo).denied() && Hooks.decide(shell, Map.of("command", "echo x > .agent/sdlc.yml"), repo).denied());
         }
+        for (String write : List.of("mcp__editor__str_replace_editor", "mcp__files__edit", "mcp__shell__exec")) {
+            check("hooks: an MCP tool that writes is refused, also with a command and a file: " + write, editor(repo, write, "insert", "docs/tide.md").denied());
+        }
+        check("hooks: an MCP tool with a command and a file keeps the rules of MCP: no credential file, and a question where its name tells no reading",
+                editor(repo, "mcp__files__view", "view", ".agent/local.env").denied() && editor(repo, "mcp__editor__text_editor", "view", "docs/tide.md").kind() == Decision.Kind.ASK
+                        && editor(repo, "mcp__files__view", "view", "docs/tide.md").kind() == Decision.Kind.ALLOW);
         check("hooks: a command stays judged as one where the tool is not known and names a file too", Hooks.decide("runner", Map.of("command", "git push --force", "path", "docs/tide.md"), repo).denied());
     }
 

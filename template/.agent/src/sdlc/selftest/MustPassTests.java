@@ -19,6 +19,7 @@ import sdlc.cli.Hooks;
 import sdlc.core.Ctx;
 import sdlc.core.Work;
 import sdlc.guard.Decision;
+import sdlc.util.Json;
 
 // Ordinary developer commands that the guard must let through (must-pass.txt). Each goes through the guard as a Claude Code
 // tool call in a Node project with a task started. An entry marked known is a false alarm of today's guard: it must still get
@@ -77,7 +78,7 @@ final class MustPassTests {
                     fault = e.known() == null ? "the guard throws " + x : null;
                 }
                 check("must-pass: " + e.name() + (fault == null ? "" : ": " + fault), fault == null);
-                if (!e.tool().equals("Bash") && (e.known() == null || e.known().equals("refused"))) {
+                if (e.path() != null && (e.known() == null || e.known().equals("refused"))) {
                     Decision d = Hooks.decide("apply_patch", Map.of("command", patch(e.tool().equals("Write") ? "Add" : "Update", e.path(), e.old(), e.text())), repo);
                     check("must-pass, as a patch of Codex: " + e.name() + ": " + d.reason(), (d.kind() == Decision.Kind.ALLOW) == (e.known() == null));
                 }
@@ -358,6 +359,9 @@ final class MustPassTests {
             } else if (line.startsWith("known ask: ") || line.startsWith("known deny: ")) {
                 if (tool == null || known != null) problems.add("line " + (i + 1) + ": a mark with no command, or a second mark");
                 known = line.substring(6);
+            } else if (tool == null && line.matches("call mcp\\S+ \\{.*\\}")) {
+                tool = line.split(" ")[1];
+                body = new StringBuilder(line.substring(line.indexOf('{')));
             } else if (tool == null && (line.startsWith("$ ") || line.startsWith("write ") || line.startsWith("edit "))) {
                 tool = line.startsWith("$ ") ? "Bash" : line.startsWith("write ") ? "Write" : "Edit";
                 String rest = line.substring(line.indexOf(' ') + 1);
@@ -371,11 +375,12 @@ final class MustPassTests {
             }
         }
         List<Entry> out = new ArrayList<>();
-        for (Entry e : entries) out.add(e.tool().equals("Bash") ? e : new Entry(e.name(), e.tool(), e.path(), e.old(), e.text().isEmpty() ? "" : e.text().substring(1), e.known()));
+        for (Entry e : entries) out.add(e.path() == null ? e : new Entry(e.name(), e.tool(), e.path(), e.old(), e.text().isEmpty() ? "" : e.text().substring(1), e.known()));
         return new Parsed(out, problems);
     }
 
     static Map<String, Object> args(Path repo, Entry e) {
+        if (e.tool().startsWith("mcp")) return Json.obj(Json.parse(e.text()));
         Map<String, Object> a = new LinkedHashMap<>();
         switch (e.tool()) {
             case "Bash" -> {
@@ -411,6 +416,9 @@ final class MustPassTests {
                 p.problems().isEmpty() && p.entries().size() == 2 && p.entries().get(0).text().equals("git commit -F - <<'EOF'\nsubject\n\nbody\nEOF")
                         && "ask: the reason".equals(p.entries().get(0).known()) && p.entries().get(1).tool().equals("Write")
                         && p.entries().get(1).path().equals("src/a.test.ts") && p.entries().get(1).text().equals("expect(1)"));
+        Parsed call = parse("== read: a file\ncall mcp__github__get_file_contents {\"path\": \"README.md\"}\n");
+        check("must-pass list format: a call of an MCP tool with its arguments", call.problems().isEmpty() && call.entries().size() == 1
+                && args(Path.of("."), call.entries().get(0)).equals(Map.of("path", "README.md")) && !parse("== a\ncall mcp__x__get README.md\n").problems().isEmpty());
         check("must-pass list format: a line it does not know, an entry with no command and a stray mark are problems",
                 parse("== a\nrun npm test\n").problems().size() == 2 && parse("== a\nknown ask: x\n").problems().size() == 2
                         && parse("== a\r\n$ npm test\r\n").problems().isEmpty() && parse("== a\r\n$ npm test\r\n").entries().get(0).text().equals("npm test"));

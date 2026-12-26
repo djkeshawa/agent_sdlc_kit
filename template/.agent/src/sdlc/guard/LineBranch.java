@@ -28,6 +28,7 @@ final class LineBranch {
     private List<String> before = List.of();
     private Switch last; // null: the line says nothing about the branch
     private Path folder;
+    private boolean called; // a function of this line ran after the switch: it may have left the branch, and nothing says for which
     private boolean switches; // the line has a switch, counted or not
     private boolean sure = true; // every command of this list so far ran: only && stands between them
     private boolean plain; // the command is git itself: env -C ../other git commit runs in a folder of its own
@@ -55,16 +56,20 @@ final class LineBranch {
         if (sure && to != null) {
             last = to;
             folder = in;
+            called = false;
         } else if (!stays(words, sub) && moves(words)) {
             last = null;
+        } else {
+            called |= functions.contains(first(words));
         }
     }
 
     // The branch of the repository of this folder, as far as the line itself says. A protected one counts for every command, but
-    // only in this repository: git init && git checkout -b main in a folder of its own is no commit on this one's main.
+    // only in this repository: git init && git checkout -b main in a folder of its own is no commit on this one's main. A function
+    // called after the switch takes away the trust in a branch of one's own, never the refusal on a protected one.
     String in(Path here, Predicate<String> isProtected) {
         if (last == null || !here.equals(folder)) return null;
-        return (isProtected.test(last.name) ? !elsewhere(here) : plain && !last.perhaps) ? last.name : null;
+        return (isProtected.test(last.name) ? !elsewhere(here) : plain && !last.perhaps && !called) ? last.name : null;
     }
 
     // For a refusal on the branch from before the line, although the line has a switch
@@ -84,10 +89,13 @@ final class LineBranch {
         }
     }
 
-    private boolean moves(List<String> words) {
-        String first = words.stream().filter(w -> !w.contains("=") && !Set.of("command", "builtin", "time").contains(w)).findFirst().orElse("");
+    private static String first(List<String> words) {
+        return words.stream().filter(w -> !w.contains("=") && !Set.of("command", "builtin", "time").contains(w)).findFirst().orElse("");
+    }
+
+    private static boolean moves(List<String> words) {
         boolean gh = words.contains("gh") && (words.contains("checkout") || words.contains("co") || words.contains("issue") && words.contains("develop"));
-        return gh || first.equals(".") || functions.contains(first) || words.stream().anyMatch(w -> MOVES.contains(w.toLowerCase(java.util.Locale.ROOT)) || GIT.matcher(w).find());
+        return gh || first(words).equals(".") || words.stream().anyMatch(w -> MOVES.contains(w.toLowerCase(java.util.Locale.ROOT)) || GIT.matcher(w).find());
     }
 
     private static boolean stays(List<String> words, String sub) {
