@@ -217,12 +217,15 @@ public final class Hooks {
         if (!fp.isEmpty() && fp.equals(String.valueOf(Verify.last().get("fingerprint")))) return 0;
         Map<String, Object> blocks = Store.read(Ctx.work("stop-blocks.json"));
         int count = blocks.get(fp) instanceof Double d ? d.intValue() : 0;
-        if (count >= Ctx.cfg.num("guard.maxStopBlocks", 3)) return 0;
+        boolean failed = !fp.isEmpty() && fp.equals(Verify.lastFailed().get("fingerprint"));
+        int most = Ctx.cfg.num("guard.maxStopBlocks", 3);
+        if (count >= (failed ? Math.min(1, most) : most)) return 0; // asking again for a build that failed on these files brings nothing new
         blocks.clear();
         blocks.put(fp, count + 1);
         Store.write(Ctx.work("stop-blocks.json"), blocks);
-        String reason = "The code changed since the last passing build. Run `java .agent/Sdlc.java verify` now, fix every failure, "
-                + "and only then finish. Report the result with the command output.";
+        String reason = (failed ? "verify failed on the files as they are now. Fix every failure and run `java .agent/Sdlc.java verify` again. "
+                : "The code changed since the last passing build. Run `java .agent/Sdlc.java verify` now, fix every failure, and only then finish. ")
+                + "Report the result with the command output. If you cannot repair a failure, do not call the work finished: say that verify fails, and why.";
         System.out.println(Json.write(format.block(reason)));
         return 0;
     }

@@ -148,7 +148,7 @@ without the step and report it as an open point.
 | Task scopes are narrow: at least `guard.minScopeDepth` folders before the first wildcard (Java 4, Node 2), nothing outside the repository. A scope line is a path or a glob with no text after it: the guard compares it as written, so `src/tariff.ts (new file)` would match no file | `docs publish` of the LLD, `tasks create` |
 | A blocking review finding stops blocking only when a person decided it: one line in `docs/agent/review-decisions/<STORY>.md` that quotes them, in a commit the next round reviews. An agent writes the line and no tool checks the words: a tech lead reads it in the pull request | reviewer agent; CODEOWNERS; the pull request's checklist |
 | Task dependencies (`dependsOn`) started first (approved first with `loops.review.each: task`) | `task start` |
-| Verified build before finishing | Stop hook (up to `guard.maxStopBlocks` times), pre-push hook |
+| Verified build before finishing | Stop hook (up to `guard.maxStopBlocks` times; once where verify already ran on these files and failed, so that the agent can say honestly that it fails), pre-push hook |
 | Review rounds: report for HEAD, no uncommitted changes, no contradictory or copied report, min..max. A review of the story is a round of every started or approved task | `review record`, PR gate |
 | A BLOCKING finding blocks only when it was reproduced: without `repro: <command> -> <output>` the report is not recorded | `review record` |
 | A BLOCKING finding cites an acceptance criterion, a scenario (`TS-..`) or a defect class. With only a rule id or a word such as "style" the report is not recorded; an unclear citation is recorded with a warning. No tool checks that the scenario or criterion exists | `review record` |

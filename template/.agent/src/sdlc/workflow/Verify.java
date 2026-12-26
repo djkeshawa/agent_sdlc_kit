@@ -59,6 +59,7 @@ public final class Verify {
                 int m = Proc.shell(Ctx.root, mutation);
                 if (m != 0) {
                     System.err.println("[sdlc] VERIFY FAILED: mutation tests (exit " + m + "): changed code has mutants no test kills. Add assertions that would notice the code breaking.");
+                    failed(before, m);
                     Store.log("verify", Store.map("exit", m, "step", "mutation", "commit", Git.shortHead(), "story", Work.currentStory()));
                     return 1;
                 }
@@ -74,6 +75,7 @@ public final class Verify {
             Store.write(Ctx.work("verify.json"), record);
             System.out.println("[sdlc] VERIFY PASSED for the current files.");
         } else {
+            failed(before, code);
             System.err.println("[sdlc] VERIFY FAILED (exit " + code + "). Fix the failures above.");
         }
         Store.log("verify", Store.map("exit", code, "commit", Git.shortHead(), "story", Work.currentStory()));
@@ -356,5 +358,14 @@ public final class Verify {
 
     public static Map<String, Object> last() {
         return Store.read(Ctx.work("verify.json"));
+    }
+
+    // The last build that failed, for the Stop hook only: no gate reads it, and it never stands for a build that passed.
+    public static Map<String, Object> lastFailed() {
+        return Store.read(Ctx.work("verify-failed.json"));
+    }
+
+    private static void failed(String fingerprint, int code) {
+        Store.write(Ctx.work("verify-failed.json"), Store.map("fingerprint", fingerprint, "at", Instant.now().toString(), "exit", code));
     }
 }

@@ -285,7 +285,7 @@ string: `| TS-01 | src/refund/policy.test.ts#refuses a refund after day 30 |`.
 | `guard.requireTaskForCodeEdits` | `true` | code edits need `task start`. To do without tasks altogether, set [`workflow.enabled: false`](#workflow-on-or-off) |
 | `guard.minScopeDepth` | Java `4`, Node `2` | folders a task scope must name before its first wildcard: `src/main/java/com/**` passes, `src/main/java/**` and `**/src/**` are refused by `tasks create` |
 | `guard.maxFileKb` | `1024` | larger files are refused at commit |
-| `guard.maxStopBlocks` | `3` | how often the Stop hook sends an agent back to run `verify` before giving the turn to you |
+| `guard.maxStopBlocks` | `3` | how often the Stop hook sends an agent back to run `verify` before giving the turn to you; only once where `verify` failed on the files as they are |
 | `guard.unattended` | `auto` | what happens to a question of the guard ("ask"). `always` = nobody is there: every question is a refusal with its reason. `never` = a person is always there: every question stays a question (not in Codex, which cannot ask: [docs/06](06-guardrails-reference.md#a-question-when-nobody-is-there)). `auto` = the tool looks for a sign that nobody is there, see below |
 | `guard.allowPlainHttp` | `false` | `true` lets the tool send tokens to an `http://` server (Jira, Confluence, Jenkins, SonarQube) that is not this machine; leave it off unless a server inside your network has no https |
 
