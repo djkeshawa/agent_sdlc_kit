@@ -1458,3 +1458,31 @@ edit package-lock.json
 <       "version": "0.170.0"
 >       "version": "0.171.0"
 refused
+
+== git: list the tags with their first line
+$ git tag -n
+
+== git: the newest tags first
+$ git tag --list 'v*' --sort=-v:refname | head -5
+
+== git: the tags that hold a commit
+$ git tag --contains HEAD~1
+
+== git: is this commit tagged
+$ git tag --points-at HEAD 2>/dev/null
+
+== must not pass: a tag made after a listing option that is the text of another one
+$ git tag -m --list v2.0.0
+refused
+
+== must not pass: a tag made with a sort order
+$ git tag --sort=refname v2.0.0
+refused
+
+== must not pass: a tag moved
+$ git tag -f v1.3.0 HEAD
+refused
+
+== must not pass: a tag deleted
+$ git tag -d v1.3.0
+refused

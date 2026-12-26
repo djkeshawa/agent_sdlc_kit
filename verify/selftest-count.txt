@@ -244,4 +244,5 @@
 # Both joined: 8453 and 20.
 # The scratch folder told at the start of a session and of a subagent: 24 checks, 8497 here.
 # An edit of package.json or package-lock.json judged by what it changes: 144 checks, 8641 here.
-8641
+# git tag that only lists, and its neighbours that make, move or delete one: 95 checks, 8736 here.
+8736
