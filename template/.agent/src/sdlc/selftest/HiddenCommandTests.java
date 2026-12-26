@@ -133,6 +133,17 @@ final class HiddenCommandTests {
                 Map.of("ref", env), Map.of("sha", "HEAD:" + env), Map.of("head", full), Map.of("ref", uri), Map.of("target", "config/prod.env"), Map.of("source", "secrets/db.txt"), Map.of("source", "secrets/token"), Map.of("key", "keys/id_rsa"),
                 Map.of("target", "~/.aws/credentials"), Map.of("target", "C:\\secrets\\x"), Map.of("name", ".env"), Map.of("url", "x://../" + env), Map.of("url", "localhost:1/../" + env), Map.of("target", env + "\0"), Map.of("target", " " + env + " "), Map.of("include", ".agent/*"), Map.of("target", "/proc/1/environ")))
             judged("MCP", repo, Decision.Kind.DENY, "mcp__x__get_page", args);
+        // the last word of an argument's name that tells of a file or a text says which of the two it is
+        for (String key : List.of("searchPath", "search_path", "content_path", "textFile", "message_file", "contextPath", "context_file", "context", "contextpath", "text-file", "SearchPath", "patternFile", "filePattern")) {
+            judged("MCP", repo, Decision.Kind.DENY, "mcp__x__get_page", Map.of(key, env));
+            judged("MCP", repo, Decision.Kind.ALLOW, "mcp__x__get_page", Map.of(key, "docs/notes.md"));
+        }
+        for (Map<String, Object> args : List.<Map<String, Object>>of(Map.of("searchText", env), Map.of("pattern", env), Map.of("message", "see " + env), Map.of("file_content", "see " + env), Map.of("excludePaths", List.of(env, ".env.*")), Map.of("ignore_files", "*.env"), Map.of("filePattern", "**/*"),
+                Map.of("text", "file: " + env + " is not in git"), Map.of("uri", uri.replace(env, "README.md") + "#x")))
+            judged("MCP", repo, Decision.Kind.ALLOW, "mcp__x__get_page", args);
+        // what stands behind ? or # in a file: address is no part of the name
+        for (String address : List.of(uri + "#x", uri + "?x=1", uri + "?a#b", uri.replace("file:", "FILE:") + "#x", "file:" + env + "#x"))
+            for (String key : List.of("uri", "url", "path", "ref", "searchPath")) judged("MCP", repo, Decision.Kind.DENY, "mcp__x__get_page", Map.of(key, address));
         judged("MCP", repo, Decision.Kind.DENY, "mcp__filesystem__write_file", Map.of("path", "README.md", "content", "x"));
     }
 

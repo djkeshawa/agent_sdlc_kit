@@ -65,8 +65,11 @@ public final class McpRules {
     private static Key kind(String key) {
         List<String> words = rawWords(key);
         if (words.stream().anyMatch(LEFT_OUT.asMatchPredicate())) return Key.TEXT;
-        if (words.stream().anyMatch(TEXT_WORD.asMatchPredicate())) return Key.TEXT;
-        if (words.stream().anyMatch(FILE_WORD.asMatchPredicate())) return Key.FILE;
+        List<String> telling = words.stream().filter(w -> TEXT_WORD.matcher(w).matches() || FILE_WORD.matcher(w).matches()).toList();
+        if (!telling.isEmpty()) { // the last one says what the value is: searchPath and textFile are files, file_content is a text
+            boolean text = TEXT_WORD.matcher(telling.get(telling.size() - 1)).matches();
+            return !text ? Key.FILE : telling.stream().allMatch(TEXT_WORD.asMatchPredicate()) ? Key.TEXT : Key.OTHER;
+        }
         return words.stream().anyMatch(BRANCH_WORD.asMatchPredicate()) ? Key.BRANCH : Key.OTHER;
     }
 
@@ -88,7 +91,7 @@ public final class McpRules {
         boolean blank = address.chars().anyMatch(Character::isWhitespace);
         if (address.regionMatches(true, 0, "file:", 0, 5) && (!blank || key != Key.TEXT && address.startsWith("/", 5))) {
             String name = address.substring(5).replaceFirst("^//(localhost(?=/))?", "");
-            return named(decoded(name));
+            return named(decoded(name)).strictest(named(decoded(name.replaceFirst("[?#].*", "")))); // local.env#x opens local.env
         }
         if (key == Key.TEXT) return Decision.allow();
         if (value.indexOf('\0') >= 0) return FileRules.NUL;
