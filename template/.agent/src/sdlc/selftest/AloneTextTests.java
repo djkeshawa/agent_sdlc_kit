@@ -319,13 +319,15 @@ final class AloneTextTests {
             Done off = apply(repo, OFF);
             String rules = off.text(RULES).replace("\r\n", "\n");
             int words = rules.trim().split("\\s+").length;
-            check("short rules: 150 to 250 words: " + words, words >= 150 && words <= 250 && rules.equals(shipped.get(ALONE + "rules.md").replace("\r\n", "\n")));
+            check("short rules: 200 to 320 words: " + words, words >= 200 && words <= 320 && rules.equals(shipped.get(ALONE + "rules.md").replace("\r\n", "\n")));
             for (String text : List.of(rules, off.text(COPILOT))) {
                 check("short rules: no word of a step that does not hold", !Pattern.compile("(?i)\\b(stor(y|ies)|pages?|tasks?|approv\\w*|roles?|LLD|test design|Jira|Confluence|orchestrator)\\b").matcher(text).find());
                 check("short rules: the first line is not in the full text, so that an edited short text is known", !shipped.get(RULES).contains(text.lines().findFirst().orElse("")) && !shipped.get(COPILOT).contains(text.lines().findFirst().orElse("")));
             }
             for (String rule : List.of("Read `docs/agent/lessons.md` before coding, and `docs/agent/project-profile.md` if there is one.", "When a person tells you a rule of the team, add it to `docs/agent/lessons.md` and commit it at once",
-                    "When you fix a bug in merged code, add one line there too", "`/ticket-check` lets a fresh agent compare it with its ticket.", "Never skip or weaken checks (", "Never read or print secrets (", "Never edit guardrail or state files (",
+                    "When you fix a bug in merged code, add one line there too", "`/ticket-check` lets a fresh agent compare the committed change with its ticket.",
+                    "- the ticket has five or more rules or special cases;", "- rules for this work stand in other files, such as docs or decisions;", "- a mistake could do harm: money, access, personal data, something sent or deleted.",
+                    "For any other change your own tests are enough: do not run it.", "Never skip or weaken checks (", "Never read or print secrets (", "Never edit guardrail or state files (",
                     "Never work around it.", "Never merge, tag or push to protected branches: people merge.", "Before you finish, run `java .agent/Sdlc.java verify`.", "Report honestly: what changed, the exact verify result, what is not done or not verified.")) {
                 check("short rules: " + rule, rules.contains(rule));
             }
