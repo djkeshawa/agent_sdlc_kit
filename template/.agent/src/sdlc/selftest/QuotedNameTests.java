@@ -234,12 +234,12 @@ final class QuotedNameTests {
         // No file system holds a name with a NUL (Windows none with a line break either): Java makes no path of it, and the guard crashed.
         Decision nul;
         try {
-            nul = shell("npx evil\u0000pkg");
+            nul = shell("npx evil" + (char) 0xD800 + "pkg"); // half a character: no path on Linux and macOS. A NUL is refused before this (HiddenCommandTests)
         } catch (RuntimeException e) {
             nul = Decision.deny(e.toString());
         }
         check("quoted name: npx of a package whose name no file can have is a package not installed, asked about (said " + oneLineOf(nul.reason()) + ")",
-                nul.kind() == Decision.Kind.ASK && nul.reason().startsWith("`npx evil?pkg` downloads and runs a package that is not installed"));
+                nul.kind() == Decision.Kind.ASK && nul.reason().startsWith("`npx evil") && nul.reason().contains("pkg` downloads and runs a package that is not installed"));
         for (String to : List.of(".agent/x\u0000y", "docs/x\u0000y")) {
             Decision cd = shell("cd " + to + " && ls");
             check("quoted name: cd into a folder no file can have, " + oneLineOf(to) + ", is refused, as what it holds is not known (said " + oneLineOf(cd.reason()) + ")",

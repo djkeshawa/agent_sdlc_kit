@@ -110,6 +110,8 @@ public final class SelfTest {
             LoadedCodeTests.run();
             CodeFilesTests.run();
             ProgramOutputTests.run();
+            HiddenCommandTests.run();
+            SubmoduleProgramTests.run();
             TimeBudgetTests.run();
             if (kitTexts) PromptTests.run(savedRoot);
             if (kitTexts) AloneTextTests.texts(savedRoot);

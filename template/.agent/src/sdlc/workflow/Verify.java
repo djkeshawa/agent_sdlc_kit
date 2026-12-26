@@ -276,7 +276,8 @@ public final class Verify {
     /** Throws where git does not say. A file of the commit that was taken out of git only (git rm --cached) counts as changed. */
     public static NotIn notIn(String commit) {
         Predicate<String> read = Glob.matching(sources()).and(ignored().negate());
-        Set<String> changed = new LinkedHashSet<>(Git.namesOrFail("diff", "--name-only", "-z", "--no-renames", commit, "--"));
+        Set<String> changed = new LinkedHashSet<>(sdlc.core.Submodules.quiet(Ctx.root,
+                () -> Git.namesOrFail("diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=none", commit, "--")));
         List<String> untracked = Git.namesOrFail("ls-files", "-z", "-o", "--exclude-standard");
         return new NotIn(changed.stream().filter(read).toList(), untracked.stream().filter(output().negate().and(read)).filter(f -> !changed.contains(f)).toList());
     }

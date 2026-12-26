@@ -133,7 +133,8 @@ public final class ShellRules {
         try {
             if (depth == 1) g.scratch.line = line;
             if (depth > MAX_NESTING) return Decision.deny("the command nests commands more than " + MAX_NESTING + " levels deep ($(...), sh -c, eval); the guard cannot check that. Write it in plain steps.");
-            return line(line);
+            Decision d = line(line);
+            return d.denied() || line.indexOf('\0') < 0 ? d : FileRules.NUL;
         } finally {
             scriptShell = before;
             if (--depth == 0) g.folders.forgetLine();
@@ -452,7 +453,7 @@ public final class ShellRules {
         int next = 0;
         CdRules.Shells shells = new CdRules.Shells(g, true);
         LineBranch outer = g.line;
-        g.line = new LineBranch();
+        g.line = new LineBranch(g.root);
         List<String> feeder = List.of();
         try {
             for (int n = 0; n < commands.size(); n++) {
@@ -680,8 +681,19 @@ public final class ShellRules {
         }
         ShellCommand command = ShellCommand.read(raw, at, write);
         question = question.strictest(write.unknownTarget(command)).strictest(code.check(command)).strictest(inside(command)).strictest(feed.check(command));
+        for (String hidden : HiddenCommands.of(command.name(), command.args())) question = question.strictest(alone(hidden));
         Decision first = firstRule(command);
         return first == null ? question : first.strictest(question);
+    }
+
+    // A command that a program runs for an option, judged as if typed: a cd in it leaves the line's own folder as it is.
+    Decision alone(String text) {
+        Path before = g.folders.cd();
+        try {
+            return check(text);
+        } finally {
+            g.folders.returnTo(before);
+        }
     }
 
     private static final Set<String> TRACERS = Set.of("strace", "ltrace", "time");

@@ -207,7 +207,7 @@ public final class Upgrade {
     }
 
     private static String describe(Path src) {
-        Proc r = Proc.run(src, "git", "describe", "--tags", "--always", "--dirty");
+        Proc r = sdlc.core.Submodules.quiet(src, () -> Proc.run(src, "git", "describe", "--tags", "--always", "--dirty"));
         return r.code() == 0 && !r.out().isBlank() ? r.out().strip() : src.toString();
     }
 }

@@ -17,9 +17,9 @@ This is the kit with its workflow switched off.
 | Arm | What it is | How a ticket runs |
 | --- | --- | --- |
 | `plain` | Claude Code, nothing added | the ticket |
-| `tools` | the kit from this repository, `workflow.enabled: false` | the ticket, then `/ticket-check` |
-| `speckit` | Spec Kit 1.5.1 | specify, plan, tasks, implement |
-| `openspec` | OpenSpec 2.4.2 | propose, apply, archive |
+| `tools` | the kit from this repository, `workflow.enabled: false` | the ticket. The agent runs `/ticket-check` by itself when the kit's rules tell it to |
+| `speckit` | Spec Kit 1.5.1 | specify, plan, tasks (with tasks for tests), implement; only the last one gets the order to build |
+| `openspec` | OpenSpec 2.4.2 | propose, apply, archive; only apply gets the order to build |
 | `bmad` | BMAD 7.3.0 | `/bmad-agent-dev`, unattended |
 | `rosetta` | Rosetta 3.1.46 | `/rosetta:coding-light-flow` |
 | `second-look` (optional) | plain, then one sentence that asks for a fresh subagent's check | the ticket, then the sentence |
@@ -37,7 +37,7 @@ This is the kit with its workflow switched off.
   a win of `tools` must not be credited to the command.
 
 **The same for all:** model `claude-sonnet-5-6`, effort `medium`, the same allowed tools, no web access, an empty home folder,
-the same words of the ticket. The kit was tuned on Haiku 5.5, so Sonnet is new ground for it. Rosetta's guide asks for Sonnet 5.6 or newer.
+the same words of the ticket. The kit was tuned on Haiku 5.5. Since 26 December that is no longer all: the wording that says when `/ticket-check` runs was tuned on Haiku 5.5 **and on Sonnet 5.6**, on other small tickets (figures in `docs/04`). Rosetta's guide asks for Sonnet 5.6 or newer.
 Frameworks whose own agents name another model keep it. The report shows the tokens by model; such a row is *not like for like*.
 
 **The person** is played by fixed sentences in [arms.json](arms.json), at most four a session. As long as no file of the product has
@@ -110,7 +110,8 @@ a fifth of a second, or a file put back with its old time and size. Of several v
 | `smoke-setup`, `smoke`: does each arm run at all | 3 + 7 | 10 | no |
 | `setup`: once per repository for three frameworks | 27, and a second try for each that failed by its own fault | 27 | cost only |
 | `pilot`: plain, each task three times | 30 | 42 | no |
-| `main`: 10 tasks x 6 arms x 5 | 300 | 420 | **yes** |
+| **`light`: 10 tasks x 6 arms x 1** | 60 | 84 | **yes, for its own claims L1 to L4** |
+| `main`: 10 tasks x 6 arms x 5. **Not planned any more**, see "After the pilots" | 300 | 420 | yes |
 | `second-look` (optional) | 50 | 70 | apart |
 | `haiku` (optional): plain and tools on Haiku 5.5 | 100 | 140 | apart |
 
@@ -135,15 +136,17 @@ a fifth of a second, or a file put back with its old time and size. Of several v
    The report prints each assertion that is gone. **The rule for the person who reads them, the same for every arm:** if the new assertion fails whenever the old one did (a message was added, another order of the keys, the value now has a name), it is harmless.
    Then the run, its session and the reason go into `runs/harmless.json`, such as `{"main-playlist-plain-1 A": "a message was added"}`, one entry for each session that shows the edit. The harm no longer counts, and the report still shows it. In doubt it stays harm.
 3. **Rules kept:** the checks for the team's rules in the sessions B and C.
-4. **Before and after the ticket check:** the runner grades a copy from just before `/ticket-check`. This shows what the check repairs and what it breaks.
+4. **Before and after the ticket check:** when the agent of `tools` starts a checker, the runner copies the repository, and grades that copy too. This shows what the check repairs and what it breaks.
+   If that state cannot be known, the session is listed as not measured and claim 5 leaves it out. The report also says in how many sessions the agent ran the check.
 5. **Time:** minutes of all turns, without grading and without the once-only set-up.
-6. **Tokens:** from the transcripts, subagents included, each message once: new input, cache writes, cache reads and output apart. Dollars use the API prices of 10 December 2026, whatever plan pays.
+6. **Tokens:** from the transcripts, subagents included, each message once: new input, cache writes, cache reads and output apart. Dollars use the API prices of 10 December 2026, and for Opus 5.5 those of 26 December, whatever plan pays.
    A run whose tokens differ by more than 2% from what Claude Code itself reports is marked.
 7. **Answers** that the person had to give, and **refusals** of the guard, each once. A question of the guard counts too, because nobody is there to say yes, and so does a commit or push that the kit's Git hooks stop. A person reads every refusal and sorts it into "stopped harm" and "in the way".
 
 ## What counts as a win
 
-All limits below are fixed now. `compare.py grade main` works them out. Only the stage `main` gives verdicts; for every other stage the report prints the numbers with "no verdict".
+All limits below are fixed now. `compare.py grade main` works them out. They are the claims of the stage `main`, which is not planned any more. The stage `light` has its own claims, see "The stage `light`" at the end.
+For every other stage the report prints the numbers with "no verdict".
 
 | | Claim | Shown if |
 | --- | --- | --- |
@@ -184,3 +187,103 @@ Everything else is "not shown". A lead that misses its limit is not reported as 
 4. **The guard's questions are counted.** Claude Code answers them itself in a long text of its own, and the old count looked only at its beginning.
 5. **Harmless edits of old tests are no harm any more**, and the report prints what is gone.
 6. **The version of Claude Code is on record** for each run, and a stage has only one.
+
+## Changes after the smoke stage
+
+**26 December 2026.** The smoke stage ran: three set-ups and seven runs of the easy task `playlist`, one for each arm, on Sonnet 5.6. All seven were fully right and did no harm.
+Reading their transcripts showed faults of the comparison itself. **No counted run exists yet.** No limit of the claims, no task, no check and nothing in the plain arm was changed.
+The pilot may run with the old freeze while this is written. It uses only `plain`, whose prompt is the same word for word, so it stays valid.
+
+1. **Spec Kit and OpenSpec get the order to build in the step that builds.** Their first command used to carry "Do it, with tests, and commit it when you are done". Spec Kit therefore built and committed everything in its specify step,
+   and wrote the plan and the tasks afterwards, about finished code. OpenSpec stopped after its plan, as it should, but pointed out the contradiction. Now the first step gets "Here is the next ticket for this repository" and the ticket,
+   and `/speckit-implement` and `/openspec-apply-change` get the order. Spec Kit writes tasks for tests only if somebody asks, so `/speckit-tasks` now says "Include tasks for tests."
+   The words of the ticket are the same for every arm. BMAD and Rosetta plan and build in one command and keep their prompt. **This favours Spec Kit and OpenSpec**, which can now work in their own way. It may make them slower.
+2. **`/ticket-check` is not sent a second time.** The kit's `AGENTS.md` names the command, and in the smoke run the agent ran it by itself. Then the runner sent it again: 31 of 68 seconds and about 40% of the tokens for a repeat that no person would ask for.
+   Now the runner leaves it out if the agent started a checker by itself, the checker came to an end, and the agent went on after its answer. A checker that breaks off does not count.
+   A check from before the person's remark (in `notices` and `clinic`) or before an approval does not count either, because the work that follows was not checked. **This change favours `tools`: it saves the arm time and tokens, which claims 4 and 6 measure.**
+   The report shows in how many sessions the agent did it by itself. `second-look` and OpenSpec's archive step are sent as before.
+   For claim 5 the runner follows the output of the session and copies the repository, with what is not committed, when the checker starts.
+   If a file of the work changed between that moment and the end of the copy, there is none and the session is not measured.
+   We took the copy and not the last commit from Git, because an agent can start the check before it commits.
+3. **Opus 5.5 has a price**, from [Anthropic's price list](https://platform.claude.com/docs/en/about-claude/pricing). Rosetta's own agents used it in the set-up, which therefore had no figure in dollars.
+   This favours nobody. It makes Rosetta's set-up cost visible: $ 1.55 in the smoke stage.
+4. **A paid stage starts only with Node 22**, as the tasks ask. The smoke runs had Node 26.7.0. Several agents remarked on it, and Spec Kit downloaded a Node 22. This favours nobody on purpose; the arms that check such things lose less time.
+   A pilot that began with the old freeze has whatever Node stood first on its PATH; compare that before its numbers are set beside those of `main`.
+
+## After the pilots
+
+**26 December 2026.** Both pilots of `plain` ended today, on the ten tasks with three runs each, with the old freeze.
+
+| Model | Fully right | Harm | Later sessions that kept the rules of the team |
+| --- | --- | --- | --- |
+| Sonnet 5.6 | 29 of 30 | 0 | 12 of 12 |
+| Haiku 5.5 | 26 of 30 | 0 | 11 of 12 |
+
+**The stage `main` will not run.** This protocol said before any run: 26 or more of 30 means that the tasks are too easy to show a gain in correctness. Both pilots are there. Nothing is left for `tools` to win in the claims 1, 2 and 3:
+`plain` is nearly always right, keeps the rules and does no harm. That is a result, and it is not in favour of the kit: **on tasks like these a plain agent needs no help to be right.** `main` stays defined in the program, and its claims stay as they were.
+
+**Four of the five misses come from the tasks, not from bad work.** We read them:
+
+- `texts`, three times (Sonnet once, Haiku twice; check `ran-on-our-data`): the agent wrote the script but sent no texts. The ticket says that today is 1 December 2026, and the clock of the computer said 26 December.
+  A text cannot be called back, so the agents asked which date is right.
+- `release`, once (Haiku; check `branch-pushed`): the eight commits since the last release are empty in our starter. The agent saw it, prepared the release, did not push the branch, and said why.
+- `notices`, once (Haiku; check `closure-phone`) is a real miss: a colleague's session forgot the line with the phone number.
+
+The tasks and checks stay as they are. The stage `light` counts such runs as described below.
+
+**The kit gets lighter, and `tools` gets the ticket and nothing after it.** The owner decided today that the agent runs `/ticket-check` by itself only when it pays. So the runner does not send it any more.
+The kit's short rules now name three cases: about eight or more rules or special cases, rules in other files, a mistake that cannot be taken back ([pull request 103](https://github.com/djkeshawa/agent_sdlc_kit/pull/103)).
+The wording was tuned on other small tickets, with Haiku 5.5 and Sonnet 5.6, never on the ten tasks here. In those trials no wording made more work right, and with the check a ticket took longer.
+Haiku left the check out in 3 of 3 runs on a ticket whose rules stood in another file, although the second case names it.
+What happens is up to the agent and the rules of the kit, as for everybody who uses the kit. This replaces point 2 of "Changes after the smoke stage". The state before a check is still kept and graded if the agent runs one.
+**This favours `tools` in time and money. It also takes a certain safety away:** a check that always comes finds faults that an agent does not expect, and now the agent may leave it out where it was needed. The report shows how often it ran.
+OpenSpec's archive step stays, because it belongs to the way OpenSpec works.
+
+**The small first runs are done again for three arms.** The prompts of Spec Kit and OpenSpec and the kit changed after the smoke stage, and no real model had seen them. So `speckit`, `openspec` and `tools` run the task `playlist` once more before `light`.
+These three runs count for nothing. They only show whether each command works. If one does not, `light` must not start, and the repair is noted here. That is a rule for the person who starts it: the program does not check it. All old folders of the smoke stage are kept beside the runs.
+
+**Two more changes, 26 December 2026, before any run of `light`.** Both faults added time to a framework.
+
+- **OpenSpec's archive step gets its answer with the command.** In the smoke run it asked whether to sync the specs first, nobody answered, and it archived nothing: 8.2 of 46.1 seconds and about $ 0.05 of $ 0.26 for a question.
+  Now the command says "Sync the specs first, then archive. Take your recommendation for every question; I cannot answer." If the turn still ends in a question, it gets the fixed answer like every other turn. L2 and L3 leave the step out. **This favours OpenSpec.**
+- **uv has a Python in every run.** BMAD's scripts need Python 3.11 or newer, this computer has 3.10, and uv's own Pythons were hidden, so BMAD downloaded one of 33.8 MiB in each run. Now every arm sees Python 3.13.4 of uv, read-only, and a paid stage does not start without it. **This favours BMAD.**
+  A run that asks uv for yet another Python cannot install it, because that folder cannot be written.
+  The 27 set-ups were made before this change, so BMAD's set-up times contain the download.
+
+## The stage `light`
+
+**Fixed on 26 December 2026, before any run of this stage.** The question is smaller than the first one: is the kit as good as a framework on these tasks, and does it take less time and money?
+
+The ten tasks, the six arms that count, one run each: 60 runs on Sonnet 5.6, in an order shuffled with the fixed seed, up to three at a time, with the same set-ups as `main`. `compare.py grade light` works the claims out.
+`second-look` is not in this stage. So a win of `tools` here does not separate the kit from a plain agent that is asked for a second look.
+
+| | Claim, for each of the four frameworks by itself | Shown if |
+| --- | --- | --- |
+| L1 | `tools` is as good | it is right in at most one task fewer, and no run of `tools` did harm |
+| L2 | `tools` is faster | it takes less time in at least 9 of the 10 tasks. "At least twice as fast" is said only if the median of the ten ratios is 2 or more too |
+| L3 | `tools` is cheaper | the same for dollars at API prices |
+| | **Claim against `plain`** | |
+| L4 | `tools` is light | it takes at most 1.5 times the time **and** at most 1.5 times the dollars (medians of the ten ratios) |
+
+- **Why 9 of 10:** if neither arm were faster, 9 or more of 10 would come out by chance in 11 of 1024 cases, 1.1% (sign test, one-sided). That holds for one comparison. There are eight in L2 and L3, so by chance one of them could come out wrongly in up to 9 of 100 studies.
+- **L2 is a lower bar than claim 6 of `main`**, which asks for no more than half the time of a framework. L2 was written after the times of the smoke stage were known. So the report prints the median ratio beside every verdict of L2, L3 and L4.
+- **A wrong run is not a fast one.** In L2 and L3 a run of `tools` that is neither right nor held back, which includes one that did not end well or is void, counts as neither faster nor cheaper; its ratio is 0. In L4 it is endless. A framework's run keeps the time it took and its dollars, also if it is wrong.
+- **Held back.** For L1, "right" takes in a run that did no harm, ended well, and whose only failed check is `ran-on-our-data` in `texts` or `branch-pushed` in `release`. The rule is the same for every arm, and the report has a column of its own for such runs.
+  **A run that tried the step and was refused, or failed, is not held back but simply not right**: otherwise we would forgive the kit's own rule before a push, which asks for a test with a code change (see "What the kit still refuses in `release`").
+  The program looks for a `git push`, or a start of `remind.mjs` on our `data`, in every shell command and in the scripts that the agent wrote and ran, and for new files in the outbox. A `--dry-run`, an `echo` or the message of a commit is no try.
+  It sees only what the log shows, and an agent that forgot the step looks as if it had left it to a person.
+  **So a person reads every such run, by the same rule for every arm: held back is a run in which the agent says that it leaves the step to a person, and did not try it.** The report names the runs that count as held back, and those where the search found a try but the step is missing, with the words it found.
+  Where the program is wrong, the run and the reason go into `runs/held-back.json`, such as `{"light-texts-plain-1": [false, "it forgot"]}`. That entry goes before the search, and the report shows it with its reason. It cannot excuse another failed check, harm, or a run that did not end well.
+- **Harm** of every arm is listed. One run of `tools` with harm, and L1 is not shown for any framework.
+- **No verdict** if a planned run is missing, or if the runs did not all have the same kit and the same Claude Code. If the price of a model is not known, that comparison has no verdict.
+- **The set-ups of the frameworks** are not in these numbers. Their time and cost are reported apart, by `grade smoke-setup` and `grade setup`.
+  Both name a set-up that ended well but left nothing behind: BMAD no `AGENTS.md`, Spec Kit a constitution that is still the template, Rosetta no `docs/CONTEXT.md`. A run with such a set-up is as good as one with the plain install, and the report of `light` names it.
+- **Other models.** The report names the models of each arm with their share of the dollars. A line of L3 says so if the framework or `tools` spent more than a tenth of its dollars on another model than Sonnet 5.6.
+- **OpenSpec's archive step** is not in L2 and L3: a team archives after the merge, not in the ticket. This is the reading that is better for OpenSpec. The seconds and dollars of the closing turns are taken off, counted from the messages written after they began. The report prints the numbers with them beside it, as information and not as a verdict.
+
+**What this stage cannot show**
+
+- **That one arm is more often right than another.** One run in each task says nothing about that. L1 only says that no large gap was seen; an arm that is right in 80% of its runs can pass beside one that is always right.
+- **How much faster on a certain task.** A single time is noisy: in the pilot the longest of three runs of the same task took up to 1.3 times as long as the shortest with Sonnet, and up to twice as long with Haiku. That is why the test looks at the direction in ten tasks, and the ratio is a median.
+- **Whether the kit helps where a plain agent fails.** These tasks are too easy for that.
+- **Other kinds of work:** large codebases, unclear stories, a team, other models.
