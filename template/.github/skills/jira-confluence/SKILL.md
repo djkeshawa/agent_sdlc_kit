@@ -47,6 +47,8 @@ issue and says so. Tell the person, and do not look for a way around it.
 
 Plain and short: what happened, links, what the human must do. Jira wiki markup works:
 `*bold*`, `{{code}}`, `[title|https://link]`, `* bullet`.
+The tool itself comments when the work waits for a person (approval, review, QA, CI, time budget)
+and when it goes on: do not write that comment a second time.
 
 ## The approval line
 

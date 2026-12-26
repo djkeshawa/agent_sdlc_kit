@@ -189,6 +189,7 @@ public final class Tasks {
         Work.save(story, state);
         Work.setCurrent(story, "");
         if (!newPage.isEmpty()) w.console.out(newPage);
+        Stops.approved(w, story, java.util.Arrays.asList(tests, design), tasks.size() + (tasks.size() == 1 ? " task is" : " tasks are") + " ready to start.");
         return w.console.done("\n" + tasks.size() + " task(s) for " + story + " from LLD v" + page.version() + (lane.isEmpty() ? "" : ", lane " + lane) + ". Start one with: java .agent/Sdlc.java task start <TASK-KEY>");
     }
 

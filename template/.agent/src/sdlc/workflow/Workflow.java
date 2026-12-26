@@ -27,6 +27,6 @@ public final class Workflow {
         this.issues = issues;
         this.wiki = wiki;
         this.console = console;
-        this.sync = new Sync(issues, console);
+        this.sync = new Sync(issues, console, clock);
     }
 }

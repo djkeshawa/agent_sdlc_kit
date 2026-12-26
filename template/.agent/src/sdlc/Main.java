@@ -242,11 +242,17 @@ public final class Main {
             case "trace" -> Trace.run(pos(a, 1));
             case "mindmap" -> MindMap.cli(file(opt), Path.of(opt.getOrDefault("out", file(opt).resolveSibling("mindmap.png").toString())));
             case "repos" -> c1.equals("sync") ? Repos.sync() : refuse("repos sync");
-            case "review" -> c1.equals("record") ? Loops.recordReview(need(a, 2, "TASK or STORY"), file(opt)) : refuse("review record <TASK|STORY> --file <report> | review help");
-            case "qa" -> c1.equals("record") ? Loops.recordQa(pos(a, 2), file(opt)) : refuse("qa record [<STORY>] --file <report>");
+            case "review" -> c1.equals("record") ? told(Loops.recordReview(need(a, 2, "TASK or STORY"), file(opt)), "") : refuse("review record <TASK|STORY> --file <report> | review help");
+            case "qa" -> c1.equals("record") ? told(Loops.recordQa(pos(a, 2), file(opt)), pos(a, 2)) : refuse("qa record [<STORY>] --file <report>");
             case "tests" -> c1.equals("lock") ? TestLocks.lock(need(a, 2, "STORY"), opt.getOrDefault("paths", "")) : TestLocks.status(pos(a, 2));
             default -> workflow(a, c1, stdin, opt);
         };
+    }
+
+    // After a recorded round: Jira says when the work now waits for a person, or goes on.
+    private static int told(int code, String story) {
+        if (code == 0) sdlc.workflow.Stops.afterRound(new Jira(Ctx.cfg), story.isBlank() ? sdlc.core.Work.currentStory() : story);
+        return code;
     }
 
     private static int workflow(String[] a, String c1, String stdin, Map<String, String> opt) throws IOException, InterruptedException {

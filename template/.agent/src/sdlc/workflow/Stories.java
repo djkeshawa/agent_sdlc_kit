@@ -56,8 +56,8 @@ public final class Stories {
             String key = r.keys().get(name);
             Map<String, Object> rec = Json.obj(stories.computeIfAbsent(name, k -> new LinkedHashMap<String, Object>()));
             if (!made && !rec.isEmpty() && !hash.equals(rec.get("slice"))) {
-                w.issues.comment(key, Approvals.BOT_MARK + " Solution design v" + page.version() + " changed this story's slice (" + rec.get("slice") + " -> " + hash + "). "
-                        + "Its LLD must be updated (solutionSlice: " + hash + ") and approved again before more tasks start.\n{noformat}" + slice + "{noformat}", false);
+                w.issues.commentOnce(key, Approvals.BOT_MARK + " Solution design v" + page.version() + " changed this story's slice (" + rec.get("slice") + " -> " + hash + "). "
+                        + "Its LLD must be updated (solutionSlice: " + hash + ") and approved again before more tasks start.\n{noformat}" + slice + "{noformat}");
                 w.console.out("Changed " + key + " [" + name + "] slice " + rec.get("slice") + " -> " + hash + " (commented: LLD must be re-approved)");
                 changed++;
             } else if (!made) {
@@ -74,6 +74,7 @@ public final class Stories {
         }
         state.put("solution", Store.map("id", page.id(), "version", page.version(), "hash", Approvals.hash(page.storage()), "url", page.url()));
         Work.save(epic, state);
+        Stops.approved(w, epic, List.of(solution), plan.size() + (plan.size() == 1 ? " story is" : " stories are") + " ready for design.");
         w.console.out("\n" + plan.size() + " component stor" + (plan.size() == 1 ? "y" : "ies") + " for " + epic + " (" + created + " created, " + changed + " changed) from solution design v" + page.version() + ".");
         return w.console.done("Each team: java .agent/Sdlc.java docs pull <STORY>, then /design <STORY>. Progress: java .agent/Sdlc.java feature status " + epic);
     }

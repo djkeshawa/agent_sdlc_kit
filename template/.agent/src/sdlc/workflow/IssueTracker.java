@@ -31,6 +31,18 @@ public interface IssueTracker {
 
     void comment(String key, String body, boolean fromAgent);
 
+    /** Comments unless the issue has a comment with the same words, for example from a second copy of the repository. */
+    default boolean commentOnce(String key, String body) {
+        if (comments(key).stream().anyMatch(c -> words(c.body()).equals(words(body)))) return false;
+        comment(key, body, false);
+        return true;
+    }
+
+    /** The letters and digits of a comment, a link by its address: Jira may give a text back with other marks than it got. */
+    static String words(String body) {
+        return body.replaceAll("\\[([^|\\]]*)\\|([^|\\]]*)(\\|[^\\]]*)?\\]", "$2").replaceAll("[^\\p{L}\\p{N}]+", " ").strip();
+    }
+
     List<Transition> transitions(String key);
 
     // Moves an issue as asked; a UsageException says why it was not.

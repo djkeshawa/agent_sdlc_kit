@@ -95,6 +95,7 @@ In Copilot Chat: `/test-design PAY-9`. The qe-designer agent:
 
    ```
    [sdlc-bot] Test design v1 published: PAY-9 - Test scenarios
+   Waiting for approval since 2026-01-15 09:12 UTC by Ann Lee.
    ... approve this exact version by posting this line as a NEW comment:
    SDLC-APPROVED PAY-9 test-design 65671v1 1139650cf0f7
    ```
@@ -325,7 +326,7 @@ After `gh pr create`, the hook moves the story and its sub-tasks to In Review, l
 the story and comments there.
 
 **The CI loop.** `sdlc ci wait` waits for the PR's checks, then writes a digest to
-`.sdlc/PAY-9/inbox/ci-round-N.md` and comments the result on the story. A real red round:
+`.sdlc/PAY-9/inbox/ci-round-N.md`. A real red round:
 
 ```
 - FAIL continuous-integration/jenkins/pr-merge - http://jenkins/job/payments/5/display/redirect
@@ -337,7 +338,8 @@ RESULT: FAILED - fix the causes above (never the checks), get the fix reviewed, 
 
 The ci-fixer adds the missing tests; the push is refused until the reviewer approved the fix
 commit and `verify` passed for it; the next round is green. After `loops.ci.max` failed rounds
-pushes are refused and a human takes over.
+pushes are refused and a human takes over; the story in Jira then says so
+([What Jira shows](#what-jira-shows)).
 
 `ci failures` prints the same digest at once, without waiting and without recording a round. Both end
 with one of three results: `RESULT: GREEN` (exit code 0) only when at least one check was reported, all
@@ -374,6 +376,22 @@ to In Review. To let the work go on, move PAY-9 to In Progress in Jira.
 
 When a status cannot be reached (renamed, or a step lies between), `sync` and `task start` name the
 issue, the wanted status and the ones that Jira offers.
+
+**A stop is one comment.** When the work waits for a person, the story says for what and since when:
+
+```
+[sdlc-bot] Waiting for a person since 2026-01-16 14:05 UTC: CI failed 3 time(s) for pull request #7, and
+the agent may not try again.
+Needed: a developer looks at the failed checks and decides how to go on.
+```
+
+This is so for an approval (with the people of `gates.approvers`), a review or QA that ended without a
+pass, the last failed CI round, and a time budget that is used up. When the work goes on, one short
+comment says that too. No command repeats a comment that is there, also not from another copy of the
+repository.
+
+**No comment for each CI round.** A failed round that the agent may still fix is in `sdlc retro` and in
+the pull request, not in Jira. Jira hears once that CI is green and the pull request waits for a review.
 
 ## The ticket check
 

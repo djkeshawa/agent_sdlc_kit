@@ -341,6 +341,7 @@ public final class Docs {
             String since = was == null ? "" : "A comment by " + was.by() + " approved v" + was.version() + "; the page history shows what changed since then"
                     + (link.isEmpty() ? "" : ": " + link) + ".";
             w.issues.comment(key, Approvals.BOT_MARK + " " + label(type) + " v" + page.version() + " published: [" + title + "|" + page.url() + "]\n"
+                    + (gate.equals("required") ? "Waiting for approval since " + Stops.time(w.clock.instant()) + " by " + Stops.approvers(type) + ".\n" : "")
                     + (since.isEmpty() ? "" : since + "\n") + (only.isEmpty() ? "" : only + "\n")
                     + "Approver: review the page (edit it in Confluence if needed, then ask for a new approval line), and approve this exact version by posting this line as a NEW comment:\n{noformat}" + line + "{noformat}", false);
             if (!since.isEmpty()) w.console.out(since);

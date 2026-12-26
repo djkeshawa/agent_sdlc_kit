@@ -17,8 +17,10 @@ import sdlc.util.Proc;
 public final class Sync {
     private final IssueTracker issues;
     private final Console console;
+    private final java.time.Clock clock;
 
-    Sync(IssueTracker issues, Console console) {
+    Sync(IssueTracker issues, Console console, java.time.Clock clock) {
+        this.clock = clock;
         this.console = console;
         this.issues = issues;
     }
@@ -107,14 +109,15 @@ public final class Sync {
         boolean merged = prState.equals("MERGED"), close = merged && Ctx.cfg.bool("jira.agentMayClose", false);
         String target = close ? done : Ctx.cfg.str(merged || prState.equals("OPEN") ? "jira.statuses.inReview" : "jira.statuses.inProgress");
         for (String k : keys) move(state, k, target, r);
+        moved.addAll(Stops.tell(issues, story, state, clock.instant()));
         if (pr != null && prState.equals("OPEN") && !Json.str(state, "pr.linked").equals("true")) {
             issues.link(story, String.valueOf(pr.get("url")), "Pull request #" + Json.str(pr, "number"));
-            issues.comment(story, Approvals.BOT_MARK + " Pull request opened: " + pr.get("url") + "\nCI results will follow. Human review and merge required.", false);
+            issues.commentOnce(story, Approvals.BOT_MARK + " Pull request opened: " + pr.get("url") + "\nA person reviews and merges it.");
             Json.obj(state.get("pr")).put("linked", "true");
             moved.add("linked PR #" + Json.str(pr, "number"));
         }
         if (merged && !close && !Json.str(state, "mergedNoted").equals("true")) {
-            issues.comment(story, Approvals.BOT_MARK + " Pull request merged: " + pr.get("url") + ". Please move the tickets to " + done + ".", false);
+            if (issues.commentOnce(story, Approvals.BOT_MARK + " Pull request merged: " + pr.get("url") + ". Please move the tickets to " + done + ".")) moved.add("commented on " + story + " that PR #" + Json.str(pr, "number") + " is merged");
             state.put("mergedNoted", "true");
         }
         Work.save(story, state);

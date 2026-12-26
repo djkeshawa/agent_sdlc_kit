@@ -340,6 +340,8 @@ tasks:
 agent_write(".sdlc/PAY-100/drafts/lld.md", lld)
 code, out = sdlc("docs", "publish", "PAY-100", "lld", "--file", ".sdlc/PAY-100/drafts/lld.md")
 check("LLD published (PAYDEV space)", code == 0, out)
+asked = [c["body"] for c in state()["comments"]["PAY-100"] if "LLD v" in c["body"]]
+check("Jira says since when the LLD waits for approval, and by whom", len(asked) == 1 and re.search(r"\nWaiting for approval since \d{4}-\d\d-\d\d \d\d:\d\d UTC by \[~accountid:tech-lead-1\]\.\n", asked[0]), str(asked))
 git("switch", "-q", "-c", "feature/PAY-100-refunds")
 code, out = sdlc("tasks", "create", "PAY-100")
 check("tasks create refused while the LLD is not approved", code != 0, out)
@@ -374,6 +376,9 @@ code, out = sdlc("tasks", "create", "PAY-100")
 st = state()
 subs = sorted(k for k, v in st["issues"].items() if v["type"] == "Sub-task")
 check("tasks create: Jira sub-tasks from the LLD", code == 0 and subs == ["PAY-101", "PAY-102"], out + str(subs))
+goes_on = [c["body"] for c in st["comments"]["PAY-100"] if "Work goes on" in c["body"]]
+check("Jira says once that the work goes on after the approvals", len(goes_on) == 1
+      and re.fullmatch(r"\[sdlc-bot\] Work goes on: Test design v\d+ and LLD v\d+ are approved\. 2 tasks are ready to start\.", goes_on[0]), str(goes_on))
 T1, T2 = "PAY-101", "PAY-102"
 # --create-anyway from the command line: a create of T2 that got no answer, while the search does not list it
 state_file = PROJ / ".sdlc/PAY-100/state.json"
@@ -668,7 +673,7 @@ check("CI round 1 red: digest with failing stage and Sonar gate", code == 1 and 
 check("Jenkins token not sent to a look-alike link", "Not reading this log" in out and "evil.example" in out, out)
 st = state()
 check("Jenkins log read with credentials from the configured host only", any(a[0] == "jenkins" and a[2].startswith("Basic") for a in st["auth_seen"]), json.dumps(st["auth_seen"]))
-check("CI round commented on Jira", any("CI round 1" in c["body"] for c in st["comments"]["PAY-100"]))
+check("a red CI round that the agent may fix is no comment on Jira", not any("CI " in c["body"] for c in st["comments"]["PAY-100"]))
 
 agent_write(TA + "RefundControllerTest.java", (PROJ / TA / "RefundControllerTest.java").read_text().replace(
     "    public static void main", "    static void refusesAfterWindow() {\n        if (!new RefundController().refund(\"O1\", \"A\", 31).equals(\"REFUND_WINDOW_CLOSED\")) throw new AssertionError(\"TS-02\");\n    }\n\n    public static void main").replace(
@@ -685,6 +690,7 @@ check("fix pushed", code == 0, out)
 admin("/__admin/ci", {"round": 2})
 code, out = sdlc("ci", "wait", "--pr", "1")
 check("CI round 2 green", code == 0 and "RESULT: GREEN" in out, out)
+check("Jira says that CI is green and what it waits for", sum(c["body"] == "[sdlc-bot] CI is green for pull request #1. Waiting for a person: review and merge it." for c in state()["comments"]["PAY-100"]) == 1)
 
 code, out = sdlc("retro", "PAY-100", "--comment")
 st = state()

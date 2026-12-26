@@ -243,4 +243,5 @@
 # git checkout main as a switch, a function that switches, main of another repository, and the hint in the refusal: 20 checks, 8357 here.
 # Both joined: 8453 and 20.
 # A person's status in Jira stays, and a status that cannot be reached is named (JiraFlowTests): 66 checks, 8539 here.
-8539
+# What waits for a person is one comment in Jira (JiraFlowTests): 12 checks, 8551 here.
+8551

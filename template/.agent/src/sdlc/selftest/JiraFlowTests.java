@@ -21,7 +21,9 @@ import sdlc.core.Work;
 import sdlc.integrations.Jira;
 import sdlc.util.Http;
 import sdlc.util.Json;
+import sdlc.workflow.Ci;
 import sdlc.workflow.IssueTracker;
+import sdlc.workflow.Stops;
 import sdlc.workflow.Workflow;
 
 // What a team lead sees in Jira: the kit moves an issue only where no person decided otherwise.
@@ -50,6 +52,8 @@ final class JiraFlowTests {
             noWay();
             told();
             oneFails();
+            ciStop();
+            otherStops();
         });
     }
 
@@ -282,6 +286,94 @@ final class JiraFlowTests {
         int code = new Workflow(new Jira(Ctx.cfg, site), new Fakes.Wiki(), said).sync.run(STORY);
         String out = String.join("\n", said.out);
         check("sync: one issue that Jira refuses to move does not keep the others, and the command fails: " + out, code == 4 && site.status.get(STORY).equals("In Progress") && out.contains("PROJ-2 could not be moved to In Progress in Jira: 400: customfield_7 is required."));
+    }
+
+    private static List<Object> rounds(String field, String result, int count) {
+        List<Object> out = new ArrayList<>();
+        for (int i = 1; i <= count; i++) out.add(Store.map("round", i, "commit", "c" + i, field, result, "blocking", 4 - i, "pr", "7", "at", "2026-12-2" + i + "T09:30:00Z"));
+        return out;
+    }
+
+    private static String digest(Jira jira, String commit, boolean green) {
+        return TestOutput.stdout(() -> Ci.digest(jira, new Ci.Pr("7", commit), List.of(new Ci.Check("build", green ? "pass" : "fail", "", "")), true));
+    }
+
+    private static void ciStop() {
+        Site site = new Site(STORY, TASK);
+        Jira jira = new Jira(Ctx.cfg, site);
+        Workflow w = new Workflow(jira, new Fakes.Wiki(), new Fakes.Recorder());
+        started();
+        Work.setCurrent(STORY, TASK);
+        digest(jira, "1".repeat(40), false);
+        digest(jira, "2".repeat(40), false);
+        w.sync.run(STORY);
+        check("ci: a failed round that the agent may fix is no comment in Jira: " + site.said(STORY), site.said(STORY).isEmpty());
+        String out = digest(jira, "3".repeat(40), false);
+        List<String> said = site.said(STORY);
+        check("ci: after the last round Jira says once that a person is needed, since when and for what: " + said, said.size() == 1 && said.get(0).matches("(?s)\\[sdlc-bot\\] Waiting for a person since \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d UTC: CI failed 3 time\\(s\\)"
+                + " for pull request #7, and the agent may not try again\\.\nNeeded: a developer looks at the failed checks.*"));
+        check("ci: the agent is told to stop as well: " + out, out.contains("STOP: the CI fix loop used all its failed rounds"));
+        w.sync.run(STORY);
+        w.sync.run(STORY);
+        check("ci: a later sync does not repeat it", site.said(STORY).size() == 1);
+        Map<String, Object> state = Work.state(STORY);
+        state.remove("stops");
+        Work.save(STORY, state);
+        w.sync.run(STORY);
+        check("ci: nor does a copy of the repository that does not know it was said", site.said(STORY).size() == 1);
+        String head = sdlc.core.Git.head();
+        digest(jira, head, true);
+        digest(jira, head, true);
+        said = site.said(STORY);
+        check("ci: green after it says once that the work goes on, and what waits now: " + said, said.size() == 3 && said.get(1).startsWith("[sdlc-bot] Work goes on. The wait for a person since ") && said.get(1).endsWith("(CI) is over.")
+                && said.get(2).equals("[sdlc-bot] CI is green for pull request #7. Waiting for a person: review and merge it."));
+        w.sync.run(STORY);
+        check("ci: a sync after it adds nothing", site.said(STORY).size() == 3);
+
+        started();
+        Site down = new Site(STORY, TASK);
+        state = Work.state(STORY);
+        state.put("ci", rounds("result", "failed", 2));
+        Work.save(STORY, state);
+        down.before = (method, path) -> new Http.ApiException(0, "cannot reach jira.test");
+        out = digest(new Jira(Ctx.cfg, down), "3".repeat(40), false);
+        check("ci: a Jira that does not answer is named, and the round is kept: " + out, out.contains("(Could not comment on Jira: cannot reach jira.test. The next sync does it.)") && Work.list(Work.state(STORY), "ci").size() == 3);
+        down.before = (method, path) -> null;
+        new Workflow(new Jira(Ctx.cfg, down), new Fakes.Wiki(), new Fakes.Recorder()).sync.run(STORY);
+        check("ci: the next sync says it", down.said(STORY).size() == 1 && down.said(STORY).get(0).contains("CI failed 3 time(s)"));
+    }
+
+    private static void otherStops() throws IOException {
+        Config saved = Ctx.cfg;
+        Ctx.cfg = Config.parse(RULES.formatted("cloud") + "loops:\n  time: {maxMinutes: 60}\n");
+        Site site = new Site(STORY, TASK, "PROJ-3", "PROJ-4");
+        Workflow w = new Workflow(new Jira(Ctx.cfg, site), new Fakes.Wiki(), new Fakes.Recorder(), java.time.Clock.fixed(java.time.Instant.parse("2026-12-24T12:00:00Z"), java.time.ZoneOffset.UTC));
+        Map<String, Object> tasks = Store.map();
+        for (String key : List.of(TASK, "PROJ-3")) tasks.put(key, Store.map("id", key, "status", "started", "reviews", rounds("verdict", "CHANGES_REQUESTED", 3)));
+        tasks.put("PROJ-4", Store.map("id", "T3", "status", "new"));
+        Map<String, Object> state = Store.map("story", STORY, "tasks", tasks, "qa", rounds("verdict", "FAIL", 3), "timeBudget", Store.map("startedAt", "2026-12-24T10:00:00Z"));
+        Work.save(STORY, state);
+        w.sync.run(STORY);
+        w.sync.run(STORY);
+        List<String> said = site.said(STORY);
+        check("stops: the review of the story, QA and the time budget are one comment each: " + said, said.size() == 3
+                && said.get(0).startsWith("[sdlc-bot] Waiting for a person since 2026-12-23 09:30 UTC: the review of PROJ-2, PROJ-3 ended without an approval") && said.get(1).contains("the QA scenarios failed 3 time(s)")
+                && said.get(2).startsWith("[sdlc-bot] Waiting for a person since 2026-12-24 11:00 UTC: the work used its time budget of 60 minutes. Not started: PROJ-4."));
+        // The person allows more rounds and more time.
+        Ctx.cfg = Config.parse(RULES.formatted("cloud") + "loops:\n  time: {maxMinutes: 600}\n  qa: {max: 5}\n  review: {max: 5}\n");
+        w.sync.run(STORY);
+        w.sync.run(STORY);
+        said = site.said(STORY);
+        check("stops: each one that is over is one short comment: " + said, said.size() == 6 && said.subList(3, 6).stream().allMatch(s -> s.startsWith("[sdlc-bot] Work goes on. The wait for a person since "))
+                && !Work.state(STORY).containsKey("stops"));
+        Ctx.cfg = Config.parse(RULES.formatted("cloud"));
+        state.put("pr", Store.map("number", "7", "state", "MERGED"));
+        Work.save(STORY, state);
+        Site merged = new Site(STORY);
+        Stops.afterRound(new Jira(Ctx.cfg, merged), STORY);
+        check("stops: nothing waits once the pull request is merged", merged.said(STORY).isEmpty());
+        Ctx.cfg = saved;
+        Files.deleteIfExists(Ctx.work("current.json"));
     }
 
     // A story with one started task.

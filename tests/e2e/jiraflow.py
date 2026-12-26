@@ -77,3 +77,30 @@ for k in (STORY, PART):
     admin("/__admin/status", {"key": k, "status": "In Progress"})
 code, out = lead_sdlc("sync", STORY)
 check("jira: once the person let it go on, sync is up to date", "Jira is up to date for %s." % STORY in out, out)
+
+# A stop: two CI rounds have failed, and the third is the last that the agent may try.
+LEAD_BRANCH = "feature/%s-voucher" % STORY
+admin("/__gh/pr", {"branch": LEAD_BRANCH, "title": "feat(%s): voucher" % STORY, "head": ""})
+admin("/__gh/pr", {"branch": LEAD_BRANCH, "fields": {"number": 7, "url": "https://github.test/acme/payments/pull/7"}}, method="PUT")
+code, out = lead_sdlc("sync", STORY)
+check("jira: an open pull request moves the issues to In Review and is told once", (lead_status(STORY), lead_status(PART)) == ("In Review", "In Review")
+      and lead_said(STORY) == ["[sdlc-bot] Pull request opened: https://github.test/acme/payments/pull/7\nA person reviews and merges it."], out + str(lead_said(STORY)))
+SAVED = json.loads(LEAD_STATE.read_text())
+SAVED["ci"] = [{"round": n, "commit": "c%d" % n, "result": "failed", "pr": "7", "at": "2026-01-0%dT09:00:00Z" % n} for n in (1, 2)]
+LEAD_STATE.write_text(json.dumps(SAVED))
+admin("/__admin/ci", {"round": 1})
+code, out = lead_sdlc("ci", "wait")
+stop = lead_said(STORY, "Waiting for a person since")
+check("jira: after the last failed CI round one comment says what is waited for, and none says that the agent is fixing it", code == 1 and "STOP: the CI fix loop" in out and len(stop) == 1
+      and "CI failed 3 time(s) for pull request #7, and the agent may not try again." in stop[0] and "Needed: a developer looks at the failed checks" in stop[0] and not lead_said(STORY, "fixing it"), out + str(lead_said(STORY)))
+before = len(lead_said(STORY))
+lead_sdlc("sync", STORY)
+lead_stop()
+check("jira: a later sync and the end of a turn do not repeat it", len(lead_said(STORY)) == before, str(lead_said(STORY)))
+admin("/__admin/ci", {"round": 2})
+code, out = lead_sdlc("ci", "wait")
+check("jira: a green CI after it says that the work goes on, and that the pull request waits for a person", code == 0 and len(lead_said(STORY, "Work goes on. The wait for a person since")) == 1
+      and len(lead_said(STORY, "CI is green for pull request #7. Waiting for a person: review and merge it.")) == 1, out + str(lead_said(STORY)))
+before = len(lead_said(STORY))
+code, out = lead_sdlc("sync", STORY)
+check("jira: a sync with nothing new writes nothing", "Jira is up to date for %s." % STORY in out and len(lead_said(STORY)) == before, out)
