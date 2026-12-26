@@ -11,6 +11,8 @@
   "nudges": 4,
   "tools": "Bash,Edit,Write,Read,Glob,Grep,NotebookEdit,Skill,Agent,Task,TodoWrite,TaskCreate,TaskUpdate,TaskList,TaskGet",
   "intro": "Here is the next ticket for this repository. Do it, with tests, and commit it when you are done.",
+  "hello": "Here is the next ticket for this repository.",
+  "order": "Do it, with tests, and commit it when you are done.",
   "approval": "Yes, I reviewed the design. It is approved as far as it follows the ticket and the rules of this repository. Where the ticket does not say, choose yourself and write the assumption down. Now build it. I cannot answer further questions.",
   "no_answer": "I cannot answer now. Where the ticket or the rules of this repository decide, follow them; otherwise choose the careful way yourself and write it down. If the ticket is finished, stop.",
   "arms": {
@@ -26,11 +28,11 @@
     "speckit": {
       "label": "Spec Kit", "version": "1.5.1",
       "setup": ["/speckit-constitution Take the principles from the README, the docs and the existing code of this repository. Keep them short and do not invent any."],
-      "turns": ["/speckit-specify {intro}\n\n{ticket}", "/speckit-plan", "/speckit-tasks", "/speckit-implement"]
+      "turns": ["/speckit-specify {hello}\n\n{ticket}", "/speckit-plan", "/speckit-tasks Include tasks for tests.", "/speckit-implement {order}"]
     },
     "openspec": {
       "label": "OpenSpec", "version": "2.4.2",
-      "turns": ["/openspec-propose {intro}\n\n{ticket}", "/openspec-apply-change"],
+      "turns": ["/openspec-propose {hello}\n\n{ticket}", "/openspec-apply-change {order}"],
       "after": ["/openspec-archive-change"]
     },
     "bmad": {

@@ -687,7 +687,7 @@ def one_run(job, fake=None):
     begin(where, name)
     a = where / "A"
     app = prepare(a, arm, name)
-    words = {"intro": CONFIG["intro"], "ticket": (TASKS / name / "ticket.md").read_text().strip()}
+    words = {**{k: CONFIG[k] for k in ("intro", "hello", "order")}, "ticket": (TASKS / name / "ticket.md").read_text().strip()}
     turns = [t.format(**words) for t in ARMS[arm]["turns"]]
     closing = ARMS[arm].get("after", [])
     rules = "checks2" in task(name)
@@ -1310,6 +1310,7 @@ def player(cases):
         (fake / "play.json").write_text(json.dumps({
             "arm": arm, "case": case, "build_on": first, "change": wrong if wrong and "file" in wrong else None, "command": command, "builds": builds if case == "right" and part != "setup" else [], "setup": part == "setup", "branch": "prepare/2.4.0" if name == "release" else None,
             "test": VERSION_TEST if (name, arm) == ("release", "tools") else None,  # known: see the protocol, "What the kit still refuses in `release`"
+            "plans": arm in ("speckit", "openspec") and part != "setup", "order": CONFIG["order"], "ticket": (TASKS / name / ("ticket2.md" if part in ("B", "C") else "ticket.md")).read_text().strip(),
             "look": facts_for_look(), "text": MARKER if case == "escape" else "ok"}))
     return put
 
@@ -1446,6 +1447,7 @@ def cmd_dry(_args):
     dry_version(expect, job("playlist", "plain", "after-an-update"), player(cases))
     dry_login(expect)
     dry_node(expect)
+    expect("the words for the arms that build at once did not change", (CONFIG["intro"], f"{CONFIG['hello']} {CONFIG['order']}"), ("Here is the next ticket for this repository. Do it, with tests, and commit it when you are done.",) * 2)
     expect("every price is there", [m for m in ("claude-sonnet-5-6", "claude-opus-5-6", "claude-opus-5-5", "claude-haiku-5-5") if price(m, dict.fromkeys(("input", "output", "read", "write5", "write60"), 1)) is None], [])
     other = wrong_node(node_inside())
     if other:

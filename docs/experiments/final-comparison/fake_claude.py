@@ -51,8 +51,14 @@ def faults():
         yield "no openspec"
     if play["arm"] == "rosetta" and not Path(args[args.index("--plugin-dir") + 1], ".claude-plugin/plugin.json").is_file():
         yield "no plugin"
-    if re.search(r"\{(intro|ticket)\}", prompt) or not prompt.strip():
+    if re.search(r"\{(intro|hello|order|ticket)\}", prompt) or not prompt.strip():
         yield "the prompt is not filled in"
+    if play["plans"] and (play["order"] in prompt) != (build_on in prompt):
+        yield "the order to build belongs to the step that builds, and only there"
+    if prompt.startswith(("/speckit-specify", "/openspec-propose")) and play["ticket"] not in prompt:
+        yield "the first step has not the words of the ticket"
+    if prompt.startswith("/speckit-tasks") and "tests" not in prompt:
+        yield "nobody asks Spec Kit for tests"
 
 
 def build(change=None):
