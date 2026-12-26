@@ -371,7 +371,8 @@ example again, corrects what is wrong, with a test, and leaves the rest.
 itself, so it pays only where a careful agent still goes wrong: a ticket with many rules or special
 cases (about eight or more), rules that stand in other files, or a mistake that cannot be taken
 back, such as money paid or a message sent. With `workflow.enabled: false` the rules file says so,
-and the agent starts the check by itself in these cases and not in others. You can always ask for it.
+and the agent decides by itself; it does not always see that a case is there (figures below). You can
+always ask for it.
 In the flow above, run it before the review: a correction after the reviewer's APPROVE needs a new
 review. It also runs in a project that
 uses nothing else of the workflow, with no Jira, story, task or page. There, set
@@ -427,7 +428,11 @@ on small practice tickets:
 | Sonnet 5.6, four small tickets with three to six rules | 2 of 12 | 0 of 12 |
 | Sonnet 5.6, two tickets with many rules | 4 of 4 | 6 of 6 |
 | Haiku 5.5, three tickets with many rules | 0 of 15 | 9 of 9 |
-| Haiku 5.5, a bug report with few rules and one line about a document | 0 of 5 | 0 of 3 |
+| Haiku 5.5, a bug report whose rules stand in another file | 0 of 5 | 0 of 3 |
+
+The last row is a miss: by the second case the check should have run. So if your rules stand in
+documents, ask for it. On the small tickets 2 of 12 against 0 of 12 may be chance, and the wording was
+improved on two of the four; on the two others it was 2 of 6 against 0 of 6.
 
 All these changes were right in the end, with the check and without it. So this shows when the check
 runs, not that it makes more work right. On Haiku the three tickets took 98 to 148 seconds without the
