@@ -1,6 +1,6 @@
 # The final comparison: how to run it
 
-Three small tools against a plain agent and four frameworks, on ten new tasks. **The smoke stage and two pilots have run, on 26 December 2026. No counted run exists yet.** The next stage is `light`, 60 runs on time and cost; `main` is not planned any more. Read
+Three small tools against a plain agent and four frameworks, on ten new tasks. **The stage `light` has run, 60 runs on 26 December 2026: see [RESULTS.md](RESULTS.md).** `main` is not planned any more. To run a stage, read
 [PROTOCOL.md](PROTOCOL.md) first: it fixes the question, the limits and what would prove us wrong.
 
 ## What is here
@@ -8,6 +8,7 @@ Three small tools against a plain agent and four frameworks, on ten new tasks. *
 | | |
 | --- | --- |
 | `PROTOCOL.md` | written before any result |
+| `RESULTS.md`, `light-results.csv` | what the stage `light` showed, and each of its 60 runs |
 | `arms.json` | model, prompts and versions of each arm, the fixed answers of the person |
 | `tasks/<name>/` | `starter/` and `ticket.md` for the agent; hidden: `check.mjs` or `Check.java`, `solution/`, `wrong.json` |
 | `compare.py` | does everything; Python 3.10 without packages |
@@ -154,4 +155,3 @@ Four of the five misses were agents that held a step back for a good reason: the
 ## Not proven yet
 
 - What a run can see was tested in a user namespace on one computer and as root in one cloud container. Another computer shows it with `dry`.
-- How Spec Kit and OpenSpec behave with their new prompts, and when the agent of `tools` runs `/ticket-check` by itself, with a real model. The dry run has only the stand-in. Read the first transcripts of `light` for it.
