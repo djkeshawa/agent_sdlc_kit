@@ -31,7 +31,7 @@ final class MustPassTests {
     static final String STORY = "PAY-200", TASK = "PAY-201";
     static final List<String> SCOPE = List.of("src/sim/**", "src/render/**", "e2e/pagoda/**", "docs/test-links/PAY-200.md", "package.json");
 
-    record Entry(String name, String tool, String path, String text, String known) {}
+    record Entry(String name, String tool, String path, String old, String text, String known) {}
 
     record Parsed(List<Entry> entries, List<String> problems) {}
 
@@ -60,7 +60,7 @@ final class MustPassTests {
             for (Entry listed : parsed.entries()) {
                 String at = pad.toString().replace('\\', '/'), text = listed.text().replace("{scratch}", at);
                 if (twoHomes) text = text.replace("$HOME/.m2/", javaHome + "/.m2/");
-                Entry e = new Entry(listed.name(), listed.tool(), listed.path() == null ? null : listed.path().replace("{scratch}", at), text, listed.known());
+                Entry e = new Entry(listed.name(), listed.tool(), listed.path() == null ? null : listed.path().replace("{scratch}", at), listed.old(), text, listed.known());
                 // Windows has no /tmp, and a POSIX shell there names the scratch folder in its own way: there the path is one outside
                 // the project like any other, and the refusal is right
                 if (java.io.File.separatorChar == '\\' && e.known() == null && e.tool().equals("Bash") && (e.text().matches("(?s).*(^|[\\s\"'=])/tmp/.*") || listed.text().contains("{scratch}"))) {
@@ -77,9 +77,9 @@ final class MustPassTests {
                     fault = e.known() == null ? "the guard throws " + x : null;
                 }
                 check("must-pass: " + e.name() + (fault == null ? "" : ": " + fault), fault == null);
-                if (!e.tool().equals("Bash") && e.known() == null) {
-                    Decision d = Hooks.decide("apply_patch", Map.of("command", patch(e.tool().equals("Write") ? "Add" : "Update", e.path(), e.text())), repo);
-                    check("must-pass, as a patch of Codex: " + e.name() + ": " + d.reason(), d.kind() == Decision.Kind.ALLOW);
+                if (!e.tool().equals("Bash") && (e.known() == null || e.known().equals("refused"))) {
+                    Decision d = Hooks.decide("apply_patch", Map.of("command", patch(e.tool().equals("Write") ? "Add" : "Update", e.path(), e.old(), e.text())), repo);
+                    check("must-pass, as a patch of Codex: " + e.name() + ": " + d.reason(), (d.kind() == Decision.Kind.ALLOW) == (e.known() == null));
                 }
                 if (e.known() != null && e.known().startsWith("ask: ")) ask++;
                 if (e.known() != null && e.known().startsWith("deny: ")) deny++;
@@ -96,7 +96,11 @@ final class MustPassTests {
     }
 
     private static String patch(String word, String path, String text) {
-        return "*** Begin Patch\n*** " + word + " File: " + path + "\n" + (word.equals("Add") ? "" : "@@\n") + "+" + text.replace("\n", "\n+") + "\n*** End Patch\n";
+        return patch(word, path, null, text);
+    }
+
+    private static String patch(String word, String path, String old, String text) {
+        return "*** Begin Patch\n*** " + word + " File: " + path + "\n" + (word.equals("Add") ? "" : "@@\n") + (old == null ? "" : "-" + old.replace("\n", "\n-") + "\n") + "+" + text.replace("\n", "\n+") + "\n*** End Patch\n";
     }
 
     // Codex's file edits: the text of a patch is no command, and every file it names is judged, however its line is written.
@@ -321,11 +325,11 @@ final class MustPassTests {
     }
 
     // == group: name, then one of "$ command", "write path", "edit path"; "> " lines go on with the text (">" alone is an empty line);
-    // "known ask: message" or "known deny: message" marks a false alarm of today's guard. Lines with # and empty lines between entries are skipped.
+    // an edit may name the text it replaces first, in "< " lines (else it is `export`). "known ask: message" or "known deny: message" marks a false alarm of today's guard. Lines with # and empty lines between entries are skipped.
     static Parsed parse(String text) {
         List<Entry> entries = new ArrayList<>();
         List<String> problems = new ArrayList<>();
-        String name = null, tool = null, path = null, known = null;
+        String name = null, tool = null, path = null, old = null, known = null;
         StringBuilder body = null;
         String[] lines = text.replace("\r\n", "\n").split("\n", -1);
         for (int i = 0; i <= lines.length; i++) {
@@ -333,15 +337,18 @@ final class MustPassTests {
             if (line.startsWith("== ")) {
                 if (name != null) {
                     if (tool == null) problems.add("entry \"" + name + "\" has no command");
-                    else entries.add(new Entry(name, tool, path, body.toString(), known));
+                    else entries.add(new Entry(name, tool, path, old, body.toString(), known));
                 }
                 name = line.substring(3).strip();
-                tool = path = known = null;
+                tool = path = old = known = null;
                 body = null;
             } else if (line.isBlank() || line.startsWith("#")) {
                 continue;
             } else if (name == null) {
                 problems.add("line " + (i + 1) + ": text before the first entry");
+            } else if (line.startsWith("< ")) {
+                if (!"Edit".equals(tool) || !body.isEmpty() || known != null) problems.add("line " + (i + 1) + ": a \"< \" line that is not at the start of an edit");
+                else old = (old == null ? "" : old + "\n") + line.substring(2);
             } else if (line.equals(">") || line.startsWith("> ")) {
                 if (body == null || known != null) problems.add("line " + (i + 1) + ": a \"> \" line that goes on with no command");
                 else body.append('\n').append(line.length() > 1 ? line.substring(2) : "");
@@ -364,7 +371,7 @@ final class MustPassTests {
             }
         }
         List<Entry> out = new ArrayList<>();
-        for (Entry e : entries) out.add(e.tool().equals("Bash") ? e : new Entry(e.name(), e.tool(), e.path(), e.text().isEmpty() ? "" : e.text().substring(1), e.known()));
+        for (Entry e : entries) out.add(e.tool().equals("Bash") ? e : new Entry(e.name(), e.tool(), e.path(), e.old(), e.text().isEmpty() ? "" : e.text().substring(1), e.known()));
         return new Parsed(out, problems);
     }
 
@@ -381,7 +388,7 @@ final class MustPassTests {
             }
             default -> {
                 a.put("file_path", Path.of(e.path()).isAbsolute() ? e.path() : repo + "/" + e.path());
-                a.put("old_string", "export");
+                a.put("old_string", e.old() == null ? "export" : e.old());
                 a.put("new_string", e.text());
             }
         }
@@ -389,7 +396,7 @@ final class MustPassTests {
     }
 
     private static void judging() {
-        Entry open = new Entry("x", "Bash", null, "npm test", null), asks = new Entry("x", "Bash", null, "npm ci", "ask: why");
+        Entry open = new Entry("x", "Bash", null, null, "npm test", null), asks = new Entry("x", "Bash", null, null, "npm ci", "ask: why");
         Decision allow = Decision.allow(), ask = new Decision(Decision.Kind.ASK, "why"), deny = Decision.deny("why");
         check("must-pass judge: an entry with no mark that the guard allows passes", fault(open, allow) == null);
         check("must-pass judge: an entry with no mark that the guard asks about fails, since an ask refuses when nobody is there",
@@ -418,7 +425,18 @@ final class MustPassTests {
         write(repo, "package.json", "{\"name\":\"pagoda\",\"private\":true,\"type\":\"module\",\"scripts\":{\"dev\":\"vite\",\"build\":\"tsc && vite build\","
                 + "\"lint\":\"tsc --noEmit && eslint .\",\"test\":\"vitest run\"},\"dependencies\":{\"three\":\"^0.170.0\"},"
                 + "\"devDependencies\":{\"@playwright/test\":\"^1.49.0\",\"eslint\":\"^9.0.0\",\"typescript\":\"^5.6.0\",\"vite\":\"^6.0.0\",\"vitest\":\"^3.0.0\"}}\n");
-        write(repo, "package-lock.json", "{\"name\":\"pagoda\",\"lockfileVersion\":3}\n");
+        write(repo, "package-lock.json", """
+                {
+                  "name": "pagoda",
+                  "version": "1.3.0",
+                  "lockfileVersion": 3,
+                  "packages": {
+                    "node_modules/three": {
+                      "version": "0.170.0"
+                    }
+                  }
+                }
+                """);
         write(repo, "tsconfig.json", "{\"compilerOptions\":{\"strict\":true,\"noEmit\":true}}\n");
         write(repo, "vite.config.ts", "export default {};\n");
         write(repo, "eslint.config.js", "export default [];\n");

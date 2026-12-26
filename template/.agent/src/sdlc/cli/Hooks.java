@@ -127,7 +127,7 @@ public final class Hooks {
             // Codex sends a file edit as {"command": "*** Begin Patch..."}: only its file names count, as for any edit. Its lines are text, not commands.
             if (tool.equals("apply_patch") && FileRules.isPatch(cmd)) {
                 List<String> patched = FileRules.paths(Map.of("input", cmd));
-                return patched.isEmpty() ? new Decision(Decision.Kind.ASK, "this patch names no file the guard can read. Approve only if every file it changes is inside the task scope.") : guard.files.checkEdit(patched);
+                return patched.isEmpty() ? new Decision(Decision.Kind.ASK, "this patch names no file the guard can read. Approve only if every file it changes is inside the task scope.") : guard.files.checkEdit(patched, tool, args);
             }
             Decision d = guard.shell.check(cmd, tool.equals("Bash"));
             if (d.denied() || !cmd.contains("*** ")) return d;
@@ -135,7 +135,7 @@ public final class Hooks {
             return patched.isEmpty() ? d : d.strictest(guard.files.checkEdit(patched));
         }
         List<String> paths = FileRules.paths(args);
-        if (!paths.isEmpty()) return isReadTool(tool) ? guard.files.checkRead(paths) : guard.files.checkEdit(paths);
+        if (!paths.isEmpty()) return isReadTool(tool) ? guard.files.checkRead(paths) : guard.files.checkEdit(paths, tool, args);
         return Decision.allow();
     }
 

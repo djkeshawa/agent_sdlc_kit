@@ -243,4 +243,5 @@
 # git checkout main as a switch, a function that switches, main of another repository, and the hint in the refusal: 20 checks, 8357 here.
 # Both joined: 8453 and 20.
 # The scratch folder told at the start of a session and of a subagent: 24 checks, 8497 here.
-8497
+# An edit of package.json or package-lock.json judged by what it changes: 144 checks, 8641 here.
+8641

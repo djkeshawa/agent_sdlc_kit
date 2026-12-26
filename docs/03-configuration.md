@@ -268,7 +268,7 @@ The **Node preset** (`stack: node`) replaces the Java values:
 | `paths.code` | every `*.js`, `*.jsx`, `*.ts`, `*.tsx`, `*.mjs`, `*.cjs`, `*.vue`, `*.svelte` file anywhere, plus `src/**`, `lib/**`, `app/**`, `apps/**`, `packages/**`, `libs/**`, `components/**`, `pages/**`, `server/**`, `client/**` and the test folders |
 | `paths.main` | `src/**`, `lib/**`, `app/**`, `apps/**`, `packages/**`, `libs/**`, `components/**`, `pages/**`, `server/**`, `client/**`, `routes/**`, `controllers/**`, `models/**`, `middleware/**`, `services/**`, `api/**`, `utils/**`, `helpers/**`, `hooks/**`, `store/**`, `features/**`, `modules/**`, and `index`/`server`/`app`/`main` files in the root (main code needs a test change) |
 | `paths.test` | `**/*.{test,spec}.{js,jsx,ts,tsx,mjs,cjs}`, `**/__tests__/**`, `test/**`, `tests/**`, `e2e/**`, `cypress/**`, `playwright/**` |
-| `paths.ask` | `package.json`, lockfiles, `tsconfig*.json`, `jest/vitest/vite/playwright/cypress` configs, ESLint/Prettier/Babel/webpack configs, `.nvmrc` |
+| `paths.ask` | `package.json`, lockfiles, `tsconfig*.json`, `jest/vitest/vite/playwright/cypress` configs, ESLint/Prettier/Babel/webpack configs, `.nvmrc`. An edit of only the version or a text such as the description in `package.json` needs no click ([docs/06](06-guardrails-reference.md)) |
 | `tests.codeExtensions` | `js`, `jsx`, `ts`, `tsx`, `mjs`, `cjs`, `vue`, `svelte` |
 | `tests.disabledPatterns` | `it/test/describe.skip/.only/.todo`, `xit`, `xdescribe`, `fit`, `fdescribe`, `@ts-nocheck`, file-wide `eslint-disable` (in test files) |
 
