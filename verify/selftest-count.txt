@@ -242,4 +242,5 @@
 # Joined with the ticket check above: 8453 as root in the cloud container, where main alone counts 8337.
 # git checkout main as a switch, a function that switches, main of another repository, and the hint in the refusal: 20 checks, 8357 here.
 # Both joined: 8453 and 20.
-8473
+# The scratch folder told at the start of a session and of a subagent: 24 checks, 8497 here.
+8497

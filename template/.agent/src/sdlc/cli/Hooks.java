@@ -37,7 +37,8 @@ public final class Hooks {
             case "pre-tool-use" -> preToolUse(input, format);
             case "post-tool-use" -> postToolUse(input, format, sync);
             case "stop" -> stop(format, sync);
-            case "session-start" -> sessionStart(format);
+            case "session-start" -> sessionStart(input, format);
+            case "subagent-start" -> subagentStart(input, format);
             default -> 0;
         };
     }
@@ -67,7 +68,7 @@ public final class Hooks {
         String tool = toolName(input);
         Map<String, Object> args = toolArgs(input);
         Guard guard = guard(args, shellFolder(input));
-        guard.session(input.getOrDefault("session_id", input.get("sessionId")));
+        guard.session(input);
         Decision d = decide(guard, tool, args);
         // a script of the agent's scratch folder that may run (or that a person may approve): its text is kept, so what ran can be
         // read. A script whose copy cannot be kept does not run unasked.
@@ -241,11 +242,25 @@ public final class Hooks {
     }
 
     // core.hooksPath is local to a clone: a fresh clone has no git hooks until a person runs setup. A warning, no refusal.
-    static int sessionStart(HookFormat format) {
+    static int sessionStart(Map<String, Object> input, HookFormat format) {
+        String scratch = scratchFolder(input);
         String text = (GitHooks.active() ? "" : "Warning: git hooks are not active in this clone, so commits and pushes are not checked. Ask a person to run: java .agent/Sdlc.java setup\n")
-                + Status.text() + (Ctx.cfg.workflow() ? workflowRules() : RULES + (RulesText.isShort("AGENTS.md") ? "" : FULL_TEXT) + " People merge pull requests.");
+                + Status.text() + (Ctx.cfg.workflow() ? workflowRules() : RULES + (RulesText.isShort("AGENTS.md") ? "" : FULL_TEXT) + " People merge pull requests.") + (scratch.isEmpty() ? "" : "\n" + scratch);
         System.out.println(Json.write(format.context("SessionStart", text)));
         return 0;
+    }
+
+    // A subagent gets none of the text of the session's start.
+    static int subagentStart(Map<String, Object> input, HookFormat format) {
+        String scratch = scratchFolder(input);
+        if (!scratch.isEmpty()) System.out.println(Json.write(format.context("SubagentStart", scratch)));
+        return 0;
+    }
+
+    private static String scratchFolder(Map<String, Object> input) {
+        Guard guard = Gates.guard(null);
+        guard.session(input);
+        return guard.scratchTold();
     }
 
     private static final String RULES = "\nRules: read docs/agent/lessons.md before coding; work on a branch of its own; never skip tests or checks; run `java .agent/Sdlc.java verify` before you finish; "

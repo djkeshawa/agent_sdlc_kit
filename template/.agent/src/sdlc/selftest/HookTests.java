@@ -119,10 +119,11 @@ final class HookTests {
             String post = String.valueOf(Json.obj(((List<?>) hooks.get("PostToolUse")).get(0)).get("matcher"));
             shaped &= pre.equals("*") && Stream.of("Bash", "PowerShell", "Edit", "MultiEdit", "Write", "NotebookEdit", "apply_patch").allMatch(t -> runs(post, t))
                     && Files.readString(repo.resolve(file)).contains(" hook pre-tool-use --for " + (file.startsWith(".codex") ? "codex;" : "claude;"))
+                    && !Json.obj(((List<?>) hooks.get("SubagentStart")).get(0)).containsKey("matcher") && Files.readString(repo.resolve(file)).contains(" hook subagent-start --for ")
                     && file.startsWith(".codex") == "block".equals(Json.obj(((List<?>) Json.obj(((List<?>) hooks.get("PreToolUse")).get(0)).get("hooks")).get(0)).get("onFailure"))
                     && Stream.of("Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "Task", "TodoWrite", "mcp__atlassian__getJiraIssue").noneMatch(t -> runs(post, t));
         }
-        check("hooks: Claude Code and Codex run the guard before every tool, and the hook after a tool use only after tools that change files or run commands; each names its program, and in Codex a guard that fails blocks the call"
+        check("hooks: Claude Code and Codex run the guard before every tool, and the hook after a tool use only after tools that change files or run commands; each names its program, every subagent hears where its scratch folder is, and in Codex a guard that fails blocks the call"
                 + (shaped ? "" : " (said " + out.strip() + ")"), shaped);
         Files.writeString(repo.resolve(".agent/sdlc.yml"), "stack: java-maven\n");
     }

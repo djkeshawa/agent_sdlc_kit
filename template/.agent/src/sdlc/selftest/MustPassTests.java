@@ -90,6 +90,7 @@ final class MustPassTests {
             scratchRecord(repo, pad, linked);
             patches(repo);
             scratchNamed(repo);
+            scratchTold(repo);
             scratchNotNamed(repos);
         });
     }
@@ -222,6 +223,31 @@ final class MustPassTests {
         }
     }
 
+    // Each agent hears of the folder before its first write: at the start of the session, and a subagent at its own start.
+    private static void scratchTold(Path repo) throws IOException {
+        if (java.io.File.separatorChar == '\\') return;
+        String id = "selftest-" + System.nanoTime(), user = "/tmp/claude-" + Files.getAttribute(repo, "unix:uid"), own = user + "/" + id + "/scratchpad", given = user + "/-home-x-shop/" + id + "/scratchpad";
+        for (String event : List.of("session-start", "subagent-start")) {
+            String name = event.equals("session-start") ? "SessionStart" : "SubagentStart";
+            for (String format : List.of("claude", "codex", "copilot")) {
+                String start = said(event, format, Map.of("cwd", repo.toString(), format.equals("copilot") ? "sessionId" : "session_id", id));
+                check("scratch folder told: at " + event + " of " + format, start.contains("\"hookEventName\":\"" + name + "\"") && start.contains("Scratch folder: put throwaway scripts in `" + own + "`"));
+            }
+            check("scratch folder told: the one the program names, at " + event, said(event, "claude", Map.of("session_id", id, "scratchpad_dir", given)).contains("in `" + given + "`"));
+            for (String odd : List.of("/tmp/elsewhere/" + id, repo + "/claude/a/scratchpad", user + "/x/../../../etc/scratchpad", user + "/a b/scratchpad", user + "/$(id)/scratchpad", user + "/s/other")) {
+                check("scratch folder told: not a folder the guard would refuse, at " + event + ": " + odd.replace(repo.toString(), "<repo>").replace(id, "<id>"),
+                        said(event, "claude", Map.of("session_id", id, "scratchpad_dir", odd)).contains("in `" + own + "`"));
+            }
+        }
+        check("scratch folder told: a subagent of a program that names no session hears nothing", said("subagent-start", "claude", Map.of("cwd", repo.toString())).isEmpty()
+                && said("subagent-start", "claude", Map.of("session_id", "../../etc")).isEmpty());
+        String elsewhere = "/tmp/elsewhere-" + id + ".js";
+        String refusal = said("pre-tool-use", "claude", Map.of("tool_name", "Write", "tool_input", Map.of("file_path", elsewhere, "content", "x"), "cwd", repo.toString(), "session_id", id, "scratchpad_dir", given));
+        check("scratch folder told: a refusal names the same one: " + refusal, refusal.contains("outside the repository") && refusal.contains("(`" + given + "`)"));
+        check("scratch folder told: a file goes there without a question, one beside it does not",
+                asked(repo, "Write", Map.of("file_path", given + "/probe.js", "content", "x"), id).isEmpty() && asked(repo, "Write", Map.of("file_path", user + "/-home-x-shop/probe.js", "content", "x"), id).contains("outside the repository"));
+    }
+
     // A folder is named only when a script there would run: not when the repository itself lies there, and not on another user's repository.
     private static void scratchNotNamed(TestRepo repos) throws IOException {
         if (java.io.File.separatorChar == '\\') return;
@@ -233,7 +259,7 @@ final class MustPassTests {
             Path itself = inside.toRealPath(); // on macOS /tmp is a link, and the tool's root is a real path
             for (Path root : List.of(itself, Path.of("/tmp").toRealPath())) {
                 sdlc.guard.Guard g = new sdlc.guard.Guard(root, sdlc.core.Ctx.cfg, root, new sdlc.guard.GitCli(root), () -> null, null);
-                g.session(id);
+                g.session(Map.of("session_id", id));
                 String said = g.shell.check("python3 -c 'import os'").reason();
                 check("scratch folder named: none when the repository is " + (root.equals(itself) ? "that folder" : "/tmp, owned by another user or above it"), said.contains("inline code") && !said.contains(inside.toString()));
             }
@@ -246,14 +272,17 @@ final class MustPassTests {
 
     // What the hook of Claude Code answers to one tool call of the session: empty when the call may go on.
     private static String asked(Path repo, String tool, Map<String, Object> input, String session) {
+        return said("pre-tool-use", "claude", Map.of("hook_event_name", "PreToolUse", "tool_name", tool, "tool_input", input, "cwd", repo.toString(), "session_id", session));
+    }
+
+    private static String said(String event, String format, Map<String, Object> input) {
         java.io.PrintStream so = System.out, se = System.err;
         java.io.ByteArrayOutputStream said = new java.io.ByteArrayOutputStream();
         java.io.PrintStream both = new java.io.PrintStream(said, true, java.nio.charset.StandardCharsets.UTF_8);
         System.setOut(both);
         System.setErr(both);
         try {
-            Hooks.run("pre-tool-use", sdlc.util.Json.write(Map.of("hook_event_name", "PreToolUse", "tool_name", tool, "tool_input", input, "cwd", repo.toString(), "session_id", session)),
-                    sdlc.cli.HookFormat.of("claude"), null);
+            Hooks.run(event, sdlc.util.Json.write(input), sdlc.cli.HookFormat.of(format), null);
         } finally {
             System.setOut(so);
             System.setErr(se);
