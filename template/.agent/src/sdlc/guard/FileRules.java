@@ -583,6 +583,11 @@ public final class FileRules {
     }
 
     public Decision checkEdit(List<String> paths) {
+        return checkEdit(paths, "", Map.of());
+    }
+
+    // With the tool's name and what it was given, an edit of package.json is judged by what it changes.
+    public Decision checkEdit(List<String> paths, String tool, Map<String, Object> args) {
         Decision result = Decision.allow();
         String branch = g.branch();
         if (paths.isEmpty()) return result;
@@ -606,13 +611,17 @@ public final class FileRules {
             if (g.cfg.isProtectedBranch(branch)) {
                 return Decision.deny("you are on protected branch `" + branch + "`. Create a feature branch first: " + g.cfg.ownBranch(" origin/" + g.cfg.baseBranch()));
             }
-            result = result.strictest(scope(rel));
+            result = result.strictest(scope(rel, () -> Manifest.harmless(g, path, rel, tool, args)));
             if (result.denied()) return result;
         }
         return result;
     }
 
     Decision scope(String rel) {
+        return scope(rel, () -> false);
+    }
+
+    private Decision scope(String rel, java.util.function.BooleanSupplier harmless) {
         Work.Task task = g.task();
         boolean ask = Glob.any(g.cfg.list("paths.ask"), rel);
         if (!Glob.any(g.cfg.list("paths.doc"), rel)) {
@@ -626,7 +635,10 @@ public final class FileRules {
             }
         }
         // The approved design can give this very file to the task by name.
-        if (ask && (task == null || !task.scope().contains(rel))) return Decision.ask("`" + rel + "` changes the build, dependencies, lint/test configuration or the database. Approve only if the task needs it.");
+        if (ask && (task == null || !task.scope().contains(rel)) && !harmless.getAsBoolean()) {
+            return Decision.ask("`" + rel + "` changes the build, dependencies, lint/test configuration or the database. Approve only if the task needs it."
+                    + (rel.equals("package.json") ? " An edit of only its version or of a text such as its description needs no question." : ""));
+        }
         return Decision.allow();
     }
 }

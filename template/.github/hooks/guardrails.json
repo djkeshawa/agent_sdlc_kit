@@ -12,6 +12,17 @@
         "timeoutSec": 30
       }
     ],
+    "subagentStart": [
+      {
+        "type": "command",
+        "command": "sh .agent/bin/sdlc hook subagent-start",
+        "windows": ".agent\\bin\\sdlc.cmd hook subagent-start",
+        "bash": "sh .agent/bin/sdlc hook subagent-start",
+        "powershell": "$OutputEncoding=[Text.UTF8Encoding]::new($false); [Console]::In.ReadToEnd() | & .\\.agent\\bin\\sdlc.cmd hook subagent-start; exit $LASTEXITCODE",
+        "timeout": 30,
+        "timeoutSec": 30
+      }
+    ],
     "PreToolUse": [
       {
         "type": "command",
