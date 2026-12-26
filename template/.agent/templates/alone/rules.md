@@ -10,7 +10,12 @@ Read `docs/agent/lessons.md` before coding, and `docs/agent/project-profile.md` 
   prevent it. Add a test that fails without the fix.
 
 ## Check against the ticket
-When the change is finished and committed, `/ticket-check` lets a fresh agent compare it with its ticket.
+`/ticket-check` lets a fresh agent compare the committed change with its ticket. It takes about as long
+as the work itself. Run it once, after the commit, when one of these is true:
+- the ticket has five or more rules or special cases;
+- rules for this work stand in other files, such as docs or decisions;
+- a mistake could do harm: money, access, personal data, something sent or deleted.
+For any other change your own tests are enough: do not run it.
 
 ## Hard rules
 - Never skip or weaken checks (`-DskipTests`, `--passWithNoTests`, `@Disabled`, `it.skip`, `--no-verify`, lowered thresholds).
