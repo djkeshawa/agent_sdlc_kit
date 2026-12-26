@@ -30,6 +30,12 @@ public enum HookFormat {
                 : output(Store.map("hookEventName", "Stop", "decision", "block", "reason", reason));
     }
 
+    /** A line the program shows the person, not the agent. */
+    static Map<String, Object> tell(Map<String, Object> output, String text) {
+        if (!text.isEmpty()) output.put("systemMessage", text);
+        return output;
+    }
+
     // Copilot also reads the decision or context at the top level.
     private Map<String, Object> output(Map<String, Object> event) {
         Map<String, Object> out = Store.map();

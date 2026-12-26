@@ -1,6 +1,7 @@
 package sdlc.workflow;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -9,6 +10,7 @@ import sdlc.core.Ctx;
 import sdlc.core.Store;
 import sdlc.core.UsageException;
 import sdlc.core.Work;
+import sdlc.util.Http;
 import sdlc.util.Json;
 import sdlc.util.Proc;
 
@@ -36,19 +38,61 @@ public final class Sync {
         }
     }
 
-    public int run(String story, boolean quiet) {
-        if (story.isBlank()) story = Work.currentStory();
-        List<String> moved = update(story);
-        if (!quiet) console.out(moved.isEmpty() ? "Jira is up to date for " + story + "." : "Jira: " + String.join(", ", moved));
-        return 0;
+    // moved: what this sync changed. notes: what a person is told now, once for each cause. left: every issue that is not where the work is.
+    // refused: those of them that Jira answered with an error.
+    public record Result(List<String> moved, List<String> notes, List<String> left, List<String> refused) {
+        public Result() {
+            this(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+        }
+
+        /** One text for a person or an agent; empty when nothing moved and nothing was left. */
+        public String text() {
+            List<String> out = new ArrayList<>();
+            if (!moved.isEmpty()) out.add("Jira: " + String.join(", ", moved) + ".");
+            out.addAll(notes);
+            if (notes.size() < left.size()) out.add("Still not moved in Jira: " + String.join(", ", left) + ".");
+            return String.join("\n", out);
+        }
     }
 
-    /** Return the changes made by this sync, including when the audit log is unavailable. */
-    public List<String> update(String story) {
+    public int run(String story) {
+        if (story.isBlank()) story = Work.currentStory();
+        Result r = update(story);
+        String text = r.text();
+        console.out(text.isEmpty() ? "Jira is up to date for " + story + "." : text);
+        return r.refused().isEmpty() ? 0 : 4;
+    }
+
+    // Moves one issue on and says what a person must know. state keeps what was said, so that the next command does not say it again.
+    void move(Map<String, Object> state, String key, String target, Result r) {
+        Map<String, Object> said = new LinkedHashMap<>(Json.map(state.get("left")));
+        IssueTracker.Move m;
+        try {
+            m = issues.forward(key, target);
+        } catch (Http.ApiException e) {
+            // Jira answered for this issue only (a required field, a permission, an issue that is gone): the others still move.
+            if (!List.of(400, 403, 404, 409).contains(e.status)) throw e;
+            m = new IssueTracker.Move(false, key + " could not be moved to " + target + " in Jira: " + e.getMessage(), "error " + e.status + ", wanted: " + target);
+            r.refused().add(key);
+        }
+        if (m.moved()) r.moved().add(key + " -> " + target);
+        if (m.note().isEmpty()) {
+            said.remove(key);
+        } else {
+            r.left().add(key + " (" + m.where() + ")");
+            if (!m.where().equals(said.put(key, m.where()))) r.notes().add(m.note());
+        }
+        if (said.isEmpty()) state.remove("left");
+        else state.put("left", said);
+    }
+
+    /** What this sync changed and left, including when the audit log is unavailable. */
+    public Result update(String story) {
         if (story.isBlank()) throw new UsageException("usage: sdlc sync <STORY>");
         Map<String, Object> state = Work.state(story);
         String done = Ctx.cfg.str("jira.statuses.done");
-        List<String> moved = new ArrayList<>();
+        Result r = new Result();
+        List<String> moved = r.moved();
         Map<String, Object> pr = pr();
         String prState = pr == null ? "" : String.valueOf(pr.get("state"));
         if (pr != null) state.put("pr", Store.map("number", Json.str(pr, "number"), "url", pr.get("url"), "state", prState, "linked", Json.str(state, "pr.linked").equals("true")));
@@ -62,7 +106,7 @@ public final class Sync {
         if (key.reset(story).matches() && (!keys.isEmpty() || pr != null)) keys.add(story);
         boolean merged = prState.equals("MERGED"), close = merged && Ctx.cfg.bool("jira.agentMayClose", false);
         String target = close ? done : Ctx.cfg.str(merged || prState.equals("OPEN") ? "jira.statuses.inReview" : "jira.statuses.inProgress");
-        for (String k : keys) if (issues.forward(k, target)) moved.add(k + " -> " + target);
+        for (String k : keys) move(state, k, target, r);
         if (pr != null && prState.equals("OPEN") && !Json.str(state, "pr.linked").equals("true")) {
             issues.link(story, String.valueOf(pr.get("url")), "Pull request #" + Json.str(pr, "number"));
             issues.comment(story, Approvals.BOT_MARK + " Pull request opened: " + pr.get("url") + "\nCI results will follow. Human review and merge required.", false);
@@ -74,12 +118,7 @@ public final class Sync {
             state.put("mergedNoted", "true");
         }
         Work.save(story, state);
-        Store.log("sync", Store.map("story", story, "moved", moved));
-        return moved;
-    }
-
-    public void prOpened() {
-        String story = Work.currentStory();
-        if (!story.isEmpty()) run(story, true);
+        Store.log("sync", Store.map("story", story, "moved", moved, "left", r.left()));
+        return r;
     }
 }

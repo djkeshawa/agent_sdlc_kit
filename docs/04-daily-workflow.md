@@ -359,6 +359,22 @@ Review the PR like any other (the template lists what to check), with CODEOWNERS
 files. Merge when Jenkins and SonarQube are green. `sdlc sync` then comments "merged" on the
 story; moving tickets to Done stays with you unless `jira.agentMayClose: true`.
 
+## What Jira shows
+
+**A person's status wins.** The kit moves an issue only forward: to In Progress at `task start`, to In
+Review when the pull request is open, to Done only with `jira.agentMayClose`. If you set an issue to
+Blocked, Cancelled or any other status, or move it back, no command and no hook moves it again. The kit
+sees this in the issue's history in Jira, so it holds in every copy of the repository. It tells you
+once, for example:
+
+```
+PAY-9 is 'Blocked' in Jira, set by Ann Lee. The kit did not set that and leaves it: it did not move PAY-9
+to In Review. To let the work go on, move PAY-9 to In Progress in Jira.
+```
+
+When a status cannot be reached (renamed, or a step lies between), `sync` and `task start` name the
+issue, the wanted status and the ones that Jira offers.
+
 ## The ticket check
 
 `/ticket-check [KEY | file | the ticket's words]` asks one question: does the program do what the

@@ -158,7 +158,7 @@ public final class Jira implements IssueTracker {
     }
 
     @Override
-    public boolean transition(String key, String status, boolean fromAgent) {
+    public void transition(String key, String status, boolean fromAgent) {
         if (fromAgent) {
             List<String> allowed = new ArrayList<>(List.of(cfg.str("jira.statuses.inProgress"), cfg.str("jira.statuses.inReview")));
             if (cfg.bool("jira.agentMayClose", false)) allowed.add(cfg.str("jira.statuses.done"));
@@ -166,25 +166,128 @@ public final class Jira implements IssueTracker {
                 throw new UsageException("Agents may move issues only to " + allowed + ". A human makes other moves in Jira.");
             }
         }
-        for (Transition t : transitions(key)) {
-            if (!status.equalsIgnoreCase(t.name()) && !status.equalsIgnoreCase(t.to())) continue;
-            call("POST", "/rest/api/2/issue/" + Http.enc(key) + "/transitions", Store.map("transition", Store.map("id", t.id())));
-            Store.log("atlassian", Store.map("action", "jira-transition", "key", key, "to", status));
-            return true;
-        }
-        return false;
+        Place p = place(key);
+        if (p.status().equalsIgnoreCase(status)) return;
+        String left = left(key, p, status);
+        if (!left.isEmpty()) throw new UsageException(left);
+        String none = move(key, p, status, transitions(key));
+        if (!none.isEmpty()) throw new UsageException(none);
     }
 
     @Override
-    public boolean forward(String key, String target) {
-        List<String> order = List.of(cfg.str("jira.statuses.inProgress"), cfg.str("jira.statuses.inReview"), cfg.str("jira.statuses.done"));
-        String current = Json.str(issue(key, "status"), "fields.status.name");
-        return indexOf(order, target) > indexOf(order, current) && transition(key, target, false);
+    public Move forward(String key, String target) {
+        Place p = place(key);
+        int now = step(p.status());
+        if (now == 2 || now >= step(target)) return Move.NOTHING;
+        String left = left(key, p, target);
+        if (!left.isEmpty()) return new Move(false, left, p.status());
+        List<Transition> offered = transitions(key);
+        String none = move(key, p, target, offered);
+        return none.isEmpty() ? Move.DONE : new Move(false, none, p.status() + ", wanted: " + target + ", possible: " + possible(offered));
     }
 
-    private static int indexOf(List<String> order, String s) {
-        for (int i = 0; i < order.size(); i++) if (order.get(i).equalsIgnoreCase(s)) return i;
+    // Empty when the issue moved; else that Jira offers no such move, with those it does offer.
+    private String move(String key, Place p, String target, List<Transition> offered) {
+        for (Transition t : offered) {
+            if (!target.equalsIgnoreCase(t.name()) && !target.equalsIgnoreCase(t.to())) continue;
+            call("POST", "/rest/api/2/issue/" + Http.enc(key) + "/transitions", Store.map("transition", Store.map("id", t.id())));
+            Store.log("atlassian", Store.map("action", "jira-transition", "key", key, "to", target));
+            return "";
+        }
+        int step = step(target);
+        return key + " was not moved: Jira offers no move from '" + p.status() + "' to '" + target + "'. "
+                + (offered.isEmpty() ? "It offers this account no move at all from there." : "It offers: " + possible(offered) + ".")
+                + (step < 0 ? "" : " If the status has another name now, a person sets jira.statuses." + STEPS.get(step) + " in .agent/sdlc.yml. If a step lies between, a person moves " + key + " in Jira.");
+    }
+
+    private static String possible(List<Transition> offered) {
+        return offered.isEmpty() ? "none" : String.join(", ", offered.stream().map(Transition::to).distinct().toList());
+    }
+
+    private static final List<String> STEPS = List.of("inProgress", "inReview", "done");
+
+    // How far a status is on the kit's own way (In Progress, In Review, Done); -1 for one that is not on it.
+    private int step(String status) {
+        for (int i = 0; i < STEPS.size(); i++) if (cfg.str("jira.statuses." + STEPS.get(i)).equalsIgnoreCase(status)) return i;
         return -1;
+    }
+
+    // Where an issue is, and how it came there: its changes of status, the oldest first.
+    private record Place(String status, String category, List<Change> changes) {
+        Change last() {
+            return changes.isEmpty() ? new Change("", "", "") : changes.get(changes.size() - 1);
+        }
+    }
+
+    private record Change(String from, String to, String who) {}
+
+    private Place place(String key) {
+        Map<String, Object> row = Json.obj(call("GET", "/rest/api/2/issue/" + Http.enc(key) + "?fields=status&expand=changelog", null));
+        List<Object> histories = new ArrayList<>(histories(key, row.get("changelog")));
+        // Cloud gives the newest first, Data Center the oldest. Their ids grow.
+        histories.sort(java.util.Comparator.comparingLong(Jira::id));
+        List<Change> changes = new ArrayList<>();
+        for (Object h : histories) {
+            for (Object i : Json.list(Json.at(h, "items"))) {
+                if (Json.str(i, "field").equals("status")) changes.add(new Change(Json.str(i, "fromString"), Json.str(i, "toString"), Json.str(h, "author.displayName")));
+            }
+        }
+        return new Place(Json.str(row, "fields.status.name"), Json.str(row, "fields.status.statusCategory.key"), changes);
+    }
+
+    // The answer holds the whole history on Data Center, but only its newest part on Cloud, which has pages for the rest.
+    private List<Object> histories(String key, Object changelog) {
+        List<Object> part = Json.list(Json.at(changelog, "histories"));
+        if (!cfg.cloud() || !(Json.at(changelog, "total") instanceof Number total) || total.intValue() <= part.size()) return part;
+        List<Object> all = new ArrayList<>();
+        for (int pages = 0; pages < MOST_PAGES; pages++) {
+            Object page = call("GET", "/rest/api/2/issue/" + Http.enc(key) + "/changelog?startAt=" + all.size() + "&maxResults=100", null);
+            List<Object> values = Json.list(Json.at(page, "values"));
+            all.addAll(values);
+            if (values.isEmpty() || Boolean.TRUE.equals(Json.at(page, "isLast"))) break;
+        }
+        return all;
+    }
+
+    private static long id(Object history) {
+        try {
+            return Long.parseLong(Json.str(history, "id"));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    // Names for a stop that some workflows count as "to do".
+    private static final java.util.regex.Pattern STOPPED = java.util.regex.Pattern.compile("(?i)\\b(blocked|on[ -]?hold|paused|suspended|cancell?ed|rejected|declined|won.?t (do|fix))\\b");
+
+    // Why an issue stays where it is; empty when the kit may move it to target. The kit moves an issue only forward on its own way and never to
+    // another status, so any other move in Jira's history is somebody else's. The history is the same for every copy of the repository.
+    private String left(String key, Place p, String target) {
+        String inProgress = cfg.str("jira.statuses.inProgress"), inReview = cfg.str("jira.statuses.inReview");
+        int now = step(p.status());
+        Change last = p.last();
+        String by = last.who().isBlank() || !last.to().equalsIgnoreCase(p.status()) ? "" : " by " + last.who();
+        String why;
+        String goOn = "To let the work go on, move " + key + " to " + inProgress + " in Jira.";
+        if (now < 0 && step(last.to()) >= 0 && !last.to().equalsIgnoreCase(p.status())) {
+            why = key + " is '" + p.status() + "' in Jira, a status that was called '" + last.to() + "' before.";
+            goOn = "If it was only renamed, a person sets jira.statuses." + STEPS.get(step(last.to())) + " in .agent/sdlc.yml.";
+        } else if (now < 0 && !List.of("indeterminate", "done").contains(p.category()) && !STOPPED.matcher(p.status()).find()) {
+            // To Do and the like: the start of the way, unless the work had begun and somebody took it back.
+            if (p.changes().stream().noneMatch(c -> step(c.from()) == 0 || step(c.from()) == 1)) return "";
+            why = key + " was moved back to '" + p.status() + "' in Jira" + by + ".";
+        } else if (now < 0) {
+            why = key + " is '" + p.status() + "' in Jira" + (by.isEmpty() ? "" : ", set" + by) + ".";
+        } else if (now == 0 && step(target) > 0 && step(last.from()) > 0 && last.to().equalsIgnoreCase(p.status())) {
+            why = key + " was moved back from '" + last.from() + "' to '" + p.status() + "' in Jira" + by + ".";
+            goOn = "When it is ready again, move " + key + " to " + inReview + " in Jira.";
+        } else if (now > step(target) || now == 2) {
+            why = key + " is '" + p.status() + "' in Jira.";
+            goOn = "The kit moves an issue only forward. A person moves it back in Jira.";
+        } else {
+            return "";
+        }
+        return why + " The kit did not set that and leaves it: it did not move " + key + " to " + target + ". " + goOn;
     }
 
     @Override

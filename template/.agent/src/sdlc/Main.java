@@ -274,7 +274,7 @@ public final class Main {
                 case "failures" -> Ci.failures(w.issues, opt);
                 default -> Ci.status(w.issues, opt);
             };
-            case "sync" -> w.sync.run(pos(a, 1), false);
+            case "sync" -> w.sync.run(pos(a, 1));
             case "retro", "mistakes" -> Mistakes.retro(w.issues, a.length > 1 && !a[1].startsWith("--") ? a[1] : Work.currentStory(), opt.containsKey("comment"));
             case "jira" -> jira(w.issues, c1, a, opt);
             case "catalog" -> switch (c1) {
@@ -321,7 +321,7 @@ public final class Main {
                 for (IssueTracker.Transition t : issues.transitions(need(a, 2, "KEY"))) System.out.println(t.id() + "  " + t.name() + "  ->  " + t.to());
             }
             case "transition" -> {
-                if (!issues.transition(need(a, 2, "KEY"), need(a, 3, "STATUS"), true)) throw new UsageException("no transition to '" + a[3] + "' from the current status (see: jira transitions " + a[2] + ")");
+                issues.transition(need(a, 2, "KEY"), need(a, 3, "STATUS"), true);
                 System.out.println(a[2] + " moved to " + a[3]);
             }
             case "link" -> {

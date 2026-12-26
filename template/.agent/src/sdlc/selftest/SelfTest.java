@@ -71,6 +71,7 @@ public final class SelfTest {
             if (!quick) OnePageTests.proof();
             if (!quick) OnePageTests.change();
             RoundTests.run();
+            JiraFlowTests.run();
             PageVersionTests.run();
             MultiRepoTests.run(tmp);
             if (!quick) TrustTests.run();

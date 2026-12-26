@@ -266,14 +266,18 @@ public final class Tasks {
         Work.save(story, state);
         Work.setCurrent(story, taskKey);
         Store.log("task", Store.map("action", "start", "story", story, "task", taskKey));
+        Sync.Result jira = new Sync.Result();
         for (String key : List.of(taskKey, story)) {
             if (!Ctx.cfg.keyPattern().matcher(key).matches()) continue;
             try {
-                if (w.issues.forward(key, Ctx.cfg.str("jira.statuses.inProgress"))) w.console.out(key + " -> " + Ctx.cfg.str("jira.statuses.inProgress"));
+                w.sync.move(state, key, Ctx.cfg.str("jira.statuses.inProgress"), jira);
             } catch (RuntimeException e) {
                 w.console.err("[sdlc] could not move " + key + " in Jira: " + e.getMessage());
             }
         }
+        Work.save(story, state);
+        jira.moved().forEach(w.console::out);
+        jira.notes().forEach(w.console::err);
         w.console.out("Task " + taskKey + " [" + t.get("id") + "] " + t.get("title") + " started on " + branch + ".");
         w.console.out("Agents may edit only:\n  " + String.join("\n  ", Work.strings(t.get("scope"))));
         w.console.out("Acceptance criteria:\n  - " + String.join("\n  - ", Work.strings(t.get("acceptance"))));

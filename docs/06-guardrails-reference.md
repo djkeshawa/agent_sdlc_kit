@@ -110,8 +110,9 @@ create, update, delete, transition, comment, merge, push, approve, publish, run,
 an MCP tool with no verb the guard knows needs your approval;
 a tool that is given a credentials file (`paths.secret`) by path or `file:` address is denied whatever its name,
 as a server may read files of this computer (a search or a text that only names one is free);
-writes go through the tool, which can only: comment (never an approval line), move issues to
-In Progress / In Review (Done only with `jira.agentMayClose`), create sub-tasks from the approved
+writes go through the tool, which can only: comment (never an approval line), move issues forward to
+In Progress / In Review (Done only with `jira.agentMayClose`) and never out of a status that a person
+chose ([docs/04](04-daily-workflow.md#what-jira-shows)), create sub-tasks from the approved
 LLD, add a remote link, and publish the test design and the team's LLD. Every write is logged
 in `.sdlc/logs/atlassian.jsonl`. The generated `.vscode/mcp.json` also starts the Data Center,
 GitHub Enterprise and SonarQube servers in read-only mode.
