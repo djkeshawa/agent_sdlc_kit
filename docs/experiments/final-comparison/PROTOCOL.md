@@ -231,10 +231,15 @@ The pilot may run with the old freeze while this is written. It uses only `plain
 
 The tasks and checks stay as they are. The stage `light` counts such runs as described below.
 
-**The kit gets lighter, and `tools` gets the ticket and nothing after it.** The owner decided today that the agent runs `/ticket-check` by itself only when the ticket has many rules or a mistake could do harm. So the runner does not send it any more.
+**The kit gets lighter, and `tools` gets the ticket and nothing after it.** The owner decided today that the agent runs `/ticket-check` by itself only when it pays. So the runner does not send it any more.
+The kit's short rules now name three cases: about eight or more rules or special cases, rules in other files, a mistake that cannot be taken back ([pull request 103](https://github.com/djkeshawa/agent_sdlc_kit/pull/103)).
+The wording was tried on other small tickets, never on the ten tasks here. In those trials no wording made more work right, and with the check a ticket took longer.
 What happens is up to the agent and the rules of the kit, as for everybody who uses the kit. This replaces point 2 of "Changes after the smoke stage". The state before a check is still kept and graded if the agent runs one.
 **This favours `tools` in time and money. It also takes a certain safety away:** a check that always comes finds faults that an agent does not expect, and now the agent may leave it out where it was needed. The report shows how often it ran.
 OpenSpec's archive step stays, because it belongs to the way OpenSpec works.
+
+**The small first runs are done again for three arms.** The prompts of Spec Kit and OpenSpec and the kit changed after the smoke stage, and no real model had seen them. So `speckit`, `openspec` and `tools` run the task `playlist` once more before `light`.
+These three runs count for nothing. They only show whether each command works. If one does not, `light` does not start, and the repair is noted here. All old folders of the smoke stage are kept beside the runs.
 
 ## The stage `light`
 
