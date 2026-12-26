@@ -152,7 +152,7 @@ final class HiddenCommandTests {
             judged("MCP", repo, Decision.Kind.ALLOW, "mcp__x__get_page", args);
         for (Map<String, Object> args : List.<Map<String, Object>>of(Map.of("path", "secrets"), Map.of("directory", "secrets"), Map.of("fileNames", List.of("prod.env")), Map.of("basePath", "fix/secrets"), Map.of("labels", List.of(env)), Map.of("topic", "../x/prod.env"),
                 Map.of("ref", env), Map.of("sha", "HEAD:" + env), Map.of("head", full), Map.of("ref", uri), Map.of("target", "config/prod.env"), Map.of("source", "secrets/db.txt"), Map.of("source", "secrets/token"), Map.of("key", "keys/id_rsa"),
-                Map.of("target", "~/.aws/credentials"), Map.of("target", "C:\\secrets\\x"), Map.of("name", ".env"), Map.of("url", "x://../" + env), Map.of("url", "localhost:1/../" + env), Map.of("target", env + "\0"), Map.of("target", " " + env + " "), Map.of("include", ".agent/*"), Map.of("target", "/proc/1/environ")))
+                Map.of("target", "~/.aws/credentials"), Map.of("target", "C:\\secrets\\x"), Map.of("name", ".env"), Map.of("url", "x://../" + env), Map.of("url", "localhost:1/../" + env), Map.of("target", env + "\0"), Map.of("target", " " + env + " "), Map.of("include", ".agent/*"), Map.of("path", ".agent/*"), Map.of("target", "/proc/1/environ")))
             judged("MCP", repo, Decision.Kind.DENY, "mcp__x__get_page", args);
         // the last word of an argument's name that tells of a file or a text says which of the two it is
         for (String key : List.of("searchPath", "search_path", "content_path", "textFile", "message_file", "contextPath", "context_file", "context", "contextpath", "text-file", "SearchPath", "patternFile", "filePattern")) {

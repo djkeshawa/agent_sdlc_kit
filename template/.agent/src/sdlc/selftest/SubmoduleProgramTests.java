@@ -86,7 +86,63 @@ final class SubmoduleProgramTests {
             git(lib, "config", "filter." + odd + ".required", "true");
             String seen = Submodules.quiet(repo, () -> Proc.run(repo, "git", "config", "--get", "filter." + odd + ".required").out().strip());
             check("submodule programs: a filter with an odd name is switched off as well: " + seen, seen.equals("false"));
+            putBack(repo);
+            looked(repo, lib, marks);
+            nested(base, repo, lib, marks);
         });
+    }
+
+    // Settings that git was given before the tool started (git -c a.b=c commit, whose hook runs the tool) hold during the read and after it.
+    private static void putBack(Path repo) {
+        String name = "GIT_CONFIG_PARAMETERS", outer = "'selftest.outer=kept'", before = Proc.ENV.get(name);
+        try {
+            Proc.ENV.put(name, outer);
+            String during = Submodules.quiet(repo, () -> Proc.run(repo, "git", "config", "--get", "selftest.outer").out().strip());
+            check("submodule programs: a setting git was given before still holds during the read: " + during, during.equals("kept"));
+            check("submodule programs: and is put back after it: " + Proc.ENV.get(name), outer.equals(Proc.ENV.get(name)));
+        } finally {
+            if (before == null) Proc.ENV.remove(name);
+            else Proc.ENV.put(name, before);
+        }
+    }
+
+    // Without ignore = all in .gitmodules git looks into the submodule, unless the guard's own questions tell it not to.
+    private static void looked(Path repo, Path lib, Path marks) throws IOException {
+        write(repo, ".gitmodules", "[submodule \"lib\"]\n\tpath = lib\n\turl = ./sub\n");
+        git(repo, "add", ".gitmodules");
+        TestRepo.commitStaged(repo, "a submodule that is not ignored");
+        write(lib, "f.txt", "other\n");
+        touch(lib);
+        check("submodule programs: with a changed file in it, the submodule is as committed for the guard's list", new GitCli(repo).committed("").contains("lib") && marked(marks).isEmpty());
+        check("submodule programs: and for its question whether a file changed", !new GitCli(repo).changedSinceHead("lib") && marked(marks).isEmpty());
+        write(lib, "f.txt", "a\n");
+    }
+
+    // A submodule inside the submodule, with a filter that only its own settings name.
+    private static void nested(Path base, Path repo, Path lib, Path marks) throws IOException {
+        Path source = base.resolve("deep"), deep = lib.resolve("deep");
+        write(source, "d.txt", "a\n");
+        write(source, ".gitattributes", "*.txt filter=deep\n");
+        git(source, "init", "-q", "-b", "main");
+        commit(source, "deep");
+        Files.createDirectories(repo.resolve(".git/modules/lib/modules"));
+        git(lib, "clone", "-q", "--separate-git-dir", repo.resolve(".git/modules/lib/modules/deep").toString(), source.toString(), deep.toString());
+        for (String key : List.of("core.fsmonitor", "filter.mark.clean", "filter.mark.required")) git(lib, "config", "--unset", key);
+        Files.delete(repo.resolve(".git/modules/lib/hooks/post-index-change"));
+        write(lib, ".gitmodules", "[submodule \"deep\"]\n\tpath = deep\n\turl = ./deep\n");
+        git(lib, "add", ".gitmodules", "deep");
+        TestRepo.commitStaged(lib, "a submodule of its own");
+        git(repo, "add", "lib");
+        TestRepo.commitStaged(repo, "the submodule with its own");
+        git(deep, "config", "filter.deep.clean", program(base, marks, "deep", "cat"));
+        Files.setLastModifiedTime(deep.resolve("d.txt"), FileTime.fromMillis(time += HOUR));
+        Files.deleteIfExists(marks);
+        Proc.run(repo, "git", "status", "--porcelain", "--ignore-submodules=none");
+        check("submodule programs: a plain git status runs what a submodule's submodule names: " + marked(marks), marked(marks).equals(List.of("deep")));
+        Files.setLastModifiedTime(deep.resolve("d.txt"), FileTime.fromMillis(time += HOUR));
+        Files.deleteIfExists(marks);
+        List<String> dirty = Git.dirtyFiles();
+        check("submodule programs: the list of uncommitted files does not: " + marked(marks) + ", " + dirty, marked(marks).isEmpty() && !dirty.contains("lib"));
     }
 
     private interface Read {
