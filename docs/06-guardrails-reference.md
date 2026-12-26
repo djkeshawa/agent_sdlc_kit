@@ -108,6 +108,8 @@ Agents **read** Jira, Confluence, GitHub and SonarQube through MCP. Any MCP tool
 create, update, delete, transition, comment, merge, push, approve, publish, run, dispatch, ... is denied
 (the action is the name's first verb, so `get_pull_request` is a read and `get_or_create_branch` a write);
 an MCP tool with no verb the guard knows needs your approval;
+a tool that is given a credentials file (`paths.secret`) by path or `file:` address is denied whatever its name,
+as a server may read files of this computer (a search or a text that only names one is free);
 writes go through the tool, which can only: comment (never an approval line), move issues to
 In Progress / In Review (Done only with `jira.agentMayClose`), create sub-tasks from the approved
 LLD, add a remote link, and publish the test design and the team's LLD. Every write is logged

@@ -1,10 +1,13 @@
 package sdlc.guard;
 
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import sdlc.util.Json;
 
@@ -42,6 +45,39 @@ public final class McpRules {
         if (actions.isEmpty()) return Decision.ask("`" + sdlc.util.SafeOut.oneLine(tool) + "` is an MCP action the guard does not recognise as a read. Approve only if it changes nothing.");
         if (actions.stream().anyMatch(WRITE_VERBS::contains)) return deny(tool);
         return Decision.allow();
+    }
+
+    // An MCP server may read files of this computer: a credentials file it is given is refused, as for the agent's own tools. The
+    // names of the arguments are the server's choice, so any value may be a path, but for those that hold a search or a text.
+    private static final Pattern PATH_KEY = Pattern.compile("path|file|uri|dir|folder");
+    private static final Pattern TEXT_KEY = Pattern.compile("^q$|query|jql|cql|search|pattern|regex|exclude|ignore|text|body|content|title|description|message|comment|prompt");
+
+    public Decision files(Map<String, Object> args) {
+        return files("", args);
+    }
+
+    private Decision files(String key, Object value) {
+        Decision d = Decision.allow();
+        if (value instanceof Map<?, ?> map) for (Map.Entry<?, ?> e : map.entrySet()) d = d.strictest(files(String.valueOf(e.getKey()).toLowerCase(Locale.ROOT), e.getValue()));
+        else if (value instanceof List<?> list) for (Object item : list) d = d.strictest(files(key, item));
+        else if (value instanceof String s) {
+            boolean path = PATH_KEY.matcher(key).find();
+            if (TEXT_KEY.matcher(key).find() || !path && s.chars().anyMatch(Character::isWhitespace)) return d;
+            String name = s;
+            if (s.regionMatches(true, 0, "file:", 0, 5)) name = decoded(s.substring(5).replaceFirst("^//(localhost(?=/))?", ""));
+            else if (s.contains("://")) return d; // a page of another system
+            d = g.files.checkRead(List.of(name));
+            if (!d.denied() && FileRules.isGlob(name) && g.files.isSecretWord(name)) d = Decision.deny("`" + sdlc.util.SafeOut.oneLine(name) + "` takes in a file that holds credentials or hidden test data. Agents never read it.");
+        }
+        return d;
+    }
+
+    private static String decoded(String uri) {
+        try {
+            return URLDecoder.decode(uri.replace("+", "%2B"), StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException e) { // a % that stands for itself
+            return uri;
+        }
     }
 
     private static Decision deny(String tool) {

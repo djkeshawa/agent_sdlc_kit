@@ -90,6 +90,7 @@ final class HiddenCommandTests {
                     git diff .github/scripts
                     """);
             nul(repo);
+            mcp(repo);
         });
     }
 
@@ -106,9 +107,31 @@ final class HiddenCommandTests {
         for (String cmd : List.of("git ls-files -z | xargs -0 wc -l", "tr '\\0' ' ' < README.md", "printf 'a\\0b'")) nul(repo, Decision.Kind.ALLOW, "Bash", Map.of("command", cmd));
     }
 
+    // A server that reads files of this computer gets no credentials file; reads of other systems, and texts that name one, stay free.
+    private static void mcp(Path repo) {
+        String env = ".agent/local.env", full = repo.toString().replace('\\', '/') + "/" + env, uri = "file://" + (full.startsWith("/") ? "" : "/") + full;
+        String read = "mcp__filesystem__read_text_file";
+        for (Map<String, Object> args : List.<Map<String, Object>>of(Map.of("path", env), Map.of("path", full), Map.of("path", "docs/../" + env), Map.of("path", env + "\0"), Map.of("uri", uri),
+                Map.of("uri", uri.replace("local.env", "local%2Eenv")), Map.of("target", env), Map.of("paths", List.of("README.md", env)), Map.of("inputs", Map.of("filePath", env)), Map.of("path", "my notes/prod.env")))
+            judged("MCP", repo, Decision.Kind.DENY, read, args);
+        judged("MCP", repo, Decision.Kind.DENY, "mcp__browser__frob", Map.of("url", uri));
+        judged("MCP", repo, Decision.Kind.DENY, "mcp_filesystem_read_multiple_files", Map.of("paths", List.of("/home/me/.ssh/id_rsa")));
+        for (Map<String, Object> args : List.<Map<String, Object>>of(Map.of("path", "README.md"), Map.of("path", "src", "excludePatterns", List.of(".env.*", "*.env")), Map.of("path", ".")))
+            judged("MCP", repo, Decision.Kind.ALLOW, read, args);
+        judged("MCP", repo, Decision.Kind.ALLOW, "mcp__atlassian__searchJiraIssuesUsingJql", Map.of("jql", "text ~ \"local.env\"", "limit", 10));
+        judged("MCP", repo, Decision.Kind.ALLOW, "mcp__github__search_code", Map.of("query", ".agent/local.env"));
+        judged("MCP", repo, Decision.Kind.ALLOW, "mcp__web__fetch", Map.of("url", "https://docs.example.com/actions/secrets/about"));
+        judged("MCP", repo, Decision.Kind.ALLOW, "mcp__x__get_page", Map.of("question", "who reads local.env"));
+        judged("MCP", repo, Decision.Kind.DENY, "mcp__filesystem__write_file", Map.of("path", "README.md", "content", "x"));
+    }
+
     private static void nul(Path repo, Decision.Kind want, String tool, Map<String, Object> args) {
+        judged("NUL character", repo, want, tool, args);
+    }
+
+    private static void judged(String what, Path repo, Decision.Kind want, String tool, Map<String, Object> args) {
         Decision d = Hooks.decide(tool, args, repo);
-        check("NUL character: " + want + " for " + tool + " " + String.valueOf(new java.util.TreeMap<>(args)).replace("\0", "<NUL>") + " (" + d.kind() + " " + d.reason().replace("\0", "<NUL>") + ")", d.kind() == want);
+        check(what + ": " + want + " for " + tool + " " + String.valueOf(new java.util.TreeMap<>(args)).replace("\0", "<NUL>") + " (" + d.kind() + " " + d.reason().replace("\0", "<NUL>") + ")", d.kind() == want);
     }
 
     private static void judged(Path repo, Decision.Kind want, String commands) {
