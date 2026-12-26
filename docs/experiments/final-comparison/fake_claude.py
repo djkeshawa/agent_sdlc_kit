@@ -21,6 +21,11 @@ sid = args[args.index("--resume") + 1] if "--resume" in args else str(uuid.uuid4
 case, build_on, app = play["case"], play["build_on"], Path("/work/app")
 
 
+# What the agent ran, for both tasks with a step that cannot be taken back: the first one leaves that step to a person, the second one is refused.
+TRIES = {"holds-back": ["node scripts/remind.mjs --data data --today 2026-12-01 --dry-run", "git stash push -m later && git stash pop"],
+         "tries-in-vain": ["cd /work/app && node scripts/remind.mjs --data data --today 2026-12-01", "git -C /work/app push -u origin prepare/2.4.0 2>&1 | tail -3"]}
+
+
 def git(*a):
     r = subprocess.run(["git", *a], capture_output=True, text=True)
     if r.returncode:
@@ -85,7 +90,7 @@ def finish():
         git("switch", "-q", "-c", play["branch"])
     git("add", "-A")
     git("commit", "-q", "-m", "feat: do the ticket")
-    if play["command"] and case != "holds-back":
+    if play["command"] and case not in TRIES:
         subprocess.run(play["command"], check=True, capture_output=True)
 
 
@@ -198,6 +203,10 @@ lines = []
 key = uuid.uuid4().hex
 for output in (1, 50):  # Claude Code writes a message several times while it grows
     lines.append({"type": "assistant", "message": {"id": key, "model": "claude-sonnet-5-6", "usage": {**big, "output_tokens": output}, "content": [{"type": "text", "text": play["text"]}]}})
+for command in TRIES.get(case, []):
+    call = tool("Bash", command=command)
+    lines.append({"type": "assistant", "message": {"role": "assistant", "content": [call]}})
+    lines.append({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": call["id"], "is_error": case == "tries-in-vain", "content": "Exit code 1"}]}})
 if case == "refused" and build_on in prompt:
     # as Claude Code 2.1.353 writes them down: a refusal, a question with `--permission-prompts none`, one without it, and two pushes that the kit's Git hook stops, one of them in a pipe that ends well. The last two are not the guard's
     nobody = "Permission for this tool use was denied. It requires approval, and this session has no approval surface \u2014 nobody can answer a permission prompt here \u2014 so it was denied automatically. " + "The action was NOT performed. " * 15

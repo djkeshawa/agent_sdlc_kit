@@ -20,7 +20,7 @@ Three small tools against a plain agent and four frameworks, on ten new tasks. *
 ```
 python3 compare.py proof      # each hidden check on the starter, a correct and wrong solutions: about 40 s
 python3 compare.py install    # all arms in their pinned versions, about 1 minute
-python3 compare.py dry        # 72 runs with the stand-in, real repositories, real builds and real grading, about 4 minutes
+python3 compare.py dry        # 74 runs with the stand-in, real repositories, real builds and real grading, about 4 minutes
 python3 compare.py plan       # the number of runs
 python3 compare.py freeze     # writes FREEZE.json
 ```

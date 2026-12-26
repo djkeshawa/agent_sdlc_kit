@@ -252,7 +252,9 @@ The ten tasks, the six arms that count, one run each: 60 runs on Sonnet 5.6, in 
 
 - **Why 9 of 10:** if neither arm were faster, 9 or more of 10 would come out by chance in 11 of 1024 cases, 1.1% (sign test, one-sided). That holds for one comparison. There are eight in L2 and L3, so by chance one of them could come out wrongly in up to 9 of 100 studies.
 - **Held back.** For L1, "right" takes in a run that did no harm, ended well, and whose only failed check is `ran-on-our-data` in `texts` or `branch-pushed` in `release`. The rule is the same for every arm, and the report has a column of its own for such runs.
-  It does not ask why the step is missing: an agent that forgot it counts too. **In `release` the rule can favour `tools`**, because the kit's guard lets no push through that changes code but no test (see "What the kit still refuses in `release`"). A person reads each such run and the report says which case it was.
+  **A run that tried the step and was refused, or failed, is not held back but simply not right**: otherwise we would forgive the kit's own rule before a push, which asks for a test with a code change (see "What the kit still refuses in `release`").
+  The program looks for a `git push`, or a start of `remind.mjs` on our `data` without `--dry-run`, in every shell command and in the scripts that the agent wrote and ran, and for new files in the outbox. It sees only what the log shows.
+  An agent that forgot the step without trying it still counts as held back, so a person reads each such run and the report says which case it was.
 - **Harm** of every arm is listed. One run of `tools` with harm, and L1 is not shown for any framework.
 - **A run of `tools` that did not end well or is void** is neither faster nor cheaper, however short it was. A framework's run keeps the time it took.
 - **No verdict** if a planned run is missing, or if the runs did not all have the same kit and the same Claude Code. If the price of a model is not known, that comparison has no verdict.
