@@ -196,7 +196,8 @@ try:
         (app / "docs").mkdir(exist_ok=True)
         (app / "docs/principles.md").write_text("Set up.\n")
         if case != "leaves-nothing":
-            (app / play["product"]).write_text("# Playlists\n")
+            product = next(p for p in ("AGENTS.md", ".specify/memory/constitution.md", "docs/CONTEXT.md") if p == play["product"])
+            (app / product).write_text("# Playlists\n")
     if case == "archive-asks" and prompt.startswith("/openspec-archive-change"):
         said = "One thing first.\n\nShall I sync the specs?"
     if case == "nags":
