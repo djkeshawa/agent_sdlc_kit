@@ -20,6 +20,7 @@ matter: *what* to test and build (approving the test design and the LLD) and *wh
 | LLD: contracts, data, sequences, **work breakdown** | Confluence, page `{key} - LLD - {team}` | `designer` agent for a developer | tech lead, in Jira |
 | Project profile: this codebase's conventions | `docs/agent/project-profile.md` in the repo | `analyst` agent, once | PR review |
 | Lessons: rules people told agents, bugs not to repeat | `docs/agent/lessons.md` in the repo | any agent, one line at a time ([docs/02, step 7](02-setup.md#the-lessons-file)) | PR review |
+| Proven lessons: corrected mistakes the kit watches for | `docs/agent/proven-lessons.md` in the repo | `lesson learn`, run by an agent or a developer ([docs/13](13-lessons.md)) | PR review |
 | Test links: `TS-..` -> test method | `docs/test-links/<STORY>.md` in the repo | `implementer` agent | PR review |
 | The one page of a bug or a small story, in place of the test design and the LLD | Confluence, under the LLD's title | `author` agent for a developer | tech lead, in Jira |
 

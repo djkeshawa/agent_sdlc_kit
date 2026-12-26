@@ -1,0 +1,350 @@
+package sdlc.selftest;
+
+import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.commit;
+import static sdlc.selftest.TestRepo.git;
+import static sdlc.selftest.TestRepo.write;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+import sdlc.Main;
+import sdlc.check.Check;
+import sdlc.core.Ctx;
+import sdlc.core.Trusted;
+import sdlc.util.Json;
+
+// sdlc lesson: a check is kept only when the fix proves it, and the kit speaks only when a change repeats the mistake.
+final class LessonTests {
+    private LessonTests() {}
+
+    private static final String FILE = "docs/agent/proven-lessons.md";
+    private static final String RATES = "src/main/java/shop/Rates.java", TAX = "src/main/java/shop/Tax.java", BONUS = "src/main/java/shop/Bonus.java";
+    private static final String SAY = "Make a rate from text, never from a double.";
+
+    private static int code;
+    private static String out = "";
+
+    static void run() throws IOException {
+        TestRepo.run(repos -> {
+            Path repo = shop(repos.temp("sdlc-lessons"));
+            proves(repo);
+            reads(repo);
+            holes(repo);
+            without(repo);
+            refuses(repo);
+            keeps(repo);
+            speaks(repo);
+            loses(repo);
+            drafts(shop(repos.temp("sdlc-lesson-drafts")));
+            byTest(repos.temp("sdlc-lesson-test"));
+        });
+    }
+
+    private static String rates(String rate) {
+        return "package shop;\n\nclass Rates {\n    BigDecimal discount(BigDecimal total) {\n        BigDecimal rate = " + rate + ";\n        return total.multiply(rate);\n    }\n}\n";
+    }
+
+    // A shop whose last commit mends one of two rates that are made from a double.
+    private static Path shop(Path repo) throws IOException {
+        git(repo, "init", "-q", "-b", "main");
+        write(repo, ".agent/sdlc.yml", "stack: java-maven\n");
+        write(repo, ".gitignore", ".sdlc/\n");
+        write(repo, RATES, rates("new BigDecimal(0.15)"));
+        write(repo, TAX, "package shop;\n\nclass Tax {\n    // new BigDecimal(0.1) in a comment\n    BigDecimal of(BigDecimal total) {\n        return total.multiply(new BigDecimal(\n                0.08)); // tax\n    }\n}\n");
+        commit(repo, "Discount and tax");
+        write(repo, RATES, rates("new BigDecimal(\"0.15\")"));
+        commit(repo, "Fix the discount");
+        return repo;
+    }
+
+    private static void sdlc(Path repo, String stdin, String... args) {
+        TestOutput ran = TestOutput.merged(() -> Main.run(args, stdin, repo));
+        code = ran.code();
+        out = ran.out().replace("\r\n", "\n");
+    }
+
+    private static void learn(Path repo, String... args) {
+        String[] all = new String[args.length + 2];
+        all[0] = "lesson";
+        all[1] = "learn";
+        System.arraycopy(args, 0, all, 2, args.length);
+        sdlc(repo, "", all);
+    }
+
+    private static boolean finds(Path repo, String find) {
+        learn(repo, "HEAD", "--find", find);
+        return code == 0 && out.startsWith("Proven: ");
+    }
+
+    private static void proves(Path repo) {
+        learn(repo, "HEAD", "--find", "new BigDecimal($NUMBER)");
+        check("lesson: a check that finds the mistake before the fix and not after it is proven, with the lines of the fix that show it",
+                code == 0 && out.contains("Proven: the check finds the mistake before ") && out.contains("  -BigDecimal rate = new BigDecimal(0.15);\n  +BigDecimal rate = new BigDecimal(\"0.15\");\n"));
+        check("lesson: the same mistake still in the code is named, whatever its layout, and a comment is not", out.contains("1 place like it") && out.contains(TAX + ":6  new BigDecimal( 0.08)"));
+        check("lesson: without --say nothing is saved, and the command says how to keep it", out.contains("Not saved yet.") && out.contains("--say") && !Files.exists(repo.resolve(FILE)));
+        learn(repo, "HEAD", "--find", "new BigDecimal($X)");
+        check("lesson: a check that also finds the corrected code is not proven, and names the place", code == 1 && out.startsWith("Not proven") && out.contains(RATES + ":5  new BigDecimal(\"0.15\")"));
+        learn(repo, "HEAD", "--find", "total.multiply(rate)");
+        check("lesson: a check that finds the same before and after the fix is not proven", code == 1 && out.contains("finds the same places before and after") && out.contains(RATES + ":6  total.multiply(rate)"));
+        learn(repo, "HEAD", "--find", "BigDecimal.valueOf($NUMBER)");
+        check("lesson: a check that finds nothing before the fix is not proven", code == 1 && out.contains("finds nothing in the code before the fix"));
+        learn(repo, "HEAD", "--find", "new BigDecimal($NUMBER)", "--files", "*.java");
+        check("lesson: a glob without a folder is for every folder", code == 0 && out.contains("It watches **/*.java."));
+        learn(repo, "HEAD", "--find", "new BigDecimal($NUMBER)", "--files", "docs/**");
+        check("lesson: a check for files that the fix does not change is not proven", code == 1 && out.contains("changes no file of docs/**"));
+    }
+
+    private static void reads(Path repo) throws IOException {
+        write(repo, BONUS, "package shop;\n\nclass Bonus {\n    java.math.BigDecimal of() { return new java.math.BigDecimal(0.02); }\n    String s = \"new BigDecimal(0.3)\";\n    boolean same(Object x) { return x == null; }\n}\n");
+        learn(repo, "HEAD", "--find", "new BigDecimal($NUMBER)");
+        check("lesson: a type with its package in front is the same type, and code inside a string is no code", out.contains("2 places like it") && out.contains(BONUS + ":4  new java.math.BigDecimal(0.02)") && !out.contains(BONUS + ":5"));
+        Files.delete(repo.resolve(BONUS));
+        write(repo, "app/list.ts", "const ITEM = /^,+|,+$/g;\nconst url = 'https://x'; // a ,+$/ in a comment\n");
+        write(repo, "app/application.yml", "spring:\n  kafka:\n    consumer:\n      auto-offset-reset: latest # was earliest\n      group-id: shop\n");
+        commit(repo, "List and Kafka");
+        write(repo, "app/list.ts", "const ITEM = withoutCommas;\nconst url = \"https://x\"; // a ,+$/ in a comment\n");
+        write(repo, "app/application.yml", "spring:\n  kafka:\n    consumer:\n      auto-offset-reset: earliest\n      group-id: shop\n");
+        commit(repo, "Fix the list and the offset");
+        check("lesson: a regular expression of TypeScript is one text with a hole", finds(repo, "/...,+$/g"));
+        check("lesson: a setting of a YAML file is found, and its comment is not", finds(repo, "auto-offset-reset: latest"));
+        check("lesson: a hole does not run over the end of a line where lines end statements", !finds(repo, "auto-offset-reset: ... group-id") && out.contains("finds nothing"));
+        check("lesson: the quotes of a text do not matter", !finds(repo, "url = \"https://x\"") && out.contains("same places before and after"));
+    }
+
+    private static void holes(Path repo) throws IOException {
+        write(repo, BONUS, "class Bonus {\n    void a() {\n        try { pay(); } catch (IOException | RuntimeException e) { }\n        log.info(\"card \" + card.number(), card);\n        sum = sum.plus(one);\n        clear(\"TMP_ROOT\");\n        send(a, b); flush();\n    }\n}\n");
+        commit(repo, "Bonus");
+        write(repo, BONUS, "class Bonus {\n    void a() {\n        try { pay(); } catch (IOException | RuntimeException e) { throw e; }\n        log.info(\"card\");\n        sum.inc();\n        clearAll();\n        send(b); flush();\n    }\n}\n");
+        commit(repo, "Fix the bonus");
+        check("lesson: a hole stands for one expression, and empty brackets for nothing", finds(repo, "catch ($T $E) { }"));
+        check("lesson: ... stands for any arguments", finds(repo, "log.info(..., card)"));
+        check("lesson: ... beside a comma also stands for no argument at all", finds(repo, "log.info(..., $STRING + $X, ..., card, ...)") && !finds(repo, "log.info(..., $NUMBER, ...)"));
+        check("lesson: the same name twice is the same code twice", finds(repo, "$A = $A.plus($B)") && !finds(repo, "$A = $B.plus($B)"));
+        check("lesson: ... inside a text stands for any text", finds(repo, "clear(\"TMP_...\")") && !finds(repo, "clear(\"LOG_...\")"));
+        check("lesson: ... does not run over a semicolon outside brackets", !finds(repo, "send(a, ... flush()"));
+        check("lesson: ... inside { } stands for whole statements", !finds(repo, "class Bonus { ... }") && out.contains("also finds what the fix itself wrote"));
+        for (String body : List.of("ack.done(); log(o); store.save(o);", "ack.done(); if (o.ok()) { log(o); store.save(o); }", "ack.done(); run(() -> { store.save(o); });")) {
+            write(repo, BONUS, "class Bonus {\n    void a(Order o) { " + body + " }\n}\n");
+            commit(repo, "Listen");
+            write(repo, BONUS, "class Bonus {\n    void a(Order o) { store.save(o); ack.done(); }\n    void b(Order o) { store.save(o); }\n}\n");
+            commit(repo, "Fix the listener");
+            check("lesson: ... after a statement runs over the next ones and into their blocks, and not out of its own block: " + body, finds(repo, "$ACK.done(); ... $STORE.save($X);"));
+        }
+        write(repo, "app/listen.ts", "export function on(o) {\n  ack.done();\n  log(o);\n  store.save(o);\n}\n");
+        commit(repo, "Listen in TypeScript");
+        write(repo, "app/listen.ts", "export function on(o) {\n  store.save(o);\n  ack.done();\n}\n");
+        commit(repo, "Fix the listener in TypeScript");
+        check("lesson: the same where lines end statements", finds(repo, "$ACK.done(); ... $STORE.save($X);"));
+        long start = System.nanoTime();
+        finds(repo, "f(" + "$A, ... , ".repeat(12) + "none, Bonus)");
+        write(repo, "src/main/java/shop/Long.java", "class Long { Object o = f(" + "a(b, c), ".repeat(3000) + "none); int Bonus; }\n");
+        finds(repo, "f(" + "..., ".repeat(12) + "Bonus)");
+        Files.delete(repo.resolve("src/main/java/shop/Long.java"));
+        check("lesson: a check with many holes ends in seconds on a long line", System.nanoTime() - start < 20_000_000_000L);
+    }
+
+    private static void without(Path repo) throws IOException {
+        write(repo, "src/main/java/shop/Orders.java", "class Orders {\n    @KafkaListener(topics = \"orders\")\n    void on(Order o) { }\n}\n");
+        write(repo, "app/e2e/a.spec.ts", "import { open } from './app';\n\ntest('a', async () => {\n  open();\n  expect(await new Screenshot(page).bytes()).toEqual([]);\n});\n");
+        commit(repo, "Orders");
+        write(repo, "src/main/java/shop/Orders.java", "class Orders {\n    @KafkaListener(topics = \"orders\", errorHandler = \"dead\")\n    void on(Order o) { }\n}\n");
+        write(repo, "app/e2e/a.spec.ts", "import { open } from './app';\n\ntest('a', async () => {\n  open();\n  await fontsReady(page);\n  expect(await new Screenshot(page).bytes()).toEqual([]);\n});\n");
+        commit(repo, "Fix the listener and the test");
+        learn(repo, "HEAD", "--find", "@KafkaListener(...)", "--without", "errorHandler");
+        check("lesson: --without is looked for in the code found where that has a ...", code == 0 && out.contains("  -@KafkaListener(topics = \"orders\")\n  +@KafkaListener(topics = \"orders\", errorHandler = \"dead\")\n"));
+        check("lesson: a check that only ever found the place of its fix is asked whether it is too narrow", out.contains("So far it has found only this one place."));
+        learn(repo, "HEAD", "--find", "Screenshot", "--without", "fontsReady");
+        check("lesson: --without is looked for in the whole file where the code found has no ..., and the kept lines show both", code == 0 && out.contains("+await fontsReady(page);") && out.contains("Screenshot"));
+        learn(repo, "HEAD", "--find", "@KafkaListener(...)", "--without", "groupId");
+        check("lesson: a --without that the fix does not add proves nothing, and the answer says where it is looked for", code == 1 && out.startsWith("Not proven") && out.contains("else anywhere in the file"));
+        write(repo, "src/main/java/shop/Probe.java", "class Probe {\n    boolean alive(int pid) { return kill(pid, 0); }\n}\n");
+        commit(repo, "Probe");
+        write(repo, "src/main/java/shop/Probe.java", "class Probe {\n    boolean alive(int pid) { return Process.alive(pid); }\n}\n");
+        write(repo, "src/main/java/shop/Process.java", "class Process {\n    static boolean alive(int pid) { return windows() ? open(pid) : kill(pid, 0); }\n}\n");
+        commit(repo, "Fix the probe");
+        learn(repo, "HEAD", "--find", "kill($X, 0)");
+        check("lesson: where the fix moved the code into one file that does it right, the answer names --except", code == 1 && out.contains("add: --except src/main/java/shop/Process.java"));
+        learn(repo, "HEAD", "--find", "kill($X, 0)", "--except", "src/main/java/shop/Process.java");
+        check("lesson: --except leaves that file out, and the rest is proven", code == 0 && out.contains("Probe.java:2  kill(pid, 0)") && out.contains(", except src/main/java/shop/Process.java."));
+        git(repo, "reset", "-q", "--hard", "HEAD~2");
+        String fix = sdlc.core.Git.commitId("HEAD").substring(0, 12);
+        write(repo, "app/e2e/a.spec.ts", "import { open } from './app';\n\ntest('a', async () => {\n  open();\n  expect(await new Screenshot(page).bytes()).toEqual([]);\n});\n");
+        commit(repo, "Do not wait");
+        learn(repo, fix, "--find", "Screenshot", "--without", "fontsReady");
+        check("lesson: a commit that only takes away the code of --without wrote no mistake, and the code today still shows it", code == 0 && out.contains("1 place like it") && out.contains("never again after it"));
+        write(repo, "docs/ci.md", "It's (not closed\n");
+        write(repo, "src/main/java/shop/Orders.java", "class Orders {\n    boolean open(String s) { return s.startsWith(\"${{\"); }\n}\n");
+        commit(repo, "Expressions");
+        write(repo, "docs/ci.md", "Closed\n");
+        write(repo, "src/main/java/shop/Orders.java", "class Orders {\n    boolean open(String s) { return s.contains(\"${{\"); }\n}\n");
+        commit(repo, "Fix the expressions");
+        check("lesson: a bracket inside a text is no bracket", finds(repo, "$X.startsWith(\"${{\")"));
+        learn(repo, "HEAD", "--find", "$X.endsWith(\"${{\")");
+        check("lesson: brackets are judged in the language of the check, not in the prose that the fix also changed", code == 1 && out.contains("finds nothing in the code before the fix"));
+    }
+
+    private static void refuses(Path repo) {
+        for (String[] bad : new String[][] {{"$X.$Y($Z)", "names no word"}, {"foo(bar", "brackets"}, {"foo(bar]", "brackets"}, {"foo(...) ...", "says nothing"}, {"x".repeat(301), "at most 300"}}) {
+            learn(repo, "HEAD", "--find", bad[0], "--files", "**/*.java");
+            check("lesson: the check " + bad[0].substring(0, Math.min(12, bad[0].length())) + " is refused, and says why", code == 3 && out.contains(bad[1]) && out.lines().count() == 1);
+        }
+        learn(repo, "HEAD", "--find", "a()", "--test", "src/test/java/ATest.java");
+        check("lesson: --find and --test together are refused", code == 3 && out.contains("one proof"));
+        learn(repo, "HEAD", "--without", "a()");
+        check("lesson: --without alone is refused", code == 3 && out.contains("goes with --find"));
+        learn(repo, "HEAD", "--find");
+        check("lesson: --find with no value is refused", code == 3 && out.contains("--find needs a value"));
+        learn(repo, "nope");
+        check("lesson: what is no commit is refused", code == 3 && out.contains("nope is not a commit"));
+        sdlc(repo, "", "lesson", "lern");
+        check("lesson: an unknown word prints one line of usage", code == 3 && out.startsWith("usage: ") && out.lines().count() == 1);
+    }
+
+    private static void keeps(Path repo) throws IOException {
+        sdlc(repo, "", "lesson", "list");
+        check("lesson: a list with no lesson says how to learn one", code == 0 && out.contains("No proven lesson yet"));
+        git(repo, "switch", "-q", "-c", "chore/lesson");
+        String fix = sdlc.core.Git.commitId("main~17").substring(0, 12);
+        learn(repo, fix, "--find", "new BigDecimal($NUMBER)", "--say", SAY);
+        String text = Files.readString(repo.resolve(FILE)).replace("\r\n", "\n");
+        check("lesson: a kept lesson holds its sentence, files, check, commit and the lines that prove it", code == 0 && text.startsWith("# Proven lessons\n") && text.endsWith("\n## " + SAY + "\n- files: `**/src/main/**/*.java`\n- find: `new BigDecimal($NUMBER)`\n- fix: `"
+                + fix + "`\n```diff\n-BigDecimal rate = new BigDecimal(0.15);\n+BigDecimal rate = new BigDecimal(\"0.15\");\n```\n"));
+        learn(repo, fix, "--find", "new BigDecimal($NUMBER)", "--say", SAY);
+        check("lesson: the same sentence is not kept twice", code == 3 && out.contains("already") && Files.readString(repo.resolve(FILE)).replace("\r\n", "\n").equals(text));
+        write(repo, "app/token.yml", "token: ghp_" + "a1B2".repeat(9) + "\nretries: 0\n");
+        commit(repo, "Token");
+        write(repo, "app/token.yml", "retries: 0\n");
+        commit(repo, "Fix the token");
+        learn(repo, "HEAD", "--find", "token: $X", "--say", "Never commit a token.");
+        check("lesson: lines that hold a secret are not kept", code == 1 && out.contains("Not saved: the lines of this fix look like they hold a password") && Files.readString(repo.resolve(FILE)).replace("\r\n", "\n").equals(text));
+        StringBuilder many = new StringBuilder("class Many {\n");
+        for (int i = 0; i < 25; i++) many.append("    Object f").append(i).append(" = old(").append(i).append(");\n");
+        write(repo, "src/main/java/shop/Many.java", many + "}\n");
+        commit(repo, "Many");
+        write(repo, "src/main/java/shop/Many.java", many.toString().replace("old(3)", "fresh(3)") + "}\n");
+        learn(repo, "--find", "old($NUMBER)", "--say", "Use fresh.");
+        check("lesson: a check that finds very many places is not kept unasked", code == 1 && out.contains("24 places like it") && out.contains("--many"));
+        learn(repo, "--find", "old($NUMBER)", "--say", "Use fresh.", "--many");
+        check("lesson: open edits are a fix too, and --many keeps the check", code == 0 && out.contains("before your open edits") && Files.readString(repo.resolve(FILE)).contains("## Use fresh.\n"));
+        Files.writeString(repo.resolve(FILE), text);
+        commit(repo, "Lesson");
+    }
+
+    private static String edit(Path repo, String session, String tool, String path) {
+        sdlc(repo, "{\"session_id\":\"" + session + "\",\"tool_name\":\"" + tool + "\",\"tool_input\":{\"file_path\":" + Json.quote(repo.resolve(path).toString()) + "}}", "hook", "post-tool-use", "--for", "claude");
+        return out;
+    }
+
+    private static void speaks(Path repo) throws IOException {
+        String told = "This edit repeats a mistake that this team already corrected.";
+        write(repo, TAX, Files.readString(repo.resolve(TAX)).replace("// tax", "// the tax"));
+        check("lesson: an edit of a file that held the mistake before says nothing of it", !edit(repo, "s1", "Edit", TAX).contains(told));
+        write(repo, BONUS, "package shop;\n\nclass Bonus {\n    BigDecimal of() {\n        return new BigDecimal(0.02);\n    }\n}\n");
+        check("lesson: a tool that only reads says nothing", !edit(repo, "s1", "Read", BONUS).contains(told));
+        String note = edit(repo, "s1", "Write", BONUS);
+        check("lesson: an edit that repeats the mistake in another file gets the place, the sentence and how it was corrected", code == 0 && note.contains(told) && note.contains(BONUS + ":5  return new BigDecimal(0.02);")
+                && note.contains(SAY) && note.contains("+BigDecimal rate = new BigDecimal(\\\"0.15\\\");"));
+        check("lesson: the same place is said once in a session", !edit(repo, "s1", "Edit", BONUS).contains(told));
+        check("lesson: another session hears it", edit(repo, "s2", "Edit", BONUS).contains(told));
+        sdlc(repo, "", "check", "--no-run", "--base", "HEAD");
+        check("lesson: sdlc check fails a change that repeats the mistake, and names only the new place", code == 1 && out.contains("PROBLEM  repeats a corrected mistake: " + BONUS + ":5") && !out.contains(TAX));
+        git(repo, "add", "-A");
+        sdlc(repo, "", "git-hook", "pre-commit");
+        check("lesson: the commit hook names the repeat as a warning", out.contains("WARNING Repeats a corrected mistake: " + BONUS + ":5"));
+        write(repo, BONUS, "package shop;\n\nclass Bonus { }\n");
+        sdlc(repo, "", "check", "--no-run", "--base", "HEAD");
+        check("lesson: sdlc check says that nothing is repeated", code == 0 && out.contains("1 lesson watched, none repeated"));
+        git(repo, "reset", "-q", "--hard");
+        git(repo, "clean", "-fdq");
+        git(repo, "mv", TAX, "src/main/java/shop/Vat.java");
+        sdlc(repo, "", "check", "--no-run", "--base", "HEAD");
+        check("lesson: a file that only moved repeats nothing", code == 0 && out.contains("none repeated"));
+        git(repo, "reset", "-q", "--hard");
+        write(repo, "docs/agent/lessons.md", "- Tax.java: no doubles\n");
+        String plain = edit(repo, "s3", "Edit", "docs/agent/lessons.md");
+        check("lesson: an agent that writes a plain lesson hears once how to prove it", plain.contains("let the kit watch for it") && plain.contains("lesson learn <commit of the fix>") && !edit(repo, "s3", "Edit", "docs/agent/lessons.md").contains("watch for it"));
+        Files.delete(repo.resolve("docs/agent/lessons.md"));
+        write(repo, "outside.txt", "x\n");
+        sdlc(repo, "{\"session_id\":\"s3\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/nowhere/Bonus.java\"}}", "hook", "post-tool-use", "--for", "claude");
+        check("lesson: an edit outside the project is no error", code == 0 && !out.contains("hook error"));
+        Files.delete(repo.resolve("outside.txt"));
+    }
+
+    private static void loses(Path repo) throws IOException {
+        String text = Files.readString(repo.resolve(FILE));
+        sdlc(repo, "", "lesson", "list");
+        check("lesson: the list names each lesson with its proof and where the mistake still is", code == 0 && out.startsWith(SAY + "\n  proven by its check: new BigDecimal($NUMBER)\n") && out.contains(TAX + ":6"));
+        write(repo, BONUS, "class Bonus {\n    Object o = new BigDecimal(0.02);\n}\n");
+        write(repo, FILE, text.replace("find: `new BigDecimal($NUMBER)`", "find: `new BigDecimal($X)`"));
+        check("lesson: a check edited so that its own lines no longer prove it says nothing", !edit(repo, "s4", "Write", BONUS).contains("repeats a mistake"));
+        sdlc(repo, "", "lesson", "list");
+        check("lesson: the list says that it lost its proof, and exits 1", code == 1 && out.contains("LOST: its check no longer finds the mistake in its own lines, or finds it in the corrected ones"));
+        write(repo, FILE, text.replace("`**/src/main/**/*.java`", "`**/src/main/**/*.java`, `**/*.md`").replace("BigDecimal rate = new", "rate = new"));
+        sdlc(repo, "", "lesson", "list");
+        check("lesson: the file of the lessons shows the mistakes and repeats none", out.contains("proven by its check") && !out.contains(FILE + ":"));
+        write(repo, FILE, text.replace("- find:", "- finds:"));
+        sdlc(repo, "", "check", "--no-run", "--base", "HEAD");
+        check("lesson: a section that cannot be read is named, and does not stop the check", out.contains("not used: \"" + SAY + "\"") && out.contains("`finds` is no part of a lesson"));
+        write(repo, FILE, text.substring(0, text.indexOf("## ")));
+        sdlc(repo, "", "check", "--no-run", "--base", "HEAD");
+        check("lesson: a change that takes a lesson away says so", code == 0 && out.contains("this change removes or edits the lesson \"" + SAY + "\""));
+        git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+        Trusted.env = name -> name.equals("SDLC_BASE_BRANCH") ? "main" : null;
+        sdlc(repo, "", "check", "--no-run");
+        check("lesson: in CI the lessons are those of the base branch, so a change cannot take away the one it breaks", code == 1 && out.contains("PROBLEM  repeats a corrected mistake: " + BONUS + ":2"));
+        Trusted.env = name -> null;
+        git(repo, "reset", "-q", "--hard");
+        git(repo, "clean", "-fdq");
+        Files.delete(repo.resolve(FILE));
+        commit(repo, "No lessons");
+        write(repo, BONUS, "class Bonus {\n    Object o = new BigDecimal(0.02);\n}\n");
+        sdlc(repo, "", "check", "--no-run", "--base", "HEAD");
+        check("lesson: a project without proven lessons sees no word of them", code == 0 && !out.contains("Lessons of this team") && !edit(repo, "s5", "Write", BONUS).contains("mistake"));
+    }
+
+    private static void drafts(Path repo) throws IOException {
+        learn(repo);
+        check("lesson: without a check, one is read off the last commit where nothing is open, with what varies cut out", code == 0 && out.contains("  --find 'new BigDecimal($NUMBER)'\n      1 place like it in the code today: " + TAX + ":6")
+                && !Files.exists(repo.resolve(FILE)));
+        write(repo, TAX, "class Tax {\n    int rate(int a, int b) { return a; }\n    int x = rate(1, 2);\n}\n");
+        commit(repo, "Tax");
+        write(repo, TAX, "class Tax {\n    int rate(int a) { return a; }\n    int x = rate(1);\n}\n");
+        learn(repo);
+        check("lesson: a call that changed because the fix changed the method gives no check", code == 1 && out.contains("No check could be read off this fix (your open edits)") && out.contains("--find '<code>'") && out.contains("$X for one expression"));
+    }
+
+    private static void byTest(Path repo) throws IOException {
+        git(repo, "init", "-q", "-b", "main");
+        write(repo, ".agent/sdlc.yml", "stack: java-maven\npaths:\n  main: [\"prod.txt\"]\n  test: [\"checks/**\"]\n");
+        write(repo, ".gitignore", ".sdlc/\n");
+        write(repo, "prod.txt", "ok\n");
+        commit(repo, "Shop");
+        write(repo, "prod.txt", "ok ZERO\n");
+        write(repo, "checks/refund.t", "zero: needs ZERO\n");
+        write(repo, "checks/other.t", "always: pass\n");
+        commit(repo, "Fix the refund of zero");
+        Check.proofRunners("stand-in");
+        try {
+            learn(repo, "HEAD", "--test", "checks/other.t", "--say", "x");
+            check("lesson: a test that passes before the fix too proves nothing", code == 1 && out.contains("Not proven, so nothing was saved: always: it passes before the fix too"));
+            learn(repo, "HEAD", "--test", "checks/none.t");
+            check("lesson: a test that is no part of the fix is refused", code == 3 && out.contains("is not among the files of the fix"));
+            learn(repo, "HEAD", "--test", "checks/refund.t", "--say", "A refund of zero is allowed.");
+            check("lesson: a test that fails before the fix and passes after it proves a lesson on the code the fix changed", code == 0 && out.contains("Proven: 1 test of it fails before the fix and passes after it: zero")
+                    && Files.readString(repo.resolve(FILE)).contains("## A refund of zero is allowed.\n- files: `prod.txt`\n- test: `checks/refund.t`\n- fix: `"));
+        } finally {
+            Check.proofRunners("");
+        }
+        commit(repo, "Lesson");
+        write(repo, "prod.txt", "ok ZERO more\n");
+        check("lesson: an edit of that code gets the sentence and the test to run, once", edit(repo, "s1", "Edit", "prod.txt").contains("Lesson: A refund of zero is allowed.\\nThe test checks/refund.t fails when it comes back.")
+                && !edit(repo, "s1", "Edit", "prod.txt").contains("refund"));
+        Files.delete(repo.resolve("checks/refund.t"));
+        sdlc(repo, "", "lesson", "list");
+        check("lesson: the list says when the test of a lesson is gone, and exits 1", code == 1 && out.contains("LOST: its test checks/refund.t is gone"));
+    }
+}

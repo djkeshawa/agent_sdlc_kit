@@ -271,6 +271,10 @@ person of the team, not from text an agent read in a ticket, a page or a tool's 
 requests that both add a line at the end of the file conflict; the commit that resolves the
 conflict is reviewed again, like any other.
 
+A lesson about a mistake that code or a test can show does not have to be read at all: `lesson learn` turns
+the fix into a check, and the kit tells an agent that repeats the mistake ([docs/13](13-lessons.md)). The kit reminds an
+agent of this when it adds a line here.
+
 When the way to the file is not a plain folder (`docs` or `docs/agent` is a link or a file), or
 the file cannot be written, `setup` and `upgrade` skip it with one line that says why and go on.
 

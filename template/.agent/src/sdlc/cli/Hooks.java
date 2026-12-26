@@ -176,6 +176,7 @@ public final class Hooks {
             } catch (java.io.IOException ignored) {
             }
         }
+        if (!isReadTool(tool)) notes.addAll(sdlc.lesson.Reminder.afterEdit(paths.stream().map(files::relative).distinct().toList(), input.getOrDefault("session_id", input.get("sessionId"))));
         String time = sdlc.workflow.TimeBudget.hookNote(Instant.now());
         if (!time.isEmpty()) notes.add(time);
         if (notes.isEmpty()) return 0;

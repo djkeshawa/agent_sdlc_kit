@@ -80,6 +80,7 @@ public final class GitHooks {
         for (String b : stagedLockProblems(staged, index == null ? staged("D") : index.deleted())) {
             errors.add("Locked acceptance test " + SafeOut.oneLine(b) + ". The code must pass it as QE locked it; if the test is wrong, QE changes it and runs tests lock again.");
         }
+        warnings.addAll(sdlc.lesson.Reminder.atCommit(staged));
         if (Checks.testsMissing(staged)) warnings.add("Main code changed without a test change in this commit.");
         String quick = Ctx.WINDOWS ? Ctx.cfg.str("build.preCommitWindows", Ctx.cfg.str("build.preCommit")) : Ctx.cfg.str("build.preCommit");
         if (errors.isEmpty() && !quick.isBlank()) {
