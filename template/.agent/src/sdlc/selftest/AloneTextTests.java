@@ -326,7 +326,7 @@ final class AloneTextTests {
             }
             for (String rule : List.of("Read `docs/agent/lessons.md` before coding, and `docs/agent/project-profile.md` if there is one.", "When a person tells you a rule of the team, add it to `docs/agent/lessons.md` and commit it at once",
                     "When you fix a bug in merged code, add one line there too", "`/ticket-check` lets a fresh agent compare the committed change with its ticket.", "\"only report\" is for a person to say.", "\nRun it once, after the commit, when one of these is true:\n- ",
-                    "- the ticket has five or more rules or special cases;", "- rules for this work stand in other files, such as docs or decisions;", "- a mistake could do harm: money, access, personal data, something sent or deleted.",
+                    "- the ticket has many rules or special cases, about eight or more;", "- rules for this work stand in other files, such as docs or decisions;", "- a mistake could not be taken back: money paid, a message sent, data deleted, access given.",
                     "For any other change your own tests are enough: do not run it, unless a person asks for it.", "Never skip or weaken checks (", "Never read or print secrets (", "Never edit guardrail or state files (",
                     "Never work around it.", "Never merge, tag or push to protected branches: people merge.", "Before you finish, run `java .agent/Sdlc.java verify`.", "Report honestly: what changed, the exact verify result, what is not done or not verified.")) {
                 check("short rules: " + rule, rules.contains(rule));

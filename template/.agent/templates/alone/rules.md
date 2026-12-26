@@ -13,9 +13,9 @@ Read `docs/agent/lessons.md` before coding, and `docs/agent/project-profile.md` 
 `/ticket-check` lets a fresh agent compare the committed change with its ticket. Then you correct what
 it finds; "only report" is for a person to say. It takes about as long as the work itself.
 Run it once, after the commit, when one of these is true:
-- the ticket has five or more rules or special cases;
+- the ticket has many rules or special cases, about eight or more;
 - rules for this work stand in other files, such as docs or decisions;
-- a mistake could do harm: money, access, personal data, something sent or deleted.
+- a mistake could not be taken back: money paid, a message sent, data deleted, access given.
 For any other change your own tests are enough: do not run it, unless a person asks for it.
 
 ## Hard rules
