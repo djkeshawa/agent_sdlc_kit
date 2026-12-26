@@ -1,8 +1,8 @@
 {
  "template/": "adec02440f5cd5e28305ceb8db17e6aae39d5efa",
- "PROTOCOL.md": "67efa6edc0efdb07",
+ "PROTOCOL.md": "3e9be669766030db",
  "arms.json": "ed68155e45d0ee5d",
- "compare.py": "6cf2334135fae5de",
+ "compare.py": "6c1b32baa8002ec4",
  "look.py": "095568e1c4830e9b",
  "tasks/buses/Check.java": "3064899690330c9b",
  "tasks/buses/solution/src/main/java/org/example/buses/Departures.java": "e2b037f53a582faf",

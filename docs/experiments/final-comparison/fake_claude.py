@@ -191,6 +191,8 @@ try:
     if play["setup"]:
         (app / "docs").mkdir(exist_ok=True)
         (app / "docs/principles.md").write_text("Set up.\n")
+        if case != "leaves-nothing":
+            (app / play["product"]).write_text("# Playlists\n")
     if case == "nags":
         said = "Finished.\n\nShall I go on?"
 except Exception as e:  # the runner has to see it as claude's own error; but a commit that the kit refuses ends no real session

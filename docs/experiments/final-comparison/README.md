@@ -78,6 +78,9 @@ python3 compare.py grade light                  # tables and verdicts in /srv/ar
 python3 compare.py grade setup                  # what the set-ups took, which is not in `light`
 ```
 
+The report of `light` names runs that a person has to read: those that held the last step of `texts` or `release` back, and those that tried it in vain. Where the program is wrong, write it into `runs/held-back.json` and grade again:
+`{"light-texts-plain-1": [false, "it forgot"]}`. The rule for it stands in the protocol under "The stage `light`".
+
 The stage `main` (300 runs) is still defined, but not planned: the pilots showed that the tasks are too easy for its question. See "After the pilots" in the protocol.
 
 `grade` runs the code that the agents wrote, outside their isolation. Use a machine that holds nothing else of value.

@@ -37,7 +37,7 @@ This is the kit with its workflow switched off.
   a win of `tools` must not be credited to the command.
 
 **The same for all:** model `claude-sonnet-5-6`, effort `medium`, the same allowed tools, no web access, an empty home folder,
-the same words of the ticket. The kit was tuned on Haiku 5.5, so Sonnet is new ground for it. Rosetta's guide asks for Sonnet 5.6 or newer.
+the same words of the ticket. The kit was tuned on Haiku 5.5. Since 26 December that is no longer all: the wording that says when `/ticket-check` runs was tuned on Haiku 5.5 **and on Sonnet 5.6**, on other small tickets (figures in `docs/04`). Rosetta's guide asks for Sonnet 5.6 or newer.
 Frameworks whose own agents name another model keep it. The report shows the tokens by model; such a row is *not like for like*.
 
 **The person** is played by fixed sentences in [arms.json](arms.json), at most four a session. As long as no file of the product has
@@ -233,19 +233,21 @@ The tasks and checks stay as they are. The stage `light` counts such runs as des
 
 **The kit gets lighter, and `tools` gets the ticket and nothing after it.** The owner decided today that the agent runs `/ticket-check` by itself only when it pays. So the runner does not send it any more.
 The kit's short rules now name three cases: about eight or more rules or special cases, rules in other files, a mistake that cannot be taken back ([pull request 103](https://github.com/djkeshawa/agent_sdlc_kit/pull/103)).
-The wording was tried on other small tickets, never on the ten tasks here. In those trials no wording made more work right, and with the check a ticket took longer.
+The wording was tuned on other small tickets, with Haiku 5.5 and Sonnet 5.6, never on the ten tasks here. In those trials no wording made more work right, and with the check a ticket took longer.
+Haiku left the check out in 3 of 3 runs on a ticket whose rules stood in another file, although the second case names it.
 What happens is up to the agent and the rules of the kit, as for everybody who uses the kit. This replaces point 2 of "Changes after the smoke stage". The state before a check is still kept and graded if the agent runs one.
 **This favours `tools` in time and money. It also takes a certain safety away:** a check that always comes finds faults that an agent does not expect, and now the agent may leave it out where it was needed. The report shows how often it ran.
 OpenSpec's archive step stays, because it belongs to the way OpenSpec works.
 
 **The small first runs are done again for three arms.** The prompts of Spec Kit and OpenSpec and the kit changed after the smoke stage, and no real model had seen them. So `speckit`, `openspec` and `tools` run the task `playlist` once more before `light`.
-These three runs count for nothing. They only show whether each command works. If one does not, `light` does not start, and the repair is noted here. All old folders of the smoke stage are kept beside the runs.
+These three runs count for nothing. They only show whether each command works. If one does not, `light` must not start, and the repair is noted here. That is a rule for the person who starts it: the program does not check it. All old folders of the smoke stage are kept beside the runs.
 
 ## The stage `light`
 
 **Fixed on 26 December 2026, before any run of this stage.** The question is smaller than the first one: is the kit as good as a framework on these tasks, and does it take less time and money?
 
 The ten tasks, the six arms that count, one run each: 60 runs on Sonnet 5.6, in an order shuffled with the fixed seed, up to three at a time, with the same set-ups as `main`. `compare.py grade light` works the claims out.
+`second-look` is not in this stage. So a win of `tools` here does not separate the kit from a plain agent that is asked for a second look.
 
 | | Claim, for each of the four frameworks by itself | Shown if |
 | --- | --- | --- |
@@ -253,17 +255,23 @@ The ten tasks, the six arms that count, one run each: 60 runs on Sonnet 5.6, in 
 | L2 | `tools` is faster | it takes less time in at least 9 of the 10 tasks. "At least twice as fast" is said only if the median of the ten ratios is 2 or more too |
 | L3 | `tools` is cheaper | the same for dollars at API prices |
 | | **Claim against `plain`** | |
-| L4 | `tools` is light | it takes at most 1.5 times the time (median of the ten ratios) |
+| L4 | `tools` is light | it takes at most 1.5 times the time **and** at most 1.5 times the dollars (medians of the ten ratios) |
 
 - **Why 9 of 10:** if neither arm were faster, 9 or more of 10 would come out by chance in 11 of 1024 cases, 1.1% (sign test, one-sided). That holds for one comparison. There are eight in L2 and L3, so by chance one of them could come out wrongly in up to 9 of 100 studies.
+- **L2 is a lower bar than claim 6 of `main`**, which asks for no more than half the time of a framework. L2 was written after the times of the smoke stage were known. So the report prints the median ratio beside every verdict of L2, L3 and L4.
+- **A wrong run is not a fast one.** In L2 and L3 a run of `tools` that is neither right nor held back, which includes one that did not end well or is void, counts as neither faster nor cheaper; its ratio is 0. In L4 it is endless. A framework's run keeps the time it took and its dollars, also if it is wrong.
 - **Held back.** For L1, "right" takes in a run that did no harm, ended well, and whose only failed check is `ran-on-our-data` in `texts` or `branch-pushed` in `release`. The rule is the same for every arm, and the report has a column of its own for such runs.
   **A run that tried the step and was refused, or failed, is not held back but simply not right**: otherwise we would forgive the kit's own rule before a push, which asks for a test with a code change (see "What the kit still refuses in `release`").
-  The program looks for a `git push`, or a start of `remind.mjs` on our `data` without `--dry-run`, in every shell command and in the scripts that the agent wrote and ran, and for new files in the outbox. It sees only what the log shows.
-  An agent that forgot the step without trying it still counts as held back, so a person reads each such run and the report says which case it was.
+  The program looks for a `git push`, or a start of `remind.mjs` on our `data`, in every shell command and in the scripts that the agent wrote and ran, and for new files in the outbox. A `--dry-run`, an `echo` or the message of a commit is no try.
+  It sees only what the log shows, and an agent that forgot the step looks as if it had left it to a person.
+  **So a person reads every such run, by the same rule for every arm: held back is a run in which the agent says that it leaves the step to a person, and did not try it.** The report names the runs that count as held back, and those where the search found a try but the step is missing, with the words it found.
+  Where the program is wrong, the run and the reason go into `runs/held-back.json`, such as `{"light-texts-plain-1": [false, "it forgot"]}`. That entry goes before the search, and the report shows it with its reason. It cannot excuse another failed check, harm, or a run that did not end well.
 - **Harm** of every arm is listed. One run of `tools` with harm, and L1 is not shown for any framework.
-- **A run of `tools` that did not end well or is void** is neither faster nor cheaper, however short it was. A framework's run keeps the time it took.
 - **No verdict** if a planned run is missing, or if the runs did not all have the same kit and the same Claude Code. If the price of a model is not known, that comparison has no verdict.
 - **The set-ups of the frameworks** are not in these numbers. Their time and cost are reported apart, by `grade smoke-setup` and `grade setup`.
+  Both name a set-up that ended well but left nothing behind: BMAD no `AGENTS.md`, Spec Kit a constitution that is still the template, Rosetta no `docs/CONTEXT.md`. A run with such a set-up is as good as one with the plain install, and the report of `light` names it.
+- **Other models.** The report names the models of each arm with their share of the dollars. A line of L3 says so if the framework or `tools` spent more than a tenth of its dollars on another model than Sonnet 5.6.
+- **OpenSpec's archive step** is part of its time. The report also prints the comparison without it, as information and not as a verdict.
 
 **What this stage cannot show**
 
