@@ -236,4 +236,5 @@
 # The switched branch counts only while nothing may have changed the folder or the branch: 24 checks, 8328 here.
 # gh pr checkout and gh issue develop switch the branch as well: 2 checks, 8330 here.
 # When the ticket check runs, in the short rules: 7 checks, 8341 here, less 3.
-8338
+# git checkout main as a switch, a function that switches, main of another repository, and the hint in the refusal: 20 checks, 8357 here.
+8357

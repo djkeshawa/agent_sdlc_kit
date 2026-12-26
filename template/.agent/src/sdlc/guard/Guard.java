@@ -35,6 +35,7 @@ public final class Guard {
         this.gate = gate;
         this.scratch = new Scratch(this);
         this.files = new FileRules(this);
+        this.line = new LineBranch(root);
         this.git = new GitRules(this);
         this.gh = new GhRules(this);
         this.mcp = new McpRules(this);
@@ -59,7 +60,7 @@ public final class Guard {
         return scratch.keep(folder);
     }
 
-    LineBranch line = new LineBranch();
+    LineBranch line;
 
     String branch() {
         if (branch == null) branch = repo.branch();

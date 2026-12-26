@@ -452,7 +452,7 @@ public final class ShellRules {
         int next = 0;
         CdRules.Shells shells = new CdRules.Shells(g, true);
         LineBranch outer = g.line;
-        g.line = new LineBranch();
+        g.line = new LineBranch(g.root);
         List<String> feeder = List.of();
         try {
             for (int n = 0; n < commands.size(); n++) {

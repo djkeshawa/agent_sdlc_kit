@@ -44,14 +44,15 @@ record GitRules(Guard g) {
         String switched = args.subList(0, i).stream().allMatch(a -> a.equals("-c") || !a.startsWith("-")) ? g.line.in(g.folders.base(), g.cfg::isProtectedBranch) : null;
         String branch = switched == null ? g.branch() : switched;
         boolean onProtected = g.cfg.isProtectedBranch(branch);
+        String hint = switched == null ? g.line.hint() : "";
         String first = rest.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("");
         return switch (sub) {
             case "push" -> push(rest, branch);
             case "fetch", "pull" -> remoteCopy(rest);
             case "symbolic-ref" -> symbolicRef(rest);
             case "commit" -> rest.stream().anyMatch(a -> ShellCommand.shortFlag(a, "n")) ? Decision.deny("`-n` skips the git hooks.")
-                    : onProtected ? Decision.deny("commits go on a feature branch, never on `" + branch + "`.") : Decision.allow();
-            case "merge", "rebase", "cherry-pick", "revert", "am" -> onProtected ? Decision.deny("changes protected branch `" + branch + "`. Work on a feature branch.")
+                    : onProtected ? Decision.deny("commits go on a feature branch, never on `" + branch + "`." + hint) : Decision.allow();
+            case "merge", "rebase", "cherry-pick", "revert", "am" -> onProtected ? Decision.deny("changes protected branch `" + branch + "`. Work on a feature branch." + hint)
                     : sub.equals("rebase") ? carried(words.values('x', "sXCS", "--exec", 4), "`git rebase --exec` runs a command at every commit, which the guard cannot check.")
                             : Decision.allow();
             case "remote" -> switch (first) {
