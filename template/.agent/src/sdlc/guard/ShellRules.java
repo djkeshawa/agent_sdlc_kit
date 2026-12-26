@@ -680,8 +680,19 @@ public final class ShellRules {
         }
         ShellCommand command = ShellCommand.read(raw, at, write);
         question = question.strictest(write.unknownTarget(command)).strictest(code.check(command)).strictest(inside(command)).strictest(feed.check(command));
+        for (String hidden : HiddenCommands.of(command.name(), command.args())) question = question.strictest(alone(hidden));
         Decision first = firstRule(command);
         return first == null ? question : first.strictest(question);
+    }
+
+    // A command that a program runs for an option, judged as if typed: a cd in it leaves the line's own folder as it is.
+    Decision alone(String text) {
+        Path before = g.folders.cd();
+        try {
+            return check(text);
+        } finally {
+            g.folders.returnTo(before);
+        }
     }
 
     private static final Set<String> TRACERS = Set.of("strace", "ltrace", "time");

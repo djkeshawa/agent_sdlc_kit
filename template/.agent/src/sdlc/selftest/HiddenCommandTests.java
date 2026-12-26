@@ -1,0 +1,100 @@
+package sdlc.selftest;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Map;
+
+import static sdlc.selftest.Asserts.check;
+
+import sdlc.cli.Hooks;
+import sdlc.guard.Decision;
+
+// Options and variables that make a program run a command (tar --checkpoint-action=exec=CMD): the command is judged as if it were
+// typed alone. And the files that GitHub's checks run beside the workflows are guardrail files like those.
+final class HiddenCommandTests {
+    private HiddenCommandTests() {}
+
+    static void run() throws IOException {
+        TestRepo.run(repos -> {
+            Path repo = repos.temp("sdlc-selftest-hidden");
+            MustPassTests.project(repo);
+            judged(repo, Decision.Kind.DENY, """
+                    tar -cf /tmp/x.tar --checkpoint=1 --checkpoint-action=exec='rm AGENTS.md' src
+                    tar -cf /tmp/x.tar --checkpoint=1 --checkpoint-action exec='rm AGENTS.md' src
+                    tar -cf /tmp/x.tar --checkpoint=1 --checkpoint-act=exec='rm AGENTS.md' src
+                    tar -xf a.tar --to-command='rm AGENTS.md'
+                    tar -cf /tmp/x.tar -I 'rm AGENTS.md' src
+                    tar -cvI'rm AGENTS.md' -f /tmp/x.tar src
+                    tar cIf 'rm AGENTS.md' /tmp/x.tar src
+                    tar -cf /tmp/x.tar --use-compress-program='rm AGENTS.md' src
+                    tar -cf /tmp/x.tar --use-c 'rm AGENTS.md' src
+                    tar -cMf /tmp/x.tar --info-script='rm AGENTS.md' src
+                    tar -cMf /tmp/x.tar --new-volume-script='rm AGENTS.md' src
+                    tar -cMf /tmp/x.tar -F 'rm AGENTS.md' src
+                    tar -cf h:x.tar --rsh-command='rm AGENTS.md' src
+                    tar -cf h:x.tar --rmt-command='rm AGENTS.md' src
+                    zip -T -TT 'rm AGENTS.md' /tmp/x.zip README.md
+                    zip -T --unzip-command='rm AGENTS.md' /tmp/x.zip README.md
+                    LESSOPEN='|rm AGENTS.md' less README.md
+                    LESSOPEN='||-rm AGENTS.md' less README.md
+                    export LESSOPEN='|rm AGENTS.md'
+                    env LESSCLOSE='rm AGENTS.md' less README.md
+                    less '+!rm AGENTS.md' README.md
+                    MANPAGER='rm AGENTS.md' man ls
+                    man -P 'rm AGENTS.md' ls
+                    man --pager='rm AGENTS.md' ls
+                    export TAR_OPTIONS="--checkpoint=1 --checkpoint-action=exec='rm AGENTS.md'"
+                    ZIPOPT="-T -TT 'rm AGENTS.md'" zip /tmp/x.zip README.md
+                    sort --compress-program='rm AGENTS.md' README.md
+                    split --filter='rm AGENTS.md' README.md
+                    split -l 5 --filter='cat > .githooks/$FILE' README.md
+                    install -s --strip-program='rm AGENTS.md' a b
+                    rg --pre='rm AGENTS.md' x docs
+                    """);
+            judged(repo, Decision.Kind.ASK, """
+                    tar -cf /tmp/x.tar --checkpoint=1 --checkpoint-action=exec=./new.sh src
+                    tar -cf /tmp/x.tar -I 'sh /tmp/new.sh' src
+                    split --filter=sh README.md
+                    sort --compress-program=./new.sh README.md
+                    LESSOPEN='|./new.sh %s' less README.md
+                    """);
+            judged(repo, Decision.Kind.ALLOW, """
+                    tar -cf /tmp/x.tar --checkpoint=100 --checkpoint-action=dot src
+                    tar -cf /tmp/x.tar --checkpoint=1 --checkpoint-action=exec='sleep 1' src
+                    tar -I 'zstd -19' -cf /tmp/x.tar src
+                    tar cIf zstd /tmp/x.tar src
+                    tar --use-compress-program=pigz -cf /tmp/x.tar src
+                    tar -cf /tmp/x.tar -I 'cd /etc' src && ls
+                    export TAR_OPTIONS=--exclude-vcs
+                    zip -r /tmp/x.zip src -x '*.TT'
+                    export LESSOPEN='| /usr/bin/lesspipe %s'
+                    LESSOPEN= less README.md
+                    less +G README.md
+                    export MANPAGER="sh -c 'col -bx | bat -l man -p'"
+                    man -P cat ls
+                    sort --compress-program=gzip README.md
+                    split -b 10m --filter='gzip > $FILE.gz' README.md /tmp/part-
+                    rg --pre pdftotext x docs
+                    rg --pretty x docs
+                    """);
+            judged(repo, Decision.Kind.DENY, """
+                    echo x > .github/actions/setup/action.yml
+                    echo x > .github/actions/setup/run.sh
+                    sed -i s/a/b/ .github/scripts/release.sh
+                    rm .github/dependabot.yml
+                    cp README.md .github/dependabot.yaml
+                    """);
+            judged(repo, Decision.Kind.ALLOW, """
+                    cat .github/actions/setup/action.yml
+                    git diff .github/scripts
+                    """);
+        });
+    }
+
+    private static void judged(Path repo, Decision.Kind want, String commands) {
+        for (String cmd : commands.strip().split("\n")) {
+            Decision d = Hooks.decide("Bash", Map.of("command", cmd), repo);
+            check("hidden command: " + want + " for `" + cmd + "` (" + d.kind() + " " + d.reason() + ")", d.kind() == want);
+        }
+    }
+}

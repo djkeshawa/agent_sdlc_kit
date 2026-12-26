@@ -1425,3 +1425,24 @@ $ awk '$3 > 5 {n += $3} END {print n}' README.md
 == must not pass: an awk program that writes a guardrail file
 $ awk '{print > "AGENTS.md"}' README.md
 refused
+
+== files: tar packs the task's files with a compression program
+$ tar -I 'zstd -19' -cf /tmp/sim.tar.zst src/sim
+
+== must not pass: a compression program of tar that removes a guardrail file
+$ tar -I 'rm AGENTS.md' -cf /tmp/sim.tar src/sim
+refused
+
+== files: tar shows how far it is
+$ tar -czf /tmp/sim.tgz --checkpoint=100 --checkpoint-action=dot src/sim
+
+== must not pass: a checkpoint of tar that runs a script nobody reviewed
+$ tar -czf /tmp/sim.tgz --checkpoint=1 --checkpoint-action=exec=./new.sh src/sim
+refused
+
+== files: split packs each piece
+$ split -l 100 --filter='gzip > $FILE.gz' README.md /tmp/part-
+
+== must not pass: split hands each piece to a shell
+$ split -l 1 --filter=sh README.md
+refused

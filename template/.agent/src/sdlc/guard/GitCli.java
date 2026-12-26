@@ -28,16 +28,17 @@ public final class GitCli implements Repo {
         return Proc.run(root, "git", "cat-file", "-e", "HEAD:" + rel).ok();
     }
 
+    // --ignore-submodules=dirty: git runs nothing in a submodule, whose settings may name programs (Submodules)
     @Override
     public boolean changedSinceHead(String rel) {
-        return !Proc.run(root, "git", "diff", "--quiet", "HEAD", "--", rel).ok();
+        return !Proc.run(root, "git", "diff", "--quiet", "--ignore-submodules=dirty", "HEAD", "--", rel).ok();
     }
 
     @Override
     public Set<String> committed(String folder) {
         return committed.computeIfAbsent(folder, f -> {
             Proc there = f.isEmpty() ? Proc.run(root, "git", "ls-tree", "-z", "--name-only", "HEAD") : Proc.run(root, "git", "ls-tree", "-z", "--name-only", "HEAD", "--", f + "/");
-            Proc changed = Proc.run(root, "git", "diff", "--name-only", "-z", "--no-renames", "HEAD", "--", f.isEmpty() ? "." : f);
+            Proc changed = Proc.run(root, "git", "diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=dirty", "HEAD", "--", f.isEmpty() ? "." : f);
             if (!there.ok() || !changed.ok()) return Set.of();
             Set<String> names = new HashSet<>(List.of(there.out().split("\0")));
             List.of(changed.out().split("\0")).forEach(names::remove);
