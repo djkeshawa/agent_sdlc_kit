@@ -210,9 +210,10 @@ public final class Git {
     }
 
     // With -z each entry is "XY name", and a rename or a copy is followed by the name it came from.
+    // --ignore-submodules=none: work in a submodule counts whatever .gitmodules, which an agent can write, says of it.
     public static List<String> dirtyFiles() {
         List<String> out = new ArrayList<>();
-        List<String> entries = names("status", "--porcelain", "-z", "--untracked-files=all");
+        List<String> entries = Submodules.quiet(Ctx.root, () -> names("status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none"));
         for (int i = 0; i < entries.size(); i++) {
             String e = entries.get(i);
             if (e.length() < 4) continue;

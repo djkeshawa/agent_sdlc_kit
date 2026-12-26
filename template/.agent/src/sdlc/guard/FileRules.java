@@ -570,8 +570,13 @@ public final class FileRules {
         return null;
     }
 
+    // No file name and no argument can hold a NUL: a program cuts the text there or drops the sign, so .agent/local.env<NUL> may read
+    // .agent/local.env, and the name that was judged is not the one that is used.
+    static final Decision NUL = Decision.deny("it holds a NUL character, which no file name or command can hold, so what would run or be read is not what is written here. Write it without that character.");
+
     public Decision checkRead(List<String> paths) {
         for (String path : paths) {
+            if (path.indexOf('\0') >= 0) return NUL;
             if (isSecret(path) || writeTargets(path).stream().anyMatch(rel -> !path.equals(rel) && isSecret(rel))) return Decision.deny("`" + SafeOut.oneLine(path) + "` holds credentials or hidden test data. Agents never read it.");
         }
         return Decision.allow();
