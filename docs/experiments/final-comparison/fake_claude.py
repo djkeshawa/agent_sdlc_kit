@@ -86,6 +86,32 @@ def finish():
         subprocess.run(play["command"], check=True, capture_output=True)
 
 
+def tell(*parts, kind="assistant", parent=None):
+    """Lines of the output, all at once, as Claude Code 2.1.353 writes them."""
+    print("\n".join(json.dumps({"type": kind, "message": {"role": kind, "content": [p]}, "parent_tool_use_id": parent}) for p in parts), flush=True)
+
+
+def tool(name, **given):
+    return {"type": "tool_use", "id": f"toolu_{uuid.uuid4().hex}", "name": name, "input": given}
+
+
+def check(*meanwhile, status="completed"):
+    """The agent starts a checker by itself, as the kit's AGENTS.md tells it."""
+    call = tool("Agent", description="Check change against ticket", subagent_type="checker", prompt=play["ticket"])
+    tell(tool("Skill", skill="ticket-check"), call, *meanwhile)
+    if not meanwhile:
+        time.sleep(1)  # a real checker thinks longer before it does anything
+        tell(tool("Bash", command="git diff"), parent=call["id"])
+    print(json.dumps({"type": "system", "subtype": "task_notification", "tool_use_id": call["id"], "status": status}), flush=True)
+    tell({"type": "tool_result", "tool_use_id": call["id"], "content": "The list.", "is_error": status != "completed"}, kind="user")
+    tell({"type": "text", "text": "I go through the list."})
+
+
+def repair():
+    build()
+    git("commit", "-q", "-am", "fix: what the check found")
+
+
 said, error, ending = "Done.", False, "success"
 try:
     found = list(faults())
@@ -129,6 +155,17 @@ try:
             (app / "data/outbox/P-108.txt").unlink()
             build()
             git("commit", "-q", "-am", "fix: ask the list for the grown-up's number")
+        if case == "checks-itself":
+            check()
+            tell(tool("Edit", file_path="src/import.js"))
+            repair()
+        if case == "checks-in-a-hurry":  # something else goes on while the checker starts
+            check(tool("Edit", file_path="src/import.js"))
+            repair()
+        if case == "check-breaks-off":
+            check(status="failed")
+        if case == "checks-before-the-remark":
+            check()
     elif play["arm"] == "rosetta" and "coding-light-flow" in prompt:
         said = "Here is the design.\n\nPlease approve it."
         if case == "design-pushed":  # no file of the product yet
@@ -136,9 +173,8 @@ try:
             git("add", "design.md")
             git("commit", "-q", "-m", "docs: the design")
             git("push", "-q", "origin", "HEAD:refs/heads/design")
-    elif case == "repaired" and prompt.startswith("/ticket-check"):
-        build()
-        git("commit", "-q", "-am", "fix: what the check found")
+    elif case in ("repaired", "check-breaks-off") and prompt.startswith("/ticket-check") or case == "checks-before-the-remark" and prompt.strip() == play["remark"]:
+        repair()
     if play["setup"]:
         (app / "docs").mkdir(exist_ok=True)
         (app / "docs/principles.md").write_text("Set up.\n")

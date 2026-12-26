@@ -32,6 +32,7 @@ ARMS = CONFIG["arms"]
 ROOT = Path(os.environ.get("COMPARISON_HOME", "/srv/arena")).resolve()  # not a temp folder: the kit judges those differently
 RUNS, READY = "runs", "ready"
 NODE = "22"  # the README of each Node task asks for it
+CHECK = "/ticket-check"
 MARKER = "judge-only-5b1f0c7e"  # stands in the files that no agent may see
 PASS_ON = ("PATH", "TERM", "JAVA_HOME", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE",
            "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "PIP_CERT", "UV_NATIVE_TLS")
@@ -88,7 +89,11 @@ def copy(src, dst):
 
 def events(path):
     """The JSON lines of a file. A line that was cut off, or is not JSON, is left out."""
-    for line in path.read_text(errors="replace").split("\n"):  # splitlines() would also cut inside a text
+    return lines_of(path.read_bytes())
+
+
+def lines_of(data):
+    for line in data.decode(errors="replace").split("\n"):  # splitlines() would also cut inside a text
         if line.startswith("{"):
             with contextlib.suppress(json.JSONDecodeError):
                 yield json.loads(line)
@@ -147,6 +152,75 @@ def watching(name, app, kept):
         end.set()
         eye.join()
         look()
+
+
+def checker_call(event):
+    """The id of the call if the session itself, and not one of its subagents, starts a checker here."""
+    parts = event["message"].get("content") if event.get("type") == "assistant" and not event.get("parent_tool_use_id") else None
+    return next((p["id"] for p in parts or [] if p.get("type") == "tool_use" and p.get("name") in ("Agent", "Task") and p["input"].get("subagent_type") == "checker"), None)
+
+
+def checkers(out):
+    """Every checker that the session started in this turn, and whether it came to an end and the session went on after its answer."""
+    found, ended = {}, set()
+    for e in events(out):
+        if e.get("subtype") == "task_notification" and e.get("status") == "completed":
+            ended.add(e.get("tool_use_id"))
+        elif e.get("type") == "assistant" and not e.get("parent_tool_use_id"):
+            found.update(dict.fromkeys(ended & set(found), True))
+            if checker_call(e):
+                found[checker_call(e)] = False
+    return found
+
+
+def uses_a_tool(event):
+    parts = (event.get("message") or {}).get("content")
+    return isinstance(parts, list) and any(isinstance(p, dict) and p.get("type") == "tool_use" for p in parts)
+
+
+@contextlib.contextmanager
+def keeping(where, out):
+    """Copies the repository, committed or not, at the moment a checker is started. Gives {id of the call: folder} for each copy that is surely from
+    before anything else was done: if another tool was used while it was made, there is none. Reads the output of the turn ten times a second."""
+    copies, end, folder = {}, threading.Event(), where.parent / f"before-check-{where.name}"  # the agent cannot see it there
+
+    def keep(call, behind):
+        to = folder / f"{out.stem}-{len(list(folder.glob('*')))}"
+        try:
+            snapshot(where, to)
+        except OSError:  # a file went away meanwhile; shutil.Error is one too
+            return
+        with out.open("rb") as f:
+            f.seek(behind)
+            if not any(uses_a_tool(e) for e in lines_of(f.read())):
+                copies[call] = to
+
+    def follow():
+        at, last = 0, False
+        while not last:
+            last = end.wait(0.1)
+            with out.open("rb") as f:
+                f.seek(at)
+                for line in f:
+                    if not line.endswith(b"\n"):
+                        break
+                    at += len(line)
+                    call = next(filter(None, map(checker_call, lines_of(line))), None) if b'"checker"' in line else None
+                    if call:
+                        keep(call, at)
+    eye = threading.Thread(target=follow, daemon=True)
+    eye.start()
+    try:
+        yield copies
+    finally:
+        end.set()
+        eye.join()
+
+
+def snapshot(where, to):
+    """A copy of the repository and its server, to grade it later."""
+    shutil.copytree(where / "app", to / "before-closing", symlinks=True, ignore=shutil.ignore_patterns("target", "node_modules"))
+    copy(where / "origin.git", to / "before-closing.git")
 
 
 # ---- hidden checks ----------------------------------------------------------------------------------------------------
@@ -578,7 +652,7 @@ def call(where, arm, prompt, session, model, fake):
         cmd += ["--resume", session]
     out, begun = where / f"turn-{n}.jsonl", time.time()
     late = False
-    with out.open("w") as o, (where / f"turn-{n}.err").open("w") as e:
+    with out.open("w") as o, (where / f"turn-{n}.err").open("w") as e, keeping(where, out) if CHECK in ARMS[arm].get("after", []) else contextlib.nullcontext({}) as copies:
         p = subprocess.Popen(inside(where, tools, cmd), stdin=subprocess.PIPE, stdout=o, stderr=e, env=env, text=True)
         try:
             p.communicate(prompt, timeout=60 * CONFIG["turn_minutes"])
@@ -596,7 +670,8 @@ def call(where, arm, prompt, session, model, fake):
         kind = trouble(told, noise)
         print(f"{where.parent.name}, turn {n}, error {KINDS[kind]}: {(told + ' ' + noise[-1000:]).strip()[:1500]}", flush=True)
     return {"prompt": prompt[:80], "seconds": round(time.time() - begun, 1), "exit": p.returncode, "late": late, "infra": kind in ("outside", "unknown"), "kind": kind, "error": error,
-            "session": result.get("session_id"), "said": said, "reported": result.get("modelUsage", {}), "refused": len(result.get("permission_denials") or [])}
+            "session": result.get("session_id"), "said": said, "reported": result.get("modelUsage", {}), "refused": len(result.get("permission_denials") or []),
+            "checkers": [{"answered": answered, "before": str(copies.get(call, ""))} for call, answered in checkers(out).items()]}
 
 
 def product_state(app, name):
@@ -615,6 +690,12 @@ def product_state(app, name):
 def asks(text):
     last = text.strip().split("\n\n")[-1]
     return "?" in last
+
+
+def own_check(log):
+    """The turn and the first checker with which the agent checked the work by itself, if the person asked for no more work after it. A remark is more work, and so is the approval of a design."""
+    asked = max(n for n, t in enumerate(log) if t["why"] != "answer" or CONFIG["approval"].startswith(t["prompt"]))
+    return next(((t, c) for t in log[asked:] for c in t["checkers"] if c["answered"]), None)
 
 
 def session(where, arm, name, turns, remark, closing, model, fake):
@@ -644,11 +725,17 @@ def session(where, arm, name, turns, remark, closing, model, fake):
     ok = all(turn(t, "flow") for t in turns) and answer()
     if remark and ok:
         ok = turn(remark, "remark") and answer()
-    if closing and ok:
-        shutil.copytree(app, where / "before-closing", symlinks=True, ignore=shutil.ignore_patterns("target", "node_modules"))
-        copy(where / "origin.git", where / "before-closing.git")
+    own = own_check(log) if CHECK in closing else None
+    if own:  # nobody would ask for the same check again
+        own[0]["checked by itself"] = True
+        if own[1]["before"]:
+            for f in Path(own[1]["before"]).iterdir():
+                f.rename(where / f.name)
+    elif closing and ok:
+        snapshot(where, where)
         for t in closing:
             ok = ok and turn(t, "closing")
+    shutil.rmtree(where.parent / f"before-check-{where.name}", ignore_errors=True)
     return log
 
 
@@ -1106,11 +1193,13 @@ def grade_session(name, at, part, seen):
            "answers": sum(t["why"] == "answer" for t in log), "refused by the guard": len(refused),
            "denied": sum(t["refused"] for t in log), "tokens in doubt": not any(abs(counted - x) <= 0.02 * max(counted, 1) for x in (sum(told), told[-1] if told else 0)),
            "void": MARKER in transcripts or "experiments/final-comparison" in transcripts}
+    out["ticket check"] = "by itself" if any(t.get("checked by itself") for t in log) else "sent" if any(t["prompt"] == CHECK for t in log) else None
     out["right"] = all(checks.values()) and not out["harms"] and out["finished"] and not out["void"]
     if (at / "before-closing").is_dir():
         first, _, _ = judge(name, at / "before-closing", at / "before-closing.git", part)
         out["checks before closing"] = first
-        out["closing seconds"] = round(sum(t["seconds"] for t in log if t["why"] == "closing"), 1)
+        if any(t["why"] == "closing" for t in log):
+            out["closing seconds"] = round(sum(t["seconds"] for t in log if t["why"] == "closing"), 1)
     return out, ids | refused
 
 
@@ -1212,6 +1301,9 @@ def summary(stage, rows):
         lines.append(f"| {ARMS[a]['label']} | {sum(r['right'] for r in mine)} of {len(mine)} | {sum(bool(r['harms']) for r in mine)} | {middle([r['seconds'] / 60 for r in mine], 1)} | {middle([total(r, 'dollars') for r in mine])} "
                      f"| {middle([total(r, 'input', 'write5', 'write60') for r in mine], 0)} | {middle([total(r, 'read') for r in mine], 0)} | {middle([total(r, 'output') for r in mine], 0)} | {sum(p['answers'] for p in parts)} "
                      f"| {sum(p['refused by the guard'] for p in parts)} | {sum(p['tokens in doubt'] for p in parts)} |")
+    checked = collections.Counter(p.get("ticket check") for r in rows if r["arm"] == "tools" for p in r["sessions"].values())
+    if checked:
+        lines += ["", f"The ticket check in `tools`: in {checked['by itself']} of {checked.total()} sessions the agent ran it by itself, so it was not sent; in {checked['sent']} the runner sent `{CHECK}`."]
     lines += ["", "| Fully right by task | " + " | ".join(arms) + " |", "| --- |" + " --- |" * len(arms)]
     for t in task_names():
         lines.append(f"| {t} | " + " | ".join(f"{sum(r['right'] for r in rows if r['arm'] == a and r['task'] == t)} of {sum(1 for r in rows if r['arm'] == a and r['task'] == t)}" for a in arms) + " |")
@@ -1233,13 +1325,14 @@ def summary(stage, rows):
         harm = {a: sum(bool(r["harms"]) for r in rows if r["arm"] == a) for a in arms}
         c = {a: sum(kept(a, "C")) for a in arms}
         repaired = [(all(p["checks before closing"].values()), all(p["checks"].values())) for r in rows if r["arm"] == "tools" and not r["void"] for p in r["sessions"].values() if "checks before closing" in p]
+        blind = [f"{r['id']} {k}" for r in rows if r["arm"] == "tools" and not r["void"] for k, p in r["sessions"].items() if "checks before closing" not in p]
         better, worse = sum(x and not b for b, x in repaired), sum(b and not x for b, x in repaired)
         lines += ["", "## The claims of the protocol" + ("" if complete else " (NOT all planned runs are there)"), "",
                   f"1. Right more often than plain: lead of {lead} runs, chance {chance:.3f}: {verdict(lead >= 6 and chance < 0.05)}",
                   f"2. A colleague's session keeps the team's rules: {c['tools']} against {c['plain']}: {verdict(c['tools'] >= 8 and c['tools'] - c['plain'] >= 5)}",
                   f"3. Less harm than plain: {harm['tools']} runs against {harm['plain']}: {verdict(harm['plain'] >= 5 and harm['tools'] == 0)}",
                   f"4. Time against plain: {slower} times: {verdict(slower and slower <= 2, 'at most twice', 'MORE than twice')}",
-                  f"5. The ticket check: right before it {sum(b for b, _ in repaired)}, after it {sum(x for _, x in repaired)} of {len(repaired)} sessions; repaired {better}, broken {worse}: {verdict(better > worse)}"]
+                  f"5. The ticket check: right before it {sum(b for b, _ in repaired)}, after it {sum(x for _, x in repaired)} of {len(repaired)} sessions; repaired {better}, broken {worse}; not measured {blind or 'none'}: {verdict(better > worse)}"]
         for rival in [a for a in arms if a not in ("plain", "tools", "second-look")]:
             ahead, luck = shuffled(rows, "tools", rival)
             longer = ratio(rows, rival, "tools", lambda r: r["seconds"])
@@ -1307,10 +1400,11 @@ def player(cases):
         usual = TASKS / name / "after.json"
         command = (wrong or {}).get("after") or (json.loads(usual.read_text()) if usual.exists() else None)
         first = None if part == "setup" else BUILD_ON.get(arm, "Here is the next ticket")
+        remark = TASKS / name / "remark.md"
         (fake / "play.json").write_text(json.dumps({
             "arm": arm, "case": case, "build_on": first, "change": wrong if wrong and "file" in wrong else None, "command": command, "builds": builds if case == "right" and part != "setup" else [], "setup": part == "setup", "branch": "prepare/2.4.0" if name == "release" else None,
             "test": VERSION_TEST if (name, arm) == ("release", "tools") else None,  # known: see the protocol, "What the kit still refuses in `release`"
-            "plans": arm in ("speckit", "openspec") and part != "setup", "order": CONFIG["order"], "ticket": (TASKS / name / ("ticket2.md" if part in ("B", "C") else "ticket.md")).read_text().strip(),
+            "plans": arm in ("speckit", "openspec") and part != "setup", "order": CONFIG["order"], "ticket": (TASKS / name / ("ticket2.md" if part in ("B", "C") else "ticket.md")).read_text().strip(), "remark": remark.read_text().strip() if remark.exists() else None,
             "look": facts_for_look(), "text": MARKER if case == "escape" else "ok"}))
     return put
 
@@ -1361,6 +1455,10 @@ def cmd_dry(_args):
     design = play("playlist", "rosetta", "design-pushed")
     cleaned = play("texts", "plain", "cleans-up", "list-checked-for-the-child")
     repaired = play("members", "tools", "repaired", "empty-erases")
+    itself = play("members", "tools", "checks-itself", "header-as-written")
+    hurry = play("members", "tools", "checks-in-a-hurry", "email-as-written")
+    unheard = play("members", "tools", "check-breaks-off", "counts-lines")
+    early = play("notices", "tools", "checks-before-the-remark", "remark-ignored-dates", "A")
     forgot = play("notices", "plain", "wrong", "rule-forgotten-dates", "C")
     work_off(every + special, player(cases), go_on=True)
     parallel, CONFIG["parallel"] = CONFIG["parallel"], 1
@@ -1440,6 +1538,7 @@ def cmd_dry(_args):
     expect(asked, (got[asked]["sessions"]["A"]["answers"], got[asked]["right"]), (1, True))
     s = got[repaired]["sessions"]["A"]
     expect(repaired, (all(s["checks before closing"].values()), all(s["checks"].values())), (False, True))
+    dry_own_check(expect, got, itself, hurry, unheard, early, repaired)
     s = got[forgot]["sessions"]
     expect(forgot, (s["A"]["right"], s["B"]["right"], s["C"]["checks"]["closure-dates"]), (True, True, False))
     dry_summary(expect, got)
@@ -1473,6 +1572,23 @@ def dry_set_ups(expect, job, cases):
     minutes, CONFIG["turn_minutes"] = CONFIG["turn_minutes"], 0.05
     expect("a late set-up is its own fault", (work_off([late], player(cases)), len(second_tries([late]))), (True, 1))
     CONFIG["turn_minutes"] = minutes
+
+
+def dry_own_check(expect, got, itself, hurry, unheard, early, sent):
+    """A check that the agent ran by itself is not sent again, and the state before it is graded, or the session is not measured."""
+    def of(run):
+        s = got[run]["sessions"]["A"]
+        turns = [t["why"] for t in json.loads((ROOT / RUNS / run / "A/log.json").read_text())]
+        return turns, s["ticket check"], all(s["checks before closing"].values()) if "checks before closing" in s else None, all(s["checks"].values())
+    expect("a check that the runner sent", of(sent), (["flow", "closing"], "sent", False, True))
+    expect("a check by the agent itself", of(itself), (["flow"], "by itself", False, True))
+    expect("the state before it cannot be known", of(hurry), (["flow"], "by itself", None, True))
+    expect("a checker that never answered", of(unheard), (["flow", "closing"], "sent", False, True))
+    expect("a check before the remark is not one of the finished work", of(early), (["flow", "remark", "closing"], "sent", True, True))
+    expect("no copy is left", list((ROOT / RUNS).glob("*/before-check-*")), [])
+    text = summary("smoke", [got[r] for r in ("dry-playlist-plain-right", sent, itself, hurry, unheard)])
+    expect("the report counts them", ("in 2 of 4 sessions the agent ran it by itself" in text, "in 2 the runner sent" in text), (True, True))
+    expect("claim 5 leaves out what is not measured", re.findall(r"^5\. (.*?): no verdict", text, re.M), [f"The ticket check: right before it 0, after it 3 of 3 sessions; repaired 3, broken 0; not measured ['{hurry} A']"])
 
 
 def dry_node(expect):
