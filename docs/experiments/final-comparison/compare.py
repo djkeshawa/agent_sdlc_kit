@@ -36,8 +36,9 @@ PASS_ON = ("PATH", "TERM", "JAVA_HOME", "HTTPS_PROXY", "https_proxy", "HTTP_PROX
            "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "PIP_CERT", "UV_NATIVE_TLS")
 CERTIFICATES = ("NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "PIP_CERT")
 LOGIN = ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
-# $ per million tokens: input, output, cache read. A cache write costs 1.25 (5 minutes) or 2 (1 hour) times the input. Prices of 2026-12-10.
-PRICES = {"claude-sonnet-5-6": (2, 10, 0.10), "claude-opus-5-6": (4, 20, 0.20), "claude-haiku-5-5": (0.10, 0.50, 0.01)}
+# $ per million tokens: input, output, cache read. A cache write costs 1.25 (5 minutes) or 2 (1 hour) times the input. Prices of 2026-12-10;
+# Opus 5.5, which Rosetta's own agents use, from platform.claude.com/docs/en/about-claude/pricing on 2026-12-26.
+PRICES = {"claude-sonnet-5-6": (2, 10, 0.10), "claude-opus-5-6": (4, 20, 0.20), "claude-opus-5-5": (4, 20, 0.20), "claude-haiku-5-5": (0.10, 0.50, 0.01)}
 HAIKU_LONG = (0.50, 2.50, 0.05)  # Haiku 5.5 with a prompt over 100,000 tokens
 # How Claude Code words its errors, in small letters: code.claude.com/docs/en/errors, read on 2026-12-25 for version 2.1.353.
 OUTSIDE = ("hit your ", "usage limit reached", "spend limit ", "credit balance", "usage credits", "group's budget", "usage is paused", "limiting requests", "request rejected (429)", "api error: 429", "rate limit", "rate_limit",  # limits
@@ -1424,6 +1425,7 @@ def cmd_dry(_args):
     dry_assertions(expect)
     dry_version(expect, job("playlist", "plain", "after-an-update"), player(cases))
     dry_login(expect)
+    expect("every price is there", [m for m in ("claude-sonnet-5-6", "claude-opus-5-6", "claude-opus-5-5", "claude-haiku-5-5") if price(m, dict.fromkeys(("input", "output", "read", "write5", "write60"), 1)) is None], [])
     print("\n".join(problems))
     print(f"dry run: {len(got)} runs and {len(list((ROOT / RUNS).glob('dry-setup-*')))} set-ups without a model in {time.time() - begun:.0f} s, {len(problems)} problems")
     return 1 if problems else 0
