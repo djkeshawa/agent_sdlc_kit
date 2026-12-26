@@ -2,7 +2,7 @@
 
 60 runs on 26 December 2026, 23:22 to 00:04: ten tasks, six arms, one run each, on Sonnet 5.6 (Rosetta spent 2% of its dollars on Haiku 5.5) with the kit of
 [pull request 103](https://github.com/djkeshawa/agent_sdlc_kit/pull/103). The claims and limits were fixed before the first run of this stage, see [PROTOCOL.md](PROTOCOL.md), "The stage `light`".
-They were written after the smoke stage and the pilots, so the times of seven small runs were known by then.
+They were written after the smoke stage and the pilots, so the times of seven small runs and of 60 pilot runs of plain were known by then.
 **The authors of the kit designed this comparison, ran it and graded it.** A fresh agent read the unclear runs, and another one checked this page.
 No run broke off, none was void, none was repeated. All 60 together took 2 hours of agent time and $ 27 at API prices. Each run stands in [light-results.csv](light-results.csv).
 
@@ -38,7 +38,7 @@ The set-ups are not in these numbers. Per repository they took 0.3 minutes and $
 
 L1 is a weak claim: with one run in each task, an arm that is right in 80% of its runs can pass it beside one that is always right.
 
-The ratios are medians of the ten tasks. A wrong run of the tools counts as neither fast nor cheap: `release` has the ratio 0 in L2 and L3 and is endless in L4. So who works the medians out from the raw numbers of the table gets others,
+The ratios are medians of the ten tasks. A wrong run of the tools counts as neither fast nor cheap: `release` has the ratio 0 in L2 and L3 and is endless in L4. So who works the medians out from the raw numbers of light-results.csv gets others,
 such as 2.08 in place of 1.95 for the money of Spec Kit. `release` is also the one task in ten that Spec Kit and Rosetta win.
 For information: with its archive step OpenSpec takes 1.04 times the time and 1.46 times the money of the tools.
 
@@ -80,7 +80,8 @@ Before any grading we decided: all runs count, and a verdict on time that change
 That test turned out weak, because few pairs are left, and two or four pairs cannot meet a limit of 9 in 10. So we added a second one, after the first grading.
 
 - 18 of the 60 runs overlap with that time, six of them runs of the tools. 11 ended before 23:28, where nothing is known.
-- The first test: without the disturbed runs the tools are faster than Spec Kit in 2 of 2 tasks and than Rosetta in 4 of 4, and take 2.12 times the time of plain (4 tasks). Without the runs of which nothing is known either, it is 1.77 times (2 tasks). The direction stays; more cannot be said.
+- The first test: without the disturbed runs the tools are faster than Spec Kit in 2 of 2 tasks and than Rosetta in 4 of 4, and take 2.12 times the time of plain (4 tasks). Without the runs of which nothing is known either, it is 1.77 times (2 tasks). For these three the direction stays; more cannot be said.
+  Against OpenSpec it turns: the tools are faster in 2 of 2 such tasks, by 1.71 times, and in 4 of 10 of all. Against BMAD it is 3 of 4 and 6 of 10. Both stay not shown.
 - The second test, added later: take the time of all local commands out of every run, as if the computer were endlessly fast. The tools are then faster than Spec Kit in 9 of 10, Rosetta 9, BMAD 7, OpenSpec 4, and take 2.07 times the time of plain. No verdict changes.
 - Dollars and right or wrong do not depend on the load.
 
