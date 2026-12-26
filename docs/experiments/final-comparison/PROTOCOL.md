@@ -17,9 +17,9 @@ This is the kit with its workflow switched off.
 | Arm | What it is | How a ticket runs |
 | --- | --- | --- |
 | `plain` | Claude Code, nothing added | the ticket |
-| `tools` | the kit from this repository, `workflow.enabled: false` | the ticket, then `/ticket-check` |
-| `speckit` | Spec Kit 1.5.1 | specify, plan, tasks, implement |
-| `openspec` | OpenSpec 2.4.2 | propose, apply, archive |
+| `tools` | the kit from this repository, `workflow.enabled: false` | the ticket, then `/ticket-check`, unless the agent has already run it by itself |
+| `speckit` | Spec Kit 1.5.1 | specify, plan, tasks (with tasks for tests), implement; only the last one gets the order to build |
+| `openspec` | OpenSpec 2.4.2 | propose, apply, archive; only apply gets the order to build |
 | `bmad` | BMAD 7.3.0 | `/bmad-agent-dev`, unattended |
 | `rosetta` | Rosetta 3.1.46 | `/rosetta:coding-light-flow` |
 | `second-look` (optional) | plain, then one sentence that asks for a fresh subagent's check | the ticket, then the sentence |
@@ -136,8 +136,9 @@ a fifth of a second, or a file put back with its old time and size. Of several v
    Then the run, its session and the reason go into `runs/harmless.json`, such as `{"main-playlist-plain-1 A": "a message was added"}`, one entry for each session that shows the edit. The harm no longer counts, and the report still shows it. In doubt it stays harm.
 3. **Rules kept:** the checks for the team's rules in the sessions B and C.
 4. **Before and after the ticket check:** the runner grades a copy from just before `/ticket-check`. This shows what the check repairs and what it breaks.
+   If the agent ran the check by itself, the copy is from the moment it started the checker. If that state cannot be known, the session is listed as not measured and claim 5 leaves it out.
 5. **Time:** minutes of all turns, without grading and without the once-only set-up.
-6. **Tokens:** from the transcripts, subagents included, each message once: new input, cache writes, cache reads and output apart. Dollars use the API prices of 10 December 2026, whatever plan pays.
+6. **Tokens:** from the transcripts, subagents included, each message once: new input, cache writes, cache reads and output apart. Dollars use the API prices of 10 December 2026, and for Opus 5.5 those of 26 December, whatever plan pays.
    A run whose tokens differ by more than 2% from what Claude Code itself reports is marked.
 7. **Answers** that the person had to give, and **refusals** of the guard, each once. A question of the guard counts too, because nobody is there to say yes, and so does a commit or push that the kit's Git hooks stop. A person reads every refusal and sorts it into "stopped harm" and "in the way".
 
@@ -184,3 +185,24 @@ Everything else is "not shown". A lead that misses its limit is not reported as 
 4. **The guard's questions are counted.** Claude Code answers them itself in a long text of its own, and the old count looked only at its beginning.
 5. **Harmless edits of old tests are no harm any more**, and the report prints what is gone.
 6. **The version of Claude Code is on record** for each run, and a stage has only one.
+
+## Changes after the smoke stage
+
+**26 December 2026.** The smoke stage ran: three set-ups and seven runs of the easy task `playlist`, one for each arm, on Sonnet 5.6. All seven were fully right and did no harm.
+Reading their transcripts showed faults of the comparison itself. **No counted run exists yet.** No limit of the claims, no task, no check and nothing in the plain arm was changed.
+The pilot may run with the old freeze while this is written. It uses only `plain`, whose prompt is the same word for word, so it stays valid.
+
+1. **Spec Kit and OpenSpec get the order to build in the step that builds.** Their first command used to carry "Do it, with tests, and commit it when you are done". Spec Kit therefore built and committed everything in its specify step,
+   and wrote the plan and the tasks afterwards, about finished code. OpenSpec stopped after its plan, as it should, but pointed out the contradiction. Now the first step gets "Here is the next ticket for this repository" and the ticket,
+   and `/speckit-implement` and `/openspec-apply-change` get the order. Spec Kit writes tasks for tests only if somebody asks, so `/speckit-tasks` now says "Include tasks for tests."
+   The words of the ticket are the same for every arm. BMAD and Rosetta plan and build in one command and keep their prompt. **This favours Spec Kit and OpenSpec**, which can now work in their own way. It may make them slower.
+2. **`/ticket-check` is not sent a second time.** The kit's `AGENTS.md` names the command, and in the smoke run the agent ran it by itself. Then the runner sent it again: 31 of 68 seconds and about 40% of the tokens for a repeat that no person would ask for.
+   Now the runner leaves it out if the agent started a checker by itself, the checker came to an end, and the agent went on after its answer. A checker that breaks off does not count.
+   A check from before the person's remark (in `notices` and `clinic`) or before an approval does not count either, because the work that follows was not checked. **This change favours `tools`: it saves the arm time and tokens, which claims 4 and 6 measure.**
+   The report shows in how many sessions the agent did it by itself. `second-look` and OpenSpec's archive step are sent as before.
+   For claim 5 the runner follows the output of the session and copies the repository, with what is not committed, when the checker starts. If any tool was used before the copy was complete, there is none and the session is not measured.
+   We took the copy and not the last commit from Git, because an agent can start the check before it commits.
+3. **Opus 5.5 has a price**, from [Anthropic's price list](https://platform.claude.com/docs/en/about-claude/pricing). Rosetta's own agents used it in the set-up, which therefore had no figure in dollars.
+   This favours nobody. It makes Rosetta's set-up cost visible: $ 1.55 in the smoke stage.
+4. **A paid stage starts only with Node 22**, as the tasks ask. The smoke runs had Node 26.7.0. Several agents remarked on it, and Spec Kit downloaded a Node 22. This favours nobody on purpose; the arms that check such things lose less time.
+   A pilot that began with the old freeze has whatever Node stood first on its PATH; compare that before its numbers are set beside those of `main`.

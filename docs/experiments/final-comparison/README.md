@@ -1,6 +1,6 @@
 # The final comparison: how to run it
 
-Three small tools against a plain agent and four frameworks, on ten new tasks. **Nothing has been run yet.** Read
+Three small tools against a plain agent and four frameworks, on ten new tasks. **Only the smoke stage has run, on 26 December 2026. No counted run exists yet.** Read
 [PROTOCOL.md](PROTOCOL.md) first: it fixes the question, the limits and what would prove us wrong.
 
 ## What is here
@@ -20,7 +20,7 @@ Three small tools against a plain agent and four frameworks, on ten new tasks. *
 ```
 python3 compare.py proof      # each hidden check on the starter, a correct and wrong solutions: about 40 s
 python3 compare.py install    # all arms in their pinned versions, about 1 minute
-python3 compare.py dry        # 67 runs with the stand-in, real repositories, real builds and real grading, about 4 minutes
+python3 compare.py dry        # 71 runs with the stand-in, real repositories, real builds and real grading, about 4 minutes
 python3 compare.py plan       # the number of runs
 python3 compare.py freeze     # writes FREEZE.json
 ```
@@ -48,6 +48,16 @@ and its Git store, and the folder with the other runs are **empty** there, whoev
 - *"is installed in … so a run would see too much"*: the tool shares its folder with other things of the person, such as Node in `~/.local`. Install it in `/usr/local`.
 
 **Not hidden:** an agent is root inside, so it could still read the raw disk device. The look finds checks by their names and in Git stores, not in an archive or under another name. The network is open too.
+
+## The version of Node
+
+The tasks ask for Node 22. A paid stage starts nothing if a run would get another version; `dry` only warns. Put Node 22 first on the PATH, before the folder of any other `node`, and hand that PATH through `sudo`, which otherwise sets its own:
+
+```
+export PATH="$HOME/.nvm/versions/node/v22.22.3/bin:$PATH"     # nvm; or wherever your Node 22 is
+node --version                                                # v22…
+sudo --preserve-env=CLAUDE_CODE_OAUTH_TOKEN env "PATH=$PATH" python3 compare.py run …
+```
 
 ## The login
 
@@ -90,7 +100,17 @@ But look first at a set-up that ran out of time: if the network hung, that was n
 | haiku (optional) | 100 | 140 | 3 h | 30 million | under $ 2 |
 
 **These are guesses, and may be wrong by three times in either direction.** Tokens and minutes come from our transfer study, which used another model and smaller tasks;
-the set-up has no earlier figure at all. The smoke stage replaces the guess: grade it, and work the table out again before you go on.
+the set-up has no earlier figure at all. **The table is to be done again after the pilot.**
+
+**Measured in the smoke stage**, on the easiest task, `playlist`:
+
+| | plain | second-look | openspec | bmad | tools | rosetta | speckit |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Seconds | 11 | 22 | 46 | 48 | 68 | 85 | 90 |
+| $ at API prices | 0.04 | 0.08 | 0.26 | 0.21 | 0.24 | 0.30 | 0.36 |
+
+This is one run for each arm. All seven were right, so it proves nothing about quality. It was also before the changes of 26 December (see the end of the protocol): `tools` did its check twice, and Spec Kit built in its first step.
+The set-ups took 22 seconds (Spec Kit), 41 (BMAD) and 353 (Rosetta).
 
 ## Cloud or your own computer
 
@@ -100,11 +120,15 @@ the set-up has no earlier figure at all. The smoke stage replaces the guess: gra
 - **Your computer is only needed** if you want the runs on your own plan or without such breaks. It must be Linux, or a Linux virtual machine; plain macOS or Windows has not the isolation that hides the checks.
   An empty home has no login, so set `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) in the shell. Never write it into a file here.
 
+## Shown by the smoke stage
+
+- A login works for a model call inside a run.
+- Each arm runs with a real model under `claude -p`, and its commands do something.
+- The set-ups of Spec Kit, BMAD and Rosetta end without a person.
+- The token count agrees with Claude Code's own, in resumed sessions too. A mismatch would be marked in the results.
+
 ## Not proven yet
 
 - What a run can see was tested in a user namespace on one computer and as root in one cloud container. Another computer shows it with `dry`.
-- Whether a login works for a model call. `run` asks only whether there is one.
-- No arm has run with a real model. The dry run shows that the program works, not that `/ticket-check` or a framework's command does what it should under `claude -p`. The smoke stage shows it.
+- How Spec Kit and OpenSpec behave with their new prompts, and that no second `/ticket-check` is sent, with a real model. The dry run shows both with the stand-in. Read the first transcripts of `main` for it.
 - Whether the tasks are hard enough. Only the pilot tells.
-- Whether the token count agrees with Claude Code's own in resumed sessions. A mismatch is marked in the results.
-- Whether a set-up of Spec Kit, BMAD or Rosetta ends without a person.
