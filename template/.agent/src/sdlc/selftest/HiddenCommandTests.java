@@ -59,6 +59,19 @@ final class HiddenCommandTests {
                     split --filter=sh README.md
                     sort --compress-program=./new.sh README.md
                     LESSOPEN='|./new.sh %s' less README.md
+                    rg --pre rm x AGENTS.md
+                    rg --pre=rm x docs
+                    rg --pre 'sed -i s/a/b/' x AGENTS.md
+                    rg --pre tee x AGENTS.md
+                    LESSOPEN='|rm %s' less AGENTS.md
+                    LESSOPEN='||-rm %s' less AGENTS.md
+                    export LESSOPEN='|rm %s'; less AGENTS.md
+                    env LESSCLOSE='rm %s' less AGENTS.md
+                    LESSOPEN='|cat README.md > %s' less AGENTS.md
+                    LESSOPEN='|cat %s; rm %s' less AGENTS.md
+                    LESSOPEN='|cat $(rm %s)' less AGENTS.md
+                    LESSOPEN='|pdftotext notes.pdf %s' less AGENTS.md
+                    less '+!rm %' AGENTS.md
                     """);
             judged(repo, Decision.Kind.ALLOW, """
                     tar -cf build/x.tar --checkpoint=100 --checkpoint-action=dot src
@@ -77,6 +90,14 @@ final class HiddenCommandTests {
                     sort --compress-program=gzip README.md
                     split -b 10m --filter='gzip > $FILE.gz' README.md build/part-
                     rg --pre pdftotext x docs
+                    rg --pre cat x docs
+                    rg --pre= x docs
+                    rg --pre-glob '*.pdf' --pre pdftotext x docs
+                    LESSOPEN='|pdftotext -layout %s - 2>/dev/null' less docs/a.pdf
+                    LESSOPEN='|cat %s | head -100' less README.md
+                    LESSOPEN='|lesspipe %s' LESSCLOSE='lesspipe %s %s' less README.md
+                    less '+!cat %' README.md
+                    less '+!git status' README.md
                     rg --pretty x docs
                     """);
             judged(repo, Decision.Kind.DENY, """
