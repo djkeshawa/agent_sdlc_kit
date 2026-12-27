@@ -45,7 +45,8 @@ These steps install the three tools without the workflow: no Jira, Confluence or
 1. Get the kit next to your project, and copy its template on a clean new branch. **This overwrites files of the same
    name.** If you already have `AGENTS.md`, `.github`, `.githooks` or `.vscode`, merge them by hand
    ([docs/02](docs/02-setup.md#step-1-check-the-target-before-copying), also for PowerShell). **The setup in step 3
-   also points Git at the folder `.githooks`.** Hooks you already have in `.git/hooks` or from Husky then stop running.
+   also points Git at the folder `.githooks`.** Hooks you already have in `.git/hooks` or from Husky then stop running;
+   setup names them, and [docs/02](docs/02-setup.md#step-2-run-setup) shows how to keep them.
 
    ```sh
    git clone https://github.com/djkeshawa/agent_sdlc_kit.git
