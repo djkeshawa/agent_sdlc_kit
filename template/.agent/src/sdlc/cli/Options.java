@@ -22,6 +22,7 @@ public final class Options {
             options("lesson learn", "--find V --without V --except V --files V --say V --many"), options("lesson list", ""),
             options("mandate check", ""), options("mandate show", ""), options("mandate draft", ""), options("mandate list", ""), options("mandate approve", ""),
             options("upgrade", "--from V --version V --check"),
+            options("audit", "--html V --json --no-host"),
             options("doctor", ""),
             options("selftest", "--quick --kit-texts"),
             options("config", ""),

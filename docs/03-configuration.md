@@ -188,6 +188,53 @@ date or `[1m]`) are written; any other name, such as a company's own or a cloud 
 commands, and the refusals only where the session can be told (Codex). Read the lines with
 `git log --format='%h %(trailers:key=Audit-Verify,valueonly)'`.
 
+### Read the records: `audit`
+
+```bash
+java .agent/Sdlc.java audit                       # this branch against the main branch
+java .agent/Sdlc.java audit v1.4.0..v1.5.0        # a release
+java .agent/Sdlc.java audit --html audit.html     # one page to send, print or read on a phone
+```
+
+It reads the commits of the range and changes nothing. It gives one sentence of facts, what needs a
+look (worst first), each commit, and twelve questions an auditor asks, each with where the answer
+comes from, or `not known`. It says nothing about the quality of the code. The start of a report:
+
+```
+Audit of feature/payouts since develop (payments-service e8072e8a7..c36b4ba7d, 2026-12-28)
+
+10 commits (1 a merge): 7 by an AI agent, 2 of them tested on exactly their files, 1 with failed
+tests, 4 with no test result for their files. 1 commit has a record that is not valid. No approval
+by another person found.
+
+Needs a look, worst first
+  1. !! Record lines that are not a valid record
+        Typed, doubled, cut or changed lines, or records joined by a squash. Nothing they say is
+        used here.
+         a12e41156  feat: fees <script>alert('x')</script> <U+202E> gnp.exe
+  2. !  Agent commit without a record
+        The message names an agent, but the kit's hook wrote nothing: it was off, or the commit was
+        made elsewhere.
+         830756ecf  fix: handle a closed account
+```
+
+- **A record counts** only when it is all seven lines, once each, among the message's trailers, in the
+  forms above. Where its tree is not the commit's, it is shown as written for other files, and what it
+  says about tests and checks is not used.
+- **A commit without a record** is listed as a person's, which is no fault, unless its message or
+  author address names an agent. That does not show that a person wrote it.
+- **The git host** is read only through your own `gh`, and nothing is written to it: who approved each
+  pull request of the range, and its checks. An approval counts where it is on the pull request's
+  latest commit, by somebody who neither opened it nor wrote one of its commits, and is not a bot.
+  Without `gh`, or with `--no-host`, approval reads `not known`; everything else works offline. The
+  newest 200 pull requests are looked through, and at most 20 of the range are read.
+- **A squash or rebase merge** makes new commits, whose lines are gone, joined or written for other
+  files. Audit the branch before it is merged, or merge with a merge commit.
+- `--html FILE` writes one page with no scripts and nothing from elsewhere. It writes only a new
+  `.html` file, or a page it wrote before. `--json` gives the whole report to a tool.
+
+The report cannot prove what happened: see [what the record proves](06-guardrails-reference.md#the-record-of-an-agents-commit-what-it-proves).
+
 ## Jira
 
 | Key | Default | Meaning |

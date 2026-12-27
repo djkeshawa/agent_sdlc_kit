@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 import sdlc.cli.Analyse;
+import sdlc.cli.Audit;
 import sdlc.cli.GitHooks;
 import sdlc.cli.HookFormat;
 import sdlc.cli.Hooks;
@@ -57,6 +58,13 @@ public final class Main {
               --isolate                         locally undo individual Java or JS edits and report which changed tests notice
             check --since 30d [--max N]          replay the check over recent commits
             check --stop-hook                    report blocking findings once to an agent at Stop
+
+            See what agents did in the commits
+            audit [RANGE]                        the records of agent commits, as facts: what needs a look, each commit, an auditor's questions
+              (default: this branch against the main branch; a release: v1.0..v1.1)
+              --html FILE                       also write one page of it, which needs nothing from the internet
+              --json                            the same for programs
+              --no-host                         do not ask the git host (gh) who approved and which checks passed
 
             Turn a corrected mistake into a check
             lesson learn [<fix commit>] --find CODE  prove that a check finds a mistake before its fix and not after; without a commit: your open edits, else the last commit
@@ -251,6 +259,7 @@ public final class Main {
             case "lesson" -> sdlc.lesson.LessonCli.run(a, opt);
             case "mandate" -> sdlc.mandate.MandateCli.run(a, opt);
             case "git-hook" -> GitHooks.run(c1, Arrays.copyOfRange(a, 2, a.length), stdin);
+            case "audit" -> Audit.run(a, opt);
             case "setup" -> a.length == 1 ? Setup.setup(Main::selfTest) : refuse("setup");
             case "upgrade" -> Upgrade.run(opt.getOrDefault("from", ""), opt.getOrDefault("version", ""), opt.containsKey("check"));
             case "selftest" -> SelfTest.run(opt.containsKey("quick"), opt.containsKey("kit-texts"));

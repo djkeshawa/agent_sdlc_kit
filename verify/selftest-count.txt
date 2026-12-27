@@ -293,4 +293,5 @@
 # 10743 less 4.
 # Lower on purpose: the rule that let typed Python run without a question is dropped and its tests went (TypedCodeTests 300,
 # AloneTextTests 1), and two came for the way that is allowed instead: 10444 less 4.
-10440
+# `sdlc audit`: each kind of commit, forged records, another's text, ranges and what the git host says (AuditTests 80): 10524 less 4.
+10520

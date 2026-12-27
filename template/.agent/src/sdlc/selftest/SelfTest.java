@@ -102,6 +102,7 @@ public final class SelfTest {
             AloneTextTests.run();
             HookStartTests.run(savedRoot, quick);
             CommitRecordTests.run(quick, kitTexts ? savedRoot : null);
+            AuditTests.run();
             ConfigApplyTests.run();
             UpgradeTests.run();
             LineBreakNameTests.run();
