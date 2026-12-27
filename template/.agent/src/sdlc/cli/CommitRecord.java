@@ -5,9 +5,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
@@ -37,10 +39,17 @@ import sdlc.workflow.Verify;
 public final class CommitRecord {
     private CommitRecord() {}
 
-    // the lines of a message that would read as the record's; the list leaves a team's own Audit- trailers alone
-    private static final Pattern OWN = Pattern.compile("(?i)(?:[^\n]*\r)?[ \t]*Audit-(Version|Tree|Agent|Run|Verify|Checks|Rules)[ \t]*:");
+    private static final List<String> NAMES = List.of("Version", "Tree", "Agent", "Run", "Verify", "Checks", "Rules");
+    // a line that a reader could take for one of the record's; after git's cut line only one that is not indented, as a diff there is
+    private static final Pattern OWN = Pattern.compile("(?i)[\\s\\p{Z}\uFEFF\u200B]*Audit-(" + String.join("|", NAMES) + ")[\\s\\p{Z}\u200B]*:"),
+            OWN_AT_START = Pattern.compile("(?i)Audit-(" + String.join("|", NAMES) + ")[\\s\\p{Z}\u200B]*:");
+    private static final Pattern BREAK = Pattern.compile("[\\n\\r\\u000B\\f\\u0085\\u2028\\u2029]");
     private static final Pattern TRAILER = Pattern.compile("[A-Za-z0-9][A-Za-z0-9-]*[ \t]*:([ \t].*)?|[ \t]+\\S.*|\\(cherry picked from commit [0-9a-f]+\\)");
     private static final Pattern SHA = Pattern.compile("[0-9a-f]{40}|[0-9a-f]{64}");
+    // a release or a commit of the kit: kit.version may hold any word, or the path the kit was copied from
+    private static final Pattern KIT = Pattern.compile("(v?[0-9]{1,4}(\\.[0-9]{1,6}){1,3}(-rc\\.?[0-9]{1,3})?(-[0-9]{1,6}-g[0-9a-f]{4,40})?|[0-9a-f]{7,40})(-dirty)?");
+    private static final List<String> VALUED = List.of("--message", "--file", "--reuse-message", "--reedit-message", "--template", "--author", "--date",
+            "--cleanup", "--fixup", "--squash", "--trailer", "--pathspec-from-file");
 
     /** What the programs that run an agent set in its terminals (AgentRun.MARKERS), by the name of the program. */
     private static final Map<String, List<String>> PROGRAMS = Map.of("claude-code", List.of("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"),
@@ -91,22 +100,38 @@ public final class CommitRecord {
         return Files.isDirectory(git) ? git.resolve("sdlc").resolve("audit").resolve(sessionName(session)) : null;
     }
 
-    /** The commit-msg hook: the record of an agent's commit goes into the message, in place of any such lines it holds. */
-    static void write(Path message) {
+    /** The commit-msg hook: puts the record of an agent's commit into the message, or returns why that commit is refused. */
+    static List<String> write(Path message) {
+        if (!on()) return List.of();
+        List<String> marked = programs();
+        if (marked.isEmpty()) return List.of(); // a person's own commit
+        Words words = words(gitCommand());
+        String comment, rest;
+        boolean old;
         try {
-            if (!on()) return;
-            List<String> marked = programs();
-            if (marked.isEmpty()) return; // a person's own commit
-            String before = new String(Files.readAllBytes(message), StandardCharsets.ISO_8859_1); // every byte stays as it is
-            boolean edited = !":".equals(AgentRun.env("GIT_EDITOR"));
-            String comment = edited ? commentMark() : "#";
-            List<String> git = gitCommand();
-            if (isEmpty(before, edited, comment) && !git.contains("--allow-empty-message") || edited && templateUntouched(before, comment)) return;
-            String after = place(before, record(marked, amend(git)), edited, comment);
-            Files.write(message, after.getBytes(StandardCharsets.ISO_8859_1));
+            comment = commentMark();
+            List<String> lines = lines(new String(Files.readAllBytes(message), StandardCharsets.ISO_8859_1)); // every byte stays as it is
+            old = removeRecords(lines, comment);
+            rest = String.join("", lines);
+            String name = lookalike(new String(rest.getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8), comment);
+            if (name != null) return List.of("the message has a line that reads as part of the audit record (Audit-" + name + "); only the kit writes those, so take it out.");
+            // git refuses these itself, but not once the record stands in them
+            if (content(rest, comment).isEmpty()) return List.of("the commit has no message: an agent's commit needs one that is more than comments.");
+            if (content(rest, comment).equals(template(words, comment))) return List.of("the message is the commit template as it was: write one.");
         } catch (IOException | RuntimeException | StackOverflowError | OutOfMemoryError e) {
+            return List.of("the message could not be read for the audit record: " + SafeOut.oneLine(e.toString()));
+        }
+        try {
+            List<String> record = record(marked, amend(words));
+            byte[] after = place(rest, record, !":".equals(AgentRun.env("GIT_EDITOR")), comment).getBytes(StandardCharsets.ISO_8859_1);
+            if (!readable(after, record)) return List.of("git would not read the audit record in this message: simplify the message's end, or core.commentChar.");
+            replace(message, after);
+        } catch (IOException | RuntimeException | StackOverflowError | OutOfMemoryError e) {
+            // without an older record in it the message says nothing untrue
+            if (old) return List.of("the older audit record in this message could not be replaced: " + SafeOut.oneLine(e.toString()));
             System.out.println("[sdlc commit-msg] WARNING the audit record was not written: " + SafeOut.oneLine(e.toString()));
         }
+        return List.of();
     }
 
     private static List<String> programs() {
@@ -129,7 +154,7 @@ public final class CommitRecord {
                 + "; model " + (facts.models().isEmpty() ? "not known" : String.join(", ", facts.models().subList(0, Math.min(6, facts.models().size()))))
                 + "; session " + (id == null || id.isEmpty() ? "not known" : sessionName(id)));
         out.add("Audit-Run: " + (facts.commands() < 0 ? "commands not known" : facts.commands() + " commands") + "; " + refused);
-        out.add("Audit-Verify: " + verify());
+        out.add("Audit-Verify: " + verify(tree));
         out.add("Audit-Checks: " + checks(amend));
         out.add("Audit-Rules: " + rules(tree.length() == 64));
         return out;
@@ -163,15 +188,20 @@ public final class CommitRecord {
         return p.ok() && SHA.matcher(id).matches() ? id : "";
     }
 
-    // Whether verify ran on exactly the files the index holds: its print of them is the print of the index.
-    private static String verify() {
+    // Only a run of verify on exactly the tree of this commit says that it passed or failed on these files (Verify.workTree).
+    private static String verify(String tree) {
         Map<String, Object> passed = Verify.last(), failed = Verify.lastFailed();
-        if (passed.isEmpty() && failed.isEmpty()) return "not run on the files of this commit"; // and no need to read the index
-        String print = Verify.indexFingerprint();
-        if (print.isEmpty()) return "not known";
-        boolean pass = print.equals(passed.get("fingerprint")), fail = print.equals(failed.get("fingerprint"));
-        if (pass && fail) pass = !(fail = String.valueOf(failed.get("at")).compareTo(String.valueOf(passed.get("at"))) > 0);
-        return (pass ? "passed" : fail ? "failed" : "not run") + " on the files of this commit";
+        if (passed.isEmpty() && failed.isEmpty()) return "not run";
+        Map<String, Object> latest = failed.isEmpty() || !passed.isEmpty() && at(passed).isAfter(at(failed)) ? passed : failed;
+        boolean pass = !tree.isEmpty() && tree.equals(passed.get("tree")), fail = !tree.isEmpty() && tree.equals(failed.get("tree"));
+        if (pass && fail) fail = !(pass = latest == passed);
+        if (pass || fail) return (pass ? "passed" : "failed") + " on the files of this commit";
+        if (tree.isEmpty() || !(latest.get("tree") instanceof String seen) || seen.isEmpty()) return "not known";
+        return (latest == passed ? "passed" : "failed") + " on other files";
+    }
+
+    private static Instant at(Map<String, Object> run) {
+        return Instant.parse(String.valueOf(run.get("at")));
     }
 
     // What this commit changes against its first parent.
@@ -192,7 +222,7 @@ public final class CommitRecord {
 
     // The files of rules as git names their contents (so git rev-parse <commit>:.agent/sdlc.yml compares), and the kit that ran.
     private static String rules(boolean sha256) {
-        String kit = Store.read(Ctx.root.resolve(".agent/kit.version")).get("version") instanceof String v && v.matches("[A-Za-z0-9._+-]{1,40}") ? v : "not known";
+        String kit = Store.read(Ctx.root.resolve(".agent/kit.version")).get("version") instanceof String v && KIT.matcher(v).matches() ? v : "not known";
         String code = "not known";
         try {
             String stamp = Files.readString(Ctx.root.resolve(".agent/.build/.stamp")).strip();
@@ -225,10 +255,41 @@ public final class CommitRecord {
         return List.of();
     }
 
-    // Whether this commit takes the place of HEAD; null where that cannot be told. git says --amend; where its words are not told, an
+    // What git commit was called with, as far as it matters here: template is the file of -t, or null.
+    private record Words(boolean amend, String template) {}
+
+    // null where the words are not those of git commit. The value of an option is no option: -m "--amend" is a message.
+    private static Words words(List<String> git) {
+        int i = 0;
+        while (i < git.size() && git.get(i).startsWith("-")) i += List.of("-c", "-C", "--git-dir", "--work-tree", "--namespace").contains(git.get(i)) ? 2 : 1;
+        if (i >= git.size() || !git.get(i).equals("commit")) return null;
+        boolean amend = false;
+        String template = null;
+        for (i++; i < git.size() && !git.get(i).equals("--"); i++) {
+            String word = git.get(i);
+            if (word.startsWith("--")) {
+                String name = word.split("=", 2)[0]; // git takes a long option by its first letters too
+                if (name.length() > 3 && "--amend".startsWith(name)) amend = true;
+                else if (name.length() > 3 && VALUED.stream().anyMatch(v -> v.startsWith(name))) {
+                    String value = name.length() < word.length() ? word.substring(name.length() + 1) : ++i < git.size() ? git.get(i) : "";
+                    if ("--template".startsWith(name)) template = value;
+                }
+            } else if (word.startsWith("-")) {
+                for (int k = 1; k < word.length() && "uS".indexOf(word.charAt(k)) < 0; k++) {
+                    if ("mFCct".indexOf(word.charAt(k)) < 0) continue;
+                    String value = k + 1 < word.length() ? word.substring(k + 1) : ++i < git.size() ? git.get(i) : "";
+                    if (word.charAt(k) == 't') template = value;
+                    break;
+                }
+            }
+        }
+        return new Words(amend, template);
+    }
+
+    // Whether this commit takes the place of HEAD; null where that cannot be told. Where git's words are not told (Windows), an
     // amend keeps HEAD's author date, but so does a commit made in the same second as HEAD.
-    private static Boolean amend(List<String> git) {
-        if (git.contains("commit")) return git.stream().anyMatch(w -> w.startsWith("--am"));
+    private static Boolean amend(Words words) {
+        if (words != null) return words.amend();
         String date = AgentRun.env("GIT_AUTHOR_DATE");
         if (date == null || date.isEmpty()) return false;
         Proc head = Proc.run(Ctx.root, "git", "log", "-1", "--format=%ad", "--date=raw", "HEAD");
@@ -241,19 +302,22 @@ public final class CommitRecord {
         return mark.length() == 1 ? mark : "#";
     }
 
-    // git ends a commit whose message is only its template; with trailers it would not.
-    private static boolean templateUntouched(String message, String comment) throws IOException {
-        String template = Proc.run(Ctx.root, "git", "config", "--path", "commit.template").out().strip();
-        if (template.isEmpty()) return false;
-        Path file = Ctx.root.resolve(template);
-        return Files.isRegularFile(file) && text(message, comment).equals(text(Files.readString(file, StandardCharsets.ISO_8859_1), comment));
+    // The content of the commit template in use, or null. git ends a commit whose message is only that; with trailers it would not.
+    private static String template(Words words, String comment) throws IOException {
+        String name = words != null && words.template() != null ? words.template() : Proc.run(Ctx.root, "git", "config", "--path", "commit.template").out().strip();
+        if (name.isEmpty()) return null;
+        String prefix = AgentRun.env("GIT_PREFIX");
+        Path file = Ctx.root.resolve(prefix == null ? "" : prefix).resolve(name);
+        if (!Files.isRegularFile(file)) file = Ctx.root.resolve(name);
+        return Files.isRegularFile(file) ? content(Files.readString(file, StandardCharsets.ISO_8859_1), comment) : null;
     }
 
-    private static String text(String message, String comment) {
+    // What git keeps of a message as its author's own: without comments, what follows the cut line, and Signed-off-by.
+    private static String content(String message, String comment) {
         StringBuilder out = new StringBuilder();
         for (String line : message.split("\n")) {
             if (scissors(line, comment)) break;
-            if (!line.startsWith(comment) && !line.isBlank()) out.append(line.stripTrailing()).append('\n');
+            if (!line.startsWith(comment) && !line.isBlank() && !line.startsWith("Signed-off-by:")) out.append(line.stripTrailing()).append('\n');
         }
         return out.toString();
     }
@@ -262,65 +326,76 @@ public final class CommitRecord {
         return line.stripTrailing().equals(comment + " ------------------------ >8 ------------------------");
     }
 
-    // Nothing that git would keep as a message: an empty commit stays refused.
-    private static boolean isEmpty(String message, boolean edited, String comment) {
-        for (String line : message.split("\n")) {
-            if (edited && scissors(line, comment)) break;
-            if (!line.isBlank() && !(edited && line.startsWith(comment)) && !line.startsWith("Signed-off-by:") && !OWN.matcher(line).lookingAt()) return false;
+    private static List<String> lines(String message) {
+        List<String> out = new ArrayList<>();
+        for (int start = 0, end; start < message.length(); start = end) {
+            end = message.indexOf('\n', start) < 0 ? message.length() : message.indexOf('\n', start) + 1;
+            out.add(message.substring(start, end));
         }
-        return true;
+        return out;
     }
 
-    /** The message with the record as its last trailers, and with no other line that reads as part of one. */
+    // A complete record of an earlier commit (an amend, a squash, a message taken over) is the program's to replace; nothing else is.
+    private static boolean removeRecords(List<String> lines, String comment) {
+        boolean found = false;
+        for (int i = 0; i + NAMES.size() <= lines.size() && !scissors(lines.get(i), comment); i++) {
+            String indent = lines.get(i).substring(0, lines.get(i).length() - lines.get(i).stripLeading().length());
+            int n = 0;
+            while (n < NAMES.size() && lines.get(i + n).startsWith(indent + "Audit-" + NAMES.get(n) + ": ")) n++;
+            if (n < NAMES.size()) continue;
+            lines.subList(i, i + n).clear();
+            found = true;
+            i--;
+        }
+        return found;
+    }
+
+    // The name of the first line that reads as one of the record's, or null.
+    private static String lookalike(String message, String comment) {
+        boolean cut = false;
+        for (String line : BREAK.split(message)) {
+            var m = (cut ? OWN_AT_START : OWN).matcher(line);
+            if (m.lookingAt()) return NAMES.stream().filter(m.group(1)::equalsIgnoreCase).findFirst().orElse(m.group(1));
+            cut |= scissors(line, comment);
+        }
+        return null;
+    }
+
+    /** The message with the record as trailers that git reads: before git's cut line, and before the comments that git takes away. */
     public static String place(String message, List<String> record, boolean edited, String comment) {
         String eol = message.contains("\r\n") ? "\r\n" : "\n";
-        List<String> lines = own(message);
-        int cut = lines.size();
-        if (edited) {
-            for (int i = 0; i < lines.size(); i++) if (scissors(lines.get(i), comment)) {
-                cut = i;
-                break;
-            }
-        }
-        while (cut > 0 && (lines.get(cut - 1).isBlank() || edited && lines.get(cut - 1).startsWith(comment))) cut--;
+        List<String> lines = lines(message);
+        int cut = 0;
+        while (cut < lines.size() && !scissors(lines.get(cut), comment)) cut++;
+        boolean comments = edited || cut < lines.size();
+        while (cut > 0 && (lines.get(cut - 1).isBlank() || comments && lines.get(cut - 1).startsWith(comment))) cut--;
         StringBuilder out = new StringBuilder();
         lines.subList(0, cut).forEach(out::append);
         if (out.length() > 0 && out.charAt(out.length() - 1) != '\n') out.append(eol);
         if (!trailersAtEnd(lines.subList(0, cut))) out.append(eol);
         for (String line : record) out.append(line).append(eol);
-        if (cut < lines.size()) {
-            int rest = cut;
-            while (rest < lines.size() && lines.get(rest).isBlank()) rest++;
-            if (rest < lines.size()) out.append(eol);
-            lines.subList(rest, lines.size()).forEach(out::append);
-        }
+        int rest = cut;
+        while (rest < lines.size() && lines.get(rest).isBlank()) rest++;
+        if (rest < lines.size()) out.append(eol);
+        lines.subList(rest, lines.size()).forEach(out::append);
         return out.toString();
     }
 
-    // The lines of the message, each with its end, without those that pose as the record; the subject stays.
-    private static List<String> own(String message) {
-        List<String> out = new ArrayList<>();
-        boolean subject = false;
-        int deeper = -1;
-        for (int start = 0, end; start < message.length(); start = end) {
-            end = message.indexOf('\n', start) < 0 ? message.length() : message.indexOf('\n', start) + 1;
-            String line = message.substring(start, end);
-            if (deeper >= 0 && !line.isBlank() && indent(line) > deeper) continue; // the value of a removed line, folded onto more lines
-            deeper = -1;
-            if (subject && OWN.matcher(line).lookingAt()) {
-                deeper = indent(line);
-                continue;
-            }
-            subject |= !line.isBlank() && !line.startsWith("#");
-            out.add(line);
-        }
-        return out;
+    /** As git log's %(trailers) reads the message in a new clone: of lines with the record's names, exactly the record. True where git cannot say. */
+    public static boolean readable(byte[] message, List<String> record) {
+        Proc.Raw read = Proc.raw(Ctx.root, message, 30, "git", "-c", "trailer.separators=:", "interpret-trailers", "--parse", "--no-divider");
+        return read.code() != 0 || new String(read.out(), StandardCharsets.ISO_8859_1).lines().filter(l -> OWN.matcher(l).lookingAt()).toList().equals(record);
     }
 
-    private static int indent(String line) {
-        int i = 0;
-        while (i < line.length() && (line.charAt(i) == ' ' || line.charAt(i) == '\t')) i++;
-        return i;
+    // Written beside the file and moved over it: a write that stops half way leaves the old message.
+    private static void replace(Path file, byte[] content) throws IOException {
+        Path next = file.resolveSibling(file.getFileName() + ".sdlc-new");
+        Files.write(next, content);
+        try {
+            Files.move(next, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } finally {
+            Files.deleteIfExists(next);
+        }
     }
 
     // Whether the last paragraph, not the subject, is trailers already, so the record joins them.

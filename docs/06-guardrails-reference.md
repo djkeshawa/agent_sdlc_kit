@@ -233,7 +233,9 @@ refused, whether `verify` passed on these files. It is a record, not a proof.
 - **So can a program the agent is allowed to run.** The project's own tests run any code, which could
   write a passing `verify.json` or a commit message.
 - **No hook, no lines.** `git commit --no-verify`, another `core.hooksPath`, `git commit-tree`, a
-  commit made on a server, `git cherry-pick`, `git revert` and `git rebase` run no commit hook. The
+  commit made on a server, `git cherry-pick`, `git revert` and `git rebase` run no commit hook (the hook
+  is git's, so whatever skips it skips the refusals of typed lines too: those lines then stand in the
+  message as typed). The
   guard refuses the first two to an agent. A reverted commit gets no lines. A picked or rebased one,
   and one a person amends, keeps the old ones: `Audit-Tree` shows it where the files differ. So a
   commit with no lines says nothing: not that a person made it, and not that an agent did not.
@@ -243,8 +245,9 @@ refused, whether `verify` passed on these files. It is a record, not a proof.
   gets none.
 - **A changed session id** (`CLAUDE_CODE_SESSION_ID`) is not refused: the counts and the model then
   read `not known`, or, where another session's id is given, show that session's.
-- **A commit with `--allow-empty-message` and no message** has the lines as its whole message, so git
-  takes them for its subject and `%(trailers)` shows none. On Windows such a commit gets no lines.
+- **`Audit-Verify` is about files, not about the run.** It does not say which tests ran or that there
+  were any, and it cannot see ignored files (a `.env`, installed packages, build output), other
+  programs, or the network. A test run changed by any of these reads the same.
 - **The lines say nothing about who reviewed or approved.** That is the host's to keep: protect the
   branch and require a review by another person.
 - **What can be checked elsewhere counts more**: CI that runs the tests itself on the commit, and a

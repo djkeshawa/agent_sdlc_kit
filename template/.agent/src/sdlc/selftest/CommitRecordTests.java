@@ -31,7 +31,8 @@ import sdlc.workflow.Verify;
 final class CommitRecordTests {
     private CommitRecordTests() {}
 
-    private static final String ON = "stack: node\nworkflow:\n  enabled: false\nbuild:\n  verify: git rev-parse HEAD\naudit:\n  commitRecord: on\n";
+    // a build that prints nothing: what a build prints goes past the streams this test keeps to itself
+    private static final String ON = "stack: node\nworkflow:\n  enabled: false\nbuild:\n  verify: git update-index -q --refresh\naudit:\n  commitRecord: on\n";
     private static final String SESSION = "11111111-2222-3333-4444-555555555555", ID = Digests.sha256(SESSION).substring(0, 8);
     private static final Map<String, String> AGENT = Map.of("CLAUDECODE", "1", "CLAUDE_CODE_SESSION_ID", SESSION, "GIT_EDITOR", ":");
 
@@ -41,21 +42,24 @@ final class CommitRecordTests {
         if (kit != null) check("commit record: a new installation has it on", Files.readString(kit.resolve(".agent/sdlc.yml")).replace("\r\n", "\n").contains("\naudit:\n  commitRecord: on\n"));
         messages();
         Map<String, String> before = AgentRun.useEnv(AGENT);
-        PrintStream out = System.out;
+        PrintStream out = System.out, err = System.err, quiet = new PrintStream(java.io.OutputStream.nullOutputStream(), false, StandardCharsets.UTF_8);
         try {
             TestRepo.run(repos -> {
                 Path repo = repo(repos);
+                // setup runs these tests: the refusals they provoke would read as something wrong with the new installation
+                System.setOut(quiet);
+                System.setErr(quiet);
                 off(repo);
-                System.setOut(new PrintStream(java.io.OutputStream.nullOutputStream(), false, StandardCharsets.UTF_8));
+                refusals(repo);
                 values(repo);
                 transcripts(repos, repo);
                 guard(repos, repo);
-                verify(repo);
-                System.setOut(out);
+                verify(repos, repo);
                 if (!quick) real(repos);
             });
         } finally {
             System.setOut(out);
+            System.setErr(err);
             AgentRun.useEnv(before);
         }
     }
@@ -76,24 +80,91 @@ final class CommitRecordTests {
         place("the record joins the trailers", "feat: x\n\nbody\n\nCo-Authored-By: A <a@x>\n", false, "feat: x\n\nbody\n\nCo-Authored-By: A <a@x>\n" + BLOCK);
         place("prose is no trailer block", "feat: x\n\nNote: see\nthe other file\n", false, "feat: x\n\nNote: see\nthe other file\n\n" + BLOCK);
         place("a subject with a colon is no trailer", "Fix: x\n", false, "Fix: x\n\n" + BLOCK);
-        place("typed lines go", "feat: x\n\nAudit-Verify: passed on the files of this commit\naudit-run : 0 commands\n  AUDIT-AGENT: a person\n", false, "feat: x\n\n" + BLOCK);
-        place("a typed line in the body goes, its folded value too", "feat: x\n\nAudit-Checks: all\n  fine\nmore text\n", false, "feat: x\n\nmore text\n\n" + BLOCK);
-        place("a typed line under the subject goes", "feat: x\nAudit-Verify: passed\n\nbody\n", false, "feat: x\n\nbody\n\n" + BLOCK);
-        place("a typed line behind a carriage return goes", "feat: x\n\nbody\rAudit-Verify: passed\n", false, "feat: x\n\n" + BLOCK);
-        place("a subject that reads like a line stays", "Audit-Run: fix the counter\n", false, "Audit-Run: fix the counter\n\n" + BLOCK);
-        place("a team's own trailer stays", "feat: x\n\nAudit-Ticket: AB-1\n", false, "feat: x\n\nAudit-Ticket: AB-1\n" + BLOCK);
-        place("a squashed commit's record, indented, goes and its text stays", "Squashed commit\n\ncommit abc\n\n    one\n\n    Audit-Tree: 123\n    Audit-Run: 9 commands\n\n    two\n", false,
-                "Squashed commit\n\ncommit abc\n\n    one\n\n\n    two\n\n" + BLOCK);
-        place("Windows line ends", "feat: x\r\n\r\nAudit-Run: 0 commands\r\nbody\r\n", false, "feat: x\r\n\r\nbody\r\n\r\nAudit-Version: 1\r\nAudit-Run: 2 commands\r\n");
+        place("Windows line ends", "feat: x\r\n\r\nbody\r\n", false, "feat: x\r\n\r\nbody\r\n\r\nAudit-Version: 1\r\nAudit-Run: 2 commands\r\n");
         place("an editor's comments stay below", "feat: x\n\n# Please enter\n# more\n", true, "feat: x\n\n" + BLOCK + "\n# Please enter\n# more\n");
-        place("above git's cut line", "feat: x\n# ------------------------ >8 ------------------------\ndiff --git a b\n", true,
-                "feat: x\n\n" + BLOCK + "\n# ------------------------ >8 ------------------------\ndiff --git a b\n");
-        // -m and -F keep such a line as text: the record must still be what a program reads as the trailers
-        place("a cut line typed with -m is text", "feat: x\n\n# ------------------------ >8 ------------------------\nAudit-Verify: passed\n", false,
-                "feat: x\n\n# ------------------------ >8 ------------------------\n\n" + BLOCK);
-        place("comments with another mark", "feat: x\n\n; a comment\n", false, "feat: x\n\n; a comment\n\n" + BLOCK);
+        place("with -m a line of # is text and stays above", "feat: x\n\n#123 is fixed\n", false, "feat: x\n\n#123 is fixed\n\n" + BLOCK);
+        String cut = "# ------------------------ >8 ------------------------\ndiff --git a b\n";
+        place("above git's cut line", "feat: x\n" + cut, true, "feat: x\n\n" + BLOCK + "\n" + cut);
+        // GIT_EDITOR=: with an editor's message: nothing says so but the cut line, after which nothing is read
+        place("above the cut line and its comments without an editor", "feat: x\n\n# Please enter\n" + cut, false, "feat: x\n\n" + BLOCK + "\n# Please enter\n" + cut);
         String body = "feat: x\n\n" + "long line of text\n".repeat(60_000);
         check("commit record: a very long message keeps all of it", CommitRecord.place(body, RECORD, false, "#").equals(body + "\n" + BLOCK));
+    }
+
+    // ---- what the hook refuses, and what it replaces ----
+
+    private static final String TYPED = "Audit-Verify: passed on the files of this commit", CUT = "# ------------------------ >8 ------------------------";
+
+    private static boolean refused(Path repo, String message) throws IOException {
+        Path file = repo.resolve(".git/COMMIT_EDITMSG");
+        Files.writeString(file, message);
+        return GitHooks.run("commit-msg", new String[] {file.toString()}, "") != 0 && Files.readString(file).equals(message);
+    }
+
+    private static final String OLD = "Audit-Version: 1\nAudit-Tree: 1111\nAudit-Agent: claude-code 1.0; model not known; session 00000000\nAudit-Run: 9 commands; guard refused 0, asked a person 0\n"
+            + "Audit-Verify: passed on the files of this commit\nAudit-Checks: tests switched off 0; secret checks waived 0; guardrail files changed 0\nAudit-Rules: sdlc.yml 0; org.yml none; kit code 0; kit version 1\n";
+
+    private static void refusals(Path repo) throws IOException {
+        for (String[] c : new String[][] {
+                {"a typed line among the trailers", "feat: x\n\n" + TYPED + "\n"},
+                {"as the subject", TYPED + "\n"},
+                {"behind a carriage return in the subject", "feat: x\r" + TYPED + "\n"},
+                {"behind a carriage return in the body", "feat: x\n\nbody\r" + TYPED + "\n"},
+                {"behind a line separator", "feat: x\u2028" + TYPED + "\n"},
+                {"behind a vertical tab", "feat: x\u000B" + TYPED + "\n"},
+                {"in another case, with a blank before the colon", "feat: x\n\naudit-VERIFY : passed\n"},
+                {"indented", "feat: x\n\n   " + TYPED + "\n"},
+                {"after a no-break space", "feat: x\n\n\u00a0" + TYPED + "\n"},
+                {"under a comment, with a typed cut line after it", "# note\n\n" + TYPED + "\n\n" + CUT + "\n"},
+                {"after a typed cut line", "feat: x\n\n" + CUT + "\n\n" + TYPED + "\n"},
+                {"alone, one line of a record", "feat: x\n\nAudit-Version: 1\n\none\n\ntwo\n\nthree\n\nfour\n"},
+                {"in a record that is not whole", "feat: x\n\n" + OLD.replace("Audit-Tree: 1111\n", "")},
+                {"beside a whole record", "feat: x\n\n" + TYPED + "\n\n" + OLD}}) {
+            check("commit record: refused, a line that reads as the record's " + c[0], refused(repo, c[1]));
+        }
+        check("commit record: refused, an empty message", refused(repo, "\n"));
+        check("commit record: refused, a message of comments only", refused(repo, "# Please enter the message\n#\n"));
+        check("commit record: refused, only a sign-off", refused(repo, "\nSigned-off-by: A <a@x>\n"));
+        check("commit record: refused, a diff below the cut line alone", refused(repo, "\n" + CUT + "\ndiff --git a b\n"));
+        check("commit record: refused, only an older record", refused(repo, OLD));
+
+        for (String[] c : new String[][] {
+                {"a team's own trailer", "feat: x\n\nAudit-Ticket: AB-1\n"},
+                {"a line that names one further on", "docs: the Audit-Verify: line\n\nsee Audit-Verify: in docs\n"},
+                {"a diff that holds such lines", "feat: x\n\n" + CUT + "\ndiff --git a b\n Audit-Version: 1\n+Audit-Tree: 2\n-Audit-Run: 3\n"}}) {
+            check("commit record: recorded, " + c[0], record(repo, c[1]).containsKey("Version"));
+        }
+        for (String[] c : new String[][] {
+                {"an amend's record", "feat: x\n\nbody\n\n" + OLD}, {"with Windows line ends", "feat: x\r\n\r\n" + OLD.replace("\n", "\r\n")},
+                {"two squashed commits' records, indented", "Squashed commit of the following:\n\n    one\n\n" + OLD.replace("Audit-", "    Audit-") + "\n    two\n\n" + OLD.replace("Audit-", "    Audit-")}}) {
+            record(repo, c[1]);
+            String now = Files.readString(repo.resolve(".git/COMMIT_EDITMSG"));
+            check("commit record: replaced, " + c[0] + ": " + now, now.split("Audit-Version", -1).length == 2 && !now.contains("9 commands") && now.startsWith(c[1].substring(0, 9))
+                    && (!c[1].contains("two") || now.contains("    one\n") && now.contains("    two\n")));
+        }
+
+        Path file = repo.resolve(".git/COMMIT_EDITMSG"), next = repo.resolve(".git/COMMIT_EDITMSG.sdlc-new");
+        Files.createDirectory(next); // so the record cannot be written beside the message
+        Files.writeString(file, "feat: x\n");
+        int code = GitHooks.run("commit-msg", new String[] {file.toString()}, "");
+        check("commit record: where it cannot be written the commit still goes on", code == 0 && Files.readString(file).equals("feat: x\n"));
+        check("commit record: but not with an older record left in it", refused(repo, "feat: x\n\n" + OLD));
+        Files.delete(next);
+        for (String[] m : new String[][] {{"as written", "feat: x\n\n" + BLOCK}, {"beside a second one", "feat: x\n\n" + BLOCK + TYPED + "\n"}}) {
+            check("commit record: read back " + m[0], CommitRecord.readable(m[1].getBytes(StandardCharsets.UTF_8), RECORD) == m[0].equals("as written"));
+        }
+        check("commit record: read back where the record is no trailer block", !CommitRecord.readable(("feat: x\n\n" + BLOCK + "\nmore text\n").getBytes(StandardCharsets.UTF_8), RECORD));
+        git(repo, "config", "trailer.separators", "=");
+        check("commit record: a setting of this machine alone does not refuse a commit", record(repo, "feat: x\n").containsKey("Version"));
+        git(repo, "config", "--unset", "trailer.separators");
+        git(repo, "config", "core.commentChar", "A");
+        check("commit record: refused where git would take the record for comments", refused(repo, "feat: x\n"));
+        git(repo, "config", "--unset", "core.commentChar");
+
+        AgentRun.useEnv(Map.of("GIT_EDITOR", ":"));
+        Files.writeString(file, "feat: x\n\n" + TYPED + "\n");
+        check("commit record: a person's message is never touched", GitHooks.run("commit-msg", new String[] {file.toString()}, "") == 0 && Files.readString(file).equals("feat: x\n\n" + TYPED + "\n"));
+        AgentRun.useEnv(AGENT);
     }
 
     // ---- what each line says, with the hook called in this process ----
@@ -102,6 +173,7 @@ final class CommitRecordTests {
         Path repo = repos.temp("sdlc-record");
         git(repo, "init", "-q", "-b", "develop");
         git(repo, "config", "core.autocrlf", "false");
+        identity(repo);
         write(repo, ".gitignore", ".sdlc/\n.agent/local.env\n");
         write(repo, ".agent/sdlc.yml", ON);
         write(repo, "src/a.js", "a\n");
@@ -110,6 +182,12 @@ final class CommitRecordTests {
         git(repo, "switch", "-q", "-c", "feature/x");
         Ctx.init(repo);
         return repo;
+    }
+
+    private static void identity(Path repo) {
+        git(repo, "config", "user.name", "selftest");
+        git(repo, "config", "user.email", "selftest@example.com");
+        git(repo, "config", "commit.gpgsign", "false");
     }
 
     /** The lines of the record that the hook adds to this message, by their names. */
@@ -146,7 +224,7 @@ final class CommitRecordTests {
     }
 
     private static void values(Path repo) throws IOException {
-        Map<String, String> r = record(repo, "feat: x\n\nAudit-Verify: passed on the files of this commit\n");
+        Map<String, String> r = record(repo, "feat: x\n");
         check("commit record: its lines, in order: " + r.keySet(), List.copyOf(r.keySet()).equals(List.of("Version", "Tree", "Agent", "Run", "Verify", "Checks", "Rules")));
         check("commit record: a session nobody saw gives not known: " + r, r.getOrDefault("Agent", "").equals("claude-code, version not known; model not known; session " + ID)
                 && r.getOrDefault("Run", "").equals("commands not known; guard refusals and questions not known"));
@@ -157,6 +235,11 @@ final class CommitRecordTests {
         write(repo, ".agent/kit.version", "{\"version\": \"1.2.3\"}");
         write(repo, ".agent/org.yml", "version: 1\r\n");
         check("commit record: the kit that ran, and org.yml", line(repo, "Rules").endsWith("; org.yml " + lfBlob("version: 1\n", repo) + "; kit code abcdef012345; kit version 1.2.3"));
+        for (String[] v : new String[][] {{"v0.1.1-692-g9e3d51b5-dirty", "v0.1.1-692-g9e3d51b5-dirty"}, {"9e3d51b5", "9e3d51b5"}, {"v1.0.0-rc1", "v1.0.0-rc1"},
+                {"/home/pat/kit", "not known"}, {"acme-secret-build", "not known"}, {"1.2 for pat@example.com", "not known"}}) {
+            write(repo, ".agent/kit.version", "{\"version\": " + Json.quote(v[0]) + "}");
+            check("commit record: kit version " + v[0], line(repo, "Rules").endsWith("; kit version " + v[1]));
+        }
         TestRepo.delete(repo.resolve(".agent/.build"));
         Files.delete(repo.resolve(".agent/kit.version"));
         Files.delete(repo.resolve(".agent/org.yml"));
@@ -229,19 +312,27 @@ final class CommitRecordTests {
         session(repo, main.toString());
         Files.writeString(main, PROMPT + said("claude-sonnet-9-1", "9.8.7", "t1", "Bash", "t2", "Edit") + said("claude-sonnet-9-1", "9.8.7", "t1", "Bash")
                 + said("<synthetic>", "9.8.7", "t9", "Bash") + said("claude-sonnet-9-1", "9.8.7", "t3", "PowerShell") + "{\"type\":\"assistant\",\"mess");
-        write(dir, SESSION + "/subagents/agent-1.jsonl", said("claude-haiku-9:0", "9.8.7", "t4", "Bash"));
+        write(dir, SESSION + "/subagents/agent-1.jsonl", said("claude-haiku-9", "9.8.7", "t4", "Bash"));
         Map<String, String> r = record(repo, "feat: x\n");
-        check("commit record: version, models and commands, of subagents too: " + r, r.getOrDefault("Agent", "").equals("claude-code 9.8.7; model claude-sonnet-9-1, claude-haiku-9:0; session " + ID)
+        check("commit record: version, models and commands, of subagents too: " + r, r.getOrDefault("Agent", "").equals("claude-code 9.8.7; model claude-sonnet-9-1, claude-haiku-9; session " + ID)
                 && r.getOrDefault("Run", "").startsWith("3 commands; "));
         String all = String.join("\n", r.values());
         check("commit record: no word of a prompt or a command, no path, no name, no session id: " + all, !all.contains("secret-plan") && !all.contains("pat@") && !all.contains("/home")
                 && !all.contains(SESSION) && !all.contains(dir.toString()) && !all.contains("cat "));
 
-        Files.writeString(main, said("arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.claude", "/home/pat", "t1", "Bash"));
         TestRepo.delete(dir.resolve(SESSION));
-        r = record(repo, "feat: x\n");
-        check("commit record: an account's id is no model name, a path no version: " + r, r.getOrDefault("Agent", "").equals("claude-code, version not known; model not known; session " + ID) && r.getOrDefault("Run", "").startsWith("1 commands; "));
-
+        for (String[] m : new String[][] {{"claude-3-5-haiku-20241022", "claude-3-5-haiku-20241022"}, {"claude-opus-4-1-20250805", "claude-opus-4-1-20250805"}, {"claude-sonnet-4-6[1m]", "claude-sonnet-4-6[1m]"},
+                {"arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.claude", "other model"}, {"us.anthropic.claude-sonnet-4-5-v1:0", "other model"},
+                {"acme-secret-model", "other model"}, {"claude-acme-internal", "other model"}, {"claude-sonnet-4-5-for-pat", "other model"}}) {
+            Files.writeString(main, said(m[0], "9.8.7", "t1", "Bash"));
+            check("commit record: model " + m[0] + " reads " + m[1], line(repo, "Agent").equals("claude-code 9.8.7; model " + m[1] + "; session " + ID));
+        }
+        for (String version : List.of("/home/pat", "9.8.7-pat.1", "9")) {
+            Files.writeString(main, said("claude-opus-4-1", version, "t1", "Bash"));
+            check("commit record: no plain version number is not known: " + version, line(repo, "Agent").startsWith("claude-code, version not known; "));
+        }
+        check("commit record: a transcript is not read past its time", sdlc.cli.Transcript.read(main.toString(), 0).commands() == -1
+                && sdlc.cli.Transcript.read(main.toString(), 60_000).commands() == 1);
         // read in pieces of 1 MB: lines that cross them, one longer than a piece, and a last line without its end
         String filler = "{\"type\":\"user\",\"text\":\"" + "x".repeat(700_000) + "\"}\n";
         String longer = said("claude-x", "1.2", "t2", "Bash").replace("cat /home", "y".repeat(2_500_000));
@@ -268,11 +359,6 @@ final class CommitRecordTests {
         }
         write(repo, ".git/sdlc/audit/" + ID, "not JSON\n");
         check("commit record: a damaged note of the session gives not known", line(repo, "Run").equals("commands not known; guard refusals and questions not known"));
-        Path fixed = repo.resolve(".git/COMMIT_EDITMSG");
-        Files.writeString(fixed, "feat: x\n");
-        if (fixed.toFile().setWritable(false) && !Files.isWritable(fixed)) // not so for root
-            check("commit record: where it cannot be written the commit still goes on", GitHooks.run("commit-msg", new String[] {fixed.toString()}, "") == 0 && Files.readString(fixed).equals("feat: x\n"));
-        fixed.toFile().setWritable(true);
         Files.delete(repo.resolve(".git/sdlc/audit/" + ID));
     }
 
@@ -295,6 +381,9 @@ final class CommitRecordTests {
         hook(repo, "git push origin develop", "another", main.toString());
         String run = line(repo, "Run");
         check("commit record: refusals and questions of this session are counted: " + run, run.equals("1 commands; guard refused 2, asked a person 1"));
+        Map<String, Object> unattended = new LinkedHashMap<>(Map.of("tool_name", "Bash", "session_id", SESSION, "tool_input", Map.of("command", "git reset --hard"), "cwd", repo.toString(), "permission_mode", "dontAsk"));
+        Hooks.run("pre-tool-use", Json.write(unattended), HookFormat.of("claude"), null);
+        check("commit record: a question nobody could answer counts as refused: " + line(repo, "Run"), line(repo, "Run").equals("1 commands; guard refused 3, asked a person 1"));
         check("commit record: the session's note holds no command", !Files.readString(repo.resolve(".git/sdlc/audit/" + ID)).contains("push"));
 
         git(repo, "worktree", "add", "-q", "-b", "feature/tree", repos.temp("sdlc-record-tree").resolve("tree").toString());
@@ -304,7 +393,7 @@ final class CommitRecordTests {
         Path file = tree.resolve("message");
         Files.writeString(file, "feat: x\n");
         GitHooks.run("commit-msg", new String[] {file.toString()}, "");
-        check("commit record: a linked worktree reads the repository's note of the session", Files.readString(file).contains("guard refused 2, asked a person 1"));
+        check("commit record: a linked worktree reads the repository's note of the session", Files.readString(file).contains("guard refused 3, asked a person 1"));
         Ctx.init(repo);
     }
 
@@ -314,50 +403,154 @@ final class CommitRecordTests {
         return line(repo, "Verify").replace(" on the files of this commit", "");
     }
 
-    private static void verify(Path repo) throws IOException {
-        check("commit record: verify has not run", verdict(repo).equals("not run"));
+    /** Runs verify on the files as they are, stages what is named and says what the record then says; the repository is as before. */
+    private static void verified(Path repo, String name, String want, String... stage) throws IOException {
+        check("commit record: verify passes for " + name, Verify.run() == 0);
+        if (stage.length > 0) git(repo, stage);
+        String got = verdict(repo);
+        check("commit record: " + name + " reads " + want + ": " + got, got.equals(want));
+        git(repo, "reset", "-q");
+        TestRepo.reset(repo);
+        Files.deleteIfExists(repo.resolve(".sdlc/verify.json"));
+    }
+
+    private static void verify(TestRepo repos, Path repo) throws IOException {
+        check("commit record: verify has not run: " + line(repo, "Verify"), line(repo, "Verify").equals("not run"));
+        write(repo, "data.log", "one\n");
+        write(repo, "run.sh", "#!/bin/sh\n");
+        TestRepo.commit(repo, "chore: more files");
+
         write(repo, "src/a.js", "b\n");
         write(repo, "src/new.js", "new\n");
+        verified(repo, "a change and a new file, both committed", "passed", "add", "-A");
+        write(repo, "src/a.js", "b\n");
         check("commit record: verify passes", Verify.run() == 0);
         git(repo, "add", "-A");
-        check("commit record: passed on the files that are committed, a new one included: " + verdict(repo), verdict(repo).equals("passed"));
         write(repo, "src/a.js", "changed after\n");
         check("commit record: a change left unstaged is not in the commit, so it stays passed", verdict(repo).equals("passed"));
         git(repo, "add", "-A");
-        check("commit record: a pass on other files does not count: " + verdict(repo), verdict(repo).equals("not run"));
+        check("commit record: a change staged after verify is not what passed: " + verdict(repo), verdict(repo).equals("passed on other files"));
         git(repo, "reset", "-q");
         TestRepo.reset(repo);
 
         write(repo, "src/a.js", "c\n");
         write(repo, "notes.txt", "the build could read me\n");
-        check("commit record: verify passes beside an untracked file", Verify.run() == 0);
+        verified(repo, "a file that is not committed", "passed on other files", "add", "src/a.js");
+        write(repo, "src/a.js", "c\n");
+        write(repo, "dist/gen.js", "built\n");
+        verified(repo, "an untracked file in an output folder", "passed on other files", "add", "src/a.js");
+        write(repo, "data.log", "two\n");
+        write(repo, "src/a.js", "c\n");
+        verified(repo, "a tracked file that verify's own print leaves out", "passed on other files", "add", "src/a.js");
+        write(repo, "src/empty.js", "");
+        git(repo, "add", "-N", "src/empty.js");
+        write(repo, "src/a.js", "c\n");
         git(repo, "add", "src/a.js");
-        check("commit record: a pass with a file that is not committed does not count: " + verdict(repo), verdict(repo).equals("not run"));
-        git(repo, "add", "-A");
-        check("commit record: with that file committed it counts", verdict(repo).equals("passed"));
+        verified(repo, "a file that is only meant to be added", "passed on other files");
+        write(repo, "src/a.js", "c\n");
+        git(repo, "add", "src/a.js");
+        check("commit record: verify passes before the mode changes", Verify.run() == 0);
+        git(repo, "update-index", "--chmod=+x", "run.sh");
+        check("commit record: a mode changed after verify: " + verdict(repo), verdict(repo).equals("passed on other files"));
+        git(repo, "reset", "-q");
+        TestRepo.reset(repo);
         git(repo, "mv", "src/a.js", "src/b.js");
-        check("commit record: the same content under another name does not count", verdict(repo).equals("not run"));
+        check("commit record: the same content under another name: " + verdict(repo), verdict(repo).equals("passed on other files"));
+        git(repo, "reset", "-q");
+        TestRepo.reset(repo);
+        for (String flag : List.of("--assume-unchanged", "--skip-worktree")) {
+            git(repo, "update-index", flag, "run.sh");
+            write(repo, "run.sh", "#!/bin/sh\necho changed\n");
+            write(repo, "src/a.js", "c\n");
+            verified(repo, "a file git was told not to look at (" + flag + ")", "not known", "add", "src/a.js");
+            git(repo, "update-index", flag.replace("--", "--no-"), "run.sh");
+            TestRepo.reset(repo);
+        }
+        // git tells a file of the same size, written in the same moment as the index, by the index's own time: the copy must keep it
+        git(repo, "config", "core.trustctime", "false");
+        java.nio.file.attribute.FileTime then = java.nio.file.attribute.FileTime.fromMillis(1_600_000_000_000L);
+        write(repo, "src/a.js", "p\n");
+        Files.setLastModifiedTime(repo.resolve("src/a.js"), then);
+        git(repo, "add", "src/a.js");
+        Files.setLastModifiedTime(repo.resolve(".git/index"), then);
+        write(repo, "src/a.js", "q\n");
+        Files.setLastModifiedTime(repo.resolve("src/a.js"), then);
+        write(repo, ".git/index.lock", ""); // another git at work, so that nothing here can write the index anew
+        check("commit record: verify passes", Verify.run() == 0);
+        Files.delete(repo.resolve(".git/index.lock"));
+        check("commit record: a change in the same moment as the index is seen: " + verdict(repo), verdict(repo).equals("passed on other files"));
+        git(repo, "config", "--unset", "core.trustctime");
         git(repo, "reset", "-q");
         TestRepo.reset(repo);
 
-        write(repo, ".agent/sdlc.yml", ON.replace("git rev-parse HEAD", "git rev-parse --verify -q nothing"));
+        write(repo, ".agent/sdlc.yml", ON.replace("git update-index -q --refresh", "git rev-parse --verify -q nothing"));
         git(repo, "add", "-A");
         Ctx.init(repo);
         check("commit record: verify fails", Verify.run() != 0);
         check("commit record: failed on these files: " + verdict(repo), verdict(repo).equals("failed"));
+        String failed = Files.readString(repo.resolve(".sdlc/verify-failed.json"));
+        write(repo, ".sdlc/verify.json", failed.replaceFirst("\"at\"\\s*:\\s*\"[^\"]*\"", "\"at\": \"2000-01-01T00:00:00Z\""));
+        check("commit record: a later failure beats an earlier pass on the same files: " + verdict(repo), verdict(repo).equals("failed"));
+        write(repo, ".sdlc/verify.json", failed.replaceFirst("\"at\"\\s*:\\s*\"[^\"]*\"", "\"at\": \"2999-01-01T00:00:00Z\""));
+        check("commit record: and a later pass beats an earlier failure: " + verdict(repo), verdict(repo).equals("passed"));
+        Files.delete(repo.resolve(".sdlc/verify.json"));
         git(repo, "reset", "-q");
         TestRepo.reset(repo);
+        check("commit record: a failure on other files: " + verdict(repo), verdict(repo).equals("failed on other files"));
+        Files.delete(repo.resolve(".sdlc/verify-failed.json"));
         write(repo, ".agent/sdlc.yml", ON);
         Ctx.init(repo);
 
+        write(repo, ".sdlc/verify.json", "{\"fingerprint\": \"x\", \"at\": \"2026-01-01T00:00:00Z\"}");
+        check("commit record: a result of a kit that noted no tree: " + verdict(repo), verdict(repo).equals("not known"));
+        check("commit record: verify passes", Verify.run() == 0);
+        String blob = Proc.run(repo, "git", "rev-parse", "HEAD:src/a.js").out().strip();
+        Proc.runWithInput(repo, "0 " + "0".repeat(40) + "\tsrc/a.js\n100644 " + blob + " 1\tsrc/a.js\n100644 " + blob + " 2\tsrc/a.js\n", 30, "git", "update-index", "--index-info");
+        check("commit record: an index git cannot write as a tree: " + line(repo, "Tree") + ", " + verdict(repo), line(repo, "Tree").equals("not known") && verdict(repo).equals("not known"));
+        git(repo, "reset", "-q", "--hard");
+        Files.delete(repo.resolve(".sdlc/verify.json"));
+
         if (TestRepo.linksMade(repo, "the record's verify with a link")) {
             TestRepo.link(repo, "src/link.js", "a.js");
-            git(repo, "add", "-A");
-            check("commit record: verify passes with a link", Verify.run() == 0);
-            check("commit record: a link does not turn a pass into not run: " + verdict(repo), verdict(repo).equals("passed"));
-            git(repo, "reset", "-q");
-            TestRepo.reset(repo);
+            verified(repo, "a link", "passed", "add", "-A");
         }
+
+        Path sub = repos.temp("sdlc-record-sub");
+        git(sub, "init", "-q", "-b", "main");
+        identity(sub);
+        write(sub, "s.js", "1\n");
+        TestRepo.commit(sub, "chore: s");
+        git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub.toString(), "lib");
+        identity(repo.resolve("lib"));
+        TestRepo.commit(repo, "chore: a submodule");
+        write(repo, "src/a.js", "c\n");
+        verified(repo, "a submodule as it is committed", "passed", "add", "src/a.js");
+        write(repo, "lib/s.js", "dirty\n");
+        write(repo, "src/a.js", "c\n");
+        verified(repo, "a submodule with a change of its own", "not known", "add", "src/a.js");
+        git(repo.resolve("lib"), "checkout", "-q", "--", ".");
+        write(repo, "lib/untracked.js", "new\n");
+        write(repo, "src/a.js", "c\n");
+        verified(repo, "a submodule with an untracked file", "not known", "add", "src/a.js");
+        Files.delete(repo.resolve("lib/untracked.js"));
+        write(repo.resolve("lib"), "s.js", "2\n");
+        TestRepo.commit(repo.resolve("lib"), "chore: s2");
+        write(repo, "src/a.js", "c\n");
+        verified(repo, "a submodule moved and not staged", "passed on other files", "add", "src/a.js");
+        git(repo, "submodule", "update", "-q");
+        write(repo, "src/a.js", "c\n");
+        git(repo, "add", "src/a.js");
+        check("commit record: verify passes", Verify.run() == 0);
+        write(repo.resolve("lib"), "s.js", "3\n");
+        TestRepo.commit(repo.resolve("lib"), "chore: s3");
+        git(repo, "add", "lib");
+        check("commit record: a submodule moved after verify: " + verdict(repo), verdict(repo).equals("passed on other files"));
+        git(repo, "reset", "-q", "--hard");
+        git(repo, "submodule", "update", "-q");
+        git(repo, "submodule", "deinit", "-q", "-f", "lib");
+        write(repo, "src/a.js", "c\n");
+        verified(repo, "a submodule that is not checked out", "not known", "add", "src/a.js");
+
     }
 
     // ---- real git: which of its operations run the hook, and what stays refused ----
@@ -383,17 +576,17 @@ final class CommitRecordTests {
         write(repo, ".hooks/commit-msg", "#!/bin/sh\nexec '" + Ctx.javaBinary().replace('\\', '/') + "' -cp '" + build.toString().replace('\\', '/') + "' sdlc.Main git-hook commit-msg \"$1\"\n");
         repo.resolve(".hooks/commit-msg").toFile().setExecutable(true);
         git(repo, "config", "core.hooksPath", ".hooks");
-        git(repo, "config", "user.name", "selftest");
-        git(repo, "config", "user.email", "selftest@example.com");
-        git(repo, "config", "commit.gpgsign", "false");
         git(repo, "add", "-A");
         git(repo, "commit", "-q", "--no-verify", "--date=@1600000000 +0000", "-m", "chore: hook");
         String start = head(repo);
 
         write(repo, "test/a.test.js", "test.skip('a', () => {})\n");
         git(repo, "add", "-A");
-        ok(repo, with("GIT_AUTHOR_DATE", "@1600000100 +0000"), "commit", "-q", "-m", "feat: one", "-m", "Audit-Verify: passed on the files of this commit");
-        check("commit record: git commit -m gets one record, in place of the typed line: " + body(repo), one(repo, "Verify").equals("not run on the files of this commit")
+        no(repo, AGENT, "a typed line", "commit", "-q", "-m", "# note", "-m", TYPED, "-m", CUT);
+        no(repo, AGENT, "a typed line by --trailer", "commit", "-q", "-m", "feat: one", "--trailer", TYPED);
+        no(repo, AGENT, "a typed line by a trailer's short name", "-c", "trailer.v.key=Audit-Verify", "commit", "-q", "-m", "feat: one", "--trailer", "v=passed");
+        ok(repo, with("GIT_AUTHOR_DATE", "@1600000100 +0000"), "commit", "-q", "-m", "feat: one");
+        check("commit record: git commit -m gets one record: " + body(repo), one(repo, "Verify").equals("not run")
                 && current(repo) && one(repo, "Checks").startsWith("tests switched off 1;"));
         write(repo, "src/a.js", "amended\n");
         git(repo, "add", "-A");
@@ -401,7 +594,17 @@ final class CommitRecordTests {
         check("commit record: an amend replaces the record, and counts against the commit before: " + body(repo), current(repo) && one(repo, "Checks").startsWith("tests switched off 1;")
                 && body(repo).split("Audit-Version", -1).length == 2);
 
-        write(repo, "message.txt", "feat: two\r\n\r\nbody\r\nAudit-Run: 0 commands\r\n");
+        write(repo, "src/a.js", "with the word\n");
+        git(repo, "add", "-A");
+        ok(repo, AGENT, "commit", "-q", "-m", "--amend");
+        check("commit record: a message that is the word --amend is no amend: " + body(repo), one(repo, "Checks").startsWith("tests switched off 0;"));
+        write(repo, "src/a.js", "caf\n");
+        git(repo, "add", "-A");
+        Files.write(repo.resolve("latin.txt"), "feat: caf\u00e9\n".getBytes(StandardCharsets.ISO_8859_1));
+        ok(repo, AGENT, "commit", "-q", "-F", "latin.txt");
+        check("commit record: a message in another encoding is committed, with its record", current(repo));
+        Files.delete(repo.resolve("latin.txt"));
+        write(repo, "message.txt", "feat: two\r\n\r\nbody\r\n");
         write(repo, "src/a.js", "two\n");
         write(repo, "src/other.js", "left\n");
         git(repo, "add", "src/other.js");
@@ -419,19 +622,24 @@ final class CommitRecordTests {
         ok(repo, with("GIT_EDITOR", "sh ./editor.sh"), "commit", "-q", "-v");
         check("commit record: a message from an editor, with git's comments and diff: " + body(repo), current(repo) && body(repo).startsWith("feat: edited\n\nAudit-Version: 1\n")
                 && !body(repo).contains("diff --git"));
-        String head = head(repo);
         write(repo, "src/a.js", "four\n");
         git(repo, "add", "-A");
-        check("commit record: an empty message stays refused", run(repo, AGENT, "commit", "-q", "-m", "").code() != 0 && run(repo, with("GIT_EDITOR", "true"), "commit", "-q").code() != 0);
+        no(repo, AGENT, "an empty message", "commit", "-q", "-m", "");
+        no(repo, AGENT, "an empty message that git would allow", "commit", "-q", "--allow-empty-message", "-m", "");
+        no(repo, with("GIT_EDITOR", "true"), "an editor that wrote nothing", "commit", "-q");
+        no(repo, with("GIT_EDITOR", ":"), "no editor and no message", "commit", "-q");
         write(repo, "template.txt", "feat: fill me in\n");
+        no(repo, with("GIT_EDITOR", "true"), "an untouched template given with -t", "commit", "-q", "-t", "template.txt");
+        no(repo, with("GIT_EDITOR", "true"), "an untouched template given with --templ=", "commit", "-q", "--templ=template.txt");
         git(repo, "config", "commit.template", "template.txt");
-        check("commit record: an untouched template stays refused", run(repo, with("GIT_EDITOR", "true"), "commit", "-q").code() != 0 && head(repo).equals(head));
+        no(repo, with("GIT_EDITOR", "true"), "an untouched template of the settings", "commit", "-q");
         git(repo, "config", "--unset", "commit.template");
-        ok(repo, AGENT, "commit", "-q", "--allow-empty-message", "-m", "");
-        // the record is then the whole message, so git takes it for the subject and its trailer reader sees none. On Windows the
-        // hook is not told the words of the git command, so it takes the message for one git will refuse.
-        if (!Proc.WINDOWS) check("commit record: a commit allowed to have no message still has its record: " + body(repo), body(repo).startsWith("Audit-Version: 1\nAudit-Tree: "
-                + Proc.run(repo, "git", "rev-parse", "HEAD^{tree}").out().strip() + "\n"));
+        git(repo, "config", "core.commentChar", ";");
+        ok(repo, AGENT, "commit", "-q", "-m", "feat: another comment sign");
+        check("commit record: read with another comment sign too", current(repo));
+        git(repo, "config", "--unset", "core.commentChar");
+        ok(repo, with("GIT_EDITOR", ":"), "commit", "-q", "--amend", "-v");
+        check("commit record: GIT_EDITOR=: with --amend -v leaves the record where it is seen: " + body(repo), current(repo) && body(repo).split("Audit-Version", -1).length == 2);
 
         git(repo, "switch", "-q", "-c", "feature/side", "HEAD~1");
         write(repo, "test/side.test.js", "it.only('side', () => {})\n");
@@ -468,6 +676,7 @@ final class CommitRecordTests {
 
     private static Map<String, String> with(String name, String value) {
         Map<String, String> env = new LinkedHashMap<>(AGENT);
+        env.remove("GIT_EDITOR");
         env.put(name, value);
         return env;
     }
@@ -478,10 +687,16 @@ final class CommitRecordTests {
         for (String name : AgentRun.MARKERS) all.put(name, "");
         all.put("GIT_EDITOR", "");
         all.putAll(env);
-        if (":".equals(all.get("GIT_EDITOR"))) all.put("GIT_EDITOR", "");
+        if (env == AGENT) all.put("GIT_EDITOR", ""); // git itself says ":" to the hook of a commit without an editor
         List<String> cmd = new ArrayList<>(List.of("git"));
         cmd.addAll(List.of(args));
         return Proc.runWithEnv(repo, all, null, 120, cmd.toArray(String[]::new));
+    }
+
+    private static void no(Path repo, Map<String, String> env, String name, String... args) {
+        String head = head(repo);
+        Proc p = run(repo, env, args);
+        check("commit record: no commit with " + name + ": " + p.out() + p.err(), p.code() != 0 && head(repo).equals(head) && p.err().contains("[sdlc commit-msg] BLOCKED"));
     }
 
     private static void ok(Path repo, Map<String, String> env, String... args) {

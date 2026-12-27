@@ -19,25 +19,30 @@ import sdlc.util.Json;
 
 // What Claude Code's transcript of a session holds: the program's version, the models and the shell commands called. The format is no
 // promised interface, so whatever is not as expected is left out as not known, and a commit never waits long for it.
-final class Transcript {
+public final class Transcript {
     private Transcript() {}
 
     static final long MOST = 32L << 20;
     private static final long MILLIS = 500;
     // the entry of a model's own answer, as Claude Code writes JSON: without blanks
     private static final String ASSISTANT = "\"type\":\"assistant\"";
-    // Only words of these shapes reach a commit message: an id of a cloud account (an ARN) does not have them.
-    private static final Pattern VERSION = Pattern.compile("[0-9]{1,4}(\\.[0-9]{1,6}){1,3}([-+.][A-Za-z0-9.]{1,20})?"),
-            MODEL = Pattern.compile("[A-Za-z][A-Za-z0-9._\\[\\]@-]{0,63}(:[0-9]{1,3})?");
+    // Only a plain version number and the public name of a Claude model reach a commit message: a name a company gives its own
+    // model, or the id of its cloud account, does not have this form, and reads "other model".
+    private static final Pattern VERSION = Pattern.compile("[0-9]{1,4}(\\.[0-9]{1,6}){1,3}"),
+            MODEL = Pattern.compile("claude-(3(-[57])?-(opus|sonnet|haiku)|(opus|sonnet|haiku|fable)-[0-9]{1,2}(-[0-9]{1,2})?)(-[0-9]{8})?(\\[1m\\])?");
 
     /** version: null where not known; models: empty where not known; commands: -1 where not known. */
-    record Facts(String version, List<String> models, int commands) {}
+    public record Facts(String version, List<String> models, int commands) {}
 
     static final Facts UNKNOWN = new Facts(null, List.of(), -1);
 
     static Facts read(String main) {
+        return read(main, MILLIS);
+    }
+
+    public static Facts read(String main, long millis) {
         try {
-            return scan(files(Path.of(main)), System.nanoTime() + MILLIS * 1_000_000);
+            return scan(files(Path.of(main)), System.nanoTime() + millis * 1_000_000);
         } catch (IOException | RuntimeException | StackOverflowError | OutOfMemoryError e) {
             return UNKNOWN;
         }
@@ -93,13 +98,13 @@ final class Transcript {
 
         // The entries in the first length bytes, which are whole lines except where the file ends; false once the deadline has passed.
         boolean take(byte[] bytes, int length, long deadline) {
-            if (System.nanoTime() > deadline) return false;
+            if (System.nanoTime() - deadline >= 0) return false;
             // one byte, one char: the search for the entries then takes few milliseconds, and only the lines found are decoded
             String text = new String(bytes, 0, length, StandardCharsets.ISO_8859_1);
             for (int at = text.indexOf(ASSISTANT), end; at >= 0; at = text.indexOf(ASSISTANT, end)) {
                 int start = text.lastIndexOf('\n', at) + 1;
                 end = text.indexOf('\n', at) < 0 ? text.length() : text.indexOf('\n', at);
-                if (System.nanoTime() > deadline) return false;
+                if (System.nanoTime() - deadline >= 0) return false;
                 Object entry;
                 try {
                     entry = Json.parse(new String(bytes, start, end - start, StandardCharsets.UTF_8).strip());
@@ -111,7 +116,7 @@ final class Transcript {
                         || !(said.get("content") instanceof List<?> content)) continue;
                 String model = said.get("model") instanceof String s ? s : "";
                 if (model.startsWith("<")) continue; // <synthetic>: a line of the program, not of a model
-                if (MODEL.matcher(model).matches()) models.add(model);
+                if (!model.isEmpty()) models.add(MODEL.matcher(model).matches() ? model : "other model");
                 if (m.get("version") instanceof String v && VERSION.matcher(v).matches()) version = v;
                 for (Object part : content) {
                     if (part instanceof Map<?, ?> p && "tool_use".equals(p.get("type")) && ("Bash".equals(p.get("name")) || "PowerShell".equals(p.get("name")))) {

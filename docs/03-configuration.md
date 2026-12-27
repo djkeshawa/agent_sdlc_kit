@@ -156,18 +156,27 @@ Audit-Rules: sdlc.yml f732d9be16; org.yml none; kit code b25655e53e15; kit versi
 | `Audit-Tree` | the files the lines were written for (`git rev-parse <commit>^{tree}`). Where it differs from the commit's own tree, git carried the lines to other files: a cherry-pick, a rebase, or an amend by a person |
 | `Audit-Agent` | the agent's program and version, the models that answered in the session so far (its subagents too), and a short hash of the session's id |
 | `Audit-Run` | shell commands the agent called in the session so far, this commit's one included, and calls the guard refused or asked a person about. Commits of one session count up |
-| `Audit-Verify` | `passed`, `failed` or `not run on the files of this commit`. A pass counts only where `verify` read exactly the files of the commit: not after a later change, not beside a file that was not committed |
+| `Audit-Verify` | `passed` or `failed`, each `on the files of this commit` or `on other files`; `not run`; or `not known`. "On the files of this commit" means that when `verify` started, the work tree as git would commit it (modes, links and submodules too, untracked files too) was exactly this commit's tree. **Ignored files are not looked at**, nor anything outside the repository: a build that reads them may pass here and fail elsewhere |
 | `Audit-Checks` | what the commit adds against its first parent: tests switched off, lines marked `guard:allow-secret`, guardrail files (`paths.protected`) changed. `not known` where an amend cannot be told from a new commit (Windows, a commit within seconds of the one before) |
 | `Audit-Rules` | git's ids of `.agent/sdlc.yml` and `org.yml` (compare `git rev-parse <commit>:.agent/sdlc.yml`), and the version of the kit's code that ran |
 
-A value the kit cannot read is written as `not known`. No prompt, no command, no file content, no
-name of a person, no path and no session id goes in. Lines of these names that stand in the message
-already, typed or copied, are replaced. A person's own commit gets none.
+`verify` reads `not known` where a file is marked `assume-unchanged` or `skip-worktree` (a sparse
+checkout), a submodule has changes of its own or is not checked out, or the last run was by an older
+kit. A value the kit cannot read is written as `not known`. No prompt, no command, no file content, no
+name of a person, no path and no session id goes in.
+
+Only the kit writes these lines. **An agent's commit is refused** where its message holds any line
+that reads as one of them (typed, pasted or given with `--trailer`); only a whole older record, as an
+amend or a squash carries it, is taken out and written anew. It is also refused where the message is
+empty, only comments or the commit template as it was. A person's own commit is never touched and gets
+no lines.
 
 The program is told by the variables of the agent's terminal. **Claude Code** gives every line: the
 version, the models and the commands are read from its session transcript, whose format it does not
 promise, so after an update of Claude Code they may read `not known`. A transcript over 32 MB is not
-read. **Codex, Copilot and other agents** get the program's name, `not known` for version, model and
+read. Only a plain version number and the public name of a Claude model (`claude-sonnet-4-5`, with a
+date or `[1m]`) are written; any other name, such as a company's own or a cloud account's id, reads
+`other model`. **Codex, Copilot and other agents** get the program's name, `not known` for version, model and
 commands, and the refusals only where the session can be told (Codex). Read the lines with
 `git log --format='%h %(trailers:key=Audit-Verify,valueonly)'`.
 

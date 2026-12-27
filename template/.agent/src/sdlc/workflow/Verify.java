@@ -5,6 +5,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.security.MessageDigest;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -52,6 +55,7 @@ public final class Verify {
         String before = fingerprint();
         if (before.isEmpty()) return Console.TERMINAL.fail("[sdlc] VERIFY REFUSED: git could not list or read all files of the project, so it is not known what the build reads. "
                 + "See what `git ls-files -s` says. If that works, `git hash-object` hangs on a file: a link to a pipe or a device, or a slow disk.");
+        String saw = Ctx.cfg.bool("audit.commitRecord", false) ? workTree() : ""; // for the record of an agent's commit
         System.out.println("[sdlc] running: " + cmd);
         int code = Proc.shell(Ctx.root, cmd);
         if (code == 0) {
@@ -62,14 +66,14 @@ public final class Verify {
                 int m = Proc.shell(Ctx.root, mutation);
                 if (m != 0) {
                     System.err.println("[sdlc] VERIFY FAILED: mutation tests (exit " + m + "): changed code has mutants no test kills. Add assertions that would notice the code breaking.");
-                    failed(before, m);
+                    failed(before, saw, m);
                     Store.log("verify", Store.map("exit", m, "step", "mutation", "commit", Git.shortHead(), "story", Work.currentStory()));
                     return 1;
                 }
                 if (!fingerprint().equals(before)) return Console.TERMINAL.fail("[sdlc] VERIFY REFUSED: files changed while the mutation command (build.mutation) ran. "
                         + "If it writes a report there, name that path in .gitignore or verify.ignore. Then run verify again.");
             }
-            Map<String, Object> record = Store.map("fingerprint", before, "at", Instant.now().toString(), "commit", Git.head(), "command", cmd);
+            Map<String, Object> record = Store.map("fingerprint", before, "tree", saw, "at", Instant.now().toString(), "commit", Git.head(), "command", cmd);
             String story = Work.currentStory();
             if (onePage(story)) {
                 record.put("proof", measure(story));
@@ -78,7 +82,7 @@ public final class Verify {
             Store.write(Ctx.work("verify.json"), record);
             System.out.println("[sdlc] VERIFY PASSED for the current files.");
         } else {
-            failed(before, code);
+            failed(before, saw, code);
             System.err.println("[sdlc] VERIFY FAILED (exit " + code + "). Fix the failures above.");
         }
         Store.log("verify", Store.map("exit", code, "commit", Git.shortHead(), "story", Work.currentStory()));
@@ -391,44 +395,48 @@ public final class Verify {
     }
 
     /**
-     * The print a build of exactly the files of the index would have, so that equal to a build's print means: it read these files and
-     * no other. Empty where git does not say. Only links are read from disk: a build reads what they lead to.
+     * The git tree that a commit of everything here would have, ignored files left out: modes and submodules included, the files as
+     * git would commit them. Empty where git does not say, or where a build may read what no such commit holds: a file git was told
+     * not to look at (assume-unchanged, skip-worktree), a submodule with changes of its own or not checked out.
      */
-    public static String indexFingerprint() {
-        Predicate<String> ignored = ignored();
-        Map<byte[], String> ids = new TreeMap<>(Arrays::compareUnsigned);
-        List<byte[]> links = new ArrayList<>();
-        int code = list(entry -> {
-            int tab = 0;
-            while (tab < entry.length && entry[tab] != '\t') tab++;
-            if (tab == entry.length) return;
-            // "tag mode id stage"
-            String[] head = new String(entry, 0, tab, StandardCharsets.US_ASCII).split(" ");
-            byte[] name = Arrays.copyOfRange(entry, tab + 1, entry.length);
-            if (head.length < 4 || head[1].equals("160000") || ignored.test(GitQuote.name(name))) return;
-            if (head[1].equals("120000")) links.add(name);
-            // an unmerged file has no one id; a sparse file that is not there was not read
-            ids.put(name, !head[3].equals("0") ? "" : head[0].equals("S") && absent(name) ? "unreadable" : head[2]);
-        }, "-t", "-s");
-        if (code != 0 || ids.containsValue("")) return "";
-        if (!links.isEmpty()) {
-            ByteArrayOutputStream in = new ByteArrayOutputStream();
-            for (byte[] name : links) {
-                in.writeBytes(GitQuote.line(name));
-                in.write('\n');
+    public static String workTree() {
+        try {
+            // H is a file git looks at; S and lower-case tags are ones it was told not to
+            if (Arrays.stream(text("ls-files", "-v", "-z").split("\0")).anyMatch(e -> !e.isEmpty() && !e.startsWith("H "))) return "";
+            for (String entry : text("status", "--porcelain=v2", "-z", "--ignore-submodules=none").split("\0")) {
+                String[] field = entry.split(" ", 4);
+                if (field.length > 3 && field[0].matches("[12u]") && field[2].startsWith("S") && !field[2].endsWith("..")) return "";
             }
-            Proc.Raw r = Proc.raw(Ctx.root, in.toByteArray(), 120, "git", "hash-object", "--stdin-paths");
-            List<String> read = new String(r.out(), StandardCharsets.US_ASCII).lines().toList();
-            if (r.code() != 0 || read.size() != links.size()) return "";
-            for (int i = 0; i < links.size(); i++) ids.put(links.get(i), read.get(i));
+            if (Files.exists(Ctx.root.resolve(".gitmodules")) && text("submodule", "status", "--recursive").lines().anyMatch(l -> l.startsWith("-") || l.startsWith("U"))) return "";
+            Path index = gitPath("index"), tmp = Files.createTempDirectory("sdlc-tree");
+            try {
+                // the copy keeps the index's time, by which git tells which files it has to read again
+                if (Files.exists(index)) Files.copy(index, tmp.resolve("index"), StandardCopyOption.COPY_ATTRIBUTES);
+                // new objects go to the folder that is removed here, not into the repository
+                Map<String, String> env = Map.of("GIT_INDEX_FILE", tmp.resolve("index").toString(), "GIT_OBJECT_DIRECTORY", Files.createDirectory(tmp.resolve("objects")).toString(),
+                        "GIT_ALTERNATE_OBJECT_DIRECTORIES", gitPath("objects").toString());
+                if (!Proc.runWithEnv(Ctx.root, env, null, 120, "git", "add", "-A").ok()) return "";
+                Proc tree = Proc.runWithEnv(Ctx.root, env, null, 120, "git", "write-tree");
+                return tree.ok() ? tree.out().strip() : "";
+            } finally {
+                sdlc.util.Fs.removeTree(tmp);
+            }
+        } catch (IOException | RuntimeException e) {
+            return "";
         }
-        MessageDigest digest = Digests.sha256();
-        for (byte[] name : ids.keySet()) {
-            digest.update(GitQuote.line(name));
-            digest.update((byte) '\n');
-        }
-        for (String id : ids.values()) digest.update((id + "\n").getBytes(StandardCharsets.US_ASCII));
-        return ids.isEmpty() ? Digests.sha256("\n") : HexFormat.of().formatHex(digest.digest());
+    }
+
+    private static Path gitPath(String name) {
+        return Ctx.root.resolve(text("rev-parse", "--git-path", name).strip()).toAbsolutePath();
+    }
+
+    // what a git command prints; an exception where it fails
+    private static String text(String... args) {
+        List<String> cmd = new ArrayList<>(List.of("git"));
+        cmd.addAll(List.of(args));
+        Proc.Raw r = Proc.raw(Ctx.root, null, 120, cmd.toArray(String[]::new));
+        if (r.code() != 0) throw new IllegalStateException("git " + args[0] + " failed");
+        return new String(r.out(), StandardCharsets.UTF_8);
     }
 
     public static Map<String, Object> last() {
@@ -440,7 +448,7 @@ public final class Verify {
         return Store.read(Ctx.work("verify-failed.json"));
     }
 
-    private static void failed(String fingerprint, int code) {
-        Store.write(Ctx.work("verify-failed.json"), Store.map("fingerprint", fingerprint, "at", Instant.now().toString(), "exit", code));
+    private static void failed(String fingerprint, String tree, int code) {
+        Store.write(Ctx.work("verify-failed.json"), Store.map("fingerprint", fingerprint, "tree", tree, "at", Instant.now().toString(), "exit", code));
     }
 }

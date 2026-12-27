@@ -1,6 +1,7 @@
 package sdlc.cli;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -123,12 +124,12 @@ public final class GitHooks {
 
     static int commitMsg(Path file) throws IOException {
         int code = subject(file);
-        if (code == 0) CommitRecord.write(file);
-        return code;
+        return code != 0 ? code : report("commit-msg", CommitRecord.write(file), List.of());
     }
 
     private static int subject(Path file) throws IOException {
-        String first = Files.readString(file).lines().filter(l -> !l.startsWith("#")).findFirst().orElse("").trim();
+        // a message in another encoding than UTF-8 is git's to judge, and must not stop here
+        String first = new String(Files.readAllBytes(file), StandardCharsets.UTF_8).lines().filter(l -> !l.startsWith("#")).findFirst().orElse("").trim();
         if (first.startsWith("Merge ") || first.startsWith("Revert \"") || first.startsWith("fixup! ") || first.startsWith("squash! ")) return 0;
         List<String> errors = new ArrayList<>();
         String pattern = Ctx.cfg.str("git.commitPattern", ".*");
