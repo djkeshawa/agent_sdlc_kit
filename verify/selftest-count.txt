@@ -287,4 +287,6 @@
 # came (TypedCodeTests: 304 to 300): 10546 less 4.
 # A copy of a repository judges itself, not the original the archive was made in, and a linked .agent the folder that holds the
 # link (HookStartTests): 10542 and 6.
-10548
+# A typed line of the record, a tree verify did not see, and a commit git would refuse (CommitRecordTests), and the record in a
+# copy of a repository (HookStartTests): 10694 less 4.
+10690

@@ -42,8 +42,8 @@ final class CommitRecordTests {
         if (kit != null) check("commit record: a new installation has it on", Files.readString(kit.resolve(".agent/sdlc.yml")).replace("\r\n", "\n").contains("\naudit:\n  commitRecord: on\n"));
         messages();
         Map<String, String> before = AgentRun.useEnv(AGENT);
-        PrintStream out = System.out, err = System.err, quiet = new PrintStream(java.io.OutputStream.nullOutputStream(), false, StandardCharsets.UTF_8);
-        try {
+        PrintStream out = System.out, err = System.err;
+        try (PrintStream quiet = new PrintStream(java.io.OutputStream.nullOutputStream(), false, StandardCharsets.UTF_8)) {
             TestRepo.run(repos -> {
                 Path repo = repo(repos);
                 // setup runs these tests: the refusals they provoke would read as something wrong with the new installation
