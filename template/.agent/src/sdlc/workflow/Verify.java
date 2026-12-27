@@ -6,9 +6,14 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.security.MessageDigest;
 import java.io.IOException;
+import java.nio.file.DirectoryIteratorException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.UserPrincipal;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
@@ -17,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
@@ -92,6 +98,7 @@ public final class Verify {
     private static final String CHANGED = "[sdlc] files changed while the build ran; run verify again. "
             + "If the build itself writes them, name that path in .gitignore (files git does not track) or verify.ignore.";
     private static final int PROOF_SECONDS = 300;
+    private static final long MOST_UNTRACKED = 50L << 20;
 
     static boolean onePage(String story) {
         return !story.isEmpty() && "one-page".equals(Work.state(story).get("route"));
@@ -409,7 +416,18 @@ public final class Verify {
             }
             if (Files.exists(Ctx.root.resolve(".gitmodules")) && text("submodule", "status", "--recursive").lines().anyMatch(l -> l.startsWith("-") || l.startsWith("U"))) return "";
             Path index = gitPath("index"), tmp = Files.createTempDirectory("sdlc-tree");
+            // a verify that is stopped ends the git it started and takes its folder along
+            Thread stopped = new Thread(() -> {
+                List<ProcessHandle> started = ProcessHandle.current().descendants().toList();
+                started.forEach(ProcessHandle::destroy);
+                started.forEach(p -> p.onExit().completeOnTimeout(null, 5, TimeUnit.SECONDS).join());
+                started.forEach(ProcessHandle::destroyForcibly);
+                sdlc.util.Fs.removeTree(tmp);
+            });
+            Runtime.getRuntime().addShutdownHook(stopped);
             try {
+                removeLeft(tmp);
+                if (untracked() > MOST_UNTRACKED) return ""; // writing them into the folder takes seconds
                 // the copy keeps the index's time, by which git tells which files it has to read again
                 if (Files.exists(index)) Files.copy(index, tmp.resolve("index"), StandardCopyOption.COPY_ATTRIBUTES);
                 // new objects go to the folder that is removed here, not into the repository
@@ -419,11 +437,58 @@ public final class Verify {
                 Proc tree = Proc.runWithEnv(Ctx.root, env, null, 120, "git", "write-tree");
                 return tree.ok() ? tree.out().strip() : "";
             } finally {
+                unhook(stopped);
                 sdlc.util.Fs.removeTree(tmp);
             }
         } catch (IOException | RuntimeException e) {
             return "";
         }
+    }
+
+    // Once the JVM is shutting down, this thread stays here: it must not go on and start the build.
+    private static void unhook(Thread stopped) {
+        try {
+            Runtime.getRuntime().removeShutdownHook(stopped);
+        } catch (IllegalStateException shuttingDown) {
+            try {
+                stopped.join();
+                Thread.currentThread().join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    // What an earlier verify of this user left behind, where it was killed before it could remove it: a day old, so none at work.
+    private static void removeLeft(Path mine) {
+        FileTime old = FileTime.from(Instant.now().minus(1, ChronoUnit.DAYS));
+        Path temporary = mine.getParent();
+        if (temporary == null) return;
+        try (DirectoryStream<Path> near = Files.newDirectoryStream(temporary, "sdlc-tree*")) {
+            UserPrincipal owner = Files.getOwner(mine);
+            for (Path dir : near) {
+                try {
+                    if (String.valueOf(dir.getFileName()).matches("sdlc-tree[0-9]+") && Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)
+                            && Files.getOwner(dir, LinkOption.NOFOLLOW_LINKS).equals(owner) && Files.getLastModifiedTime(dir, LinkOption.NOFOLLOW_LINKS).compareTo(old) < 0) {
+                        sdlc.util.Fs.removeTree(dir);
+                    }
+                } catch (IOException gone) {
+                    // removed by another run meanwhile
+                }
+            }
+        } catch (IOException | DirectoryIteratorException e) {
+            // the temporary folder cannot be listed: the next verify tries again
+        }
+    }
+
+    // The bytes of the files git would newly add.
+    private static long untracked() throws IOException {
+        long bytes = 0;
+        for (String name : text("ls-files", "-o", "--exclude-standard", "-z").split("\0")) {
+            Path file = Ctx.root.resolve(name);
+            if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) bytes += Files.size(file);
+        }
+        return bytes;
     }
 
     private static Path gitPath(String name) {

@@ -167,14 +167,17 @@ run: it reads `not run`, or `passed on other files` where an earlier `verify` is
 
 `verify` reads `not known` where a file is marked `assume-unchanged` or `skip-worktree` (a sparse
 checkout), a submodule has changes of its own or is not checked out, or the last run was by an older
-kit. A value the kit cannot read is written as `not known`. No prompt, no command, no file content, no
-name of a person, no path and no session id goes in.
+kit. It reads so too where the files git does not track yet come to more than 50 MB together, and
+where `verify` ran after a merge conflict but before the resolved files were added. A value the kit
+cannot read is written as `not known`. No prompt, no command, no file content, no name of a person,
+no path and no session id goes in.
 
 Only the kit writes these lines. **An agent's commit is refused** where its message holds any line
-that reads as one of them (typed, pasted or given with `--trailer`); only a whole older record, as an
-amend or a squash carries it, is taken out and written anew. It is also refused where the message is
-empty, only comments or the commit template as it was. A person's own commit is never touched and gets
-no lines.
+that reads as one of them (typed, pasted or given with `--trailer`); only a whole older record, as
+an amend or a squash carries it, is taken out and written anew. It is also refused where the message
+is empty, only comments or the commit template as it was, and where `i18n.commitEncoding` is set to
+anything but UTF-8, US-ASCII, ISO-8859-x or windows-125x. A person's own commit is never touched and
+gets no lines.
 
 The program is told by the variables of the agent's terminal. **Claude Code** gives every line: the
 version, the models and the commands are read from its session transcript, whose format it does not

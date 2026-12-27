@@ -289,4 +289,6 @@
 # link (HookStartTests): 10542 and 6.
 # A typed line of the record, a tree verify did not see, and a commit git would refuse (CommitRecordTests), and the record in a
 # copy of a repository (HookStartTests): 10694 less 4.
-10690
+# Encodings, another comment sign, what verify leaves behind when it is stopped, and a write that stops (CommitRecordTests):
+# 10743 less 4.
+10739

@@ -248,6 +248,10 @@ refused, whether `verify` passed on these files. It is a record, not a proof.
 - **`Audit-Verify` is about files, not about the run.** It does not say which tests ran or that there
   were any, and it cannot see ignored files (a `.env`, installed packages, build output), other
   programs, or the network. A test run changed by any of these reads the same.
+- **A look-alike is not refused**, such as a line with a letter of another alphabet in `Audit`. A
+  person may take it for the record; git's trailer reader does not.
+- **`assume-unchanged` inside a submodule is not looked at**: a change to such a file can read `passed`.
+- **An honest line that starts with such a name** (`Audit-Run: ...`) is refused too: reword it.
 - **The lines say nothing about who reviewed or approved.** That is the host's to keep: protect the
   branch and require a review by another person.
 - **What can be checked elsewhere counts more**: CI that runs the tests itself on the commit, and a

@@ -46,6 +46,8 @@ public final class CommitRecord {
     private static final Pattern BREAK = Pattern.compile("[\\n\\r\\u000B\\f\\u0085\\u2028\\u2029]");
     private static final Pattern TRAILER = Pattern.compile("[A-Za-z0-9][A-Za-z0-9-]*[ \t]*:([ \t].*)?|[ \t]+\\S.*|\\(cherry picked from commit [0-9a-f]+\\)");
     private static final Pattern SHA = Pattern.compile("[0-9a-f]{40}|[0-9a-f]{64}");
+    // the encodings that keep ASCII as it is: in another one a clone reads other lines than the hook looked at
+    private static final Pattern ASCII_KEPT = Pattern.compile("(?i)utf-?8|us-ascii|iso-?8859-[0-9]{1,2}|windows-125[0-9]");
     // a release or a commit of the kit: kit.version may hold any word, or the path the kit was copied from
     private static final Pattern KIT = Pattern.compile("(v?[0-9]{1,4}(\\.[0-9]{1,6}){1,3}(-rc\\.?[0-9]{1,3})?(-[0-9]{1,6}-g[0-9a-f]{4,40})?|[0-9a-f]{7,40})(-dirty)?");
     private static final List<String> VALUED = List.of("--message", "--file", "--reuse-message", "--reedit-message", "--template", "--author", "--date",
@@ -105,6 +107,10 @@ public final class CommitRecord {
         if (!on()) return List.of();
         List<String> marked = programs();
         if (marked.isEmpty()) return List.of(); // a person's own commit
+        String encoding = Proc.run(Ctx.root, "git", "config", "i18n.commitEncoding").out().strip();
+        if (!encoding.isEmpty() && !ASCII_KEPT.matcher(encoding).matches()) {
+            return List.of("an agent's commit needs i18n.commitEncoding unset or UTF-8, US-ASCII, ISO-8859-x or windows-125x, not " + SafeOut.oneLine(encoding) + ".");
+        }
         Words words = words(gitCommand());
         String comment, rest;
         boolean old;
@@ -383,15 +389,23 @@ public final class CommitRecord {
 
     /** As git log's %(trailers) reads the message in a new clone: of lines with the record's names, exactly the record. True where git cannot say. */
     public static boolean readable(byte[] message, List<String> record) {
-        Proc.Raw read = Proc.raw(Ctx.root, message, 30, "git", "-c", "trailer.separators=:", "interpret-trailers", "--parse", "--no-divider");
+        // with this repository's comment sign, and with git's own, as a clone has it
+        return reads(message, record) && reads(message, record, "-c", "core.commentChar=#");
+    }
+
+    private static boolean reads(byte[] message, List<String> record, String... more) {
+        List<String> git = new ArrayList<>(List.of("git", "-c", "trailer.separators=:"));
+        git.addAll(List.of(more));
+        git.addAll(List.of("interpret-trailers", "--parse", "--no-divider"));
+        Proc.Raw read = Proc.raw(Ctx.root, message, 30, git.toArray(String[]::new));
         return read.code() != 0 || new String(read.out(), StandardCharsets.ISO_8859_1).lines().filter(l -> OWN.matcher(l).lookingAt()).toList().equals(record);
     }
 
     // Written beside the file and moved over it: a write that stops half way leaves the old message.
     private static void replace(Path file, byte[] content) throws IOException {
         Path next = file.resolveSibling(file.getFileName() + ".sdlc-new");
-        Files.write(next, content);
         try {
+            Files.write(next, content);
             Files.move(next, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } finally {
             Files.deleteIfExists(next);

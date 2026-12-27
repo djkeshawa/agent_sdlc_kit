@@ -9,11 +9,15 @@ import java.io.PrintStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import sdlc.cli.CommitRecord;
 import sdlc.cli.GitHooks;
@@ -144,12 +148,19 @@ final class CommitRecordTests {
         }
 
         Path file = repo.resolve(".git/COMMIT_EDITMSG"), next = repo.resolve(".git/COMMIT_EDITMSG.sdlc-new");
-        Files.createDirectory(next); // so the record cannot be written beside the message
+        Files.createDirectories(next.resolve("in-the-way")); // so the record cannot be written beside the message
         Files.writeString(file, "feat: x\n");
         int code = GitHooks.run("commit-msg", new String[] {file.toString()}, "");
         check("commit record: where it cannot be written the commit still goes on", code == 0 && Files.readString(file).equals("feat: x\n"));
         check("commit record: but not with an older record left in it", refused(repo, "feat: x\n\n" + OLD));
-        Files.delete(next);
+        TestRepo.delete(next);
+        if (Files.exists(Path.of("/dev/full")) && TestRepo.linksMade(repo, "the record's write that stops")) {
+            Files.createSymbolicLink(next, Path.of("/dev/full")); // the write stops: no space is left
+            check("commit record: a write that stops gives no record", record(repo, "feat: x\n").isEmpty());
+            check("commit record: and leaves no file beside the message", !Files.exists(next, LinkOption.NOFOLLOW_LINKS));
+            Files.deleteIfExists(next);
+        }
+        encodings(repo);
         for (String[] m : new String[][] {{"as written", "feat: x\n\n" + BLOCK}, {"beside a second one", "feat: x\n\n" + BLOCK + TYPED + "\n"}}) {
             check("commit record: read back " + m[0], CommitRecord.readable(m[1].getBytes(StandardCharsets.UTF_8), RECORD) == m[0].equals("as written"));
         }
@@ -159,12 +170,33 @@ final class CommitRecordTests {
         git(repo, "config", "--unset", "trailer.separators");
         git(repo, "config", "core.commentChar", "A");
         check("commit record: refused where git would take the record for comments", refused(repo, "feat: x\n"));
+        git(repo, "config", "core.commentChar", ";");
+        check("commit record: refused, a message of comments of another comment sign", refused(repo, "; Please enter the message\n;\n"));
+        check("commit record: refused, a record that a clone would take for what follows a cut line", refused(repo, "feat: x\n\n" + CUT + "\n"));
+        check("commit record: a line of # is text under another comment sign", record(repo, "feat: x\n\n#1 is fixed\n").containsKey("Version"));
         git(repo, "config", "--unset", "core.commentChar");
 
         AgentRun.useEnv(Map.of("GIT_EDITOR", ":"));
         Files.writeString(file, "feat: x\n\n" + TYPED + "\n");
         check("commit record: a person's message is never touched", GitHooks.run("commit-msg", new String[] {file.toString()}, "") == 0 && Files.readString(file).equals("feat: x\n\n" + TYPED + "\n"));
         AgentRun.useEnv(AGENT);
+    }
+
+    private static void encodings(Path repo) throws IOException {
+        for (String kept : List.of("UTF-8", "utf8", "US-ASCII", "ISO-8859-1", "iso8859-15", "windows-1252")) {
+            git(repo, "config", "i18n.commitEncoding", kept);
+            check("commit record: recorded in " + kept, record(repo, "feat: x\n").containsKey("Version"));
+        }
+        for (String other : List.of("CP037", "UTF-7", "UTF-16", "UTF-8//IGNORE", "ISO-2022-JP", "EBCDIC-US")) {
+            git(repo, "config", "i18n.commitEncoding", other);
+            check("commit record: no commit of an agent in " + other, refused(repo, "feat: x\n"));
+        }
+        AgentRun.useEnv(Map.of("GIT_EDITOR", ":"));
+        Path file = repo.resolve(".git/COMMIT_EDITMSG");
+        Files.writeString(file, "feat: x\n");
+        check("commit record: a person's commit in another encoding goes on", GitHooks.run("commit-msg", new String[] {file.toString()}, "") == 0);
+        AgentRun.useEnv(AGENT);
+        git(repo, "config", "--unset", "i18n.commitEncoding");
     }
 
     // ---- what each line says, with the hook called in this process ----
@@ -360,6 +392,24 @@ final class CommitRecordTests {
         write(repo, ".git/sdlc/audit/" + ID, "not JSON\n");
         check("commit record: a damaged note of the session gives not known", line(repo, "Run").equals("commands not known; guard refusals and questions not known"));
         Files.delete(repo.resolve(".git/sdlc/audit/" + ID));
+        if (TestRepo.linksMade(repo, "the record's note of a session through a link")) {
+            write(dir, "note", "{\"transcript\":\"\"}\n");
+            Files.createSymbolicLink(repo.resolve(".git/sdlc/audit/" + ID), dir.resolve("note"));
+            check("commit record: a note that is a link is not read: " + line(repo, "Run"), line(repo, "Run").equals("commands not known; guard refusals and questions not known"));
+            Files.delete(repo.resolve(".git/sdlc/audit/" + ID));
+        }
+        if (!Proc.WINDOWS) {
+            Path pipe = dir.resolve("pipe.jsonl");
+            write(dir, "said", said("claude-x", "1.2", "t1", "Bash"));
+            check("commit record: a named pipe is made", Proc.run(dir, "mkfifo", pipe.toString()).ok());
+            session(repo, pipe.toString());
+            // the writer waits for a reader, which only a kit that reads a pipe would be
+            Process writer = new ProcessBuilder("sh", "-c", "exec cat said > pipe.jsonl").directory(dir.toFile()).start();
+            String piped = line(repo, "Run"); // once: a second reader would wait for a writer that is gone
+            check("commit record: a transcript that is a pipe is not read: " + piped, piped.startsWith("commands not known; "));
+            writer.destroyForcibly();
+            Files.delete(repo.resolve(".git/sdlc/audit/" + ID));
+        }
     }
 
     // ---- what the guard saw ----
@@ -509,6 +559,7 @@ final class CommitRecordTests {
         check("commit record: an index git cannot write as a tree: " + line(repo, "Tree") + ", " + verdict(repo), line(repo, "Tree").equals("not known") && verdict(repo).equals("not known"));
         git(repo, "reset", "-q", "--hard");
         Files.delete(repo.resolve(".sdlc/verify.json"));
+        throwaway(repo);
 
         if (TestRepo.linksMade(repo, "the record's verify with a link")) {
             TestRepo.link(repo, "src/link.js", "a.js");
@@ -551,6 +602,86 @@ final class CommitRecordTests {
         write(repo, "src/a.js", "c\n");
         verified(repo, "a submodule that is not checked out", "not known", "add", "src/a.js");
 
+    }
+
+    // What verify makes to learn the tree of the work tree: nothing of it stays, and where it cannot be made the record says so.
+    private static void throwaway(Path repo) throws IOException {
+        Path temporary = Path.of(System.getProperty("java.io.tmpdir"));
+        long mark = System.nanoTime();
+        String name = "src/unseen-" + mark + ".js";
+        write(repo, name, "unseen " + mark + "\n");
+        Path old = temporary.resolve("sdlc-tree" + mark + "1"), young = temporary.resolve("sdlc-tree" + mark + "2"), named = temporary.resolve("sdlc-tree-kept-" + mark);
+        for (Path dir : List.of(old, young, named)) {
+            Files.createDirectories(dir.resolve("objects"));
+            if (dir != young) Files.setLastModifiedTime(dir, FileTime.from(Instant.now().minusSeconds(2 * 86400)));
+        }
+        check("commit record: verify passes", Verify.run() == 0);
+        check("commit record: a new file's content is not written into the repository",
+                !Proc.run(repo, "git", "cat-file", "-e", Proc.run(repo, "git", "hash-object", name).out().strip()).ok());
+        check("commit record: a folder an earlier verify left a day ago is removed", !Files.exists(old));
+        check("commit record: one of today and one of another name stay", Files.exists(young) && Files.exists(named));
+        for (Path dir : List.of(young, named)) TestRepo.delete(dir);
+        try (java.util.stream.Stream<Path> all = Files.list(temporary)) {
+            List<Path> left = all.filter(d -> String.valueOf(d.getFileName()).matches("sdlc-tree[0-9]+") && holds(d.resolve("index"), "unseen-" + mark)).toList();
+            check("commit record: verify leaves no folder in the temporary folder: " + left, left.isEmpty());
+        }
+        Files.delete(repo.resolve(name));
+        Files.delete(repo.resolve(".sdlc/verify.json"));
+
+        write(repo, "src/a.js", "c\n");
+        try (RandomAccessFile f = new RandomAccessFile(repo.resolve("big.bin").toFile(), "rw")) {
+            f.setLength((50L << 20) + 1);
+        }
+        verified(repo, "new files over 50 MB together", "not known", "add", "src/a.js");
+        write(repo, "src/a.js", "c\n");
+        git(repo, "init", "-q", "inner"); // a repository without a commit: git add refuses the whole work tree
+        verified(repo, "a work tree git cannot add", "not known", "add", "src/a.js");
+        TestRepo.delete(repo.resolve("inner"));
+    }
+
+    private static boolean holds(Path file, String text) {
+        try {
+            return new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1).contains(text);
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    // A verify in a process of its own, stopped by TERM while git adds: a clean filter holds that one git command, and no other.
+    private static void stopped(TestRepo repos, Path repo, Path classes) throws IOException {
+        Path temporary = repos.temp("sdlc-record-term");
+        git(repo, "config", "filter.slow.clean", "test -z \"$GIT_OBJECT_DIRECTORY\" || sleep 60; cat");
+        write(repo, ".git/info/attributes", "*.slow filter=slow\n");
+        write(repo, "src/x.slow", "x\n");
+        Process verify = new ProcessBuilder(Ctx.javaBinary(), "-Djava.io.tmpdir=" + temporary, "-cp", classes.toString(), "sdlc.Main", "verify")
+                .directory(repo.toFile()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+        List<ProcessHandle> started = List.of();
+        try {
+            for (int i = 0; i < 1200 && verify.isAlive() && started.stream().noneMatch(p -> p.info().command().orElse("").endsWith("sleep")); i++) {
+                Thread.sleep(50);
+                started = verify.descendants().toList();
+            }
+            check("commit record: verify is held while git adds", verify.isAlive() && files(temporary).size() == 1);
+            verify.destroy();
+            check("commit record: a stopped verify ends", verify.waitFor(30, TimeUnit.SECONDS));
+            for (ProcessHandle p : started) p.onExit().completeOnTimeout(null, 10, TimeUnit.SECONDS).join();
+            check("commit record: and ends the git it started", started.stream().noneMatch(ProcessHandle::isAlive));
+            check("commit record: and takes its folder along: " + files(temporary), files(temporary).isEmpty());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            started.forEach(ProcessHandle::destroyForcibly);
+            verify.destroyForcibly();
+            Files.delete(repo.resolve("src/x.slow"));
+            Files.delete(repo.resolve(".git/info/attributes"));
+            git(repo, "config", "--unset", "filter.slow.clean");
+        }
+    }
+
+    private static List<String> files(Path dir) throws IOException {
+        try (java.util.stream.Stream<Path> all = Files.list(dir)) {
+            return all.map(p -> String.valueOf(p.getFileName())).filter(n -> n.startsWith("sdlc-tree")).toList();
+        }
     }
 
     // ---- real git: which of its operations run the hook, and what stays refused ----
@@ -638,6 +769,8 @@ final class CommitRecordTests {
         ok(repo, AGENT, "commit", "-q", "-m", "feat: another comment sign");
         check("commit record: read with another comment sign too", current(repo));
         git(repo, "config", "--unset", "core.commentChar");
+        no(repo, AGENT, "a message in an encoding a clone reads differently", "-c", "i18n.commitEncoding=CP037", "commit", "-q", "--allow-empty", "-m", "feat: x");
+        no(repo, AGENT, "a record hidden from a clone by another comment sign", "-c", "core.commentChar=;", "commit", "-q", "--allow-empty", "-m", "feat: x", "-m", CUT);
         ok(repo, with("GIT_EDITOR", ":"), "commit", "-q", "--amend", "-v");
         check("commit record: GIT_EDITOR=: with --amend -v leaves the record where it is seen: " + body(repo), current(repo) && body(repo).split("Audit-Version", -1).length == 2);
 
@@ -672,6 +805,7 @@ final class CommitRecordTests {
         for (String name : AgentRun.MARKERS) person.put(name, "");
         ok(repo, person, "commit", "-q", "-m", "feat: by hand");
         check("commit record: a person's commit gets none: " + body(repo), !body(repo).contains("Audit-"));
+        if (!Proc.WINDOWS) stopped(repos, repo, build);
     }
 
     private static Map<String, String> with(String name, String value) {
