@@ -182,6 +182,11 @@ With [`workflow.enabled: false`](03-configuration.md#workflow-on-or-off) an agen
 rule that stops it often and finds little costs more than it gives. So these rules ask for less there. With the
 workflow on, none of this holds. Protected branches, forced pushes, secrets and guardrail files are refused in both.
 
+- **Nobody compares the change with its ticket unless a person asks** for
+  [`/ticket-check`](04-daily-workflow.md#the-ticket-check). In 60 runs it was most of the extra time and found one fault.
+- **The short rules file says less.** It no longer names `project-profile.md`, asks for a test that fails without the
+  fix, or lists the ways to switch a test off. The hooks refuse a switched-off test all the same. A session that
+  starts with this file in place hears the rules once, from the file.
 - **A plain word in backticks between single quotes is not read as a command**, as in
   ``git commit -m 'Say what `src/files` is'``. The shell does not run it either. This holds for one word, on a line
   whose commands only search, print, change or keep text (`grep`, `sed`, `echo`, `printf`, `git commit`, ...). With a

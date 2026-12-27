@@ -260,7 +260,7 @@ public final class Hooks {
     static int sessionStart(Map<String, Object> input, HookFormat format) {
         String scratch = scratchFolder(input);
         String text = (GitHooks.active() ? "" : "Warning: git hooks are not active in this clone, so commits and pushes are not checked. Ask a person to run: java .agent/Sdlc.java setup\n")
-                + Status.text() + (Ctx.cfg.workflow() ? workflowRules() : RULES + (RulesText.isShort("AGENTS.md") ? "" : FULL_TEXT) + " People merge pull requests.") + (scratch.isEmpty() ? "" : "\n" + scratch);
+                + Status.text() + (Ctx.cfg.workflow() ? workflowRules() : RulesText.isShort("AGENTS.md") ? "" : RULES + FULL_TEXT + " People merge pull requests.") + (scratch.isEmpty() ? "" : "\n" + scratch);
         System.out.println(Json.write(format.context("SessionStart", text)));
         return 0;
     }
@@ -278,9 +278,9 @@ public final class Hooks {
         return guard.scratchTold();
     }
 
+    // Without the workflow and without the short text in AGENTS.md, which says the same
     private static final String RULES = "\nRules: read docs/agent/lessons.md before coding; work on a branch of its own; never skip tests or checks; run `java .agent/Sdlc.java verify` before you finish; "
             + "never merge, tag or push to protected branches. This project works without the kit's workflow: no test design, no LLD, no story and no `task start`.";
-    // Where config apply has not put the short text into AGENTS.md
     private static final String FULL_TEXT = " Of AGENTS.md only what the team has learned and the hard rules on checks, secrets, guardrail files, verify and honest reports hold.";
 
     private static String workflowRules() {

@@ -102,7 +102,7 @@ Your coding agent then reads and finds only what holds:
 
 | | `true` | `false` |
 | --- | --- | --- |
-| `AGENTS.md`, `.github/copilot-instructions.md` | the full text | a short one (`.agent/templates/alone/`): the team's lessons, the hard rules, `/ticket-check` |
+| `AGENTS.md`, `.github/copilot-instructions.md` | the full text | a short one (`.agent/templates/alone/`): the team's lessons, the ways of working that pass the guard, what it refuses. It leaves `/ticket-check` to you |
 | Agents for Claude Code and Codex | all | `checker` and `ci-fixer` |
 | Commands for Claude Code and Codex | all | `/ticket-check` and `/fix-ci`. The CI fixer has its own words here, with no task and no story |
 | Skills | all | without `jira-confluence` and `code-review` |
