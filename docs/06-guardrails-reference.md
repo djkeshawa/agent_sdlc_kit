@@ -209,10 +209,12 @@ without the step and report it as an open point.
   label and `"token": "color-blue-500"` is a design token. So behind a quoted name, in a setter, in XML and behind `:=` a
   value counts only when it has at least 8 characters, letters and digits, and does not read as words, a version, an
   address, a date, a variable or a made-up value such as `changeme123`. `${DB_PASSWORD:-local1}` and the ARN of an AWS
-  secret pass in every form when they are the whole value. It does not see: a password of letters or digits only, also as
-  a default (`${DB_PASSWORD:-TopSecretWord}`), or with a blank in it, one word with a number as a token (`"token": "Kingston42"`; as a password it is seen), a value on
-  another line than its name, `setPassword(user, "...")`, `<property name="password" value="..."/>`, and these forms in
-  test files and in texts such as Markdown.
+  secret pass in every form when they are the whole value. A default is judged by the same rule, so
+  `${DB_PASSWORD:-Kingston42}` is refused. The check does not see: a password of letters or digits only, also as a
+  default (`${DB_PASSWORD:-TopSecretWord}`), or with a blank in it, one word with a number as a token
+  (`"token": "Kingston42"`; as a password it is seen), a value on another line than its name,
+  `setPassword(user, "...")`, `<property name="password" value="..."/>`, and these forms in test files and in texts such
+  as Markdown.
 - **The task-scope check needs local state.** In CI there is no `.sdlc/`, so `check-pr` there
   checks branch, commits, tests and secrets but not scopes or scenario links. Human review of
   the PR is the backstop.
