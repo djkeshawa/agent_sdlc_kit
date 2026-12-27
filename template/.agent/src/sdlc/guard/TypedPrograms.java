@@ -13,18 +13,18 @@ import sdlc.util.ShellScript;
 import sdlc.util.ShellScript.Typed;
 import sdlc.util.ShellWords;
 
-// The programs a line types into python3 and node: python3 - <<'EOF'. Only without the workflow, only where a POSIX shell reads the whole line, and only
-// where nothing in the line before a program could change what python3 is, where it runs or what it is given. TypedCode reads the program itself.
+// The programs a line types into python3: python3 - <<'EOF'. Only without the workflow, only where a POSIX shell reads the whole line, and only
+// where nothing in the line before a program could change what python3 is, where it runs or what it is given. TypedPython reads the program itself.
 // A program that may run without a question is no command text any more, and a copy of it is kept.
 final class TypedPrograms {
     // What the line does before a program: nothing that makes a file, something that may, or something that may change what the program is or where it runs
     private enum Before { MAKES_NOTHING, MAY_MAKE, MAY_CHANGE }
 
-    private record Program(String text, boolean js, boolean alone, boolean quiet) {}
+    private record Program(String text, boolean alone, boolean quiet) {}
 
     private static final char MARK = '\uE100'; // stands in the line for the end word of a program, one letter for each
     private static final int MOST = 200;
-    private static final Pattern RUNS = Pattern.compile("[ \\t]*(?:(python3)([ \\t]+-I)?|node)[ \\t]+-[ \\t]*");
+    private static final Pattern RUNS = Pattern.compile("[ \\t]*python3([ \\t]+-I)?[ \\t]+-[ \\t]*");
     private static final Pattern BEFORE = Pattern.compile("(?s)(?:.*(?:;|\\n|&&|\\|\\|))?[ \\t]*");
     private static final Pattern AFTER = Pattern.compile("(?:[ \\t]*(?:[12]?>>?[ \\t]*[A-Za-z0-9_./-]+|2>&1))*[ \\t]*(?=$|[;\\n]|&&|\\|)");
     private static final Pattern PLAIN = Pattern.compile("[A-Za-z0-9_./@+-]+"), SIGNS = Pattern.compile("(?:[;\\n]|&&|\\|\\|?)?\\s*");
@@ -71,7 +71,7 @@ final class TypedPrograms {
             if (!runs.matches() || !BEFORE.matcher(before).matches() || !AFTER.matcher(line).region(t.after(), line.length()).lookingAt()) continue;
             Before does = does(before);
             if (does == Before.MAY_CHANGE) continue;
-            marked.put(k, new Program(t.text(), runs.group(1) == null, runs.group(2) != null, does == Before.MAKES_NOTHING));
+            marked.put(k, new Program(t.text(), runs.group(1) != null, does == Before.MAKES_NOTHING));
             out.replace(t.sign(), t.after(), "<<'" + (char) (MARK + k) + "'");
         }
         return out.toString();
@@ -132,12 +132,11 @@ final class TypedPrograms {
         for (String word : c.args()) {
             Program p = word.length() == 1 ? marked.get(word.charAt(0) - MARK) : null;
             if (p == null) continue;
-            String name = p.js() ? "node" : "python3";
-            if (!c.cmd().equals(name) || !c.args().subList(0, p.alone() ? 2 : 1).equals(p.alone() ? List.of("-I", "-") : List.of("-"))) return null;
-            String why = TypedCode.question(g, p.js(), p.alone(), p.quiet(), p.text(), wrote);
-            if (why == null && !g.scratch.typed("typed-" + (word.charAt(0) - MARK + 1) + (p.js() ? ".js" : ".py"), p.text())) why = "is too long to keep a copy of";
+            if (!c.cmd().equals("python3") || !c.args().subList(0, p.alone() ? 2 : 1).equals(p.alone() ? List.of("-I", "-") : List.of("-"))) return null;
+            String why = TypedPython.question(g, p.alone(), p.quiet(), p.text(), wrote);
+            if (why == null && !g.scratch.typed("typed-" + (word.charAt(0) - MARK + 1) + ".py", p.text())) why = "is too long to keep a copy of";
             judged.merge(p.text(), why == null, Boolean::logicalAnd);
-            return why == null ? Decision.allow() : run.inline(name, ": it " + why);
+            return why == null ? Decision.allow() : run.inline("python3", ": it " + why);
         }
         return null;
     }
