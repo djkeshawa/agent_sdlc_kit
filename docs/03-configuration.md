@@ -161,6 +161,10 @@ Audit-Rules: sdlc.yml f732d9be16; org.yml none; kit code b25655e53e15; kit versi
 | `Audit-Checks` | what the commit adds against its first parent: tests switched off, lines marked `guard:allow-secret`, guardrail files (`paths.protected`) changed. `not known` where an amend cannot be told from a new commit (Windows, a commit within seconds of the one before) |
 | `Audit-Rules` | git's ids of `.agent/sdlc.yml` and `org.yml` (compare `git rev-parse <commit>:.agent/sdlc.yml`), and the version of the kit's code that ran |
 
+The short rules ask an agent to run `verify` before it commits code, so such a commit reads `passed on the files of
+this commit`, as long as the commit takes in every change `verify` saw. A commit of docs or lessons alone needs no
+run: it reads `not run`, or `passed on other files` where an earlier `verify` is on record.
+
 `verify` reads `not known` where a file is marked `assume-unchanged` or `skip-worktree` (a sparse
 checkout), a submodule has changes of its own or is not checked out, or the last run was by an older
 kit. A value the kit cannot read is written as `not known`. No prompt, no command, no file content, no

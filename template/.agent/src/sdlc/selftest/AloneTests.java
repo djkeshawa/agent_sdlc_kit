@@ -223,14 +223,14 @@ final class AloneTests {
     private static void session(Path repo) throws IOException {
         String text = said(() -> hook(repo, "session-start", ""));
         check("no workflow: the first words of a session ask for no task and no approval: " + text, text.contains("works without the kit's workflow") && text.contains("docs/agent/lessons.md")
-                && text.contains("Sdlc.java verify") && !text.contains("blocked") && !text.contains("PAY-1") && !text.contains("Humans approve") && !text.contains("task scope"));
+                && text.contains("before you commit code, run `java .agent/Sdlc.java verify` instead of all tests") && !text.contains("blocked") && !text.contains("PAY-1") && !text.contains("Humans approve") && !text.contains("task scope"));
     }
 
     // The end of a session asks for the project's own tests on the code as it is, or for verify. With the workflow only verify counts.
     private static void ends(Path repo) throws IOException {
         Files.deleteIfExists(repo.resolve(".sdlc/verify.json"));
         write(repo, "src/label.js", "exports.label = () => 2;\n");
-        check("no workflow: a session does not end on code whose tests did not run, and hears which ones to run", stops(repo).contains("Run all the project's own tests now, or `java .agent/Sdlc.java verify`"));
+        check("no workflow: a session does not end on code whose tests did not run, and hears which ones to run", stops(repo).contains("since its tests last ran. Run `java .agent/Sdlc.java verify` now"));
         for (String no : List.of("git commit -m 'npm test passes'", "echo npm test", "cat > src/x.md <<'EOF'\nnpm test\nEOF", "npm install", "node --test test/label.test.js", "npx vitest run test/label.test.js", "mvn -q -Dtest=LabelTest test", "npm test -- -t 'one label'")) {
             ran(repo, no, "");
             check("no workflow: this runs no tests, or a part of them only, so the session does not end: " + no, stops(repo).contains("\"block\""));

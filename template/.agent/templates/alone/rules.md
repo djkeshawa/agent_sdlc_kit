@@ -7,7 +7,7 @@ A bug in merged code gets a line there too: what went wrong and how to prevent i
 Work in your own way. What you cannot guess here:
 - Work on a branch of its own, and make the branch in a command of its own (`git switch -c NAME`).
   Never commit, merge, tag or push to a protected branch: people merge.
-- Run the project's own tests before you finish. Nothing else is asked of you: a push runs `java .agent/Sdlc.java verify` by itself.
+- Test single files freely. Before you commit code, run `java .agent/Sdlc.java verify` instead of all tests. The push reuses it.
 - `/ticket-check` (a fresh agent compares the change with its ticket) is for a person to ask for. Do not start it yourself.
 - About 280 files here belong to the kit. Leave them out when you list or search:
   `git ls-files ':!.*'` and `git grep -n TEXT -- ':!.*'`.

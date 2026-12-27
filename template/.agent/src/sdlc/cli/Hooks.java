@@ -250,7 +250,7 @@ public final class Hooks {
         blocks.put(fp, count + 1);
         Store.write(Ctx.work("stop-blocks.json"), blocks);
         return (failed ? "verify failed on the files as they are now. Fix every failure and run `java .agent/Sdlc.java verify` again. "
-                : free ? "The code changed since its tests last ran. Run all the project's own tests now, or `java .agent/Sdlc.java verify`, fix every failure, and only then finish. "
+                : free ? "The code changed since its tests last ran. Run `java .agent/Sdlc.java verify` now, fix every failure, and only then finish. "
                 : "The code changed since the last passing build. Run `java .agent/Sdlc.java verify` now, fix every failure, and only then finish. ")
                 + "Report the result with the command output. If you cannot repair a failure, do not call the work finished: say " + (free ? "what fails" : "that verify fails") + ", and why.";
     }
@@ -295,7 +295,7 @@ public final class Hooks {
     }
 
     // Without the workflow and without the short text in AGENTS.md, which says the same
-    private static final String RULES = "\nRules: read docs/agent/lessons.md before coding; work on a branch of its own; never skip tests or checks; run the project's own tests before you finish, as a push runs `java .agent/Sdlc.java verify` by itself; "
+    private static final String RULES = "\nRules: read docs/agent/lessons.md before coding; work on a branch of its own; never skip tests or checks; before you commit code, run `java .agent/Sdlc.java verify` instead of all tests, and a push reuses it; "
             + "never merge, tag or push to protected branches. This project works without the kit's workflow: no test design, no LLD, no story and no `task start`.";
     private static final String FULL_TEXT = " Of AGENTS.md only what the team has learned and the hard rules on checks, secrets, guardrail files, verify and honest reports hold.";
 
