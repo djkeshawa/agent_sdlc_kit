@@ -57,6 +57,7 @@ public final class Main {
               --isolate                         locally undo individual Java or JS edits and report which changed tests notice
             check --since 30d [--max N]          replay the check over recent commits
             check --stop-hook                    report blocking findings once to an agent at Stop
+            bugs [COMMIT...] [--max N] [--minutes N] [--build CMD]   put past bugs of this project back, one at a time in a copy: do today's tests notice?
 
             Turn a corrected mistake into a check
             lesson learn [<fix commit>] --find CODE  prove that a check finds a mistake before its fix and not after; without a commit: your open edits, else the last commit
@@ -242,6 +243,7 @@ public final class Main {
                 yield result;
             }
             case "lesson" -> sdlc.lesson.LessonCli.run(a, opt);
+            case "bugs" -> sdlc.check.OldBugs.run(positional(a, 1), opt, System.getProperty("sdlc.command", "java .agent/Sdlc.java"));
             case "mandate" -> sdlc.mandate.MandateCli.run(a, opt);
             case "git-hook" -> GitHooks.run(c1, Arrays.copyOfRange(a, 2, a.length), stdin);
             case "setup" -> a.length == 1 ? Setup.setup(Main::selfTest) : refuse("setup");

@@ -266,4 +266,5 @@
 # Ready names by Jira's category and an exact list, and a review's move back seen from a second copy (JiraFlowTests): 47 checks, 9423 here.
 # Ready for another look after a move back, and a Jira without marks (JiraFlowTests): 57 checks, 9480 here.
 # Joined with the secrets that a lesson does not show (LessonTests, 118 checks since 9164): 9480 and 118.
-9598
+# Old bugs put back into small Node projects, with node:test and a stand-in for Mocha (OldBugsTests): 51 checks, 9649 here.
+9649

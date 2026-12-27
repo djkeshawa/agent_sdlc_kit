@@ -1,11 +1,51 @@
 # Agentic SDLC kit
 
-Find out whether a change's tests would catch a missing fix. For teams using coding
-agents, the kit also checks agreed scope and coordinates work from design to review.
+**Your project has fixed bugs before. If one came back today, would a test notice?**
 
-See [guided team setup](#installing-the-full-workflow) to install or join an existing project.
+One command tells you. It takes your own past bug fixes back out of today's code, one at a time,
+in a temporary copy, and runs your tests against each.
+
+```sh
+java -jar sdlc.jar
+```
+
+```text
+CAUGHT     ae1323ba55df  2026-07-29  fix(isTaxID): reduce pl-PL and lv-LV check digit modulo 10 (#2827)
+           by validators.test.js > Validators should validate taxID
+UNNOTICED  3576b412da65  2026-07-31  fix(isTaxID): correct dk-DK century digit 5-8 year threshold (#2819)
+           All 323 tests still pass without it. It is in src/lib/isTaxID.js, near `if (year < 58) {`.
+
+RESULT  Your tests catch 4 of 5 old bugs. 1 could come back and no test would tell you.
+```
+
+These lines are from [validator.js](https://github.com/validatorjs/validator.js) (its tests run on built files, so it was
+started with `--build "npm run build"`). With that bug, some correct Danish tax numbers were refused, and its 323
+tests would not have told anyone. The command then prints a short task for your coding agent. An agent that got it wrote the
+missing test, and the same command answered `CAUGHT`.
+
+- **Get it:** download [sdlc.jar](https://github.com/djkeshawa/agent_sdlc_kit/releases/latest/download/sdlc.jar)
+  and run it in the root of your project. It needs Java 17+ and Git. From source: `python3 -I packaging/start.py`.
+- **It runs** Maven, Gradle, Jest, Vitest, Mocha and `node:test`.
+- **It changes nothing** in your project, asks for no account and sends nothing anywhere.
+  Your tests run with your own permissions, so use it on code you trust.
+
+### Keep it for Copilot and Claude Code
+
+`java -jar sdlc.jar add` brings five small files, and `remove` takes them out again. Add the rest when you want it.
+
+| Add | What you get |
+| --- | --- |
+| `check`, with the small start | Your agent proves each bug fix: its test must fail without the fix |
+| `lessons`, with the small start | A rule you say once is kept for the next session and for your team |
+| `ticket-check` | A fresh agent compares the finished change with its ticket |
+| `guard` | Force pushes, pushes to main, reading credentials and switching tests off are refused |
+| `workflow` | The whole [delivery workflow](#team-delivery-from-design-to-merge), from design to merge, with Jira and Confluence |
+
+[The small start](docs/14-small-start.md) says how to read each answer, what it cannot see, and how to add a tool of your own.
 
 ## Try one change
+
+The small start looks back at old bugs. The pilot looks at the change in front of you, and comes with a demo.
 
 Download [sdlc-pilot.zip](https://github.com/djkeshawa/agent_sdlc_kit/releases/latest/download/sdlc-pilot.zip)
 (Java 21+ and Git 2.30+). Extract it outside your project. Open a terminal in the extracted
@@ -29,8 +69,8 @@ java -jar "/path/to/SDLC Pilot/sdlc-pilot.jar" check HEAD
 ```
 
 **Doctor** reads local setup and history. **Scan** inspects the diff without running tests.
-Run **check** when ready to execute the changed tests through Maven Surefire, Gradle, Jest
-or Vitest. Scan and check may run Git filters. Builds run with your local permissions.
+Run **check** when ready to execute the changed tests through Maven Surefire, Gradle, Jest,
+Vitest, Mocha or `node:test`. Scan and check may run Git filters. Builds run with your local permissions.
 Keep your normal test suite and human review.
 
 If your pilot ZIP includes `runtime/`, use `./sdlc-pilot demo` on Linux or macOS, or
@@ -87,6 +127,7 @@ Maven and Jest builds, try `--parallel` to run both copies concurrently. Teams c
 
 | Your question | Start here | What you get |
 | --- | --- | --- |
+| Would my tests notice an old bug that comes back? | [The small start](docs/14-small-start.md) | Your own past fixes, taken out one at a time, and the tests that notice. No setup. |
 | Would these tests catch the bug? | [Local check](docs/09-check.md) or the [portable trial](#try-one-change) | Changed tests run against both versions, with findings for missing, skipped or inconclusive tests. No tracker required. |
 | How do we stop agents repeating a mistake? | [Proven lessons](docs/13-lessons.md) | Give the kit the fix. It checks that it can tell the mistake from the correction, then tells an agent that repeats it, right after the edit. |
 | Did the change stay within the agreed plan? | [Mandates](docs/10-mandate.md) | A person records the intended scope and tests to preserve. The report separates scope from test evidence. |
@@ -188,6 +229,7 @@ agent_sdlc_kit/
 | 11 | [How the kit itself is verified](docs/11-verification.md) - for people who change the kit: the layers of checks and `sh verify/run.sh` | 5 min |
 | 12 | [Team pilot](docs/12-team-pilot.md) - handoff, feedback and adoption decision | pilot lead |
 | 13 | [Lessons that prove themselves](docs/13-lessons.md) - turn a corrected mistake into a check that speaks up when an agent repeats it | 5 min |
+| 14 | [The small start](docs/14-small-start.md) - old bugs put back, five files for your agents, and how they come out again | 5 min |
 
 ## Installing the full workflow
 

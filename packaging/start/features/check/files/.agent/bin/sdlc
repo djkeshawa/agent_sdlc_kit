@@ -1,0 +1,39 @@
+#!/bin/sh
+# The SDLC tools. The program is one file outside this repository, known by its checksum.
+# What it can do: sh .agent/bin/sdlc features     Take it out again: sh .agent/bin/sdlc remove
+sum=@SUM@
+url=@URL@
+home=${SDLC_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/sdlc}
+jar=$home/$sum.jar
+
+stop() {
+  echo "sdlc: $1" >&2
+  # An agent's guard that cannot start refuses. Any other hook lets the agent go on.
+  case "${2:-} ${3:-}" in 'hook pre-tool-use') exit 2 ;; 'hook '*) exit 0 ;; *) exit 3 ;; esac
+}
+
+if [ ! -f "$jar" ]; then
+  [ -n "$url" ] || stop "its program is not on this computer. Get sdlc.jar from the person who added these files, then run: java -jar sdlc.jar add" "$@"
+  mkdir -p "$home" || stop "cannot make the folder $home" "$@"
+  part=$home/.part.$$
+  trap 'rm -f "$part"' EXIT
+  if command -v curl >/dev/null 2>&1; then curl -fsSL "$url" -o "$part"; else wget -qO "$part" "$url"; fi || stop "cannot download $url" "$@"
+  if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum < "$part"); else got=$(shasum -a 256 < "$part"); fi
+  [ "${got%% *}" = "$sum" ] || stop "the download from $url is not the file this repository expects, so it was not used" "$@"
+  mv "$part" "$jar"
+fi
+
+# Java on Linux can name no file beyond ASCII in the C locale
+if [ -d /proc/self ]; then
+  case $(locale charmap 2>&1) in
+    *' '* | ANSI_X3.4-1968 | US-ASCII | ASCII) LC_ALL=C.UTF-8 && export LC_ALL ;;
+  esac
+fi
+command -v java >/dev/null 2>&1 || stop "it needs Java 17 or newer on the PATH" "$@"
+java -XX:TieredStopAtLevel=1 -XX:+UseSerialGC "-Dsdlc.command=sh .agent/bin/sdlc" -jar "$jar" "$@"
+rc=$?
+if [ "${1:-} ${2:-}" = 'hook pre-tool-use' ] && [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
+  echo "sdlc: the guard itself failed (exit $rc), so this step is refused" >&2
+  exit 2
+fi
+exit "$rc"

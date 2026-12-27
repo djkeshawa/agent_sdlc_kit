@@ -2,11 +2,19 @@
 
 ## Choose a portable download
 
+- [sdlc.jar](https://github.com/djkeshawa/agent_sdlc_kit/releases/latest/download/sdlc.jar) needs Java 17+ and Git. It puts your own old bugs back and shows which ones your tests catch.
 - [sdlc-pilot.zip](https://github.com/djkeshawa/agent_sdlc_kit/releases/latest/download/sdlc-pilot.zip) needs Java 21+ and Git 2.30+. It runs the local pilot without installation.
 - [sdlc-team.zip](https://github.com/djkeshawa/agent_sdlc_kit/releases/latest/download/sdlc-team.zip) needs a full JDK 17+ and Git 2.30+. It includes the guided setup and team documentation.
 
 The optional platform pilot ZIP includes its own runtime with the same pilot commands.
 [Full platform bundles](#full-tool-without-a-jdk) include the full CLI and its runtime.
+
+## The small start
+
+`python3 -I packaging/start.py` builds `dist/sdlc.jar` with its SHA-256 file: the whole tool in one file, for
+[the small start](../docs/14-small-start.md). It needs Python 3.10+ and JDK 21+, and downloads nothing. With
+`--url https://…/sdlc.jar`, the address of the release it is made for, the launcher in a project can fetch the
+program by itself. Test it with `python3 -I tests/e2e/start.py dist/sdlc.jar`.
 
 ## Local trial
 

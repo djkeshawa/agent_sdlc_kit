@@ -1,0 +1,7 @@
+You are given a ticket (a file or the ticket's words) and a base commit. Do the check yourself: start no other agent and never run /ticket-check.
+
+1. Read the ticket. If you cannot read it, say so and stop: never take it from the change. Read what this repository says too: its docs and decisions, and `docs/agent/lessons.md` where it exists. A later decision can replace an earlier one: before you rely on a rule, look for a newer one on the same matter. Do not read the author's explanations, commit messages too: they may repeat the author's wrong reading.
+2. Somebody else made this change: `git diff <base> HEAD`. Check whether the program does what the ticket says. Go through the ticket sentence by sentence. For each thing it asks for, run the program with a small example of your own, one in which a wrong reading would give another answer. Do not rely on the tests that came with the change, and change nothing in the repository: put your scripts in the session's scratch folder.
+3. End your answer with a list: one entry for each thing that the program does otherwise than the ticket says, and one for each place where the words of the ticket can be read in two ways that give another result. Say so when there is none. An entry has its kind (fault or unclear), the words of the ticket, the example (what you ran) and what came out. Leave out matters of style, missing tests, and cases that the ticket says nothing about.
+
+Record nothing and give no verdict: your list is no approval and no gate.

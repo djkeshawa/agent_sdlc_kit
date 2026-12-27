@@ -1,0 +1,2 @@
+A hard stop for what cannot be undone
+It refuses force pushes, pushes to main, reading credentials and switching tests off. It takes about 0.2 seconds of each step your agent takes.

@@ -135,7 +135,7 @@ pinned() {
 compiled=
 build_classes() {
   # The packaged entry points call package-private engine code and must compile with it.
-  find "$repo/template/.agent/src" "$repo/packaging/init" "$repo/packaging/pilot" -name '*.java' > "$work/java.list" || return 1
+  find "$repo/template/.agent/src" "$repo/packaging/init" "$repo/packaging/pilot" "$repo/packaging/start" -name '*.java' > "$work/java.list" || return 1
   printf '%s\n' "$repo/template/.agent/Sdlc.java" >> "$work/java.list"
   key=
   if git hash-object --no-filters --stdin-paths < "$work/java.list" > "$work/java.hashes"; then

@@ -460,7 +460,7 @@ public final class Check {
         if (opt.containsKey("selftest-runner")) return List.of(new SelfTestRunner());
         // Never expand what the historical, CI or automatic hook paths execute.
         if (opt.containsKey("since") || opt.containsKey("stop-hook") || sdlc.core.Trusted.inCi()) return Runners.all();
-        return opt.containsKey("standalone") ? Standalone.appendTo(Runners.withJest()) : Runners.withJest();
+        return opt.containsKey("standalone") ? Standalone.appendTo(Runners.local()) : Runners.local();
     }
 
     private static final Map<Kind, String> DETAILS = Map.of(Kind.PASSES_ON_BOTH, "does not test the change: ",
@@ -666,7 +666,7 @@ public final class Check {
 
     private static List<String> notChecked(Witness.Result w, List<String> lines) {
         List<String> out = new ArrayList<>();
-        if (w != null) for (String f : w.unsupported()) out.add("the test file " + f + ": no runner for it in this version (Maven Surefire, Gradle test and Vitest are supported). Local checks also support Jest.");
+        if (w != null) for (String f : w.unsupported()) out.add("the test file " + f + ": no runner for it in this version (Maven Surefire, Gradle test and Vitest are supported). Local checks also support Jest, Mocha and node:test.");
         out.addAll(lines);
         out.add("whether tests that passed before the change still pass: run your full test suite");
         out.add(w == null ? "whether the change is correct or complete, or whether its tests would notice its absence: no test was run (--no-run), only the text checks (Integrity) were made"
@@ -680,7 +680,7 @@ public final class Check {
         return out;
     }
 
-    private static int number(Map<String, String> opt, String name, int fallback) {
+    static int number(Map<String, String> opt, String name, int fallback) {
         String v = opt.get(name);
         if (v == null) return fallback;
         try {

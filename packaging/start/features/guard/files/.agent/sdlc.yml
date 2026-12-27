@@ -1,0 +1,4 @@
+# Settings of the guard. All of them: https://github.com/djkeshawa/agent_sdlc_kit/blob/main/docs/03-configuration.md
+stack: @STACK@
+workflow:
+  enabled: false

@@ -2,7 +2,9 @@
 
 Use this guide for the **full delivery workflow**. For one local change, start with
 [the standalone trial](../packaging/pilot/START.md) or [the full check](09-check.md).
-Neither requires copying the template or installing hooks.
+Neither requires copying the template or installing hooks. [The small start](14-small-start.md)
+adds five files and can bring this workflow later: `java -jar sdlc.jar add workflow`.
+[Taking the kit out again](#taking-the-kit-out-again) is at the end of this page.
 
 ## Guided installation
 
@@ -413,3 +415,22 @@ git push -u origin HEAD
 Open and merge the PR through your normal review. Configure [branch protection and Jenkins builds](05-ci-jenkins-sonar.md).
 
 Then do step 7 (the project profile). Done. [docs/04](04-daily-workflow.md) walks one story from ticket to merge.
+
+## Taking the kit out again
+
+The small start has a command for this: `java -jar sdlc.jar remove`. The full workflow came in as a pull
+request, so it goes out as one. Work on a branch.
+
+1. Find the commits that brought it: `git log --oneline -- .agent/Sdlc.java .agent/sdlc.yml`.
+2. Undo them, newest first: `git revert --no-commit <commit>`. A squashed or merged pull request needs one
+   command (`git revert -m 1 --no-commit <merge>` for a merge). Files you had before, such as your own
+   `AGENTS.md` or `.gitignore`, get their old text back.
+3. Look at `git status` before you commit. Keep what your team wrote and still wants, such as
+   `docs/agent/lessons.md` and the project profile.
+4. In every clone, by each developer: `git config --unset core.hooksPath`. Until then Git looks for hooks in a
+   folder that is gone, and runs none.
+5. In every clone, delete what Git does not track: `.sdlc/` (local state and logs) and `.agent/local.env`
+   (your tokens). Revoke the tokens in Jira and Confluence too.
+6. Close the loop outside the repository: a required CI check named after the kit, and its bot account.
+
+Pages in Confluence and tickets in Jira stay as they are.

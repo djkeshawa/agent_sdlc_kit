@@ -31,6 +31,10 @@ public final class GuidedInit {
             """;
 
     public static void main(String[] args) {
+        System.exit(start(args));
+    }
+
+    static int start(String[] args) {
         int code;
         try {
             code = run(args.length > 0 && args[0].equals("init") ? java.util.Arrays.copyOfRange(args, 1, args.length) : args);
@@ -41,7 +45,7 @@ public final class GuidedInit {
             System.err.println("Stopped. " + SafeOut.oneLine(String.valueOf(e.getMessage())));
             code = 3;
         }
-        System.exit(code);
+        return code;
     }
 
     private static String branch(Path root) {
