@@ -92,6 +92,7 @@ public final class SelfTest {
             if (!quick) VitestStartTests.run();
             SettingsTests.run();
             HookTests.run();
+            if (!quick) LessonTests.run();
             ManifestTests.run();
             AloneTests.run();
             AloneTextTests.run();
