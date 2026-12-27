@@ -62,6 +62,8 @@ public final class Verify {
         if (before.isEmpty()) return Console.TERMINAL.fail("[sdlc] VERIFY REFUSED: git could not list or read all files of the project, so it is not known what the build reads. "
                 + "See what `git ls-files -s` says. If that works, `git hash-object` hangs on a file: a link to a pipe or a device, or a slow disk.");
         String saw = Ctx.cfg.bool("audit.commitRecord", false) ? workTree() : ""; // for the record of an agent's commit
+        // without the workflow the end of a session takes a pass for a run of the tests, on the code as it was read here
+        String tested = Ctx.cfg.workflow() ? "" : fingerprint(Glob.matching(sources()));
         System.out.println("[sdlc] running: " + cmd);
         int code = Proc.shell(Ctx.root, cmd);
         if (code == 0) {
@@ -72,7 +74,7 @@ public final class Verify {
                 int m = Proc.shell(Ctx.root, mutation);
                 if (m != 0) {
                     System.err.println("[sdlc] VERIFY FAILED: mutation tests (exit " + m + "): changed code has mutants no test kills. Add assertions that would notice the code breaking.");
-                    failed(before, saw, m);
+                    failed(before, saw, tested, m);
                     Store.log("verify", Store.map("exit", m, "step", "mutation", "commit", Git.shortHead(), "story", Work.currentStory()));
                     return 1;
                 }
@@ -86,9 +88,10 @@ public final class Verify {
                 if (!fingerprint().equals(before)) return Console.TERMINAL.fail(CHANGED);
             }
             Store.write(Ctx.work("verify.json"), record);
+            if (!tested.isEmpty()) noteTested(tested);
             System.out.println("[sdlc] VERIFY PASSED for the current files.");
         } else {
-            failed(before, saw, code);
+            failed(before, saw, tested, code);
             System.err.println("[sdlc] VERIFY FAILED (exit " + code + "). Fix the failures above.");
         }
         Store.log("verify", Store.map("exit", code, "commit", Git.shortHead(), "story", Work.currentStory()));
@@ -244,7 +247,11 @@ public final class Verify {
 
     /** The hook after a command keeps the code on which the project's own tests ran. Never a proof: only verify writes verify.json. */
     public static void testsRan() {
-        Store.write(Ctx.work("tests.json"), Store.map("fingerprint", fingerprint(Glob.matching(sources())), "at", Instant.now().toString()));
+        noteTested(fingerprint(Glob.matching(sources())));
+    }
+
+    private static void noteTested(String code) {
+        Store.write(Ctx.work("tests.json"), Store.map("fingerprint", code, "at", Instant.now().toString()));
     }
 
     /** Whether the tests ran on the code and build files as they are. A line in the docs or the lessons since then changes nothing for them. */
@@ -513,7 +520,9 @@ public final class Verify {
         return Store.read(Ctx.work("verify-failed.json"));
     }
 
-    private static void failed(String fingerprint, String tree, int code) {
+    private static void failed(String fingerprint, String tree, String tested, int code) {
         Store.write(Ctx.work("verify-failed.json"), Store.map("fingerprint", fingerprint, "tree", tree, "at", Instant.now().toString(), "exit", code));
+        // a run of the tests noted on this code no longer stands for a pass of it
+        if (!tested.isEmpty() && tested.equals(Store.read(Ctx.work("tests.json")).get("fingerprint"))) Store.write(Ctx.work("tests.json"), Store.map());
     }
 }
