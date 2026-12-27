@@ -41,8 +41,7 @@ public final class Setup {
         Path hooks = Ctx.root.resolve(".githooks");
         Links.none(hooks);
         if (Files.isDirectory(hooks)) for (Path h : sdlc.util.Fs.children(hooks)) Links.none(h);
-        Proc.run(Ctx.root, "git", "config", "core.hooksPath", ".githooks");
-        System.out.println("- git hooks: core.hooksPath = .githooks");
+        HooksPath.take().forEach(System.out::println);
         addLines(Ctx.root.resolve(".gitignore"), List.of("# agent SDLC kit (local only)", ".sdlc/", ".agent/local.env", ".agent/.build/"));
         addLines(Ctx.root.resolve(".gitattributes"), List.of("# agent SDLC kit: shell scripts keep LF, Windows scripts CRLF", ".githooks/* text eol=lf", ".agent/bin/sdlc text eol=lf", "*.cmd text eol=crlf"));
         System.out.println("- .gitignore / .gitattributes updated");

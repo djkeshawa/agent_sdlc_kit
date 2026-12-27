@@ -269,4 +269,5 @@
 # The secrets that are written beside their name in JSON, a setter, XML, Go and a sentence, and the ordinary lines that look like them (SecretFormTests 237, LessonTests 8): 9598 and 245.
 # Messages that show at most the key of a line with a secret (SecretFormTests 21, IntegrityTests 1, TrustTests 1): 9843 and 23.
 # A reference with a default and the ARN of an AWS secret pass, a password beside a reference does not (SecretFormTests): 9866 and 30.
-9896
+# Setup says which git hooks of the project stop (HooksPathTests): 9896 and 12.
+9908
