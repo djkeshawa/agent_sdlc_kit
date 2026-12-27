@@ -80,8 +80,9 @@ final class SecretFormTests {
                 "<token>@project.version1@</token>", "<token>1.2.3-rc1</token>", "<passwordPolicy>min8Upper1</passwordPolicy>", "<tokenFile>conf/k8sTokens1</tokenFile>", "<secret>shop-db-v2</secret>", "<xs:element name=\"password\" type=\"xs:string\"/>",
                 "<token>org.shop.Token2Parser</token>", "<string name=\"password\">Password</string>", "<password>***hidden1***</password>", "<password>%DB_PASS1%</password>"));
         lines.put("src/main/resources/application.yml", List.of("password: ${DB_PASSWORD:-local1}", "password: \"${DB_PASSWORD:-local1}\"", "password: ${DB_PASSWORD:${OLD_PASSWORD:local1}}", "secret: arn:aws:secretsmanager:eu-west-1:123456789012:secret:shop-a1B2c3",
-                "valueFrom: \"arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:shop-a1B2c3\"", "url: jdbc:postgresql://${DB_USER:-shop}:${DB_PASSWORD:-local1}@db/shop", "password: ${DB_USER}-${STAGE}-v2", "token: ${{secrets.DEPLOY_TOKEN1}}"));
+                "valueFrom: \"arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:shop-a1B2c3\"", "url: jdbc:postgresql://${DB_USER:-shop}:${DB_PASSWORD:-local1}@db/shop", "password: ${DB_USER}-${STAGE}-v2", "url: postgres://shop:${DB_PASSWORD:-postgres}@db/shop", "url: postgres://shop:${DB_PASSWORD:-changeme}@db/shop", "url: https://x/${API_TOKEN:-Kingston42}/a", "token: ${{secrets.DEPLOY_TOKEN1}}"));
         lines.put("conf/shop.properties", List.of("db.password=${DB_PASSWORD:-local1}", "db.secret=arn:aws:secretsmanager:eu-west-1:123456789012:secret:shop", "shop.password=${vault:secret/db1}"));
+        lines.put("deploy/start.sh", List.of(": \"${DB_PASSWORD:=changeme}\"", ": \"${DB_PASSWORD:?must be set}\"", "PGPASSWORD=\"${DB_PASSWORD:-local1}\" psql"));
         lines.put("deploy/task.tf", List.of("  secret = \"arn:aws:secretsmanager:eu-west-1:123456789012:secret:shop-a1B2c3\"", "  password = \"${var.db_password1}\"", "  password = \"${DB_PASSWORD:-local1}\""));
         lines.put("docs/passwords.md", List.of("Set `\"password\": \"...\"` in the file of your own computer only.", "The password: attackers read it.", "A token: RFC-6750-style, sent in a header.", "`setPassword(\"...\")` hashes it with bcrypt2.", "`<password>x1</password>` is an example."));
         int n = 0, wrong = 0;
@@ -120,7 +121,8 @@ final class SecretFormTests {
         // A reference stands for the value only when it is the whole value.
         String more = "real" + "value9", arn = "arn:aws:secretsmanager:eu-west-1:123456789012:secret:shop";
         for (String[] c : new String[][] {{"a.json", "\"password\": \"${A}" + more + "\""}, {"a.yml", "password: ${A}" + more}, {"a.yml", "password: \"${A}" + more + "\""}, {"a.properties", "db.password=" + more + "${A}"}, {"a.xml", "<password>${A}" + more + "</password>"},
-                {"a.json", "\"password\": \"${DB_PASSWORD:-" + VALUE + "}\""}, {"a.json", "\"password\": \"${DB_PASSWORD:-local1}" + more + "\""}, {"a.yml", "secret: " + VALUE + arn}, {"a.yml", "secret: " + arn + " password: " + VALUE},
+                {"a.json", "\"password\": \"${DB_PASSWORD:-" + VALUE + "}\""}, {"a.json", "\"password\": \"${DB_PASSWORD:-local1}" + more + "\""},
+                {"a.yml", "url: postgres://shop:${DB_PASSWORD:-Kingston" + "42}@db/shop"}, {"a.sh", ": \"${DB_PASSWORD:=Kingston" + "42}\""}, {"a.json", "\"password\": \"${DB_PASSWORD:Kingston" + "42}\""}, {"a.yml", "secret: " + VALUE + arn}, {"a.yml", "secret: " + arn + " password: " + VALUE},
                 {"a.json", "{\"secret\": \"" + arn + "\", \"password\": \"" + VALUE + "\"}"}, {"A.java", "String password = \"${A}" + more + "\";"}}) {
             check("secret form: a value beside a reference is caught in " + c[0] + ": " + c[1].replace(VALUE, "...").replace(more, "..."), !hits(c[0], c[1]).isEmpty());
         }

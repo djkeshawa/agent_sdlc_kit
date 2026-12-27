@@ -105,8 +105,14 @@ public final class DiffRules {
     // ${DB_PASSWORD:-local1} is a reference with a default, ${A} with a password behind it is not.
     private static boolean written(Matcher m, String line) {
         String value = m.group(2);
-        if (line.startsWith("${", m.start(1) - 2)) return SecretForms.real(value.replaceFirst("\\}.*", ""), "");
+        if (line.startsWith("${", m.start(1) - 2)) return SecretForms.real(byDefault(value), m.group(1));
         return value.startsWith("${") ? SecretForms.real(value, m.group(1)) : !REFERENCE_VALUE.matcher(value).matches();
+    }
+
+    // The text behind :- := or : in ${NAME:-text}
+    private static String byDefault(String value) {
+        int end = value.indexOf('}'), start = "-=?+".indexOf(value.charAt(0)) >= 0 ? 1 : 0;
+        return value.substring(start, end < 0 ? value.length() : Math.max(start, end));
     }
 
     /** The line for a message on something else, such as a switched-off test: nothing of the value when it looks like it holds a secret. */
