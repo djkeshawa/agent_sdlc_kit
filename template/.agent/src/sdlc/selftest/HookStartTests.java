@@ -36,7 +36,7 @@ final class HookStartTests {
             write(repo, "stub/java", "#!/bin/sh\nshift 3\necho \"$*\"\ncat\n");
             repo.resolve("stub/java").toFile().setExecutable(true);
             started(repo);
-            if (!quick) quickStart(repos.temp("sdlc-quick-start"), launcher);
+            if (!quick) quickStart(repos.temp("sdlc-quick-start"), launcher, repos.temp("sdlc-quick-copy"), repos.temp("sdlc-quick-link"));
         });
     }
 
@@ -85,7 +85,7 @@ final class HookStartTests {
     }
 
     // The jar and its archive, made from the classes this test runs from.
-    private static void quickStart(Path repo, Path launcher) throws IOException {
+    private static void quickStart(Path repo, Path launcher, Path copy, Path link) throws IOException {
         Path classes;
         try {
             classes = Path.of(HookStartTests.class.getProtectionDomain().getCodeSource().getLocation().toURI());
@@ -114,7 +114,8 @@ final class HookStartTests {
             check("quick start: without the stamp of a finished build nothing is made", !Files.exists(made) && !Files.exists(build.resolve("kit.jar")));
             write(repo, ".agent/.build/.stamp", "first");
             QuickStart.refresh(true);
-            check("quick start: a repository without the workflow gets the jar and its archive, and says of which classes: " + Files.readString(made), Files.readString(made).equals("first") && Files.isRegularFile(build.resolve("kit.jar")) && Files.isRegularFile(build.resolve("kit.jsa")));
+            String at = build.toRealPath().toString();
+            check("quick start: a repository without the workflow gets the jar and its archive, and says of which classes: " + Files.readString(made), Files.readString(made).equals("first\n" + at) && Files.isRegularFile(build.resolve("kit.jar")) && Files.isRegularFile(build.resolve("kit.jsa")));
             String fast = start(repo, "{}", "hook", "pre-tool-use", "--for", "claude");
             check("quick start: a hook starts from the jar, with the words it was tried with: " + fast, fast.strip().equals("-XX:SharedArchiveFile=" + build.resolve("kit.jsa") + " " + String.join(" ", QuickStart.OPTIONS) + " -cp " + build.resolve("kit.jar") + " sdlc.Main hook pre-tool-use --for claude"));
             check("quick start: other commands start from the classes", start(repo, "", "status").contains("-cp " + build + " sdlc.Main status") && start(repo, "", "git-hook", "pre-push").contains("-cp " + build + " sdlc.Main"));
@@ -122,18 +123,20 @@ final class HookStartTests {
                 Proc jar = guard(repo, line);
                 write(repo, ".agent/.build/kit.stamp", "other");
                 Proc plain = guard(repo, line);
-                write(repo, ".agent/.build/kit.stamp", "first");
+                write(repo, ".agent/.build/kit.stamp", "first\n" + at);
                 check("quick start: the guard answers the same from the jar and from the classes: " + line + ": " + jar.out(), jar.code() == plain.code() && jar.out().equals(plain.out()) && jar.code() == (line.startsWith("git push") || line.startsWith("echo") ? 2 : 0));
             }
+            copied(repo, copy, link);
+            Ctx.init(repo);
             write(repo, ".agent/src/sdlc/Changed.java", "class Changed {}\n");
             write(repo, ".agent/Sdlc.java", "public class Sdlc { public static void main(String[] a) { System.out.println(\"compiled again\"); } }\n");
             check("quick start: sources that changed since then are seen from the jar too, and compiled first", guard(repo, "git status").out().contains("compiled again"));
             write(repo, ".agent/.build/.stamp", "second");
             check("quick start: classes compiled since then are used, not the older jar", start(repo, "{}", "hook", "pre-tool-use").contains("-cp " + build + " sdlc.Main"));
-            write(repo, ".agent/.build/kit.stamp", "failed second");
+            write(repo, ".agent/.build/kit.stamp", "failed second\n" + at);
             QuickStart.refresh(false);
-            check("quick start: what could not be made is not tried at every session, and the hooks start from the classes", Files.readString(made).equals("failed second") && start(repo, "{}", "hook", "stop").contains("-cp " + build + " sdlc.Main"));
-            write(repo, ".agent/.build/kit.stamp", "second");
+            check("quick start: what could not be made is not tried at every session, and the hooks start from the classes", Files.readString(made).equals("failed second\n" + at) && start(repo, "{}", "hook", "stop").contains("-cp " + build + " sdlc.Main"));
+            write(repo, ".agent/.build/kit.stamp", "second\n" + at);
             Files.delete(repo.resolve(".agent/src/sdlc/Changed.java"));
             Files.delete(repo.resolve(".agent/Sdlc.java"));
             write(repo, ".agent/.build/kit.jar", "no jar");
@@ -145,6 +148,37 @@ final class HookStartTests {
             Ctx.root = root;
             Ctx.cfg = before;
         }
+    }
+
+    // A copy of the project has the jar and the archive of the original, and Java gives a class out of that archive the original's path.
+    private static void copied(Path repo, Path copy, Path link) throws IOException {
+        Proc.run(repo, "cp", "-a", repo + "/.", copy.toString());
+        Path build = copy.resolve(".agent/.build"), made = build.resolve("kit.stamp");
+        check("quick start: a jar and archive that came along with a copy are not used", start(copy, "{}", "hook", "pre-tool-use").contains("-cp " + build + " sdlc.Main"));
+        check("quick start: the guard of a copy judges the copy", judges(copy, repo));
+        // also where the script lets the archive through
+        write(copy, ".agent/.build/kit.stamp", "first\n" + build.toRealPath());
+        check("quick start: the guard of a copy judges the copy, with an archive of the original too", start(copy, "{}", "hook", "pre-tool-use").contains("kit.jsa") && judges(copy, repo));
+        TestRepo.git(link, "init", "-q", "-b", "develop");
+        Files.createSymbolicLink(link.resolve(".agent"), repo.resolve(".agent"));
+        Files.createDirectories(link.resolve("stub"));
+        check("quick start: where .agent is a link, the guard judges the folder that holds the link", start(repo, "{}", "hook", "pre-tool-use").contains("kit.jsa") && judges(link, repo));
+        String at = Files.readString(repo.resolve(".agent/.build/kit.stamp"));
+        write(repo, ".agent/.build/kit.stamp", "other");
+        check("quick start: where .agent is a link, also from the classes", judges(link, repo));
+        write(repo, ".agent/.build/kit.stamp", at);
+        write(copy, ".agent/.build/kit.stamp", "first\n" + repo.resolve(".agent/.build").toRealPath());
+        Ctx.init(copy);
+        QuickStart.refresh(false);
+        check("quick start: a copied or moved repository makes its own at its next session: " + Files.readString(made), Files.readString(made).equals("first\n" + build.toRealPath()) && start(copy, "{}", "hook", "pre-tool-use").contains("-cp " + build.resolve("kit.jar")) && judges(copy, repo));
+    }
+
+    // Whether a refused call through the guard of home is judged there: its log grows, and the other repository's does not.
+    private static boolean judges(Path home, Path other) throws IOException {
+        String log = ".sdlc/logs/guard-decisions.jsonl";
+        Files.deleteIfExists(home.resolve(log));
+        Files.deleteIfExists(other.resolve(log));
+        return guard(home, "git push --force origin HEAD").code() == 2 && Files.exists(home.resolve(log)) && !Files.exists(other.resolve(log));
     }
 
     private static Proc guard(Path repo, String line) {

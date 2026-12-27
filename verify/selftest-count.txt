@@ -283,4 +283,6 @@
 # Code typed into a command that only reads and writes files it names runs without the workflow (TypedCodeTests, AloneTextTests): 10082 and 305.
 # Lower on purpose: JavaScript typed into a command asks again, so the tests of its reader went, and tests of Python file names
 # came (TypedCodeTests: 304 to 300): 10387 less 4.
-10383
+# A copy of a repository judges itself, not the original the archive was made in, and a linked .agent the folder that holds the
+# link (HookStartTests): 10383 and 6.
+10389
