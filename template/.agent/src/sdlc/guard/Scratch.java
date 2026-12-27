@@ -153,14 +153,6 @@ final class Scratch {
                 + why + ". Write the file in one command (or with the Write tool). Then run it in a command of its own, with nothing before it on the line: no cd, no mkdir, no other command.");
     }
 
-    // Code typed into a command is kept like a script of the scratch folder.
-    boolean typed(String name, String text) {
-        byte[] code = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        if (code.length > LARGEST) return false;
-        runs.put(Path.of(name), code);
-        return true;
-    }
-
     // An output file among the script's words that is the script under another name (a link to it): the shell would open
     // and empty it before the script runs. A file that is not there yet cannot be one.
     private boolean writesTo(Path script) throws IOException {

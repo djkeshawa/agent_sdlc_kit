@@ -259,12 +259,8 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
     }
 
     private Decision inline(String name) {
-        return inline(name, " (it could write files outside the task or read secrets)");
-    }
-
-    Decision inline(String name, String why) {
         String way = g.scratch.wayOn();
-        return Decision.ask("`" + name + "` runs inline code the guard cannot check" + why + ". Approve only if you read the code."
+        return Decision.ask("`" + name + "` runs inline code the guard cannot check (it could write files outside the task or read secrets). Approve only if you read the code."
                 + (way.isEmpty() ? " With Claude Code: write the code to a file in the session's scratch folder and run that file; the guard keeps a copy of it." : way));
     }
 
@@ -521,7 +517,7 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
             else if (!g.repo.inHead(rel)) {
                 if (test && inScope(rel) && isTest(rel) && g.files.writeTargets(ShellRules.expandHome(word)).size() == 1) return Decision.allow(); // one name: no link on the way
                 why = "is not a committed file of this repository";
-            } else if ((g.repo.changedSinceHead(rel) || shell.typedWrote(rel)) && !inScope(rel)) why = g.cfg.workflow() ? "was changed outside the task scope" : "was changed since the last commit";
+            } else if (g.repo.changedSinceHead(rel) && !inScope(rel)) why = g.cfg.workflow() ? "was changed outside the task scope" : "was changed since the last commit";
             else return Decision.allow();
         }
         return Decision.ask("`" + SafeOut.oneLine(word) + "` " + why + ", so nobody has reviewed what it runs (it could read secrets or edit files the guard protects). Approve only if you read it." + g.scratch.wayOn());
