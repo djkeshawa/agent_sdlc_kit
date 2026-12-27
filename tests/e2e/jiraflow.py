@@ -216,3 +216,17 @@ run("git", "switch", "-q", "develop", cwd=second)
 code, out = run("sh", ".agent/bin/sdlc", "sync", OTHER, cwd=second)
 check("jira: a second copy goes on from it, and finds the pull request by the story's branch", code == 0 and (lead_status(OTHER), lead_status(OTHER_PART)) == ("Checking", "Checking"), out)
 admin("/__admin/offered", {"statuses": ["To Do", "In Progress", "In Review", "Done"]})
+
+# A story that a person opened again and started: the task start takes it from there. A second task start while the pull request is open does not.
+for back in ("In Progress", "In Review", "Done", "To Do", "In Progress"):
+    admin("/__admin/status", {"key": OTHER, "status": back})
+admin("/__gh/pr", {"branch": "feature/%s-post" % OTHER, "fields": {"state": "CLOSED"}}, method="PUT")
+lead_sdlc("sync", OTHER)
+lead_sdlc("task", "start", OTHER_PART)
+admin("/__gh/pr", {"branch": "feature/%s-post" % OTHER, "fields": {"state": "OPEN"}}, method="PUT")
+code, out = lead_sdlc("sync", OTHER)
+check("jira: a story that a person opened again and started goes on after the task start", lead_status(OTHER) == "In Review", out)
+admin("/__admin/status", {"key": OTHER, "status": "In Progress"})
+lead_sdlc("task", "start", OTHER_PART)
+code, out = lead_sdlc("sync", OTHER)
+check("jira: a reviewer's move back stays when the task is started again for the rework", lead_status(OTHER) == "In Progress", out)

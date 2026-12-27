@@ -251,4 +251,6 @@
 # The kit knows its own moves by Jira's history, ready statuses, a CI that turned red again, a create refused with 429, and the pull request of a
 # next or a renamed branch (JiraFlowTests 43, ChildrenTests 2): 45 checks, 8627 here.
 # Both joined: 8624 and 154.
-8778
+# Where the work begins in Jira, a shared account, the names of a ready status, fewer calls in a hook, and a branch that the host names otherwise
+# (JiraFlowTests): 58 checks, 8836 here.
+8836

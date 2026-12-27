@@ -367,14 +367,20 @@ story, from whichever branch you run it (it finds the pull request by its number
 Review when the pull request is open, to Done only with `jira.agentMayClose`.
 
 - **Work starts from a ready status.** `task start` moves an issue when its status is the one it was
-  created with, a usual one (To Do, Todo, Open, New, Reopened, Backlog, Ready, Ready for Development,
-  Selected for Development), or one that you name in `jira.statuses.ready`. This holds also after you
-  opened the issue again or planned it anew. `sync` moves an issue from there only if it was never
-  further.
-- **Any other status stays**, for example Blocked, Parked or Waiting for customer, also when Jira counts
+  created with, one that you name in `jira.statuses.ready`, or one whose name says so: with the word
+  ready, refined, backlog, selected, approved, planned, groomed, open, reopened, new, to do or next. A
+  name that also says something else does not count: not, waiting, blocked, hold, paused, parked, needs,
+  QA, test, review, release or merge ("Ready for QA"), nor does a status that Jira counts as done. This
+  holds also after you opened the issue again or planned it anew. `sync` moves an issue from there only
+  if it was never further.
+- **Any other status stays**, for example Blocked, Triage or Waiting for customer, also when Jira counts
   it as "to do". No command and no hook moves the issue until you put it back on the way.
+- **What you did before `task start` is where the work begins.** You may open an issue again and set it
+  to In Progress yourself; the kit goes on from there.
 - **A move back stays**, in one step or in several (In Review to To Do to In Progress). What you changed
-  since the kit's own last move counts. When the issue is ready again, you move it forward yourself.
+  since the kit's own last move or the last `task start` counts. While the pull request is open, a new
+  `task start` does not change that, unless the issue was Done in between. When the issue is ready
+  again, you move it forward yourself.
 
 The kit sees this in the issue's history in Jira, so it holds in every copy of the repository. It knows
 its own moves there, also when your workflow calls the status "Doing" and only the button "In

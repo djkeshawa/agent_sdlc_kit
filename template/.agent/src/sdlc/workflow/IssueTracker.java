@@ -48,8 +48,12 @@ public interface IssueTracker {
     // Moves an issue as asked; a UsageException says why it was not.
     void transition(String key, String status, boolean fromAgent);
 
-    // Moves an issue on to target, unless it is there or further, or a person put it elsewhere. start: the work on it starts now.
-    Move forward(String key, String target, boolean start);
+    // Why an issue moves on. START: the work on it starts now, so what people did to it before is the point it starts from.
+    // REWORK: a task starts while the pull request is open, where a move back by a person is still one.
+    enum Cause { SYNC, START, REWORK }
+
+    // Moves an issue on to target, unless it is there or further, or a person put it elsewhere.
+    Move forward(String key, String target, Cause cause);
 
     // Every child of an issue. A read that cannot get all of them throws: nothing is decided on a part.
     List<Issue> children(String parent);

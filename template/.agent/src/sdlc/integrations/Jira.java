@@ -257,21 +257,29 @@ public final class Jira implements IssueTracker {
                 throw new UsageException("Agents may move issues only to " + allowed + ". A human makes other moves in Jira.");
             }
         }
-        Place p = place(key);
+        Place p = place(key, issue(key));
         int now = p.step(), want = step(status);
         if (now == want) return;
         if (now > want) throw new UsageException(key + " is '" + p.status() + "' in Jira, and the kit moves an issue only forward. A person moves it back to " + status + " in Jira.");
-        String left = left(key, p, status, false);
+        String left = left(key, p, status, Cause.SYNC);
         if (!left.isEmpty()) throw new UsageException(left);
         String none = move(key, p, status, transitions(key));
         if (!none.isEmpty()) throw new UsageException(none);
     }
 
     @Override
-    public Move forward(String key, String target, boolean start) {
-        Place p = place(key);
-        if (p.step() == 2 || p.step() >= step(target)) return Move.NOTHING;
-        String left = left(key, p, target, start);
+    public Move forward(String key, String target, Cause cause) {
+        Map<String, Object> row = issue(key);
+        // The usual sync of an issue that is where the work is: nobody needs its history.
+        int now = step(Json.str(row, "fields.status.id"), Json.str(row, "fields.status.name"));
+        if (cause == Cause.SYNC && now >= 0 && (now == 2 || now >= step(target))) return Move.NOTHING;
+        Place p = place(key, row);
+        if (p.step() == 2) return Move.NOTHING;
+        if (p.step() >= step(target)) {
+            if (cause == Cause.START || cause == Cause.REWORK && (since(p) < 0 || furthest(p) == 2)) remember("moved", key, p.changes().size());
+            return Move.NOTHING;
+        }
+        String left = left(key, p, target, cause);
         if (!left.isEmpty()) return new Move(false, left, p.status());
         List<Transition> offered = transitions(key);
         String none = move(key, p, target, offered);
@@ -295,14 +303,22 @@ public final class Jira implements IssueTracker {
         Map<String, Object> marked = new LinkedHashMap<>(body);
         if (step >= 0) marked.put("historyMetadata", Store.map("type", MARK + STEPS.get(step)));
         String path = "/rest/api/2/issue/" + Http.enc(key) + "/transitions", what = "the move of " + key + " to " + t.to();
-        java.util.function.BooleanSupplier there = () -> place(key).status().equalsIgnoreCase(t.to());
+        java.util.function.BooleanSupplier there = () -> Json.str(issue(key), "fields.status.name").equalsIgnoreCase(t.to());
         try {
             write(path, marked, what, there);
         } catch (Http.ApiException e) {
             if (e.status != 400 || step < 0) throw e;
             write(path, body, what, there); // refused, so nothing moved: once more without the mark, in case that was the reason
         }
-        if (step >= 0) remember(key, p.changes().size(), step, t);
+        if (step >= 0) {
+            remember("moved", key, p.changes().size());
+            List<String> to = new ArrayList<>(reached(step));
+            String status = t.toId().isEmpty() ? t.to() : t.toId();
+            if (step(t.to()) < 0 && !to.contains(status)) {
+                to.add(status);
+                remember("reached", name(step), to);
+            }
+        }
         Store.log("atlassian", Store.map("action", "jira-transition", "key", key, "to", t.to()));
         return "";
     }
@@ -313,8 +329,10 @@ public final class Jira implements IssueTracker {
 
     private static final List<String> STEPS = List.of("inProgress", "inReview", "done");
     private static final String MARK = "sdlc-kit.";
-    // Names of a status from which work may start, beside the one that an issue was created with and jira.statuses.ready.
-    private static final List<String> READY = List.of("To Do", "Todo", "Open", "New", "Reopened", "Backlog", "Ready", "Ready for Development", "Selected for Development");
+    // Words in the name of a status from which work may start, and those that make it another one. Beside them count the status that an issue was
+    // created with and jira.statuses.ready.
+    private static final java.util.regex.Pattern READY = java.util.regex.Pattern.compile(" (ready|refined|backlog|selected|approved|planned|groomed|open|reopened|new|to do|todo|next) "),
+            NOT_READY = java.util.regex.Pattern.compile(" (not|waiting|awaiting|blocked|hold|paused|parked|needs|needed|qa|test|testing|review|release|merge) ");
 
     private String name(int step) {
         return cfg.str("jira.statuses." + STEPS.get(step));
@@ -333,7 +351,8 @@ public final class Jira implements IssueTracker {
         return step;
     }
 
-    // What this copy remembers of its moves: the statuses that they led to, for each configured name, and where in an issue's history the last one is.
+    // What this copy remembers. reached: the statuses that its moves led to, for each configured name. moved: where in an issue's history its last move
+    // is, or the task start that found the issue started. names: the names of a project's statuses.
     private static java.nio.file.Path memory() {
         return Ctx.work("jira-moves.json");
     }
@@ -342,21 +361,16 @@ public final class Jira implements IssueTracker {
         return sdlc.core.Work.strings(Json.map(Store.read(memory()).get("reached")).get(name(step)));
     }
 
-    private void remember(String key, int index, int step, Transition t) {
-        Map<String, Object> all = Store.read(memory()), moved = new LinkedHashMap<>(Json.map(all.get("moved"))), reached = new LinkedHashMap<>(Json.map(all.get("reached")));
-        moved.put(key, index);
-        List<String> to = new ArrayList<>(reached(step));
-        String status = t.toId().isEmpty() ? t.to() : t.toId();
-        if (step(t.to()) < 0 && !to.contains(status)) to.add(status);
-        if (!to.isEmpty()) reached.put(name(step), to);
-        all.put("moved", moved);
-        all.put("reached", reached);
+    private static void remember(String what, String key, Object value) {
+        Map<String, Object> all = Store.read(memory()), part = new LinkedHashMap<>(Json.map(all.get(what)));
+        part.put(key, value);
+        all.put(what, part);
         Store.write(memory(), all);
     }
 
     // Where an issue is, and how it came there: its changes of status, the oldest first; null where Jira gives no history.
     // steps: how far each status of it is on the kit's way, by the status' id, or its name where Jira gives no id.
-    private record Place(String key, String id, String status, List<Change> changes, boolean whole, Map<String, Integer> steps) {
+    private record Place(String key, String id, String status, String category, List<Change> changes, boolean whole, Map<String, Integer> steps) {
         int step() {
             return steps.getOrDefault(id, -1);
         }
@@ -369,8 +383,11 @@ public final class Jira implements IssueTracker {
     // from and to: ids. account and who: whose change it was. mark: the step that the kit wrote with it, or empty.
     private record Change(String from, String fromName, String to, String toName, String account, String who, String mark) {}
 
-    private Place place(String key) {
-        Map<String, Object> row = Json.obj(call("GET", "/rest/api/2/issue/" + Http.enc(key) + "?fields=status&expand=changelog", null));
+    private Map<String, Object> issue(String key) {
+        return Json.obj(call("GET", "/rest/api/2/issue/" + Http.enc(key) + "?fields=status&expand=changelog", null));
+    }
+
+    private Place place(String key, Map<String, Object> row) {
         List<Object> histories = new ArrayList<>(histories(key, row.get("changelog")));
         // Cloud gives the newest first, Data Center the oldest. Their ids grow.
         histories.sort(java.util.Comparator.comparingLong(Jira::id));
@@ -387,7 +404,7 @@ public final class Jira implements IssueTracker {
         String status = Json.str(row, "fields.status.name"), id = Json.str(row, "fields.status.id");
         // Without ids in the history, only names can be compared.
         if (id.isEmpty() || changes.stream().anyMatch(c -> c.to().equals(c.toName()))) id = status;
-        return new Place(key, id, status, changes, row.get("changelog") != null, steps(key, id, status, changes));
+        return new Place(key, id, status, Json.str(row, "fields.status.statusCategory.key"), changes, row.get("changelog") != null, steps(key, id, status, changes));
     }
 
     private static String or(String s, String other) {
@@ -403,7 +420,7 @@ public final class Jira implements IssueTracker {
             old.put(c.from(), c.fromName());
             old.put(c.to(), c.toName());
         }
-        Map<String, String> now = old.isEmpty() ? new LinkedHashMap<>() : new LinkedHashMap<>(names(key));
+        Map<String, String> now = old.isEmpty() ? new LinkedHashMap<>() : new LinkedHashMap<>(names(key, id, status));
         now.put(id, status);
         for (String s : now.keySet()) out.put(s, step(s, now.get(s)));
         old.forEach((s, name) -> {
@@ -418,9 +435,14 @@ public final class Jira implements IssueTracker {
     private final Map<String, Map<String, String>> names = new LinkedHashMap<>();
 
     // The present names of the project's statuses, by id. Without the right to read them, the names in the history have to do.
-    private Map<String, String> names(String key) {
+    // A hook has little time: it takes the names of the last look, unless they do not fit the issue.
+    private Map<String, String> names(String key, String id, String status) {
         return names.computeIfAbsent(key.substring(0, Math.max(0, key.lastIndexOf('-'))), project -> {
             Map<String, String> out = new LinkedHashMap<>();
+            Json.map(Json.map(Store.read(memory()).get("names")).get(project)).forEach((s, name) -> out.put(s, String.valueOf(name)));
+            if (mostWait == MOST_WAIT_IN_HOOK && status.equals(out.get(id))) return out;
+            Map<String, String> last = new LinkedHashMap<>(out);
+            out.clear();
             try {
                 for (Object type : Json.list(call("GET", "/rest/api/2/project/" + Http.enc(project) + "/statuses", null))) {
                     for (Object s : Json.list(Json.at(type, "statuses"))) out.put(Json.str(s, "id"), Json.str(s, "name"));
@@ -428,6 +450,7 @@ public final class Jira implements IssueTracker {
             } catch (Http.ApiException e) {
                 if (!List.of(400, 401, 403, 404).contains(e.status)) throw e;
             }
+            if (!out.equals(last)) remember("names", project, out);
             return out;
         });
     }
@@ -455,8 +478,9 @@ public final class Jira implements IssueTracker {
     }
 
     // Why an issue stays where it is; empty when the kit may move it to target. What a person did since the kit's own last move counts, not only
-    // the last change. start: a task start, which takes an issue from any ready status, also after somebody opened it again or planned it anew.
-    private String left(String key, Place p, String target, boolean start) {
+    // the last change. A task start takes an issue from any ready status, also after somebody opened it again or planned it anew.
+    private String left(String key, Place p, String target, Cause cause) {
+        boolean start = cause != Cause.SYNC;
         int now = p.step(), furthest = furthest(p);
         boolean ready = now < 0 && ready(p);
         if (ready && (start || furthest < 0) || now >= 0 && furthest <= now) return "";
@@ -472,32 +496,31 @@ public final class Jira implements IssueTracker {
     }
 
     private boolean ready(Place p) {
-        return p.id().equals(p.created()) || java.util.stream.Stream.concat(READY.stream(), cfg.list("jira.statuses.ready").stream()).anyMatch(p.status()::equalsIgnoreCase);
+        if (p.id().equals(p.created()) || cfg.list("jira.statuses.ready").stream().anyMatch(p.status()::equalsIgnoreCase)) return true;
+        String name = " " + p.status().toLowerCase(java.util.Locale.ROOT).replaceAll("[^\\p{L}]+", " ").strip() + " ";
+        return !p.category().equals("done") && READY.matcher(name).find() && !NOT_READY.matcher(name).find();
     }
 
-    // The furthest step the issue had since the kit's own last move, that move included; -1 for none.
+    // The furthest step the issue had since then, with the one it had at that time; -1 for none.
     private int furthest(Place p) {
-        int own = ownLast(p), most = -1;
-        for (int i = Math.max(0, own); i < p.changes().size(); i++) {
-            Change c = p.changes().get(i);
-            most = Math.max(most, p.steps().get(c.to()));
-            if (own < 0) most = Math.max(most, p.steps().get(c.from()));
-        }
+        List<Change> later = p.changes().subList(Math.max(0, since(p)), p.changes().size());
+        int most = later.isEmpty() ? p.step() : p.steps().get(later.get(0).from());
+        for (Change c : later) most = Math.max(most, p.steps().get(c.to()));
         return most;
     }
 
-    // The kit's own last move: the mark in Jira's history says so, or the memory of this copy, or, in a history without a mark, a move forward by a bot account.
-    private int ownLast(Place p) {
+    // Where in the history the kit's part begins: its own last move, by the mark in the history or the memory of this copy, or the last task start.
+    // Only where neither is there, a move forward by a bot account is taken for the kit's: a person may use the same account. -1 for none.
+    private int since(Place p) {
         List<Change> all = p.changes();
-        boolean marked = all.stream().anyMatch(c -> !c.mark().isEmpty());
-        int remembered = Json.map(Store.read(memory()).get("moved")).get(p.key()) instanceof Number n ? n.intValue() : -1;
+        int own = Json.map(Store.read(memory()).get("moved")).get(p.key()) instanceof Number n && n.intValue() <= all.size() ? n.intValue() : -1;
+        for (int i = 0; i < all.size(); i++) if (!all.get(i).mark().isEmpty()) own = Math.max(own, i);
         List<String> bots = cfg.list("gates.botAccounts");
-        for (int i = all.size() - 1; i >= 0; i--) {
+        for (int i = all.size() - 1; own < 0 && i >= 0; i--) {
             Change c = all.get(i);
-            int to = p.steps().get(c.to());
-            if (!c.mark().isEmpty() || i == remembered && to >= 0 || !marked && bots.contains(c.account()) && to > p.steps().get(c.from())) return i;
+            if (bots.contains(c.account()) && p.steps().get(c.to()) > p.steps().get(c.from())) own = i;
         }
-        return -1;
+        return own;
     }
 
     @Override

@@ -120,9 +120,10 @@ in `.sdlc/logs/atlassian.jsonl`. The generated `.vscode/mcp.json` also starts th
 GitHub Enterprise and SonarQube servers in read-only mode.
 
 **Which issues it moves.** `task start` moves an issue only from a ready status: the one it was created
-with, a usual one (To Do, Todo, Open, New, Reopened, Backlog, Ready, Ready for Development, Selected for
-Development) or one of `jira.statuses.ready`. Any other status stays, and so does a move back by a
-person ([docs/04](04-daily-workflow.md#what-jira-shows)).
+with, one of `jira.statuses.ready`, or one whose name says that work may start (Ready, Refined, Backlog,
+Selected, Approved, Planned, Groomed, Open, Reopened, New, To Do, Next) and nothing against it (not,
+waiting, blocked, hold and such). Any other status stays, and so does a move back by a person after the
+work began ([docs/04](04-daily-workflow.md#what-jira-shows)).
 
 ## A question when nobody is there
 
