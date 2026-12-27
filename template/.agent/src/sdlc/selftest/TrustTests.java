@@ -331,9 +331,17 @@ final class TrustTests {
         commit(repo, "feat(PROJ-24): a password in the settings");
         Ctx.init(repo);
         Checks.Result secret = Checks.prPolicy(null, false);
-        check("trust: a secret reads as a failure, masked, with the next step", !readsAsPass(secret) && secret.fails().stream().anyMatch(f -> f.startsWith("Possible secrets added: [src/main/resources/application.yml: password: Su...(masked)]")
+        check("trust: a secret reads as a failure, masked, with the next step", !readsAsPass(secret) && secret.fails().stream().anyMatch(f -> f.startsWith("Possible secrets added: [src/main/resources/application.yml: password: (masked)]")
                 && f.contains("rotate") && !f.contains("S3cretValue")));
         check("trust: the push and the pull request do not teach the waiver of the secret check", secret.fails().stream().noneMatch(f -> f.contains("guard:allow-secret")));
+
+        git(repo, "switch", "-q", "-c", "feature/PROJ-26-both", "origin/main");
+        write(repo, "src/test/java/ZTest.java", "class ZTest {\n  @Disabled(\"gh" + "p_" + "q8Zk2LmP0wXr9".repeat(3) + "\")\n  @Test void later() {}\n}\n");
+        commit(repo, "feat(PROJ-26): a token in a switched-off test");
+        Ctx.init(repo);
+        List<String> both = Checks.prPolicy(null, false).fails();
+        check("trust: a switched-off test with a token in its line is named without the token", both.stream().anyMatch(f -> f.startsWith("A test is switched off") && f.contains("ZTest.java: (masked)"))
+                && both.stream().noneMatch(f -> f.contains("q8Zk2")));
 
         git(repo, "switch", "-q", "-c", "feature/PROJ-15-spread", "origin/main");
         write(repo, "src/test/java/WebTest.java", "class WebTest {\n  @\n  Disabled\n  @Test void later() {}\n}\n");

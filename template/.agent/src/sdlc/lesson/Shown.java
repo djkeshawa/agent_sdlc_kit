@@ -66,6 +66,6 @@ final class Shown {
         List<String> files = globs.stream().flatMap(g -> Tokens.samples(g).stream()).distinct().toList(), lines = new ArrayList<>(List.of(say));
         for (String line : body) lines.add(!line.isEmpty() && " +-".indexOf(line.charAt(0)) >= 0 ? line.substring(1) : line);
         // a sentence can hold password=... for any kind of file; a colon and a space are part of the sentence
-        return config(List.of(say.replace(": ", " "))) || secret(files.isEmpty() ? Tokens.samples("**") : files, lines);
+        return DiffRules.said(say) || config(List.of(say.replace(": ", " "))) || secret(files.isEmpty() ? Tokens.samples("**") : files, lines);
     }
 }
