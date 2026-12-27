@@ -804,8 +804,8 @@ final class JiraFlowTests {
         for (int status : new int[] {0, 503, 504}) {
             Site create = new Site(STORY);
             create.before = (method, path) -> new Http.ApiException(status, "no answer");
-            fails(() -> new Jira(Ctx.cfg, create).createSubtask(STORY, "x", "y"));
-            check("jira: a create without an answer (" + status + ") is not sent again", create.count("POST") == 1);
+            String no = fails(() -> new Jira(Ctx.cfg, create).createSubtask(STORY, "x", "y"));
+            check("jira: a create without an answer (" + status + ") fails and is not sent again: " + no, no.contains("no answer") && create.count("POST") == 1);
         }
     }
 
