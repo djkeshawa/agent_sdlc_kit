@@ -135,6 +135,42 @@ a person may have edited, or an older kit made. To clear that list:
 - Nobody's edits in any of them: set `workflow.enabled: true`, run `config apply`, set it to `false`,
   run `config apply`. This writes over the files, then removes them.
 
+## The record of an agent's commit
+
+`audit.commitRecord` (`on` or `off`; a new installation has it on, and without the key it is off).
+With `on`, the kit's commit hook adds these lines to the message of each commit that a coding agent
+makes. A program writes them, not the model, and they travel with the commit to every clone:
+
+```
+Audit-Version: 1
+Audit-Tree: 0c38c4aaabe6b9b364d4478df86f4413a69e2672
+Audit-Agent: claude-code 2.1.353; model claude-sonnet-5-5; session d3252c01
+Audit-Run: 5 commands; guard refused 1, asked a person 0
+Audit-Verify: passed on the files of this commit
+Audit-Checks: tests switched off 0; secret checks waived 0; guardrail files changed 0
+Audit-Rules: sdlc.yml f732d9be16; org.yml none; kit code b25655e53e15; kit version not known
+```
+
+| Line | Meaning |
+| --- | --- |
+| `Audit-Tree` | the files the lines were written for (`git rev-parse <commit>^{tree}`). Where it differs from the commit's own tree, git carried the lines to other files: a cherry-pick, a rebase, or an amend by a person |
+| `Audit-Agent` | the agent's program and version, the models that answered in the session so far (its subagents too), and a short hash of the session's id |
+| `Audit-Run` | shell commands the agent called in the session so far, this commit's one included, and calls the guard refused or asked a person about. Commits of one session count up |
+| `Audit-Verify` | `passed`, `failed` or `not run on the files of this commit`. A pass counts only where `verify` read exactly the files of the commit: not after a later change, not beside a file that was not committed |
+| `Audit-Checks` | what the commit adds against its first parent: tests switched off, lines marked `guard:allow-secret`, guardrail files (`paths.protected`) changed. `not known` where an amend cannot be told from a new commit (Windows, a commit within seconds of the one before) |
+| `Audit-Rules` | git's ids of `.agent/sdlc.yml` and `org.yml` (compare `git rev-parse <commit>:.agent/sdlc.yml`), and the version of the kit's code that ran |
+
+A value the kit cannot read is written as `not known`. No prompt, no command, no file content, no
+name of a person, no path and no session id goes in. Lines of these names that stand in the message
+already, typed or copied, are replaced. A person's own commit gets none.
+
+The program is told by the variables of the agent's terminal. **Claude Code** gives every line: the
+version, the models and the commands are read from its session transcript, whose format it does not
+promise, so after an update of Claude Code they may read `not known`. A transcript over 32 MB is not
+read. **Codex, Copilot and other agents** get the program's name, `not known` for version, model and
+commands, and the refusals only where the session can be told (Codex). Read the lines with
+`git log --format='%h %(trailers:key=Audit-Verify,valueonly)'`.
+
 ## Jira
 
 | Key | Default | Meaning |

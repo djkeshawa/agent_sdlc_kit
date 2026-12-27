@@ -122,6 +122,12 @@ public final class GitHooks {
     }
 
     static int commitMsg(Path file) throws IOException {
+        int code = subject(file);
+        if (code == 0) CommitRecord.write(file);
+        return code;
+    }
+
+    private static int subject(Path file) throws IOException {
         String first = Files.readString(file).lines().filter(l -> !l.startsWith("#")).findFirst().orElse("").trim();
         if (first.startsWith("Merge ") || first.startsWith("Revert \"") || first.startsWith("fixup! ") || first.startsWith("squash! ")) return 0;
         List<String> errors = new ArrayList<>();

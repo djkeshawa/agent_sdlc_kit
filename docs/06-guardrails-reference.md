@@ -221,6 +221,34 @@ workflow on, none of this holds. Protected branches, forced pushes, secrets and 
   one it knows, but do not count on it: the kept copy, the commit hook and `check-pr` are what stands behind it. The text of
   a program that may run is also no longer read as shell commands, so `<b> > x` in it is no redirect.
 
+## The record of an agent's commit: what it proves
+
+With `audit.commitRecord: on` ([docs/03](03-configuration.md#the-record-of-an-agents-commit)) a commit
+that an agent made says what the kit saw: which agent and model, how many commands, what the guard
+refused, whether `verify` passed on these files. It is a record, not a proof.
+
+- **A person with full rights on the computer can forge all of it**: the message, the files in
+  `.git` and `.sdlc` that it is made from, the transcript, the history before the push.
+- **So can a program the agent is allowed to run.** The project's own tests run any code, which could
+  write a passing `verify.json` or a commit message.
+- **No hook, no lines.** `git commit --no-verify`, another `core.hooksPath`, `git commit-tree`, a
+  commit made on a server, `git cherry-pick`, `git revert` and `git rebase` run no commit hook. The
+  guard refuses the first two to an agent. A reverted commit gets no lines. A picked or rebased one,
+  and one a person amends, keeps the old ones: `Audit-Tree` shows it where the files differ. So a
+  commit with no lines says nothing: not that a person made it, and not that an agent did not.
+- **An agent is known by its terminal's variables.** The guard refuses a command that takes them
+  away, or asks a person (`env -i`). A person who commits in an agent's terminal (Claude Code's
+  `!`) gets the lines of that session. A person who commits work of an agent in their own terminal
+  gets none.
+- **A changed session id** (`CLAUDE_CODE_SESSION_ID`) is not refused: the counts and the model then
+  read `not known`, or, where another session's id is given, show that session's.
+- **A commit with `--allow-empty-message` and no message** has the lines as its whole message, so git
+  takes them for its subject and `%(trailers)` shows none. On Windows such a commit gets no lines.
+- **The lines say nothing about who reviewed or approved.** That is the host's to keep: protect the
+  branch and require a review by another person.
+- **What can be checked elsewhere counts more**: CI that runs the tests itself on the commit, and a
+  branch that nobody can rewrite. No check of these lines runs on a server yet.
+
 ## Limits - be honest with your team
 
 - **The guard is not a lock.** It reads the text of a command, and the shell decides afterwards

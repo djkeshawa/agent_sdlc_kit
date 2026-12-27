@@ -79,10 +79,14 @@ public final class Hooks {
                         + sdlc.util.SafeOut.oneLine(k.get("problem")) + "), and a script from the scratch folder runs only with a copy kept. Approve only if you read the script."));
             }
         }
-        if (d.kind() == Decision.Kind.ALLOW && kept.isEmpty()) return 0;
+        if (d.kind() == Decision.Kind.ALLOW && kept.isEmpty()) {
+            CommitRecord.seen(input, "ALLOW");
+            return 0;
+        }
         // the logs call a question nobody could answer UNANSWERED, with the question as its reason; the agent gets a refusal
         Decision answer = d.kind() == Decision.Kind.ASK ? unanswered(d, AgentRun.nobodyThere(input.get("permission_mode")), format) : d;
         String decision = answer == d ? d.kind().name() : "UNANSWERED";
+        CommitRecord.seen(input, decision);
         String story = Work.currentStory(), branch = Git.branch();
         if (d.kind() != Decision.Kind.ALLOW) {
             Store.log("guard-decisions", Store.map("tool", tool, "decision", decision, "reason", d.reason(), "story", story, "branch", branch));

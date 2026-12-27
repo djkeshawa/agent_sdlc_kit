@@ -3,8 +3,9 @@
 # longer called, a block that returns early. Raise it when self tests are added; lower it only
 # with the reason written here. The history of each raise is in git (git log -p on this file).
 #
-# The floor is the count as root: three self tests do not run as root (two of a rules file and
-# one of a folder nobody can walk), so the floor is the count measured not as root, less 3.
+# The floor is the count as root: four self tests do not run as root (two of a rules file, one
+# of a folder nobody can walk and one of a commit message nobody can write), so the floor is the
+# count measured not as root, less 4.
 # With an empty LANG fewer run (Java then writes names in ASCII, and the self tests of names
 # with other letters are skipped); the coverage job of .github/workflows/verify.yml pins node 22
 # before the self tests.
@@ -281,4 +282,5 @@
 # The hook after a tool starts only where it has work without the workflow (HookStartTests): 10043 and 26.
 # The hooks start from one jar with an archive of its classes without the workflow (HookStartTests): 10069 and 13.
 # Code typed into a command that only reads and writes files it names runs without the workflow (TypedCodeTests, AloneTextTests): 10082 and 305.
-10387
+# The record of an agent's commit (CommitRecordTests): 10387 and 159.
+10546

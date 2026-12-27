@@ -57,6 +57,8 @@ public final class Setup {
         }
         Files.createDirectories(Ctx.work());
         configApply();
+        if (CommitRecord.on()) System.out.println("- audit record: the message of each commit a coding agent makes gets Audit- lines (agent and model, counts of commands and guard refusals, "
+                + "verify, rules; no prompts, commands or file contents). Off: audit.commitRecord: off in .agent/sdlc.yml");
         if (lessons()) System.out.println("- created " + LESSONS + ": agents add the team's rules and bug lessons to it (AGENTS.md); commit it");
         List<String> problems = Ctx.cfg.problems();
         if (!problems.isEmpty()) {

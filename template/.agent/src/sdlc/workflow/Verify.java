@@ -390,6 +390,47 @@ public final class Verify {
         }
     }
 
+    /**
+     * The print a build of exactly the files of the index would have, so that equal to a build's print means: it read these files and
+     * no other. Empty where git does not say. Only links are read from disk: a build reads what they lead to.
+     */
+    public static String indexFingerprint() {
+        Predicate<String> ignored = ignored();
+        Map<byte[], String> ids = new TreeMap<>(Arrays::compareUnsigned);
+        List<byte[]> links = new ArrayList<>();
+        int code = list(entry -> {
+            int tab = 0;
+            while (tab < entry.length && entry[tab] != '\t') tab++;
+            if (tab == entry.length) return;
+            // "tag mode id stage"
+            String[] head = new String(entry, 0, tab, StandardCharsets.US_ASCII).split(" ");
+            byte[] name = Arrays.copyOfRange(entry, tab + 1, entry.length);
+            if (head.length < 4 || head[1].equals("160000") || ignored.test(GitQuote.name(name))) return;
+            if (head[1].equals("120000")) links.add(name);
+            // an unmerged file has no one id; a sparse file that is not there was not read
+            ids.put(name, !head[3].equals("0") ? "" : head[0].equals("S") && absent(name) ? "unreadable" : head[2]);
+        }, "-t", "-s");
+        if (code != 0 || ids.containsValue("")) return "";
+        if (!links.isEmpty()) {
+            ByteArrayOutputStream in = new ByteArrayOutputStream();
+            for (byte[] name : links) {
+                in.writeBytes(GitQuote.line(name));
+                in.write('\n');
+            }
+            Proc.Raw r = Proc.raw(Ctx.root, in.toByteArray(), 120, "git", "hash-object", "--stdin-paths");
+            List<String> read = new String(r.out(), StandardCharsets.US_ASCII).lines().toList();
+            if (r.code() != 0 || read.size() != links.size()) return "";
+            for (int i = 0; i < links.size(); i++) ids.put(links.get(i), read.get(i));
+        }
+        MessageDigest digest = Digests.sha256();
+        for (byte[] name : ids.keySet()) {
+            digest.update(GitQuote.line(name));
+            digest.update((byte) '\n');
+        }
+        for (String id : ids.values()) digest.update((id + "\n").getBytes(StandardCharsets.US_ASCII));
+        return ids.isEmpty() ? Digests.sha256("\n") : HexFormat.of().formatHex(digest.digest());
+    }
+
     public static Map<String, Object> last() {
         return Store.read(Ctx.work("verify.json"));
     }
