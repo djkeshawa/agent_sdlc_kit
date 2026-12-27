@@ -63,6 +63,7 @@ public final class SelfTest {
             SecretShapeTests.run();
             SecretFormTests.run();
             HooksPathTests.run();
+            MaskedLinesTests.run();
             MustPassTests.run(savedRoot);
             TextTests.run();
             WorkflowTests.run(tmp);

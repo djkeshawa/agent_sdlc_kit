@@ -272,4 +272,5 @@
 # Setup says which git hooks of the project stop (HooksPathTests): 9896 and 12.
 # A default is judged as a password when its name is one (SecretFormTests): 9908 and 9.
 # Long runs of one sign take no time (SecretFormTests): 9917 and 7.
-9924
+# Every message that prints a line of the change, with a token in the line (MaskedLinesTests): 9924 and 22.
+9946
