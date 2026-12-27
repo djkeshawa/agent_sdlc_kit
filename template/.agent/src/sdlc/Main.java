@@ -210,11 +210,17 @@ public final class Main {
         t.start();
     }
 
+    // The folder .build: its classes, or the jar of them that the hooks start from (QuickStart).
+    private static Path build(java.security.CodeSource source) throws java.net.URISyntaxException {
+        Path from = Path.of(source.getLocation().toURI());
+        return from.endsWith(".build/kit.jar") ? from.getParent() : from;
+    }
+
     private static Path home() {
         try {
             var source = Main.class.getProtectionDomain().getCodeSource();
             if (source != null) {
-                Path agent = Path.of(source.getLocation().toURI()).getParent();
+                Path agent = build(source).getParent();
                 if (agent != null && agent.getParent() != null && String.valueOf(agent.getFileName()).equals(".agent")) return agent.getParent();
             }
         } catch (Exception e) {
@@ -422,7 +428,7 @@ public final class Main {
         try {
             var source = Main.class.getProtectionDomain().getCodeSource();
             if (source == null) return null;
-            Path build = Path.of(source.getLocation().toURI());
+            Path build = build(source);
             if (!Files.isDirectory(build) || !sdlc.util.Fs.name(build).equals(".build")) return null;
             Path stamp = build.resolve(".stamp");
             Path src = sdlc.util.Fs.parent(build).resolve("src");

@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 
 import sdlc.cli.AgentTools;
+import sdlc.cli.QuickStart;
 import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.util.Json;
@@ -21,7 +22,7 @@ final class HookStartTests {
 
     private static final String OFF = "stack: node\nworkflow:\n  enabled: false\n";
 
-    static void run(Path kit) throws IOException {
+    static void run(Path kit, boolean quick) throws IOException {
         TestRepo.run(repos -> {
             Path repo = repos.temp("sdlc-hook-start");
             registered();
@@ -35,6 +36,7 @@ final class HookStartTests {
             write(repo, "stub/java", "#!/bin/sh\nshift 3\necho \"$*\"\ncat\n");
             repo.resolve("stub/java").toFile().setExecutable(true);
             started(repo);
+            if (!quick) quickStart(repos.temp("sdlc-quick-start"), launcher);
         });
     }
 
@@ -80,6 +82,73 @@ final class HookStartTests {
         check("hooks: the tool gets the call as it came, and no word of --after", start(repo, text, "hook", "post-tool-use", "--for", "codex", "--after", "edit").equals("hook post-tool-use --for codex\n" + text));
         // the words that a person's commands are known by stand where they stood: --after hides none of them
         check("hooks: --after belongs to this hook alone", start(repo, "x", "setup", "a", "b", "c", "--after", "edit").startsWith("setup a b c --after edit"));
+    }
+
+    // The jar and its archive, made from the classes this test runs from.
+    private static void quickStart(Path repo, Path launcher) throws IOException {
+        Path classes;
+        try {
+            classes = Path.of(HookStartTests.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        } catch (java.net.URISyntaxException e) {
+            throw new IOException(e);
+        }
+        Path build = repo.resolve(".agent/.build"), made = build.resolve("kit.stamp");
+        try (var files = Files.walk(classes)) {
+            for (Path p : files.filter(f -> f.toString().endsWith(".class")).toList()) {
+                Path to = build.resolve(classes.relativize(p).toString());
+                Files.createDirectories(sdlc.util.Fs.parent(to));
+                Files.copy(p, to);
+            }
+        }
+        Files.createDirectories(repo.resolve(".agent/bin"));
+        Files.copy(launcher, repo.resolve(".agent/bin/sdlc"));
+        write(repo, ".agent/sdlc.yml", OFF);
+        write(repo, "stub/java", "#!/bin/sh\ncat > /dev/null\necho \"$*\"\n");
+        repo.resolve("stub/java").toFile().setExecutable(true);
+        TestRepo.git(repo, "init", "-q", "-b", "develop");
+        Path root = Ctx.root;
+        Config before = Ctx.cfg;
+        try {
+            Ctx.init(repo);
+            QuickStart.refresh(false);
+            check("quick start: without the stamp of a finished build nothing is made", !Files.exists(made) && !Files.exists(build.resolve("kit.jar")));
+            write(repo, ".agent/.build/.stamp", "first");
+            QuickStart.refresh(true);
+            check("quick start: a repository without the workflow gets the jar and its archive, and says of which classes: " + Files.readString(made), Files.readString(made).equals("first") && Files.isRegularFile(build.resolve("kit.jar")) && Files.isRegularFile(build.resolve("kit.jsa")));
+            String fast = start(repo, "{}", "hook", "pre-tool-use", "--for", "claude");
+            check("quick start: a hook starts from the jar, with the words it was tried with: " + fast, fast.strip().equals("-XX:SharedArchiveFile=" + build.resolve("kit.jsa") + " " + String.join(" ", QuickStart.OPTIONS) + " -cp " + build.resolve("kit.jar") + " sdlc.Main hook pre-tool-use --for claude"));
+            check("quick start: other commands start from the classes", start(repo, "", "status").contains("-cp " + build + " sdlc.Main status") && start(repo, "", "git-hook", "pre-push").contains("-cp " + build + " sdlc.Main"));
+            for (String line : List.of("git status", "git push --force origin HEAD", "echo x > .agent/sdlc.yml", "curl https://example.com/a")) {
+                Proc jar = guard(repo, line);
+                write(repo, ".agent/.build/kit.stamp", "other");
+                Proc plain = guard(repo, line);
+                write(repo, ".agent/.build/kit.stamp", "first");
+                check("quick start: the guard answers the same from the jar and from the classes: " + line + ": " + jar.out(), jar.code() == plain.code() && jar.out().equals(plain.out()) && jar.code() == (line.startsWith("git push") || line.startsWith("echo") ? 2 : 0));
+            }
+            write(repo, ".agent/src/sdlc/Changed.java", "class Changed {}\n");
+            write(repo, ".agent/Sdlc.java", "public class Sdlc { public static void main(String[] a) { System.out.println(\"compiled again\"); } }\n");
+            check("quick start: sources that changed since then are seen from the jar too, and compiled first", guard(repo, "git status").out().contains("compiled again"));
+            write(repo, ".agent/.build/.stamp", "second");
+            check("quick start: classes compiled since then are used, not the older jar", start(repo, "{}", "hook", "pre-tool-use").contains("-cp " + build + " sdlc.Main"));
+            write(repo, ".agent/.build/kit.stamp", "failed second");
+            QuickStart.refresh(false);
+            check("quick start: what could not be made is not tried at every session, and the hooks start from the classes", Files.readString(made).equals("failed second") && start(repo, "{}", "hook", "stop").contains("-cp " + build + " sdlc.Main"));
+            write(repo, ".agent/.build/kit.stamp", "second");
+            Files.delete(repo.resolve(".agent/src/sdlc/Changed.java"));
+            Files.delete(repo.resolve(".agent/Sdlc.java"));
+            write(repo, ".agent/.build/kit.jar", "no jar");
+            check("quick start: a broken jar never lets a call through", guard(repo, "git push --force origin HEAD").code() == 2 && guard(repo, "git status").code() == 2);
+            Ctx.cfg = Config.parse("stack: node\n");
+            QuickStart.refresh(false);
+            check("quick start: with the workflow there is none, and the hooks start as before", !Files.exists(made) && !Files.exists(build.resolve("kit.jar")) && !Files.exists(build.resolve("kit.jsa")) && start(repo, "{}", "hook", "pre-tool-use").contains("-cp " + build + " sdlc.Main"));
+        } finally {
+            Ctx.root = root;
+            Ctx.cfg = before;
+        }
+    }
+
+    private static Proc guard(Path repo, String line) {
+        return Proc.runWithEnv(repo, Map.of(), "{\"cwd\":" + Json.quote(repo.toString()) + ",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":" + Json.quote(line) + "}}", 120, "sh", repo.resolve(".agent/bin/sdlc").toString(), "hook", "pre-tool-use", "--for", "claude");
     }
 
     private static String edited(String path) {

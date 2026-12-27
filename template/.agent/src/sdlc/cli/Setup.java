@@ -165,6 +165,7 @@ public final class Setup {
             System.out.println("- " + agentName(u.getKey()) + ": model " + (model.isBlank() ? "(the model picker's choice)" : model));
         }
         AgentTools.write(plan);
+        QuickStart.refresh(true);
         if (generate) {
             Store.writeText(mcp, Json.pretty(mcpConfig()) + "\n");
             System.out.println("- .vscode/mcp.json generated (Atlassian" + (Ctx.cfg.bool("mcp.servers.github", true) ? ", GitHub" : "") + (sonarMcp() ? ", SonarQube" : "") + ", all read-only)");

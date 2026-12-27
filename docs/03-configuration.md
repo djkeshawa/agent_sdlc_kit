@@ -121,6 +121,10 @@ agent of the workflow. Switching back to `true` and running `config apply` gives
   from `.agent/templates/alone/`. `config apply` names an edited one once an `upgrade` has recorded
   what the kit shipped; before that it cannot tell.
 - **A prompt of yours with no `agent:` line is left out** and named, as it goes to the orchestrator.
+- **The hooks start faster** with `false`: the first session puts the tool's classes into one file with an
+  archive for Java, about 10 MB in `.agent/.build`, which git ignores. That takes 2 to 3 seconds once.
+  Each later start took 0.18 in place of 0.26 seconds here (Linux, Java 21). Not on Windows. Where Java
+  cannot use the archive, the hooks start as before.
 - **Copilot reads its agents and prompts from `.github` itself**, the source of all the others. They
   stay there, so Copilot still lists the commands of the workflow.
 

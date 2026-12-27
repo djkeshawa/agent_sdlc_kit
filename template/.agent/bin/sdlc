@@ -13,7 +13,16 @@ if [ -d /proc/self ]; then
   esac
 fi
 run() {
-  if [ -f "$dir/.build/sdlc/Main.class" ] && [ -f "$dir/.build/.stamp" ]; then
+  classes=
+  quick=
+  if [ "$1" = hook ] && [ -f "$dir/.build/kit.stamp" ] && [ -f "$dir/.build/.stamp" ]; then
+    read -r classes < "$dir/.build/.stamp"
+    read -r quick < "$dir/.build/kit.stamp"
+  fi
+  if [ -n "$quick" ] && [ "$quick" = "$classes" ]; then
+    # The same classes from one jar (QuickStart). An archive that this Java cannot use is left aside without a word.
+    java -XX:SharedArchiveFile="$dir/.build/kit.jsa" -Xshare:auto -Xlog:disable -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -cp "$dir/.build/kit.jar" sdlc.Main "$@"
+  elif [ -f "$dir/.build/sdlc/Main.class" ] && [ -f "$dir/.build/.stamp" ]; then
     java -cp "$dir/.build" sdlc.Main "$@"
   else
     java "$dir/Sdlc.java" "$@"

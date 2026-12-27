@@ -279,4 +279,5 @@
 # The short rules say what the guard lets through, and leave the ticket check to people (AloneTextTests): 10016 and 1.
 # A session without the workflow ends after the project's own tests (AloneTests): 10017 and 26.
 # The hook after a tool starts only where it has work without the workflow (HookStartTests): 10043 and 26.
-10069
+# The hooks start from one jar with an archive of its classes without the workflow (HookStartTests): 10069 and 13.
+10082
