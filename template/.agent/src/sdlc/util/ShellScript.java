@@ -14,12 +14,8 @@ import java.util.regex.Pattern;
 //   line    the script without them
 //   live    the text of each $(...) and `...` that runs, those in the text of an unquoted heredoc included; the outermost only
 //   texts   the heredoc texts that may be commands (bash <<EOF); the text of a file or of a message is not
-//   typed   the texts among them that stand between quoted end words and end where every shell ends them, each with its place in the line
 //   unsure  a # after a bracket was read one way, and a shell may read it the other way
-public record ShellScript(String line, List<String> live, List<String> texts, List<Typed> typed, boolean unsure) {
-    /** Where the command starts that reads the text, where its << stands and where the end word behind it ends, all in the line. */
-    public record Typed(int command, int sign, int after, String text) {}
-
+public record ShellScript(String line, List<String> live, List<String> texts, boolean unsure) {
     // a program of the line's own making (a function, an alias, another PATH) may run what it reads
     private static final Pattern OWN_CAT = Pattern.compile("\\b(?:cat\\s*\\(|function\\s+cat\\b|(?:alias|PATH|hash|enable)\\b)");
     private static final Pattern FUNCTION = Pattern.compile("([A-Za-z_][A-Za-z0-9_-]*)[ \\t]*\\([ \\t]*\\)");
@@ -47,17 +43,15 @@ public record ShellScript(String line, List<String> live, List<String> texts, Li
     // alone: nothing outside the script takes what it prints and runs it. other: a # the shell may read either way is read the
     // other way.
     public static ShellScript read(String script, boolean alone, boolean other) {
-        if (script.indexOf('#') < 0 && !script.contains("<<") && !script.contains("$(") && script.indexOf('`') < 0) return new ShellScript(script, List.of(), List.of(), List.of(), false);
+        if (script.indexOf('#') < 0 && !script.contains("<<") && !script.contains("$(") && script.indexOf('`') < 0) return new ShellScript(script, List.of(), List.of(), false);
         Reader r = new Reader(script, other);
         while (r.i < script.length()) r.commands(false);
         String line = r.out.toString();
-        ShellScript all = new ShellScript(line, List.copyOf(r.live), List.of(), List.of(), r.unsure);
+        ShellScript all = new ShellScript(line, List.copyOf(r.live), List.of(), r.unsure);
         List<String> texts = new ArrayList<>();
         Around around = new Around(all, alone);
         for (Text t : r.texts) if (!t.sure() || !data(around, t.of(), t.text())) texts.add(t.text());
-        List<Typed> typed = r.texts.stream().filter(t -> t.sure() && t.exact() && t.of().quoted() && !t.of().tabs())
-                .map(t -> new Typed(t.of().command(), t.of().sign(), t.of().after(), t.text())).toList();
-        return new ShellScript(line, all.live, List.copyOf(texts), typed, r.unsure);
+        return new ShellScript(line, all.live, List.copyOf(texts), r.unsure);
     }
 
     /** A shell, or a program that starts one, stands in the line. */
@@ -182,8 +176,8 @@ public record ShellScript(String line, List<String> live, List<String> texts, Li
     // in the output its command starts, the sign stands and the word ends
     private record Heredoc(String word, boolean quoted, boolean tabs, int command, int sign, int after) {}
 
-    // sure: the text is the only one of its line and ends where it seems to. exact: its end word is a plain word and alone on its line, to the letter
-    private record Text(Heredoc of, String text, boolean sure, boolean exact) {}
+    // sure: the text is the only one of its line and ends where it seems to
+    private record Text(Heredoc of, String text, boolean sure) {}
 
     // What a ( opens: a subshell; the values of an array or a <(...), whose ) ends no word; a part of a pattern, where # is a sign
     private enum Group { SHELL, LIST, PATTERN }
@@ -429,7 +423,7 @@ public record ShellScript(String line, List<String> live, List<String> texts, Li
             }
             // a line like "  EOF" ends no text in bash, but whoever wrote it may have meant so: what follows is read
             boolean sure = end >= 0 && text.lines().noneMatch(l -> l.strip().equals(h.word()));
-            texts.add(new Text(h, text, only && sure, h.word().matches("[A-Za-z_][A-Za-z0-9_]*") && (after == s.length() || s.charAt(after) == '\n')));
+            texts.add(new Text(h, text, only && sure));
         }
     }
 }

@@ -47,7 +47,6 @@ public final class ShellRules {
     private final ReadRules read;
     private final FeedRules feed;
     private WriteRules write;
-    private final TypedPrograms programs;
     private boolean onlyReadsFollow;
     private int depth;
     private boolean scriptShell;
@@ -123,7 +122,6 @@ public final class ShellRules {
         this.write = new WriteRules(g, Set.of());
         this.read = new ReadRules(g);
         this.feed = new FeedRules(g, this);
-        this.programs = new TypedPrograms(g);
     }
 
     // The line goes to a POSIX shell as one script (Claude Code's Bash tool: bash -c). A terminal that takes the line as typed
@@ -139,10 +137,7 @@ public final class ShellRules {
             return d.denied() || line.indexOf('\0') < 0 ? d : FileRules.NUL;
         } finally {
             scriptShell = before;
-            if (--depth == 0) {
-                g.folders.forgetLine();
-                programs.forget();
-            }
+            if (--depth == 0) g.folders.forgetLine();
         }
     }
 
@@ -283,7 +278,7 @@ public final class ShellRules {
         if (SECRET_VAR.matcher(line).find()) return Decision.deny("the command reads a secret from an environment variable.");
         if (PIPE_TO_SHELL.matcher(line).find()) return Decision.deny("downloaded code is piped straight into an interpreter; it cannot be checked.");
         // the text of a heredoc and a comment are no words of the line (only where a POSIX shell reads the whole line)
-        String typed = scriptShell ? depth == 1 ? programs.marked(script) : script.line() : line, run = glued(typed);
+        String typed = scriptShell ? script.line() : line, run = glued(typed);
         List<String> between = new ArrayList<>();
         List<List<String>> commands = ShellWords.commands(run, false, true, between);
         Decision markers = markerChanges(commands);
@@ -315,7 +310,7 @@ public final class ShellRules {
         Set<String> inner = new java.util.LinkedHashSet<>(ShellWords.substitutions(typed));
         if (scriptShell) {
             inner.addAll(script.live());
-            inner.addAll(depth == 1 ? programs.others(script.texts()) : script.texts()); // bash <<EOF: the text may be commands
+            inner.addAll(script.texts()); // bash <<EOF: the text may be commands
         }
         if (scriptShell && !g.cfg.workflow() && !runs) inner.removeIf(x -> !script.live().contains(x) && !script.texts().contains(x) && onlyWritten(x, commands));
         for (String nested : inner) {
@@ -528,11 +523,6 @@ public final class ShellRules {
     // A file that a variable makes a program write.
     Decision written(String path) {
         return write.targets(ShellCommand.read(List.of("tee", path), 0, write));
-    }
-
-    // Code typed into this line wrote the file: a script that runs from it later in the line is not the one that is committed.
-    boolean typedWrote(String rel) {
-        return programs.wrote(rel);
     }
 
     Decision program(String variable, String value) {
@@ -777,7 +767,6 @@ public final class ShellRules {
         if (name.equals("gh")) return g.gh.check(c.args());
         d = run.packageRunner(c);
         if (build.isTool(c.cmd())) return build.check(c.args()).strictest(d);
-        if (d == null && depth == 1) d = programs.check(c, run);
         if (d == null) d = run.inlineCode(c);
         if (d == null) d = run.scriptFile(c.cmd(), c.args());
         if (d != null) return d;

@@ -327,13 +327,19 @@ final class AloneTextTests {
             for (String rule : List.of("Write down in `docs/agent/lessons.md` what people tell you that holds for later, and commit it before you answer:", "Read that file before coding.", "A bug in merged code gets a line there too",
                     "make the branch in a command of its own (`git switch -c NAME`)", "Never commit, merge, tag or push to a protected branch: people merge.", "Test single files freely.", "Before you commit code, run `java .agent/Sdlc.java verify` instead of all tests. The push reuses it.",
                     "`/ticket-check` (a fresh agent compares the change with its ticket) is for a person to ask for. Do not start it yourself.", "`git ls-files ':!.*'` and `git grep -n TEXT -- ':!.*'`", "for one part of it: secrets (", "a change to\n  a guardrail file (",
-                    "Never work around it.", "Never skip or weaken a test or a check. Say what is not done or not verified.")) {
+                    "In place of typed code, write a script file in your scratch folder and run it in a command of its own.", "Never work around it.", "Never skip or weaken a test or a check. Say what is not done or not verified.")) {
                 check("short rules: " + rule, rules.contains(rule));
             }
             git(repo, "symbolic-ref", "HEAD", "refs/heads/feature/x");
-            for (String advised : List.of("git switch -c feature/x", "git ls-files ':!.*'", "git grep -n TEXT -- ':!.*'", "cat > src/x.js <<'EOF'\nx\nEOF", "sed -i 's/a/b/' src/x.js", "python3 -I - <<'EOF'\nimport re\nopen('src/x.js', 'w').write(re.sub('a', 'b', open('src/x.js').read()))\nEOF")) {
+            for (String advised : List.of("git switch -c feature/x", "git ls-files ':!.*'", "git grep -n TEXT -- ':!.*'", "cat > src/x.js <<'EOF'\nx\nEOF", "sed -i 's/a/b/' src/x.js")) {
                 var d = sdlc.workflow.Gates.guard(null).shell.check(advised, true);
                 check("short rules: the guard lets through what they advise: " + advised + " " + d.reason(), d.kind() == sdlc.guard.Decision.Kind.ALLOW);
+            }
+            if (!sdlc.util.Proc.WINDOWS) {
+                Path scratch = repos.temp("claude-short");
+                write(scratch, "session/scratchpad/fix.py", "print(1)\n");
+                var d = sdlc.workflow.Gates.guard(null).shell.check("python3 " + scratch.resolve("session/scratchpad/fix.py"), true);
+                check("short rules: the guard lets a script of the scratch folder run: " + d.reason(), d.kind() == sdlc.guard.Decision.Kind.ALLOW);
             }
             check("short rules: what people say is the first sentence after the title", rules.indexOf("Write down in") == rules.indexOf("\n\n") + 2);
             Set<String> agents = names(off, ".claude/agents/", ".md"), commands = names(off, ".claude/commands/", ".md"), codex = names(off, ".codex/agents/", ".toml");
