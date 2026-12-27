@@ -274,4 +274,5 @@
 # Long runs of one sign take no time (SecretFormTests): 9917 and 7.
 # Every message that prints a line of the change, with a token in the line (MaskedLinesTests): 9924 and 22.
 # Messages hide the forms in a test file and a login in an address, and six more ordinary values pass (MaskedLinesTests 8, SecretFormTests 6): 9946 and 14.
-9960
+# A setter and := in a file that is settings and code, such as a Jenkinsfile (SecretFormTests 26, LessonTests 3): 9960 and 29.
+9989
