@@ -75,6 +75,7 @@ final class AloneTests {
             write(repo, ".sdlc/PAY-1/state.json", "{\"story\":\"PAY-1\",\"tasks\":{\"PAY-2\":{\"status\":\"started\",\"scope\":[\"src/other/**\"]}}}");
             edits(repo);
             runs(repo);
+            quotedWords(repo);
             commits(repo);
             pullRequest(repo);
             session(repo);
@@ -150,6 +151,25 @@ final class AloneTests {
         write(repo, "tools/print.sh", "echo print\n");
         Files.delete(repo.resolve("test/seed.sh"));
         Files.delete(repo.resolve("src/fresh.js"));
+    }
+
+    // Between single quotes the shell runs no `...`: one plain word there is no command where every command of the line only keeps text.
+    private static void quotedWords(Path repo) {
+        List<String> kept = List.of("sed -i 's/`src/files`/x/' src/label.js", "grep -n '`src/files`' src/label.js | head -3", "git commit -m 'Say what `src/files` is' && git status", "echo '- `src/files`: one file for each reader' && npm test");
+        for (String line : kept) check("no workflow: a plain word in backticks between single quotes is no command: " + line + ": " + bash(line).reason(), bash(line).kind() == Decision.Kind.ALLOW);
+        for (String line : List.of("echo \"`src/files`\"", "echo '`src/files`' \"`src/files`\"", "echo '`src/files`'`src/files`", "echo '`src/files`' | sh", "echo '`src/files`' | crontab -", "echo '`src/files`' | parallel", ". <(echo '`src/files`')",
+                "eval 'echo `src/files`'", "bash -c 'echo `src/files`'", "trap '`src/files`' EXIT", "printf -v PROMPT_COMMAND '`src/files`'", "sed '1e `src/files`' src/label.js", "sed 's|a|`src/files`|e' src/label.js", "git grep -O'`src/files`' x",
+                "A='`src/files`' sed -n 1p src/label.js", "echo '`src/files`'\n`src/files`", "echo '`src/files --all`'", "awk '`src/files`' src/label.js", "alias g='echo `src/files`'; g '`src/files`'")) {
+            check("no workflow: a word in backticks that may run, or that is more than one word, still asks: " + line, bash(line).kind() == Decision.Kind.ASK);
+        }
+        Config off = Ctx.cfg;
+        Ctx.cfg = Config.parse("stack: node\nguard:\n  requireTaskForCodeEdits: false\n");
+        for (String line : kept) check("with the workflow a word in backticks between single quotes still asks: " + line, bash(line).kind() != Decision.Kind.ALLOW);
+        Ctx.cfg = off;
+    }
+
+    private static Decision bash(String command) {
+        return Gates.guard(null).shell.check(command, true);
     }
 
     private static void commits(Path repo) throws IOException {

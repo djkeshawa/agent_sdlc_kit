@@ -176,6 +176,17 @@ without the step and report it as an open point.
 | Acceptance tests locked by QE before code (`tests.lockAcceptance`) | `task start`; `verify` refuses while a locked test is changed |
 | Agents cannot lock tests or run the scoping eval | PreToolUse on `sdlc tests lock` / `sdlc eval` |
 
+## What is weaker with the workflow off
+
+With [`workflow.enabled: false`](03-configuration.md#workflow-on-or-off) an agent works in its own way, and a
+rule that stops it often and finds little costs more than it gives. So these rules ask for less there. With the
+workflow on, none of this holds. Protected branches, forced pushes, secrets and guardrail files are refused in both.
+
+- **A plain word in backticks between single quotes is not read as a command**, as in
+  ``git commit -m 'Say what `src/files` is'``. The shell does not run it either. This holds for one word, on a line
+  whose commands only search, print, change or keep text (`grep`, `sed`, `echo`, `printf`, `git commit`, ...). With a
+  shell, a pipe into another program or `eval` on the line, the guard still asks.
+
 ## Limits - be honest with your team
 
 - **The guard is not a lock.** It reads the text of a command, and the shell decides afterwards
