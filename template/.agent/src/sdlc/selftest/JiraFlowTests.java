@@ -90,6 +90,8 @@ final class JiraFlowTests {
         java.util.function.Function<Object, RuntimeException> beforeBody = body -> null;
         private int last = 1000;
         java.time.Instant now = java.time.Instant.parse("2026-01-10T08:00:00.500Z");
+        // Whether a comment is of that time as well, not of the real one.
+        boolean ownTime;
 
         public void pause(long seconds) {
             pauses.add(seconds);
@@ -130,7 +132,7 @@ final class JiraFlowTests {
         }
 
         void say(String key, String body, String who) {
-            String now = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSZ"));
+            String now = (ownTime ? this.now.atOffset(java.time.ZoneOffset.UTC) : java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC)).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSZ"));
             comments.computeIfAbsent(key, k -> new ArrayList<>()).add(Store.map("id", String.valueOf(++last), "body", body,
                     "author", Store.map("displayName", who, "accountId", who), "created", now, "updated", now));
         }
@@ -949,6 +951,7 @@ final class JiraFlowTests {
             Ctx.cfg = Config.parse(RULES.formatted(deployment) + "loops:\n  ci: {max: 9}\n");
             forget();
             Site site = new Site(STORY, TASK);
+            site.ownTime = true;
             Jira jira = new Jira(Ctx.cfg, site);
             Fakes.Recorder said = new Fakes.Recorder();
             Gh gh = new Gh(new LinkedHashMap<>(), new ArrayList<>());
@@ -1021,12 +1024,54 @@ final class JiraFlowTests {
             sync.run(STORY);
             check("again: nothing waits for a look after the merge" + how, Stops.readyLine(STORY, Work.state(STORY)).isEmpty());
         }
+        accepted(repo, true);
+        accepted(repo, false);
         Ctx.cfg = saved;
         try {
             Files.deleteIfExists(Ctx.work("current.json"));
         } catch (IOException e) {
             throw new java.io.UncheckedIOException(e);
         }
+    }
+
+    // Moved back together, with one commit for all, then accepted one after the other, in this copy and in one that started another task.
+    private static void accepted(Path repo, boolean story) {
+        forget();
+        List<String> all = story ? List.of(STORY, TASK, "PROJ-3", "PROJ-4") : List.of(TASK, "PROJ-3", "PROJ-4");
+        Site site = new Site(STORY, TASK, "PROJ-3", "PROJ-4");
+        site.ownTime = true;
+        Jira jira = new Jira(Ctx.cfg, site);
+        Gh gh = new Gh(new LinkedHashMap<>(), new ArrayList<>());
+        gh.prs().put("feature/PROJ-1-x", pr(7, "OPEN"));
+        Sync sync = new Sync(jira, new Fakes.Recorder(), java.time.Clock.systemUTC(), gh);
+        started();
+        Map<String, Object> state = Work.state(STORY);
+        for (String key : List.of("PROJ-3", "PROJ-4")) Work.tasks(state).put(key, Store.map("id", key, "title", "Part", "status", "started", "reviews", new ArrayList<>()));
+        Work.save(STORY, state);
+        sync.run(STORY);
+        for (int i = 0; i < all.size(); i++) {
+            site.now = java.time.Instant.parse("2026-01-11T10:0" + i + ":00Z");
+            site.set(all.get(i), "In Progress", "Ann Lee");
+        }
+        site.now = java.time.Instant.parse("2026-01-11T12:00:00Z");
+        digest(jira, commitAt(repo, "2026-01-11T11:00:00Z"), true);
+        java.util.function.LongSupplier looks = () -> site.status.keySet().stream().flatMap(k -> site.said(k).stream()).filter(c -> c.contains("another look")).count();
+        long once = looks.getAsLong();
+        state = Work.state(STORY);
+        for (String key : List.of("PROJ-3", "back", "readySaid")) (key.equals("PROJ-3") ? Work.tasks(state) : state).remove(key);
+        Map<String, Object> here = Work.state(STORY);
+        Work.save(STORY, state);
+        sync.run(STORY);
+        String how = story ? " (the story and its tasks)" : " (only tasks)";
+        check("again: a second copy with other tasks does not repeat it" + how, once == 1 && looks.getAsLong() == 1);
+        Work.save(STORY, here);
+        List<Long> counts = new ArrayList<>();
+        for (String key : story ? List.of("PROJ-4", "PROJ-3", STORY) : List.of(TASK, "PROJ-3")) {
+            site.set(key, "In Review", "Ann Lee");
+            sync.run(STORY);
+            counts.add(looks.getAsLong());
+        }
+        check("again: nor does it come again when they are accepted one after the other" + how + ": " + counts, counts.stream().allMatch(n -> n == 1));
     }
 
     // A Jira that keeps no marks: a task start in a second copy, after a reviewer's move back, with the kit's account named as a bot or not.

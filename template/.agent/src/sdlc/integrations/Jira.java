@@ -236,16 +236,8 @@ public final class Jira implements IssueTracker {
     }
 
     private static boolean recent(String created) {
-        java.time.Instant at = instant(created);
+        java.time.Instant at = IssueTracker.instant(created);
         return at == null || at.isAfter(java.time.Instant.now().minus(java.time.Duration.ofMinutes(10)));
-    }
-
-    private static java.time.Instant instant(String created) {
-        try {
-            return java.time.OffsetDateTime.parse(created.replaceFirst("([+-]\\d\\d)(\\d\\d)$", "$1:$2")).toInstant();
-        } catch (java.time.format.DateTimeParseException e) {
-            return null;
-        }
     }
 
     @Override
@@ -544,7 +536,7 @@ public final class Jira implements IssueTracker {
             Change c = p.changes().get(i);
             if (p.steps().get(c.from()) != furthest || p.steps().get(c.to()) >= furthest) continue;
             String mention = c.account().isBlank() || own(p).contains(c.account()) ? "" : "[~" + (cfg.cloud() ? "accountid:" : "") + c.account() + "]";
-            java.time.Instant at = instant(c.at());
+            java.time.Instant at = IssueTracker.instant(c.at());
             return at == null ? null : new Back(at.toString(), c.who(), mention);
         }
         return null;

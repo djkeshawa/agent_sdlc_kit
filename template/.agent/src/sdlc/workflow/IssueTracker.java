@@ -55,6 +55,15 @@ public interface IssueTracker {
         return body.replaceAll("\\[([^|\\]]*)\\|([^|\\]]*)(\\|[^\\]]*)?\\]", "$2").replaceAll("[^\\p{L}\\p{N}]+", " ").strip();
     }
 
+    /** A time as Jira writes it; null if it is none. */
+    static java.time.Instant instant(String created) {
+        try {
+            return java.time.OffsetDateTime.parse(created.replaceFirst("([+-]\\d\\d)(\\d\\d)$", "$1:$2")).toInstant();
+        } catch (java.time.format.DateTimeParseException e) {
+            return null;
+        }
+    }
+
     List<Transition> transitions(String key);
 
     // Moves an issue as asked; a UsageException says why it was not.

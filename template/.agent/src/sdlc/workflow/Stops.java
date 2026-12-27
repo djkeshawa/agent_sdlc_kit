@@ -14,12 +14,13 @@ import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.core.Store;
 import sdlc.core.Work;
+import sdlc.util.Http;
 import sdlc.util.Json;
 
 // Where the work of a story waits for a person, and that Jira says so: one comment for each stop, and a short one when the work goes on.
 // The recorded rounds say what is stopped. The story's state keeps what Jira was told, so a second sync does not say it again.
 public final class Stops {
-    private static final String FIELD = "stops", CI = "ciSaid", BACK = "back", READY = "readySaid";
+    private static final String FIELD = "stops", CI = "ciSaid", BACK = "back", READY = "readySaid", LOOK = "ready for another look";
 
     // id: the kind and the time, so that a later stop of the same kind is a new one.
     record Stop(String kind, String since, String text) {
@@ -84,11 +85,11 @@ public final class Stops {
                 : greens == 1 ? "CI is green" + of + ". Waiting for a person: review and merge it." : "CI is green again" + of + commit + " Waiting for a person: review and merge it.");
     }
 
-    // Work that a person moved back and whose changes are in, with a green CI. at: the last of the moves back that they answer.
+    // Work that a person moved back and whose changes are in, with a green CI. at: the move back of the first key: the story, else the task that was moved back first.
     record Ready(List<String> keys, String at, String who, String mention) {
         String line() {
             String all = String.join(", ", keys);
-            return all + (keys.size() > 1 ? " were" : " was") + " moved back in Jira" + (who.isEmpty() ? "" : " by " + who) + ". The changes are in and CI is green: ready for another look. The kit leaves the status to a person: move "
+            return all + (keys.size() > 1 ? " were" : " was") + " moved back in Jira" + (who.isEmpty() ? "" : " by " + who) + ". The changes are in and CI is green: " + LOOK + ". The kit leaves the status to a person: move "
                     + all + " to " + Ctx.cfg.str("jira.statuses.inReview") + ".";
         }
     }
@@ -112,7 +113,7 @@ public final class Stops {
         else state.put(BACK, all);
     }
 
-    // Null while no commit came after the move back, or the last CI round of the open pull request is not green. The story comes first.
+    // Null while no commit came after the move back, or the last CI round of the open pull request is not green.
     static Ready ready(String story, Map<String, Object> state) {
         Map<String, Object> backs = Json.map(state.get(BACK)), last = Gates.last(Work.list(state, "ci"));
         if (backs.isEmpty() || !"green".equals(last.get("result")) || !"OPEN".equals(Json.str(state, "pr.state")) || !Json.str(state, "pr.number").equals(Json.str(last, "pr"))) return null;
@@ -124,8 +125,9 @@ public final class Stops {
             Instant back = Instant.parse(Json.str(e.getValue(), "at"));
             // A commit's time has whole seconds.
             if (committed.isBefore(back.truncatedTo(java.time.temporal.ChronoUnit.SECONDS))) continue;
-            keys.add(e.getKey().equals(story) ? 0 : keys.size(), e.getKey());
-            if (back.isAfter(at)) at = back;
+            boolean first = keys.isEmpty() || e.getKey().equals(story) || !keys.get(0).equals(story) && back.isBefore(at);
+            keys.add(first ? 0 : keys.size(), e.getKey());
+            if (first) at = back;
             who.add(Json.str(e.getValue(), "who"));
             mentions.add(Json.str(e.getValue(), "mention"));
         }
@@ -137,6 +139,24 @@ public final class Stops {
     private static boolean readyIsNew(String story, Map<String, Object> state) {
         Ready r = ready(story, state);
         return r != null && !r.at().equals(saidReady(state));
+    }
+
+    // Whether the story or a task of it has this comment since then: whichever issues it named, and also when some are accepted by now.
+    private static boolean asked(IssueTracker issues, String story, Map<String, Object> state, Instant since) {
+        List<String> keys = new ArrayList<>(Work.tasks(state).keySet());
+        keys.add(story);
+        for (String key : keys) {
+            if (!Ctx.cfg.keyPattern().matcher(key).matches()) continue;
+            try {
+                for (IssueTracker.Comment c : issues.comments(key)) {
+                    Instant at = IssueTracker.instant(c.created());
+                    if (c.body().contains(Approvals.BOT_MARK) && c.body().contains(LOOK) && at != null && !at.isBefore(since)) return true;
+                }
+            } catch (Http.ApiException e) {
+                if (e.status != 403 && e.status != 404) throw e;
+            }
+        }
+        return false;
     }
 
     /** Whether Jira must be told of a stop, that one is over, that the CI turned, or that changes are ready for another look. */
@@ -169,8 +189,7 @@ public final class Stops {
         if (readyIsNew(story, state)) {
             Ready r = ready(story, state);
             String at = r.keys().get(0);
-            // The time of the move back makes it one comment for each, in every copy of the repository.
-            if (issues.commentOnce(at, Approvals.BOT_MARK + (r.mention().isEmpty() ? "" : " " + r.mention()) + " The changes after the move back of " + time(r.at()) + " are in and CI is green: ready for another look. Pull request: "
+            if (!asked(issues, story, state, Instant.parse(r.at())) && issues.commentOnce(at, Approvals.BOT_MARK + (r.mention().isEmpty() ? "" : " " + r.mention()) + " The changes after the move back of " + time(r.at()) + " are in and CI is green: " + LOOK + ". Pull request: "
                     + Json.str(state, "pr.url") + "\nThe kit leaves the status to you; move " + String.join(", ", r.keys()) + " to " + Ctx.cfg.str("jira.statuses.inReview") + ".")) told.add("commented on " + at + " that the changes are ready for another look");
             state.put(READY, r.at());
             // It says already that the CI is green.

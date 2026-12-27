@@ -405,7 +405,8 @@ The kit leaves the status to you; move PAY-9 to In Review.
 ```
 
 It comes once for each move back, on the story (on the task if you moved only that), and addresses you if
-the history names you. Without a commit made after your move there is none. `ci wait`, `status` and `sync`
+the history names you. A story and its tasks moved back together get one comment, also when you accept them
+one after the other. Without a commit made after your move there is none. `ci wait`, `status` and `sync`
 say the same in one line.
 
 **If your Jira keeps no marks** (some do not store the kit's note beside a move), name the kit's account in
