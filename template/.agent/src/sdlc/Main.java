@@ -58,6 +58,13 @@ public final class Main {
             check --since 30d [--max N]          replay the check over recent commits
             check --stop-hook                    report blocking findings once to an agent at Stop
 
+            Turn a corrected mistake into a check
+            lesson learn [<fix commit>] --find CODE  prove that a check finds a mistake before its fix and not after; without a commit: your open edits, else the last commit
+              --without CODE                    the code that makes it right where it is there too
+              --files GLOBS --except GLOBS      where it counts | files where that code is right, such as the one helper that does it well
+              --say TEXT --many                 keep it, with what to do instead | keep it though many places match
+            lesson list                          the proven lessons, and where each mistake still is
+
             Verify an agreed plan
             mandate draft <ID>                   finish a drafted mandate (version, id, locked tests' blob ids) and check it; never approves
             mandate check|show <ID>              what one change may do (docs/mandates/<ID>.json): is it valid | print it as a card
@@ -229,7 +236,12 @@ public final class Main {
         Map<String, String> opt = Options.parse(a);
         sdlc.core.AgentRun.check(a);
         return switch (c0) {
-            case "check" -> sdlc.check.Check.run(opt);
+            case "check" -> {
+                int result = sdlc.check.Check.run(opt);
+                sdlc.lesson.Reminder.check(opt);
+                yield result;
+            }
+            case "lesson" -> sdlc.lesson.LessonCli.run(a, opt);
             case "mandate" -> sdlc.mandate.MandateCli.run(a, opt);
             case "git-hook" -> GitHooks.run(c1, Arrays.copyOfRange(a, 2, a.length), stdin);
             case "setup" -> a.length == 1 ? Setup.setup(Main::selfTest) : refuse("setup");

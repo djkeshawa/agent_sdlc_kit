@@ -42,7 +42,7 @@ record GitWords(Path root, String sub, List<String> args, String folder, List<St
         return new GitWords(root, named ? words.get(i) : "", named ? words.subList(i + 1, words.size()) : List.of(), folder, settings, icase);
     }
 
-    private static boolean unknown(String word) {
+    static boolean unknown(String word) {
         return word.indexOf('$') >= 0 || word.indexOf('`') >= 0;
     }
 

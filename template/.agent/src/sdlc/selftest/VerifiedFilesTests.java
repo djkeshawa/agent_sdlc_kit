@@ -45,6 +45,7 @@ final class VerifiedFilesTests {
             buildFile(repo);
             outputFolders(repo);
             push(repo);
+            failedBuild(repo);
             noAnswer(repo);
             noComparison(repo);
         });
@@ -115,6 +116,57 @@ final class VerifiedFilesTests {
         git(repo, "mv", A, "docs/A.java");
         check("verified files: pre-push names a file that was moved out of src/", pushed(repo, Git.head()).contains("as they are on disk: " + A + ". Commit them"));
         TestRepo.reset(repo);
+    }
+
+    // Where verify ran on these files and failed, asking for it again brings nothing new: Stop asks once. No build counts as passed by that.
+    private static void failedBuild(Path repo) throws IOException {
+        String start = Git.head(), config = Files.readString(repo.resolve(".agent/sdlc.yml")), red = config.replace("exit 0", "exit 3");
+        write(repo, A, "class A { int never; }\n");
+        check("failed build: where verify never ran on the files, Stop asks three times", blocked(repo) && blocked(repo) && blocked(repo) && !blocked(repo));
+
+        Ctx.init(settings(repo, red));
+        write(repo, A, "class A { int red; }\n");
+        TestOutput said = TestOutput.both(Verify::run);
+        check("failed build: verify says that it failed", said.code() == 3 && said.err().contains("VERIFY FAILED (exit 3)"));
+        String asked = TestOutput.stdout(() -> Main.run(new String[] {"hook", "stop", "--for", "claude"}, "{}", repo));
+        check("failed build: Stop asks once where verify failed on these files", asked.contains("\"block\"") && !blocked(repo));
+        check("failed build: the text asks for a repair or an honest report, and never to call the work finished",
+                asked.contains("Fix every failure and run") && asked.contains("do not call the work finished: say that verify fails, and why"));
+        commit(repo, "feat(PROJ-1): a red commit");
+        check("failed build: pre-push still refuses the commit", !pushed(repo, Git.head()).isEmpty() && !Verify.current());
+
+        write(repo, A, "class A { int next; }\n");
+        check("failed build: after a change Stop asks for a new build, more than once", blocked(repo) && blocked(repo));
+        TestOutput.both(Verify::run);
+        check("failed build: an ask before the failed build counts, so it asks no more", !blocked(repo));
+        write(repo, A, "class A { int red; }\n");
+        check("failed build: only the last failed build counts", blocked(repo) && blocked(repo));
+
+        Ctx.init(settings(repo, red.replace("build:\n", "guard:\n  maxStopBlocks: 0\nbuild:\n")));
+        TestOutput.both(Verify::run);
+        check("failed build: a project that wants no ask gets none", !blocked(repo));
+
+        Ctx.init(settings(repo, config.replace("build:\n", "build:\n  mutation: \"exit 4\"\n")));
+        write(repo, A, "class A { int mutant; }\n");
+        TestOutput.both(Verify::run);
+        check("failed build: failed mutation tests count as a failed build", blocked(repo) && !blocked(repo));
+
+        Ctx.init(settings(repo, config));
+        write(repo, A, "class A { int green; }\n");
+        verify(repo);
+        check("failed build: after a build that passes Stop asks for nothing", !blocked(repo) && Verify.current());
+        write(repo, A, "class A { int later; }\n");
+        check("failed build: and a change after it is asked for as before", blocked(repo) && blocked(repo) && blocked(repo) && !blocked(repo));
+        check("failed build: an agent cannot write the record itself", sdlc.workflow.Gates.guard(null).files.checkEdit(List.of(".sdlc/verify-failed.json")).denied()
+                && sdlc.workflow.Gates.guard(null).shell.check("echo '{}' > .sdlc/verify-failed.json").denied());
+        git(repo, "reset", "-q", "--hard", start);
+        TestRepo.reset(repo);
+        Ctx.init(repo);
+    }
+
+    private static Path settings(Path repo, String text) throws IOException {
+        write(repo, ".agent/sdlc.yml", text);
+        return repo;
     }
 
     // git ran out of time: a mark in the fingerprint would be the same at each run, and hide every later change.

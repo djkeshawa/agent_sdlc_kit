@@ -22,7 +22,7 @@ import sdlc.util.Json;
 import sdlc.util.SafeOut;
 
 public final class AgentTools {
-    static final List<String> EVENTS = List.of("PreToolUse:pre-tool-use", "PostToolUse:post-tool-use", "Stop:stop", "SessionStart:session-start");
+    static final List<String> EVENTS = List.of("PreToolUse:pre-tool-use", "PostToolUse:post-tool-use", "Stop:stop", "SessionStart:session-start", "SubagentStart:subagent-start");
     // The hook after a tool use has work only after a tool that changes files or runs a command (PowerShell: Claude Code on Windows;
     // Codex: Bash, and apply_patch also as Edit or Write). A read tool would only start the tool once more. The guard before a tool
     // use runs for every tool.
