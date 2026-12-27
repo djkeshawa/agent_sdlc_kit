@@ -29,6 +29,8 @@ public final class DiffRules {
     static final Pattern REFERENCE_VALUE = Pattern.compile("^(\\$\\{.*|\\{\\{.*|<.*|%.*|\\$[A-Za-z_].*|env\\..*|process\\.env.*|[A-Z][A-Z0-9_]+|(?i:changeme|dummy|example|placeholder|your[-_]|xxxx|\\*\\*\\*\\*).*|(?i:true|false|null|none|undefined))$");
     // The address of a secret in AWS, as a whole value
     private static final Pattern SECRET_ARN = Pattern.compile("(?<![^\\s\"'`=:>(\\[])arn:aws[\\w-]*+:secretsmanager:(?:[\\w-]*+|\\$\\{[\\w.:]{1,60}\\}):(?:\\d*+|\\$\\{[\\w.:]{1,60}\\}):secret:[\\w/+=.@:-]++(?![^\\s\"'`,;)\\]<}])");
+    // Settings that are code as well, whatever tests.codeExtensions says
+    private static final Pattern SCRIPT = Pattern.compile("(?i).*\\.groovy$|(^|.*/)Jenkinsfile$");
     private static final Pattern LOGIN = Pattern.compile("://[^\\s/:@]{0,100}+:(?![$<{%])[^\\s/@]{1,300}+@");
     private static final Pattern CONFIG_FILE = Pattern.compile("(?i).*\\.(properties|ya?ml|xml|json|conf|cfg|ini|env|sh|ps1|bat|cmd|tf|tfvars|groovy|toml)$|(^|.*/)Jenkinsfile$");
     private static final List<Predicate<String>> TOKENS = List.of(
@@ -75,12 +77,12 @@ public final class DiffRules {
         for (Map.Entry<String, List<String>> e : added.entrySet()) {
             String file = e.getKey();
             boolean configFile = CONFIG_FILE.matcher(file).matches();
-            boolean test = tests.test(file), code = exts.contains(ext(file)) && !test, forms = (configFile || code) && !test;
+            boolean test = tests.test(file), code = exts.contains(ext(file)) && !test, script = code || SCRIPT.matcher(file).matches();
             for (String line : e.getValue()) {
                 if (line.contains("guard:allow-secret")) continue;
                 boolean assignmentMark = line.indexOf('=') >= 0 || line.indexOf(':') >= 0;
                 String read = line.contains("arn:aws") ? SECRET_ARN.matcher(line).replaceAll("arn") : line;
-                if (token(line) || assignmentMark && (configFile && assigns(assignment.reset(read), read) || code && assigns(literal.reset(read), read)) || forms && SecretForms.found(line, configFile)) {
+                if (token(line) || assignmentMark && (configFile && assigns(assignment.reset(read), read) || code && assigns(literal.reset(read), read)) || !test && (configFile || code) && SecretForms.found(line, configFile, script)) {
                     hits.add(file + ": " + SecretForms.masked(line));
                 }
             }
@@ -124,7 +126,7 @@ public final class DiffRules {
 
     // A message hides more than the commit check finds: every form in every file, also in a test, and a login in an address.
     private static boolean anyForm(String line) {
-        return SecretForms.found(line, true) || SecretForms.found(line, false) || login(line) || assigns(CODE_LITERAL.matcher(line), line);
+        return SecretForms.found(line, true, true) || login(line) || assigns(CODE_LITERAL.matcher(line), line);
     }
 
     /** A token of a known form or `user:password@` in an address. */

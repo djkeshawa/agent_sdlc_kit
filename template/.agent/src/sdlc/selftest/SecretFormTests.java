@@ -82,6 +82,10 @@ final class SecretFormTests {
         lines.put("src/main/resources/application.yml", List.of("password: ${DB_PASSWORD:-local1}", "password: \"${DB_PASSWORD:-local1}\"", "password: ${DB_PASSWORD:${OLD_PASSWORD:local1}}", "secret: arn:aws:secretsmanager:eu-west-1:123456789012:secret:shop-a1B2c3",
                 "valueFrom: \"arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:shop-a1B2c3\"", "url: jdbc:postgresql://${DB_USER:-shop}:${DB_PASSWORD:-local1}@db/shop", "password: ${DB_USER}-${STAGE}-v2", "url: postgres://shop:${DB_PASSWORD:-postgres}@db/shop", "url: postgres://shop:${DB_PASSWORD:-changeme}@db/shop", "url: https://x/${API_TOKEN:-Kingston42}/a", "token: ${{secrets.DEPLOY_TOKEN1}}"));
         lines.put("conf/shop.properties", List.of("db.password=${DB_PASSWORD:-local1}", "db.secret=arn:aws:secretsmanager:eu-west-1:123456789012:secret:shop", "shop.password=${vault:secret/db1}"));
+        lines.put("Jenkinsfile", List.of("withCredentials([usernamePassword(credentialsId: 'nexus-login', usernameVariable: 'NEXUS_USR1', passwordVariable: 'NEXUS_PSW1')]) {", "credentialsId: 'nexus-login'", "password: env.NEXUS_PSW", "password: env.NEXUS_PSW1,",
+                "withCredentials([string(credentialsId: 'sonar-token-2', variable: 'SONAR_TOKEN1')]) {", "setPassword(params.DB_PASSWORD1)", "server.setCredentialsId('nexus-login2')"));
+        lines.put("ci/deploy.groovy", List.of("source.setPassword(System.getenv('DB_PASSWORD1'))", "source.setPassword(\"${dbPassword1}\")", "source.setPassword('changeme')", "job.setTokenName('deploy-hook-2')", "assert user.password == null"));
+        lines.put("build.gradle", List.of("password = findProperty('nexusPassword1')", "setPassword(findProperty('nexusPassword1'))", "password project.property('nexusPassword1')", "credentials { username = 'shop'; password = System.getenv('NEXUS_PSW1') }", "signing { useInMemoryPgpKeys(key1, password1) }"));
         lines.put("deploy/start.sh", List.of(": \"${DB_PASSWORD:=changeme}\"", ": \"${DB_PASSWORD:?must be set}\"", "PGPASSWORD=\"${DB_PASSWORD:-local1}\" psql"));
         lines.put("deploy/task.tf", List.of("  secret = \"arn:aws:secretsmanager:eu-west-1:123456789012:secret:shop-a1B2c3\"", "  password = \"${var.db_password1}\"", "  password = \"${DB_PASSWORD:-local1}\""));
         lines.put("docs/passwords.md", List.of("Set `\"password\": \"...\"` in the file of your own computer only.", "The password: attackers read it.", "A token: RFC-6750-style, sent in a header.", "`setPassword(\"...\")` hashes it with bcrypt2.", "`<password>x1</password>` is an example."));
@@ -100,6 +104,8 @@ final class SecretFormTests {
         lines.put("app/db.rb", List.of("'password' => '%s',"));
         lines.put("src/web/db.ts", List.of("'password': '%s',", "\"token\": `%s`,", "client.setToken('%s');"));
         lines.put("src/main/java/shop/Db.java", List.of("source.setPassword(\"%s\");", "source.setPassword( \"%s\" );", "new Client().setApiKey(\"%s\").open();", "source.setDbPassword('%s');"));
+        lines.put("ci/Db.groovy", List.of("source.setPassword(\"%s\")", "source.setPassword('%s')", "token := \"%s\"", "def xml = '<password>%s</password>'", "[\"password\": \"%s\"]"));
+        lines.put("Jenkinsfile", List.of("source.setPassword('%s')", "  writeFile file: 'a.xml', text: '<password>%s</password>'"));
         lines.put("src/Db.cs", List.of("source.SetPassword(\"%s\");"));
         lines.put("cmd/main.go", List.of("token := \"%s\"", "\tdbPassword := `%s`", "if token := \"%s\"; ok {", "\"password\": \"%s\","));
         lines.put("conf/settings.xml", List.of("<password>%s</password>", "<server><id>x</id><password> %s </password></server>", "<db:password xml:space=\"preserve\">%s</db:password>", "<client-secret>%s</client-secret>"));
@@ -107,6 +113,9 @@ final class SecretFormTests {
             List<String> hits = hits(e.getKey(), line.replace("%s", VALUE));
             check("secret form: caught, and masked, in " + e.getKey() + ": " + line, hits.size() == 1 && !hits.get(0).contains(VALUE));
         }
+        Config team = Config.parse("stack: java-maven\ntests:\n  codeExtensions: [java, xml]\n");
+        for (String line : List.of("u.setPassword(\"%s\")", "<password>%s</password>"))
+            check("secret form: both kinds of forms in a file that a team counts as code: " + line, !DiffRules.secrets(team, Map.of("rules/a.xml", List.of(line.replace("%s", VALUE)))).isEmpty());
         check("secret form: a line that a person allows passes", hits("config/db.json", "\"password\": \"" + VALUE + "\", // guard:allow" + "-secret").isEmpty());
     }
 

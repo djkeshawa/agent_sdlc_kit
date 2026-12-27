@@ -46,8 +46,9 @@ final class SecretForms {
         return "(masked)";
     }
 
-    static boolean found(String line, boolean settings) {
-        return holds(QUOTED_KEY, line) || (settings ? line.indexOf("</") >= 0 && holds(ELEMENT, line) : holds(SETTER, line) || holds(SHORT_DECLARATION, line));
+    // A file can be both: a Jenkinsfile, or an extension that a team counts as code.
+    static boolean found(String line, boolean settings, boolean code) {
+        return holds(QUOTED_KEY, line) || settings && line.contains("</") && holds(ELEMENT, line) || code && (holds(SETTER, line) || holds(SHORT_DECLARATION, line));
     }
 
     static boolean said(String sentence) {
