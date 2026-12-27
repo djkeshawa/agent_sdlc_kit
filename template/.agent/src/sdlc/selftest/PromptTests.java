@@ -267,7 +267,7 @@ final class PromptTests {
             List.of(".github/agents/checker.agent.md", "every sentence of the ticket gets an example in which a wrong reading shows",
                     "Go through the ticket sentence by sentence. For each thing it asks for, run the program with a small example of your own, one in which a wrong reading would give another answer."),
             List.of(".github/agents/checker.agent.md", "the checker does not rely on the change's tests, and changes nothing in the repository",
-                    "Do not rely on the tests that came with the change, and change nothing in the repository: put your scripts in the session's scratch folder."),
+                    "Do not rely on the tests that came with the change, and change nothing in the repository: put your scripts in the session's scratch folder"),
             List.of(".github/agents/checker.agent.md", "the answer ends with a list of faults and unclear places",
                     "End your answer with a list: one entry for each thing that the program does otherwise than the ticket says, and one for each place where the words of the ticket can be read in two ways that give another result. Say so when there is none."),
             List.of(".github/agents/checker.agent.md", "an entry has its kind, the ticket's words, the example and its result",
@@ -318,8 +318,8 @@ final class PromptTests {
                     "If the change is on a protected branch (`git.protectedBranches`), run `git switch -c <name>` before the first edit or commit: a branch from HEAD keeps the change. The base commit stays the one of step 3."),
             List.of(".github/prompts/ticket-check.prompt.md", "any other refusal is reported, never worked around, and does not end the list",
                     "After any other refusal report its words as they are, do not work around it, and still finish the rest of the list."),
-            List.of(".github/agents/checker.agent.md", "a script is written with the file tool, in the folder the guard names",
-                    "Write each script with the file-writing tool, not with a shell command. If you do not know that folder, the guard's refusal names it."),
+            List.of(".github/agents/checker.agent.md", "a script is written with the file tool, in the folder named at the start",
+                    "put your scripts in the session's scratch folder, which the text at your start names. Write each script with the file-writing tool, not with a shell command. Only if no text named that folder: the guard's refusal of a file elsewhere names it."),
             List.of("AGENTS.md", "the ticket check runs without the flow and approves nothing",
                     "`/ticket-check` has a fresh agent compare a finished change with its ticket. It works without this flow and approves nothing."),
             List.of(".agent/templates/test-design.md", "the page opens with the approver's overview", OVERVIEW),
@@ -443,6 +443,9 @@ final class PromptTests {
 
     // The command of the ticket check and its agent in every program, from sources with either line end (Git for Windows checks the kit out with \r\n).
     private static void ticketCheck(Path kit, Path repo) throws IOException {
+        // Copilot's own name of the event: its command line reads subagentStart only, VS Code reads both
+        Map<String, Object> copilot = Json.obj(Json.obj(Json.parse(read(kit.resolve(".github/hooks/guardrails.json")))).get("hooks"));
+        check("ticket check: Copilot too tells a subagent at its start where its scratch folder is", String.valueOf(copilot.get("subagentStart")).contains("sh .agent/bin/sdlc hook subagent-start"));
         String agentFile = ".github/agents/checker.agent.md", promptFile = ".github/prompts/ticket-check.prompt.md";
         String agent = read(kit.resolve(agentFile)).replace("\r\n", "\n"), prompt = read(kit.resolve(promptFile)).replace("\r\n", "\n");
         for (String end : List.of("\n", "\r\n")) {

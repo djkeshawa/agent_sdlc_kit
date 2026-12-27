@@ -3,6 +3,7 @@ package sdlc.guard;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 
 import sdlc.core.Config;
@@ -50,13 +51,18 @@ public final class Guard {
         return task;
     }
 
-    // The id of the agent's session, as the hook got it: refusals then name the scratch folder of that session.
-    public void session(Object id) {
-        scratch.session(id);
+    // The agent's session, as the hook got it: its id, and its scratch folder where the program names one. Refusals then name that folder.
+    public void session(Map<String, Object> input) {
+        scratch.session(input.getOrDefault("session_id", input.get("sessionId")), input.get("scratchpad_dir"));
+    }
+
+    // Where the agent's throwaway scripts go, to say at its start; empty when no folder can be named.
+    public String scratchTold() {
+        return scratch.told();
     }
 
     // The scripts of the agent's scratch folder that the last check let run: their text is saved below `folder`.
-    public java.util.List<java.util.Map<String, String>> keepScratchRuns(Path folder) {
+    public List<Map<String, String>> keepScratchRuns(Path folder) {
         return scratch.keep(folder);
     }
 

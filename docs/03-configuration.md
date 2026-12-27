@@ -268,7 +268,7 @@ The **Node preset** (`stack: node`) replaces the Java values:
 | `paths.code` | every `*.js`, `*.jsx`, `*.ts`, `*.tsx`, `*.mjs`, `*.cjs`, `*.vue`, `*.svelte` file anywhere, plus `src/**`, `lib/**`, `app/**`, `apps/**`, `packages/**`, `libs/**`, `components/**`, `pages/**`, `server/**`, `client/**` and the test folders |
 | `paths.main` | `src/**`, `lib/**`, `app/**`, `apps/**`, `packages/**`, `libs/**`, `components/**`, `pages/**`, `server/**`, `client/**`, `routes/**`, `controllers/**`, `models/**`, `middleware/**`, `services/**`, `api/**`, `utils/**`, `helpers/**`, `hooks/**`, `store/**`, `features/**`, `modules/**`, and `index`/`server`/`app`/`main` files in the root (main code needs a test change) |
 | `paths.test` | `**/*.{test,spec}.{js,jsx,ts,tsx,mjs,cjs}`, `**/__tests__/**`, `test/**`, `tests/**`, `e2e/**`, `cypress/**`, `playwright/**` |
-| `paths.ask` | `package.json`, lockfiles, `tsconfig*.json`, `jest/vitest/vite/playwright/cypress` configs, ESLint/Prettier/Babel/webpack configs, `.nvmrc` |
+| `paths.ask` | `package.json`, lockfiles, `tsconfig*.json`, `jest/vitest/vite/playwright/cypress` configs, ESLint/Prettier/Babel/webpack configs, `.nvmrc`. An edit of only the version or a text such as the description in `package.json` needs no click ([docs/06](06-guardrails-reference.md)) |
 | `tests.codeExtensions` | `js`, `jsx`, `ts`, `tsx`, `mjs`, `cjs`, `vue`, `svelte` |
 | `tests.disabledPatterns` | `it/test/describe.skip/.only/.todo`, `xit`, `xdescribe`, `fit`, `fdescribe`, `@ts-nocheck`, file-wide `eslint-disable` (in test files) |
 
@@ -285,7 +285,7 @@ string: `| TS-01 | src/refund/policy.test.ts#refuses a refund after day 30 |`.
 | `guard.requireTaskForCodeEdits` | `true` | code edits need `task start`. To do without tasks altogether, set [`workflow.enabled: false`](#workflow-on-or-off) |
 | `guard.minScopeDepth` | Java `4`, Node `2` | folders a task scope must name before its first wildcard: `src/main/java/com/**` passes, `src/main/java/**` and `**/src/**` are refused by `tasks create` |
 | `guard.maxFileKb` | `1024` | larger files are refused at commit |
-| `guard.maxStopBlocks` | `3` | how often the Stop hook sends an agent back to run `verify` before giving the turn to you |
+| `guard.maxStopBlocks` | `3` | how often the Stop hook sends an agent back to run `verify` before giving the turn to you; only once where `verify` failed on the files as they are |
 | `guard.unattended` | `auto` | what happens to a question of the guard ("ask"). `always` = nobody is there: every question is a refusal with its reason. `never` = a person is always there: every question stays a question (not in Codex, which cannot ask: [docs/06](06-guardrails-reference.md#a-question-when-nobody-is-there)). `auto` = the tool looks for a sign that nobody is there, see below |
 | `guard.allowPlainHttp` | `false` | `true` lets the tool send tokens to an `http://` server (Jira, Confluence, Jenkins, SonarQube) that is not this machine; leave it off unless a server inside your network has no https |
 
