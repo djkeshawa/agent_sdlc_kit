@@ -68,6 +68,13 @@ public final class Git {
         return p.ok() ? p.out().strip() : "";
     }
 
+    /** When a commit was made; null if this copy does not have it. */
+    public static java.time.Instant committed(String id) {
+        if (!id.matches("[0-9a-f]{7,64}")) return null;
+        Proc p = Proc.run(Ctx.root, "git", "show", "-s", "--format=%ct", id + "^{commit}");
+        return p.ok() && p.out().strip().matches("\\d{1,12}") ? java.time.Instant.ofEpochSecond(Long.parseLong(p.out().strip())) : null;
+    }
+
     public static boolean refExists(String ref) {
         return Proc.run(Ctx.root, "git", "rev-parse", "--verify", "-q", ref).ok();
     }

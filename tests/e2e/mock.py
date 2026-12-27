@@ -35,6 +35,11 @@ S = {
     "commits": [],
     "files": {},
     "auth_seen": [],
+    "history": {},
+    "offered": ["To Do", "In Progress", "In Review", "Done"],
+    "buttons": {},
+    "statuses": [],
+    "faults": [],
     "requests": [],
 }
 next_comment = [9000]
@@ -50,15 +55,37 @@ def add_comment(key, body, account, name, edited=False):
     return c
 
 
+def status_json(name):
+    kind = "new" if name in ("To Do", "Backlog") else "done" if name in ("Done", "Cancelled", "Won't Do") else "indeterminate"
+    return {"name": name, "id": status_id(name), "statusCategory": {"key": kind}}
+
+
+def status_id(name):
+    if name not in S["statuses"]:
+        S["statuses"].append(name)
+    return str(10000 + S["statuses"].index(name))
+
+
+def move_issue(key, to, account, name, mark=None):
+    """A change of status, with its line in the issue's history: who made it, from where to where."""
+    next_comment[0] += 1
+    was = S["issues"][key]["status"]
+    S["history"].setdefault(key, []).append({"id": str(next_comment[0]), "author": {"accountId": account, "displayName": name}, "created": now(),
+                                             "items": [{"field": "status", "from": status_id(was), "fromString": was, "to": status_id(to), "toString": to}],
+                                             **({"historyMetadata": mark} if mark else {})})
+    S["issues"][key]["status"] = to
+
+
 def issue_json(key):
     i = S["issues"][key]
-    subs = [{"key": k, "fields": {"summary": v["summary"], "status": {"name": v["status"]}}} for k, v in S["issues"].items() if v.get("parent") == key and v["type"] == "Sub-task"]
-    f = {"summary": i["summary"], "status": {"name": i["status"]}, "issuetype": {"name": i["type"]}, "priority": {"name": "Medium"},
+    subs = [{"key": k, "fields": {"summary": v["summary"], "status": status_json(v["status"])}} for k, v in S["issues"].items() if v.get("parent") == key and v["type"] == "Sub-task"]
+    f = {"summary": i["summary"], "status": status_json(i["status"]), "issuetype": {"name": i["type"]}, "priority": {"name": "Medium"},
          "assignee": None, "reporter": {"displayName": "Product Owner"}, "labels": [], "description": i.get("description"),
          "subtasks": subs, "issuelinks": [], "comment": {"comments": S["comments"].get(key, [])}}
     if i.get("parent"):
         f["parent"] = {"key": i["parent"]}
-    return {"key": key, "fields": f}
+    past = S["history"].get(key, [])
+    return {"key": key, "fields": f, "changelog": {"startAt": 0, "maxResults": 100, "total": len(past), "histories": past[::-1][:100]}}
 
 
 def page_json(pid):
@@ -89,13 +116,15 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def send(self, obj, code=200, text=None):
+    def send(self, obj, code=200, text=None, headers=None):
         body = (text if text is not None else json.dumps(obj)).encode()
         self.send_response(code)
         self.send_header("Content-Type", "text/plain" if text is not None else "application/json")
         self.send_header("Content-Length", str(len(body)))
         # This server closes after every answer. Unless it says so, Java's client may send the next request into the closing connection.
         self.send_header("Connection", "close")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -117,6 +146,17 @@ class H(BaseHTTPRequestHandler):
         with LOCK:
             S["requests"].append(method + " " + path)
             try:
+                fault = next((f for f in S["faults"] if f["times"] > 0 and re.search(f["call"], method + " " + path)), None)
+                if fault:
+                    fault["times"] -= 1
+                    if fault.get("done"):
+                        # the work is done, and its answer is lost on the way
+                        send, self.send = self.send, lambda *a, **k: None
+                        try:
+                            self.route(method, path, q, raw)
+                        finally:
+                            self.send = send
+                    return self.send({"errorMessages": ["busy"]}, fault["status"], headers=fault.get("headers"))
                 return self.route(method, path, q, raw)
             except KeyError as e:
                 return self.send({"errorMessages": ["not found: %s" % e]}, 404)
@@ -148,6 +188,17 @@ class H(BaseHTTPRequestHandler):
             # issues the search leaves out, as Jira's search does for a while after a create
             S["hidden"] = data.get("keys", [])
             return self.send({})
+        if path == "/__admin/status":
+            move_issue(data["key"], data["status"], data.get("accountId", "lead-1"), data.get("name", "Ann Lee"))
+            return self.send({})
+        if path == "/__admin/offered":
+            # buttons: the name of the button that leads to a status, where it is not the status' own
+            S["offered"], S["buttons"] = data["statuses"], data.get("buttons", {})
+            return self.send({})
+        if path == "/__admin/faults":
+            # [{"call": pattern of "METHOD path", "status": 429, "times": 1, "headers": {...}, "done": true when Jira did the work and only the answer is lost}]
+            S["faults"] = data["faults"]
+            return self.send({})
         if path == "/__admin/drop":
             S["issues"].pop(data["key"], None)
             return self.send({})
@@ -162,11 +213,13 @@ class H(BaseHTTPRequestHandler):
         if path == "/__gh/views":
             S["gh_views"] = S.get("gh_views", 0) + 1
             return self.send({"n": S["gh_views"]})
+        if path == "/__gh/prs":
+            return self.send(list(S["prs"].values()))
         if path == "/__gh/pr" and "number" in q:
             return self.send(next((p for p in S["prs"].values() if str(p["number"]) == q["number"]), {}))
         if path == "/__gh/pr":
             if m == "POST":
-                S["prs"][data["branch"]] = {"number": 1, "url": "https://github.test/acme/payments/pull/1", "state": "OPEN", "title": data["title"], "headRefOid": data["head"], "isDraft": False}
+                S["prs"][data["branch"]] = {"number": 1, "url": "https://github.test/acme/payments/pull/1", "state": "OPEN", "title": data["title"], "headRefOid": data["head"], "headRefName": data["branch"], "isDraft": False}
             elif m == "PUT":
                 S["prs"][data["branch"]].update(data["fields"])
             return self.send(S["prs"].get(q.get("branch", data.get("branch", "")), {}))
@@ -215,6 +268,8 @@ class H(BaseHTTPRequestHandler):
         if path == "/rest/api/2/myself":
             acc, name = self.user()
             return self.send({"accountId": acc, "displayName": name})
+        if re.match(r"^/rest/api/2/project/[A-Z]+/statuses$", path):
+            return self.send([{"name": "Story", "statuses": [status_json(n) for n in S["statuses"]]}])
         mt = re.match(r"^/rest/api/2/issue/([^/]+)(/(comment|transitions|remotelink))?$", path)
         if mt:
             key, sub = unquote(mt.group(1)), mt.group(3)
@@ -230,13 +285,14 @@ class H(BaseHTTPRequestHandler):
                 acc, name = self.user()
                 return self.send(add_comment(key, data["body"], acc, name), 201)
             if sub == "transitions" and m == "GET":
-                return self.send({"transitions": [{"id": str(i), "name": n, "to": {"name": n}} for i, n in enumerate(["To Do", "In Progress", "In Review", "Done"], 11)]})
+                return self.send({"transitions": [{"id": str(i), "name": S["buttons"].get(n, n), "to": status_json(n)} for i, n in enumerate(S["offered"], 11)]})
             if sub == "transitions":
                 tid = int(data["transition"]["id"])
-                S["issues"][key]["status"] = ["To Do", "In Progress", "In Review", "Done"][tid - 11]
+                move_issue(key, S["offered"][tid - 11], *self.user(), data.get("historyMetadata"))
                 return self.send(None, 204, text="")
             if sub == "remotelink":
-                S["links"].append({"key": key, "url": data["object"]["url"]})
+                # as Jira: a second link with the same globalId takes the place of the first
+                S["links"] = [ln for ln in S["links"] if (ln["key"], ln["id"]) != (key, data.get("globalId"))] + [{"key": key, "id": data.get("globalId"), "url": data["object"]["url"]}]
                 return self.send({"id": 1}, 201)
         if path == "/rest/api/2/issue" and m == "POST":
             f = data["fields"]

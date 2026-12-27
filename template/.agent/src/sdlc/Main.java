@@ -254,15 +254,22 @@ public final class Main {
             case "trace" -> Trace.run(pos(a, 1));
             case "mindmap" -> MindMap.cli(file(opt), Path.of(opt.getOrDefault("out", file(opt).resolveSibling("mindmap.png").toString())));
             case "repos" -> c1.equals("sync") ? Repos.sync() : refuse("repos sync");
-            case "review" -> c1.equals("record") ? Loops.recordReview(need(a, 2, "TASK or STORY"), file(opt)) : refuse("review record <TASK|STORY> --file <report> | review help");
-            case "qa" -> c1.equals("record") ? Loops.recordQa(pos(a, 2), file(opt)) : refuse("qa record [<STORY>] --file <report>");
+            case "review" -> c1.equals("record") ? told(Loops.recordReview(need(a, 2, "TASK or STORY"), file(opt)), "") : refuse("review record <TASK|STORY> --file <report> | review help");
+            case "qa" -> c1.equals("record") ? told(Loops.recordQa(pos(a, 2), file(opt)), pos(a, 2)) : refuse("qa record [<STORY>] --file <report>");
             case "tests" -> c1.equals("lock") ? TestLocks.lock(need(a, 2, "STORY"), opt.getOrDefault("paths", "")) : TestLocks.status(pos(a, 2));
             default -> workflow(a, c1, stdin, opt);
         };
     }
 
+    // After a recorded round: Jira says when the work now waits for a person, or goes on.
+    private static int told(int code, String story) {
+        if (code == 0) sdlc.workflow.Stops.afterRound(new Jira(Ctx.cfg), story.isBlank() ? sdlc.core.Work.currentStory() : story);
+        return code;
+    }
+
     private static int workflow(String[] a, String c1, String stdin, Map<String, String> opt) throws IOException, InterruptedException {
-        Workflow w = new Workflow(new Jira(Ctx.cfg), new Confluence(Ctx.cfg), Console.TERMINAL);
+        Jira issues = new Jira(Ctx.cfg);
+        Workflow w = new Workflow(a[0].equals("hook") ? issues.inHook() : issues, new Confluence(Ctx.cfg), Console.TERMINAL);
         return switch (a[0]) {
             case "hook" -> Hooks.run(c1, stdin, HookFormat.of(opt.get("for")), w.sync);
             case "doctor" -> Setup.doctor(w.issues, w.wiki);
@@ -286,7 +293,7 @@ public final class Main {
                 case "failures" -> Ci.failures(w.issues, opt);
                 default -> Ci.status(w.issues, opt);
             };
-            case "sync" -> w.sync.run(pos(a, 1), false);
+            case "sync" -> w.sync.run(pos(a, 1));
             case "retro", "mistakes" -> Mistakes.retro(w.issues, a.length > 1 && !a[1].startsWith("--") ? a[1] : Work.currentStory(), opt.containsKey("comment"));
             case "jira" -> jira(w.issues, c1, a, opt);
             case "catalog" -> switch (c1) {
@@ -333,7 +340,7 @@ public final class Main {
                 for (IssueTracker.Transition t : issues.transitions(need(a, 2, "KEY"))) System.out.println(t.id() + "  " + t.name() + "  ->  " + t.to());
             }
             case "transition" -> {
-                if (!issues.transition(need(a, 2, "KEY"), need(a, 3, "STATUS"), true)) throw new UsageException("no transition to '" + a[3] + "' from the current status (see: jira transitions " + a[2] + ")");
+                issues.transition(need(a, 2, "KEY"), need(a, 3, "STATUS"), true);
                 System.out.println(a[2] + " moved to " + a[3]);
             }
             case "link" -> {

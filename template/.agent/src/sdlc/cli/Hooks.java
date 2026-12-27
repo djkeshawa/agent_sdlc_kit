@@ -200,52 +200,59 @@ public final class Hooks {
     private static String prNote(Sync sync, String story) {
         if (!Ctx.cfg.workflow()) return prNote(Sync.currentPr("number,state"));
         if (story.isEmpty()) return "No story is in progress, so nothing moved in Jira. Run: java .agent/Sdlc.java sync <STORY>";
-        List<String> moved;
+        String jira;
         try {
-            moved = sync.update(story);
+            jira = sync.update(story).text();
         } catch (RuntimeException e) {
             return "Could not update Jira (" + e.getMessage() + "). Whether gh pr create made a pull request is not known: check with gh pr view. Then run: java .agent/Sdlc.java sync";
         }
         Map<String, Object> pr = Sync.currentPr("number,state");
-        String jira = "Jira: " + String.join(", ", moved) + ".";
         if (pr != null && "OPEN".equals(pr.get("state"))) {
-            return "Pull request #" + Json.str(pr, "number") + " is open. " + (moved.isEmpty() ? "Jira was already up to date." : jira) + " Now wait for CI: java .agent/Sdlc.java ci wait";
+            return "Pull request #" + Json.str(pr, "number") + " is open. " + (jira.isEmpty() ? "Jira was already up to date." : jira) + " Now wait for CI: java .agent/Sdlc.java ci wait";
         }
-        return "No open pull request was found for this branch" + (moved.isEmpty() ? ", so nothing moved in Jira." : ". " + jira)
+        return "No open pull request was found for this branch" + (jira.isEmpty() ? ", so nothing moved in Jira." : ". " + jira)
                 + " Read the output of gh pr create, fix the cause, then run it again.";
     }
 
     static int stop(HookFormat format, Sync sync) {
-        syncQuietly(sync);
-        if (Git.branchFiles().stream().noneMatch(Glob.matching(Verify.sources()))) return 0;
+        String notes = String.join("\n", syncQuietly(sync));
+        String reason = unverified();
+        Map<String, Object> output = HookFormat.tell(reason.isEmpty() ? Store.map() : format.block(reason), notes);
+        if (!output.isEmpty()) System.out.println(Json.write(output));
+        return 0;
+    }
+
+    // Why the agent may not finish yet; empty when it may.
+    private static String unverified() {
+        if (Git.branchFiles().stream().noneMatch(Glob.matching(Verify.sources()))) return "";
         String fp = Verify.fingerprint();
-        if (!fp.isEmpty() && fp.equals(String.valueOf(Verify.last().get("fingerprint")))) return 0;
+        if (!fp.isEmpty() && fp.equals(String.valueOf(Verify.last().get("fingerprint")))) return "";
         Map<String, Object> blocks = Store.read(Ctx.work("stop-blocks.json"));
         int count = blocks.get(fp) instanceof Double d ? d.intValue() : 0;
         boolean failed = !fp.isEmpty() && fp.equals(Verify.lastFailed().get("fingerprint"));
         int most = Ctx.cfg.num("guard.maxStopBlocks", 3);
-        if (count >= (failed ? Math.min(1, most) : most)) return 0; // asking again for a build that failed on these files brings nothing new
+        if (count >= (failed ? Math.min(1, most) : most)) return ""; // asking again for a build that failed on these files brings nothing new
         blocks.clear();
         blocks.put(fp, count + 1);
         Store.write(Ctx.work("stop-blocks.json"), blocks);
-        String reason = (failed ? "verify failed on the files as they are now. Fix every failure and run `java .agent/Sdlc.java verify` again. "
+        return (failed ? "verify failed on the files as they are now. Fix every failure and run `java .agent/Sdlc.java verify` again. "
                 : "The code changed since the last passing build. Run `java .agent/Sdlc.java verify` now, fix every failure, and only then finish. ")
                 + "Report the result with the command output. If you cannot repair a failure, do not call the work finished: say that verify fails, and why.";
-        System.out.println(Json.write(format.block(reason)));
-        return 0;
     }
 
-    private static void syncQuietly(Sync sync) {
+    // What a person must know of Jira, once for each cause.
+    private static List<String> syncQuietly(Sync sync) {
         String story = Work.currentStory();
-        if (story.isEmpty()) return;
+        if (story.isEmpty()) return List.of();
         Map<String, Object> stamp = Store.read(Ctx.work("sync-stamp.json"));
         Object last = stamp.get("at");
-        if (last != null && Duration.between(Instant.parse(last.toString()), Instant.now()).toSeconds() < 60) return;
+        if (last != null && Duration.between(Instant.parse(last.toString()), Instant.now()).toSeconds() < 60) return List.of();
         Store.write(Ctx.work("sync-stamp.json"), Store.map("at", Instant.now().toString()));
         try {
-            sync.run(story, true);
+            return sync.update(story).notes();
         } catch (RuntimeException e) {
             Store.log("sync", Store.map("story", story, "error", e.getMessage()));
+            return List.of();
         }
     }
 

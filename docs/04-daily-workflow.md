@@ -95,6 +95,7 @@ In Copilot Chat: `/test-design PAY-9`. The qe-designer agent:
 
    ```
    [sdlc-bot] Test design v1 published: PAY-9 - Test scenarios
+   Waiting for approval since 2026-01-15 09:12 UTC by Ann Lee.
    ... approve this exact version by posting this line as a NEW comment:
    SDLC-APPROVED PAY-9 test-design 65671v1 1139650cf0f7
    ```
@@ -183,8 +184,8 @@ and their statuses, unless an earlier run of this workspace recorded one of them
 workspace recorded is looked up in Jira directly when the search does not list it yet, and is
 used whenever Jira confirms it, also with `--create-anyway`. Before each create it notes the
 attempt in `.sdlc/<STORY>/state.json`, and drops the note when Jira refuses the create with an
-error that says nothing was made (a 4xx other than 408 and 429): the next run then simply creates
-it. When the create got no answer (a timeout, 408, 429 or a 5xx), the next run creates that task
+error that says nothing was made (a 4xx other than 408): the next run then simply creates
+it. When the create got no answer (a timeout, 408 or a 5xx), the next run creates that task
 only after you checked the story's children in Jira and run
 `sdlc tasks create PAY-9 --create-anyway`, since Jira's search can lag behind a create that worked.
 
@@ -325,7 +326,7 @@ After `gh pr create`, the hook moves the story and its sub-tasks to In Review, l
 the story and comments there.
 
 **The CI loop.** `sdlc ci wait` waits for the PR's checks, then writes a digest to
-`.sdlc/PAY-9/inbox/ci-round-N.md` and comments the result on the story. A real red round:
+`.sdlc/PAY-9/inbox/ci-round-N.md`. A real red round:
 
 ```
 - FAIL continuous-integration/jenkins/pr-merge - http://jenkins/job/payments/5/display/redirect
@@ -337,7 +338,8 @@ RESULT: FAILED - fix the causes above (never the checks), get the fix reviewed, 
 
 The ci-fixer adds the missing tests; the push is refused until the reviewer approved the fix
 commit and `verify` passed for it; the next round is green. After `loops.ci.max` failed rounds
-pushes are refused and a human takes over.
+pushes are refused and a human takes over; the story in Jira then says so
+([What Jira shows](#what-jira-shows)).
 
 `ci failures` prints the same digest at once, without waiting and without recording a round. Both end
 with one of three results: `RESULT: GREEN` (exit code 0) only when at least one check was reported, all
@@ -356,8 +358,84 @@ story.
 ## 4. Human: review and merge
 
 Review the PR like any other (the template lists what to check), with CODEOWNERS for guardrail
-files. Merge when Jenkins and SonarQube are green. `sdlc sync` then comments "merged" on the
-story; moving tickets to Done stays with you unless `jira.agentMayClose: true`.
+files. Merge when Jenkins and SonarQube are green. `sdlc sync PAY-9` then comments "merged" on the
+story, from whichever branch you run it (it finds the pull request by its number); moving tickets to Done stays with you unless `jira.agentMayClose: true`.
+
+## What Jira shows
+
+**A person's status wins.** The kit moves an issue only forward: to In Progress at `task start`, to In
+Review when the pull request is open, to Done only with `jira.agentMayClose`.
+
+- **Work starts from a ready status.** `task start` moves an issue when its status is
+  - the one it was created with, or one that you name in `jira.statuses.ready`; or
+  - one that Jira counts as "to do", with a usual name: To Do, Todo, Open, Reopened, New, Backlog, Sprint
+    Backlog, Product Backlog, Selected for Development, Ready, Refined, Groomed, Planned, Approved, Next,
+    Next up, Zu erledigen; or "Ready for" (or "Ready to") dev, development, work, implementation, coding,
+    sprint, build or start.
+
+  This holds also after you opened the issue again or planned it anew. `sync` moves an issue from there
+  only if it was never further.
+- **Any other status stays**, for example Blocked, Triage or Waiting for customer, also when Jira counts
+  it as "to do". No command and no hook moves the issue until you put it back on the way.
+- **What you did before `task start` is where the work begins.** You may open an issue again and set it
+  to In Progress yourself; the kit goes on from there.
+- **A move back stays**, in one step or in several (In Review to To Do to In Progress). What you changed
+  since the kit's own last move or the last `task start` counts. When the issue is ready again, you move
+  it forward yourself.
+- **A new `task start` after your move back from In Review** asks the host for the story's pull request.
+  While one is open, the issue is In Progress and stays there until you move it to In Review. If none is
+  open, the work begins anew. If `gh` gives no answer, the kit takes it as open and says so.
+
+The kit sees this in the issue's history in Jira, so it holds in every copy of the repository. It knows
+its own moves there, also when your workflow calls the status "Doing" and only the button "In
+Progress". It tells you once what it leaves, for example:
+
+```
+PAY-9 is 'Blocked' in Jira, set by Ann Lee. The kit did not set that and leaves it: it did not move PAY-9
+to In Review. To let the work go on, move PAY-9 to In Review in Jira.
+```
+
+**After a move back, one comment says when to look again.** You moved the issue back, a new commit is in the
+pull request, and its CI is green:
+
+```
+[sdlc-bot] @Ann Lee The changes after the move back of 2026-01-16 14:05 UTC are in and CI is green: ready
+for another look. Pull request: https://github.com/acme/payments/pull/7
+The kit leaves the status to you; move PAY-9 to In Review.
+```
+
+It comes once for each move back, on the story (on the task if you moved only that), and addresses you if
+the history names you. A story and its tasks moved back together get one comment, also when you accept them
+one after the other. Without a commit made after your move there is none. `ci wait`, `status` and `sync`
+say the same in one line.
+
+**If your Jira keeps no marks** (some do not store the kit's note beside a move), name the kit's account in
+`gates.botAccounts`. Without it, a second copy of the repository cannot tell the kit's moves from yours;
+`task start` then says so where it matters.
+
+When a status cannot be reached (renamed, or a step lies between), `sync` and `task start` name the
+issue, the wanted status and the ones that Jira offers.
+
+**A stop is one comment.** When the work waits for a person, the story says for what and since when:
+
+```
+[sdlc-bot] Waiting for a person since 2026-01-16 14:05 UTC: CI failed 3 time(s) for pull request #7, and
+the agent may not try again.
+Needed: a developer looks at the failed checks and decides how to go on.
+```
+
+This is so for an approval (with the people of `gates.approvers`), a review or QA that ended without a
+pass, the last failed CI round, and a time budget that is used up. When the work goes on, one short
+comment says that too. No command repeats a comment that is there, also not from another copy of the
+repository.
+
+**A slow Jira makes no doubles.** When Jira is busy, the tool waits as long as Jira asks (at most 60
+seconds in one command) and says so. When the answer to a comment or a move gets lost, it first looks
+whether Jira has it, and only then sends it once more.
+
+**No comment for each CI round.** A failed round that the agent may still fix is in `sdlc retro` and in
+the pull request, not in Jira. Jira hears that CI is green and the pull request waits for a review, and
+one comment more when CI fails after that, so that nobody merges on old news.
 
 ## The ticket check
 

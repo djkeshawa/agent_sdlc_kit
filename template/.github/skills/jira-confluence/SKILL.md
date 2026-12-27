@@ -40,11 +40,16 @@ links the PR automatically.
 
 `To Do` -> `In Progress` (tool, at `task start`) -> `In Review` (tool, when the PR is open) ->
 `Done` (human, after merge, unless `jira.agentMayClose` is set). Agents never close tickets.
+A status that a person chose (Blocked, Parked, moved back) stays: the tool does not move the
+issue and says so. Tell the person, and do not look for a way around it. After a new commit with a green CI the tool
+asks the person who moved it back for another look.
 
 ## Comment style
 
 Plain and short: what happened, links, what the human must do. Jira wiki markup works:
 `*bold*`, `{{code}}`, `[title|https://link]`, `* bullet`.
+The tool itself comments when the work waits for a person (approval, review, QA, CI, time budget)
+and when it goes on: do not write that comment a second time.
 
 ## The approval line
 

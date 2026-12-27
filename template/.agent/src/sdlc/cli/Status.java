@@ -45,6 +45,8 @@ public final class Status {
         else sb.append("\nActive task: ").append(t.key()).append(" [").append(t.id()).append("] ").append(t.title()).append("\nScope: ").append(String.join(", ", t.scope()));
         if (state.get("lld") instanceof Map<?, ?> lld) sb.append("\nLLD: v").append(Json.str(lld, "version")).append(" ").append(lld.get("url"));
         for (String line : Gates.summaryOf(state, t)) sb.append("\n  ").append(line);
+        String ready = sdlc.workflow.Stops.readyLine(story, state);
+        if (!ready.isEmpty()) sb.append("\nJira: ").append(ready);
         return sb.toString();
     }
 

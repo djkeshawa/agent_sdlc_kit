@@ -115,11 +115,18 @@ a tool that is given a credentials file (`paths.secret`) by path or `file:` addr
 as a server may read files of this computer (a search or a text that only names one is free, and so is a label, a topic,
 a branch or a page of the running app called `secrets`: under an argument that is not for files only a value that looks like
 the path of a file counts, `.agent/local.env` or `secrets/db.txt`, or one there is a file of);
-writes go through the tool, which can only: comment (never an approval line), move issues to
-In Progress / In Review (Done only with `jira.agentMayClose`), create sub-tasks from the approved
+writes go through the tool, which can only: comment (never an approval line; its own comments say what
+was published, opened or merged, whether CI is green, and once for each stop what waits for a person), move
+issues forward to In Progress / In Review (Done only with `jira.agentMayClose`), create sub-tasks from the approved
 LLD, add a remote link, and publish the test design and the team's LLD. Every write is logged
 in `.sdlc/logs/atlassian.jsonl`. The generated `.vscode/mcp.json` also starts the Data Center,
 GitHub Enterprise and SonarQube servers in read-only mode.
+
+**Which issues it moves.** `task start` moves an issue only from a ready status: the one it was created
+with, one of `jira.statuses.ready`, or one that Jira counts as "to do" and that has a usual name (To Do,
+Backlog, Refined, Ready for Dev; [docs/04](04-daily-workflow.md#what-jira-shows) has the list). Any other
+status stays, and so does a move back by a person after the work began. While the pull request is open, a
+new `task start` does not return the issue to In Review.
 
 ## A question when nobody is there
 
