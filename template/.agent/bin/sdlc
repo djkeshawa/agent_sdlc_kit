@@ -17,7 +17,9 @@ run() {
   quick=
   if [ "$1" = hook ] && [ -f "$dir/.build/kit.stamp" ] && [ -f "$dir/.build/.stamp" ]; then
     read -r classes < "$dir/.build/.stamp"
-    read -r quick < "$dir/.build/kit.stamp"
+    # The classes the jar was made of, and the folder it was made in: a jar and archive that came along with a copy are not used.
+    { read -r quick; IFS= read -r made; } < "$dir/.build/kit.stamp"
+    [ "$made" = "$(CDPATH='' cd -- "$dir/.build" && pwd -P)" ] || quick=
   fi
   if [ -n "$quick" ] && [ "$quick" = "$classes" ]; then
     # The same classes from one jar (QuickStart). An archive that this Java cannot use is left aside without a word.

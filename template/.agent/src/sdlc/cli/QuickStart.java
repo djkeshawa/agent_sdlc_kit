@@ -15,8 +15,9 @@ import sdlc.core.Ctx;
 import sdlc.util.Proc;
 
 // The guard starts Java before every step of an agent. From one jar with an archive of its loaded classes (CDS) Java starts in about two thirds
-// of the time. Without the workflow the first session makes both in .agent/.build. They are copies of the classes there: kit.stamp says of which,
-// and bin/sdlc starts from the classes where it does not name the present ones, or where making them failed.
+// of the time. Without the workflow the first session makes both in .agent/.build. They are copies of the classes there: kit.stamp says of which
+// and in which folder they were made, and bin/sdlc starts from the classes where it does not name the present ones and its own folder, as in a
+// copy of the repository, or where making them failed.
 public final class QuickStart {
     private QuickStart() {}
 
@@ -33,8 +34,8 @@ public final class QuickStart {
                 return;
             }
             if (!Files.isRegularFile(classes)) return;
-            String stamp = Files.readString(classes).trim();
-            if (!again && Files.isRegularFile(made) && Files.readString(made).trim().endsWith(stamp)) return;
+            String stamp = Files.readString(classes).trim() + "\n" + build.toRealPath();
+            if (!again && Files.isRegularFile(made) && Files.readString(made).endsWith(stamp)) return;
             Files.deleteIfExists(made);
             Files.writeString(made, make(build, again ? 120 : 10) ? stamp : FAILED + stamp);
         } catch (IOException e) {
