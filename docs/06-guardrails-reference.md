@@ -192,6 +192,11 @@ workflow on, none of this holds. Protected branches, forced pushes, secrets and 
   in `npm test | tail` the failure is hidden from it, and an edit on the same line after the tests counts as tested. A line
   in the docs or the lessons afterwards asks for nothing. The pre-push hook, `gh pr create` and `status` still ask for
   `verify`, so nothing leaves the computer without it.
+- **The hook after a tool starts only where it has work** in Claude Code and Codex: after an edit that names a test file
+  or in a repository with `docs/agent/proven-lessons.md`, and after a command with a word of a test run or `gh pr`. After
+  the others there is no line in `.sdlc/logs/tool-use.jsonl` and no note. The guard before a tool, which refuses, starts
+  before every tool as ever. A file written with `cat > FILE` gets no note about a switched-off test or a lesson, as
+  before; an agent that works this way more often sees fewer notes. The commit hook refuses the switched-off test.
 - **A plain word in backticks between single quotes is not read as a command**, as in
   ``git commit -m 'Say what `src/files` is'``. The shell does not run it either. This holds for one word, on a line
   whose commands only search, print, change or keep text (`grep`, `sed`, `echo`, `printf`, `git commit`, ...). With a

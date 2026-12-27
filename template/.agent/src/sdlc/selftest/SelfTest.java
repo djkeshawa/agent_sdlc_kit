@@ -100,6 +100,7 @@ public final class SelfTest {
             ManifestTests.run();
             AloneTests.run();
             AloneTextTests.run();
+            HookStartTests.run(savedRoot);
             ConfigApplyTests.run();
             UpgradeTests.run();
             LineBreakNameTests.run();

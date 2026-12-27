@@ -29,4 +29,26 @@ if [ "$1" = hook ] && [ "$2" = pre-tool-use ]; then
   fi
   exit "$rc"
 fi
+if [ "$1 $2 $5" = "hook post-tool-use --after" ]; then
+  # Without the workflow this hook has work after few steps only (AgentTools). Words of the call decide, so that Java does not start for the others.
+  input=$(cat)
+  call=${input%%'"tool_response"'*}
+  case $call in *'"tool_input"'*) ;; *) call=$input ;; esac
+  case $6 in
+    edit)
+      case $call in
+        *[Tt]est* | *[Ss]pec* | *e2e* | *cypress* | *playwright* | *src/it/*) ;;
+        *) [ -s "$dir/../docs/agent/proven-lessons.md" ] || exit 0 ;;
+      esac
+      ;;
+    command)
+      case $call in
+        *test* | *verify* | *check* | *jest* | *mvn* | *gradle* | *'gh pr'*) ;;
+        *) exit 0 ;;
+      esac
+      ;;
+  esac
+  printf '%s' "$input" | run "$1" "$2" "$3" "$4"
+  exit
+fi
 run "$@"
