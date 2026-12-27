@@ -208,9 +208,11 @@ without the step and report it as an open point.
 - **The check for a written password reads one line, and a miss is chosen over noise.** `"password": "Password"` is a
   label and `"token": "color-blue-500"` is a design token. So behind a quoted name, in a setter, in XML and behind `:=` a
   value counts only when it has at least 8 characters, letters and digits, and does not read as words, a version, an
-  address, a date, a variable or a made-up value such as `changeme123`. It does not see: a password of letters or digits
-  only or with a blank in it, a value on another line than its name, `setPassword(user, "...")`,
-  `<property name="password" value="..."/>`, and these forms in test files and in texts such as Markdown.
+  address, a date, a variable or a made-up value such as `changeme123`. `${DB_PASSWORD:-local1}` and the ARN of an AWS
+  secret pass in every form when they are the whole value. It does not see: a password of letters or digits only or with
+  a blank in it, one word with a number as a token (`"token": "Kingston42"`; as a password it is seen), a value on
+  another line than its name, `setPassword(user, "...")`, `<property name="password" value="..."/>`, and these forms in
+  test files and in texts such as Markdown.
 - **The task-scope check needs local state.** In CI there is no `.sdlc/`, so `check-pr` there
   checks branch, commits, tests and secrets but not scopes or scenario links. Human review of
   the PR is the backstop.

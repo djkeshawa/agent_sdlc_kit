@@ -27,6 +27,8 @@ public final class DiffRules {
     private static final Pattern CODE_LITERAL = Pattern.compile("(?i)((?:password|passwd|secret|api_?key|token)\\w*)\\s*[:=]\\s*[\"'`]([^\"'`\\s]{8,})[\"'`]");
     static final Pattern REFERENCE_KEY = Pattern.compile("(?i).*(id|ids|variable|var|name|names|path|paths|file|files|env|ref|url|uri|location|type|length|policy|header|param|field|prefix|suffix|expiry|expires|ttl|timeout|enabled|required|pattern|regex)$");
     static final Pattern REFERENCE_VALUE = Pattern.compile("^(\\$\\{.*|\\{\\{.*|<.*|%.*|\\$[A-Za-z_].*|env\\..*|process\\.env.*|[A-Z][A-Z0-9_]+|(?i:changeme|dummy|example|placeholder|your[-_]|xxxx|\\*\\*\\*\\*).*|(?i:true|false|null|none|undefined))$");
+    // The address of a secret in AWS, as a whole value
+    private static final Pattern SECRET_ARN = Pattern.compile("(?<![^\\s\"'`=:>(\\[])arn:aws[\\w-]*+:secretsmanager:(?:[\\w-]*+|\\$\\{[\\w.:]{1,60}\\}):(?:\\d*+|\\$\\{[\\w.:]{1,60}\\}):secret:[\\w/+=.@:-]++(?![^\\s\"'`,;)\\]<}])");
     private static final Pattern CONFIG_FILE = Pattern.compile("(?i).*\\.(properties|ya?ml|xml|json|conf|cfg|ini|env|sh|ps1|bat|cmd|tf|tfvars|groovy|toml)$|(^|.*/)Jenkinsfile$");
     private static final List<Predicate<String>> TOKENS = List.of(
             tokenRule("", "AKIA", "[0-9A-Z]{16}"),
@@ -76,7 +78,8 @@ public final class DiffRules {
             for (String line : e.getValue()) {
                 if (line.contains("guard:allow-secret")) continue;
                 boolean assignmentMark = line.indexOf('=') >= 0 || line.indexOf(':') >= 0;
-                if (token(line) || assignmentMark && (configFile && assigns(assignment.reset(line)) || code && assigns(literal.reset(line))) || forms && SecretForms.found(line, configFile)) {
+                String read = line.contains("arn:aws") ? SECRET_ARN.matcher(line).replaceAll("arn") : line;
+                if (token(line) || assignmentMark && (configFile && assigns(assignment.reset(read), read) || code && assigns(literal.reset(read), read)) || forms && SecretForms.found(line, configFile)) {
                     hits.add(file + ": " + SecretForms.masked(line));
                 }
             }
@@ -94,9 +97,16 @@ public final class DiffRules {
         return false;
     }
 
-    private static boolean assigns(Matcher m) {
-        while (m.find()) if (!REFERENCE_KEY.matcher(m.group(1)).matches() && !REFERENCE_VALUE.matcher(m.group(2)).matches()) return true;
+    private static boolean assigns(Matcher m, String line) {
+        while (m.find()) if (!REFERENCE_KEY.matcher(m.group(1)).matches() && written(m, line)) return true;
         return false;
+    }
+
+    // ${DB_PASSWORD:-local1} is a reference with a default, ${A} with a password behind it is not.
+    private static boolean written(Matcher m, String line) {
+        String value = m.group(2);
+        if (line.startsWith("${", m.start(1) - 2)) return SecretForms.real(value.replaceFirst("\\}.*", ""), "");
+        return value.startsWith("${") ? SecretForms.real(value, m.group(1)) : !REFERENCE_VALUE.matcher(value).matches();
     }
 
     /** The line for a message on something else, such as a switched-off test: nothing of the value when it looks like it holds a secret. */

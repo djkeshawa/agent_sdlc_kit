@@ -50,7 +50,8 @@ final class SecretFormTests {
                 "\"password_label\": \"Password2\",", "\"password\": \"\\u5bc6\\u7801\\u5bc6\\u7801\",", "\"password\": \"\u5bc6\u7801\u81f3\u5c11\u4e3a8\u4f4d\u5b57\u7b26\",", "\"password\": \"auth.password.min8\",",
                 "\"forgotPassword\": \"Forgot&nbsp;password?\",", "\"password\": \"8+characters\",", "\"passwordRule\": \"at_least_8_chars!\",", "\"apiKey\": \"API-Schl\u00fcssel2\",", "\"secret\": \"Geheimnis\""));
         lines.put("config/app.json", List.of("\"password\": \"\",", "\"password\": null,", "\"password\": \"changeme\",", "\"password\": \"changeme123\",", "\"password\": \"<your password>\",", "\"password\": \"<your-password-1>\",",
-                "\"password\": \"your-password-123\",", "\"password\": \"${DB_PASSWORD}\",", "\"token\": \"{{ token }}\",", "\"token\": \"{{token1}}\",", "\"token\": \"Bearer{{token1}}\",",
+                "\"password\": \"your-password-123\",", "\"password\": \"${DB_PASSWORD}\",", "\"password\": \"${DB_PASSWORD:-local1}\",", "\"password\": \"${DB_PASSWORD:local-dev1}\",", "\"secret\": \"arn:aws:secretsmanager:eu-west-1:123456789012:secret:shop\",",
+                "\"secret\": \"arn:aws:secretsmanager:eu-west-1:123456789012:secret:shop/db-a1B2c3\",", "\"dbSecretArn\": \"arn:aws-cn:secretsmanager:cn-north-1:123456789012:secret:shop-a1B2c3:password::\",", "\"token\": \"{{ token }}\",", "\"token\": \"{{token1}}\",", "\"token\": \"Bearer{{token1}}\",",
                 "\"password\": \"%DB_PASS1%\",", "\"password\": \"@db.password1@\",", "\"password\": \"__DB_PASSWORD1__\",", "\"password\": \"#{db_password_1}#\",", "\"password\": \"[password1]\",", "\"password\": \"env:DB_PASSWORD1\",",
                 "\"secret\": \"vault:secret/data/shop#key1\",", "\"secret\": \"projects/shop-1/secrets/db/versions/3\",", "\"password\": \"/run/secrets/db1\",",
                 "\"password\": \"ENC(p9Xk2mQ7vL0s)\",", "\"password\": \"ENC[AES256_GCM,data:p9Xk2mQ7,iv:x1]\",", "\"password\": \"password123\",", "\"password\": \"P@ssw0rd1\",", "\"password\": \"Test1234!\",", "\"password\": \"secret123\",",
@@ -78,6 +79,10 @@ final class SecretFormTests {
         lines.put("pom.xml", List.of("<password>${db.password1}</password>", "<password></password>", "<password/>", "<password>changeme</password>", "<password>{COQLCE6DU6GtcS5P=}</password>", "<password>your-password-1</password>",
                 "<token>@project.version1@</token>", "<token>1.2.3-rc1</token>", "<passwordPolicy>min8Upper1</passwordPolicy>", "<tokenFile>conf/k8sTokens1</tokenFile>", "<secret>shop-db-v2</secret>", "<xs:element name=\"password\" type=\"xs:string\"/>",
                 "<token>org.shop.Token2Parser</token>", "<string name=\"password\">Password</string>", "<password>***hidden1***</password>", "<password>%DB_PASS1%</password>"));
+        lines.put("src/main/resources/application.yml", List.of("password: ${DB_PASSWORD:-local1}", "password: \"${DB_PASSWORD:-local1}\"", "password: ${DB_PASSWORD:${OLD_PASSWORD:local1}}", "secret: arn:aws:secretsmanager:eu-west-1:123456789012:secret:shop-a1B2c3",
+                "valueFrom: \"arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:shop-a1B2c3\"", "url: jdbc:postgresql://${DB_USER:-shop}:${DB_PASSWORD:-local1}@db/shop", "password: ${DB_USER}-${STAGE}-v2", "token: ${{secrets.DEPLOY_TOKEN1}}"));
+        lines.put("conf/shop.properties", List.of("db.password=${DB_PASSWORD:-local1}", "db.secret=arn:aws:secretsmanager:eu-west-1:123456789012:secret:shop", "shop.password=${vault:secret/db1}"));
+        lines.put("deploy/task.tf", List.of("  secret = \"arn:aws:secretsmanager:eu-west-1:123456789012:secret:shop-a1B2c3\"", "  password = \"${var.db_password1}\"", "  password = \"${DB_PASSWORD:-local1}\""));
         lines.put("docs/passwords.md", List.of("Set `\"password\": \"...\"` in the file of your own computer only.", "The password: attackers read it.", "A token: RFC-6750-style, sent in a header.", "`setPassword(\"...\")` hashes it with bcrypt2.", "`<password>x1</password>` is an example."));
         int n = 0, wrong = 0;
         for (Map.Entry<String, List<String>> e : lines.entrySet()) for (String line : e.getValue()) {
@@ -112,10 +117,18 @@ final class SecretFormTests {
         for (String plain : List.of("short1", "onlyletters", "1234567890", "ALL_CAPS_NAME1", "Horse-Battery-42", "admin123!", "oauth2")) {
             check("secret form: looks like no real one: " + plain, clean("config/db.json", "\"password\": \"" + plain + "\""));
         }
+        // A reference stands for the value only when it is the whole value.
+        String more = "real" + "value9", arn = "arn:aws:secretsmanager:eu-west-1:123456789012:secret:shop";
+        for (String[] c : new String[][] {{"a.json", "\"password\": \"${A}" + more + "\""}, {"a.yml", "password: ${A}" + more}, {"a.yml", "password: \"${A}" + more + "\""}, {"a.properties", "db.password=" + more + "${A}"}, {"a.xml", "<password>${A}" + more + "</password>"},
+                {"a.json", "\"password\": \"${DB_PASSWORD:-" + VALUE + "}\""}, {"a.json", "\"password\": \"${DB_PASSWORD:-local1}" + more + "\""}, {"a.yml", "secret: " + VALUE + arn}, {"a.yml", "secret: " + arn + " password: " + VALUE},
+                {"a.json", "{\"secret\": \"" + arn + "\", \"password\": \"" + VALUE + "\"}"}, {"A.java", "String password = \"${A}" + more + "\";"}}) {
+            check("secret form: a value beside a reference is caught in " + c[0] + ": " + c[1].replace(VALUE, "...").replace(more, "..."), !hits(c[0], c[1]).isEmpty());
+        }
         check("secret form: a word with a number is a password, and no token", clean("config/db.json", "\"token\": \"Kingston" + "42\""));
         String deep = "\"password\": \"" + "a-".repeat(200_000) + "1\"", blanks = "\"password\"" + " ".repeat(200_000) + "x", words = "\"" + "password".repeat(50_000);
         long start = System.nanoTime();
-        for (String line : List.of(deep, blanks, words, "set" + "Token".repeat(50_000), "<token".repeat(50_000), "token :" + " ".repeat(200_000))) for (String file : List.of("a.json", "a.java", "a.xml")) hits(file, line);
+        for (String line : List.of(deep, blanks, words, "set" + "Token".repeat(50_000), "<token".repeat(50_000), "token :" + " ".repeat(200_000), "password=${" + "a${b}".repeat(50_000) + "}1x", "password=" + "${A}".repeat(50_000) + "1", "secret: arn:aws:secretsmanager:" + "${A}".repeat(50_000),
+                "a b".repeat(70_000) + " token=" + VALUE)) for (String file : List.of("a.json", "a.java", "a.xml")) hits(file, line);
         check("secret form: very long lines take no time", System.nanoTime() - start < 5_000_000_000L);
     }
 

@@ -268,4 +268,5 @@
 # Joined with the secrets that a lesson does not show (LessonTests, 118 checks since 9164): 9480 and 118.
 # The secrets that are written beside their name in JSON, a setter, XML, Go and a sentence, and the ordinary lines that look like them (SecretFormTests 237, LessonTests 8): 9598 and 245.
 # Messages that show at most the key of a line with a secret (SecretFormTests 21, IntegrityTests 1, TrustTests 1): 9843 and 23.
-9866
+# A reference with a default and the ARN of an AWS secret pass, a password beside a reference does not (SecretFormTests): 9866 and 30.
+9896

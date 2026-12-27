@@ -18,6 +18,7 @@ final class SecretForms {
     private static final Pattern OTHER_NAME = Pattern.compile("(?i).*(?:tokeni[sz]|secretar|passwordless|(?:page|next|continuation|cursor)_?token|tokens$).*"
             + "|.*(?:label|hint|text|title|message|error|placeholder|description|help|algorithm|encoder|encoding|strategy|format|kind|class|style|version|scope|issuer|audience|role|status|count|limit|size)$");
 
+    private static final Pattern REFERENCE = Pattern.compile("\\$\\{[^{}]*+(?:\\$\\{[^{}]*+\\}[^{}]*+){0,9}+\\}");
     private static final Pattern PLAIN = Pattern.compile("(?=.*[A-Za-z])(?=.*[0-9])[!-~]+");
     // What stands for a value: a variable, a template, an encrypted text, an address, a type, a version, a date, a file, a pattern.
     private static final Pattern STANDS_FOR = Pattern.compile("(?i).*(?:example|\\$[{(]|#\\{|\\{\\{|\\{[\\w.-]*\\}|\\\\u[0-9a-f]{4}|&#?\\w+;|\\[a-z|\\(\\?).*" + "|\\{.*\\}|\\[.*\\]|<.*|@.*@|__.*__|%.*%|\\*{3}.*|enc[(\\[].*"
@@ -62,7 +63,8 @@ final class SecretForms {
         return !DiffRules.REFERENCE_KEY.matcher(name).matches() && !OTHER_NAME.matcher(name).matches();
     }
 
-    private static boolean real(String value, String name) {
+    static boolean real(String written, String name) {
+        String value = REFERENCE.matcher(written).replaceAll("");
         if (value.length() < 8 || !PLAIN.matcher(value).matches()) return false;
         return !DiffRules.REFERENCE_VALUE.matcher(value).matches() && !STANDS_FOR.matcher(value).matches() && !madeUp(value) && !words(value, name);
     }
