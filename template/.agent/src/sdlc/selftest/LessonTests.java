@@ -49,6 +49,7 @@ final class LessonTests {
             damaged(lessons(repos.temp("sdlc-lesson-damaged")));
             proof(lessons(repos.temp("sdlc-lesson-proof")), repos.temp("sdlc-lesson-shallow"));
             squashed(repos.temp("sdlc-lesson-squash"));
+            hides(repos);
             limits(lessons(repos.temp("sdlc-lesson-limits")), repos.temp("sdlc-lesson-elsewhere"));
         });
     }
@@ -232,7 +233,7 @@ final class LessonTests {
         write(repo, "app/token.yml", "retries: 0\n");
         commit(repo, "Fix the token");
         learn(repo, "HEAD", "--find", "token: $X", "--say", "Never commit a token.");
-        check("lesson: lines that hold a secret are not kept", code == 1 && out.contains("Not saved: the lines of this fix look like they hold a password") && read(repo, FILE).equals(text));
+        check("lesson: lines that hold a secret are not kept", code == 1 && out.contains("Not saved: this lesson looks like it holds a password or a token") && read(repo, FILE).equals(text));
         StringBuilder many = new StringBuilder("class Many {\n");
         for (int i = 0; i < 25; i++) many.append("    Object f").append(i).append(" = old(").append(i).append(");\n");
         write(repo, "src/main/java/shop/Many.java", many + "}\n");
@@ -594,6 +595,61 @@ final class LessonTests {
         check("lesson: also in the check", code == 0 && out.contains("REPEATED  " + BONUS + ":2") && !out.contains("not proven"));
         sdlc(clone, "", "lesson", "list");
         check("lesson: and the list says in one line that the commit is not there", code == 0 && out.contains(SAY + "\n  proven") && out.lines().filter(l -> l.startsWith("  its commit " + fix + " is not in this repository")).count() == 1);
+    }
+
+    private static final String SECRET = "q8Zk2" + "LmP0wXr9", HIDDEN = "  (not shown: looks like a password or a token)";
+
+    private static void hides(TestRepo repos) throws IOException {
+        String java = "class Client {\n    String apiToken = \"%s\";\n}\n", split = "class Client {\n    String apiToken =\n            \"%s\";\n}\n";
+        for (String[] c : new String[][] {{"src/main/java/shop/Client.java", java, "String apiToken = $STRING", "2"}, {"src/main/java/shop/Client.java", split, "String apiToken = $STRING", "2"},
+                {"app/application.yml", "db:\n  password: %s\n", "password: $NAME", "2"}, {"app/.env", "MODE=test\nAPI_TOKEN=%s\n", "API_TOKEN=$NAME", "2"}}) {
+            Path repo = shop(repos.temp("sdlc-lesson-secret"));
+            String path = c[0], other = path.replace("Client", "Other").replace("app/", "web/"), at = ":" + c[3] + HIDDEN, leak = String.format(c[1], SECRET), of = " (" + path + ", " + c[1].length() + ")";
+            write(repo, path, leak);
+            write(repo, other, leak);
+            commit(repo, "Client");
+            learn(repo, "HEAD", "--find", c[2]);
+            check("lesson: a check that is not proven shows no secret" + of, code == 1 && out.contains("also finds what the fix itself wrote") && out.contains(path + at) && !out.contains(SECRET));
+            write(repo, path, "removed\n");
+            commit(repo, "Fix the client");
+            learn(repo, "HEAD", "--find", c[2]);
+            String without = out;
+            learn(repo, "HEAD", "--find", c[2], "--say", "Read it from the vault.");
+            for (String said : List.of(without, out)) check("lesson: a fix that takes a secret away shows none and is not saved, with and without --say" + of,
+                    code == 1 && said.contains(path + at) && said.contains("Not saved: this lesson looks like it holds a password or a token") && !said.contains(SECRET) && !Files.exists(repo.resolve(FILE)));
+
+            String glob = "**/*" + path.substring(path.lastIndexOf('.')), mine = "\n## Read it from the vault.\n- files: `" + glob + "`\n- find: `" + c[2] + "`\n```diff\n-" + c[2].replace("$STRING", "\"x\"").replace("$NAME", "x") + "\n+removed\n```\n";
+            git(repo, "switch", "-q", "-c", "chore/SHOP-1-lessons");
+            write(repo, FILE, mine);
+            commit(repo, "Lesson");
+            sdlc(repo, "", "lesson", "list");
+            check("lesson: the list shows no secret of the code today" + of, code == 0 && out.contains("Read it from the vault.\n  proven") && out.contains(other + at) && !out.contains(SECRET));
+            write(repo, path, leak);
+            String note = edit(repo, "s1", "Write", path);
+            check("lesson: nor does the note after an edit" + of, note.contains(TOLD + "\\n" + path + at) && !note.contains(SECRET));
+            checkIt(repo);
+            check("lesson: nor the check" + of, out.contains("REPEATED  " + path + at) && !out.contains(SECRET));
+            preCommit(repo);
+            check("lesson: nor the commit hook" + of, out.contains("Repeats a corrected mistake: " + path + at) && !out.contains(SECRET));
+            write(repo, path, "removed\n");
+            write(repo, path.replace("Client", "Plain").replace("app/", "lib/"), String.format(c[1], "short"));
+            check("lesson: an ordinary line is still shown" + of, edit(repo, "s2", "Write", path.replace("Client", "Plain").replace("app/", "lib/")).contains(c[1] == split ? "String apiToken =" : "short"));
+
+            String line = c[1] == split ? String.format(java, SECRET).split("\n")[1].strip() : leak.split("\n")[1].strip(), hidden = "the lesson in line 2 of " + FILE + " looks like it holds a password or a token";
+            for (String[] by : new String[][] {{"diff", mine.replace("+removed", "+" + line)}, {"find", mine.replace("find: `" + c[2] + "`", "find: `" + line + "`")}, {"say", mine.replace("vault.", "vault, not " + line)},
+                    {"a section that cannot be read", mine.replace("vault.", "vault, not " + line).replace("- find:", "- finds:")}}) {
+                write(repo, FILE, by[1]);
+                write(repo, path, leak);
+                String all = edit(repo, by[0], "Write", path);
+                sdlc(repo, "", "lesson", "list");
+                all += out;
+                checkIt(repo);
+                all += out;
+                preCommit(repo);
+                all += out;
+                check("lesson: a secret that somebody wrote into a lesson is shown nowhere: " + by[0] + of, all.split(hidden, -1).length == 5 && !all.contains(SECRET));
+            }
+        }
     }
 
     private static void limits(Path repo, Path elsewhere) throws IOException {

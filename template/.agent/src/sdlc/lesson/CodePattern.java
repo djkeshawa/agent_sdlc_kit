@@ -51,11 +51,23 @@ final class CodePattern {
     // begins: a statement ended before it, so it may stand on a new line, and a hole here runs over whole statements to the end of their block.
     private record Part(Type type, Token token, List<String> texts, String name, String inside, boolean begins) {}
 
-    // code: the tokens found, one space between them, so the same code laid out in another way is the same. source: as it stands in the file.
-    record Hit(int line, int lastLine, String code, String source) {
+    // code: the tokens found, one space between them, so the same code laid out in another way is the same. text: the whole file, start and end in it.
+    record Hit(int line, int lastLine, String code, String text, int start, int end) {
+        private static final int AROUND = 1000;
+
+        String source() {
+            return text.substring(start, end);
+        }
+
+        // The whole lines it stands on, as what is left and right of it can say what it is; of a very long line only the part around it.
+        List<String> lines() {
+            int from = Math.max(text.lastIndexOf('\n', start - 1) + 1, start - AROUND), to = text.indexOf('\n', end);
+            return List.of(text.substring(from, Math.min(to < 0 ? text.length() : to, end + AROUND)).split("\n", -1));
+        }
+
         // A long one with both its ends, as either can be the mistake.
         String shown() {
-            String line = source.replaceAll("\\s+", " ");
+            String line = source().replaceAll("\\s+", " ");
             return line.length() <= 120 ? line : line.substring(0, 70) + " ... " + line.substring(line.length() - 45);
         }
     }
@@ -138,7 +150,7 @@ final class CodePattern {
             if (end <= at) continue;
             StringBuilder code = new StringBuilder();
             for (Token t : tokens.subList(at, end)) code.append(code.isEmpty() ? "" : " ").append(t.kind() == Kind.STRING ? '"' + t.text() + '"' : t.text());
-            hits.add(new Hit(tokens.get(at).line(), tokens.get(end - 1).line(), code.toString(), text.substring(tokens.get(at).start(), tokens.get(end - 1).end())));
+            hits.add(new Hit(tokens.get(at).line(), tokens.get(end - 1).line(), code.toString(), text, tokens.get(at).start(), tokens.get(end - 1).end()));
             at = end - 1;
         }
         return hits;

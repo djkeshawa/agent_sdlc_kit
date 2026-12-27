@@ -252,5 +252,5 @@
 # The repairs of the test of these changes (own lines of paths.ask, blanks of JSON, a file named twice, --no-color): 31 checks, 8780 here.
 # An editor tool whose argument command is a word such as insert, judged by its file: 35 checks, 8815 here.
 # Both joined, with an MCP tool that takes a command and a path: 8624, 342 and 4.
-# Joined with the lessons above: 8970 and 194.
-9164
+# Joined with the lessons above: 8970 and 242.
+9212

@@ -63,7 +63,7 @@ final class Lessons {
         if (text == null) return new Read(lessons, problems);
         String say = null;
         List<String> body = new ArrayList<>();
-        int nr = 0, conflict = 0, marker = 0; // the line of the open <<<<<<<, and of a marker that touches this section
+        int nr = 0, from = 1, conflict = 0, marker = 0; // the line of the open <<<<<<<, and of a marker that touches this section
         for (String line : (text.replace("\r\n", "\n") + "\n## ").split("\n", -1)) {
             nr++;
             if (MERGE.matcher(line).matches()) {
@@ -77,7 +77,8 @@ final class Lessons {
                 if (marker == 0 && !line.isBlank()) marker = conflict;
                 continue;
             }
-            try {
+            if (say != null && Shown.secret(named(body), say, body)) problems.add("the lesson in line " + from + " of " + FILE + " looks like it holds a password or a token, so it is neither used nor shown");
+            else try {
                 if (marker > 0) throw new UsageException("a merge left its markers in the file (line " + marker + ")");
                 if (say != null) lessons.add(section(say, body));
             } catch (UsageException e) {
@@ -85,9 +86,15 @@ final class Lessons {
             }
             say = line.substring(3).strip();
             body.clear();
+            from = nr;
             marker = conflict;
         }
         return new Read(lessons, problems);
+    }
+
+    // The files a section says it is for, whether or not the rest of it can be read.
+    private static List<String> named(List<String> body) {
+        return body.stream().filter(l -> l.startsWith("- files:")).flatMap(l -> codes(l).stream()).toList();
     }
 
     private static Lesson section(String say, List<String> body) {
