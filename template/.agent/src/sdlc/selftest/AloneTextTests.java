@@ -331,7 +331,7 @@ final class AloneTextTests {
                 check("short rules: " + rule, rules.contains(rule));
             }
             git(repo, "symbolic-ref", "HEAD", "refs/heads/feature/x");
-            for (String advised : List.of("git switch -c feature/x", "git ls-files ':!.*'", "git grep -n TEXT -- ':!.*'", "cat > src/x.js <<'EOF'\nx\nEOF", "sed -i 's/a/b/' src/x.js")) {
+            for (String advised : List.of("git switch -c feature/x", "git ls-files ':!.*'", "git grep -n TEXT -- ':!.*'", "cat > src/x.js <<'EOF'\nx\nEOF", "sed -i 's/a/b/' src/x.js", "python3 -I - <<'EOF'\nimport re\nopen('src/x.js', 'w').write(re.sub('a', 'b', open('src/x.js').read()))\nEOF")) {
                 var d = sdlc.workflow.Gates.guard(null).shell.check(advised, true);
                 check("short rules: the guard lets through what they advise: " + advised + " " + d.reason(), d.kind() == sdlc.guard.Decision.Kind.ALLOW);
             }

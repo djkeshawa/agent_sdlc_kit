@@ -11,7 +11,8 @@ Work in your own way. What you cannot guess here:
 - `/ticket-check` (a fresh agent compares the change with its ticket) is for a person to ask for. Do not start it yourself.
 - About 280 files here belong to the kit. Leave them out when you list or search:
   `git ls-files ':!.*'` and `git grep -n TEXT -- ':!.*'`.
-- Change files with your edit tool, or several in one command with `cat > FILE <<'EOF'` or `sed -i`.
+- Change files with your edit tool, or several in one command with `cat > FILE <<'EOF'`, `sed -i` or `python3 -I - <<'EOF'`.
+  Such Python only opens files it names in full, and imports no more than `re`, `json`, `pathlib` and the like.
 - A guard refuses a whole command for one part of it: secrets (`.agent/local.env`, tokens, keystores, `~/.m2/settings.xml`), a change to
   a guardrail file (every folder with a dot, `AGENTS.md`, `CLAUDE.md`), code typed into the command (`node -e`, `python3 -c`),
   a file named through a variable (`$TMPDIR/x`).

@@ -280,4 +280,5 @@
 # A session without the workflow ends after the project's own tests (AloneTests): 10017 and 26.
 # The hook after a tool starts only where it has work without the workflow (HookStartTests): 10043 and 26.
 # The hooks start from one jar with an archive of its classes without the workflow (HookStartTests): 10069 and 13.
-10082
+# Code typed into a command that only reads and writes files it names runs without the workflow (TypedCodeTests, AloneTextTests): 10082 and 305.
+10387

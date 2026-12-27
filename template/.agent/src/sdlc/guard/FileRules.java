@@ -260,6 +260,11 @@ public final class FileRules {
         return test.test(rel) || !clean.equals(rel) && test.test(clean) || test.test("x/" + Fs.fileName(clean));
     }
 
+    // A word of typed code: does it name such a file or folder, whatever folder it is read from?
+    boolean named(String word, Locks.Snapshot locks) {
+        return secret.test(word) || secret.test("x/" + Fs.fileName(word)) || isProtected(word, locks);
+    }
+
     boolean isSecretWord(String word) {
         if (word.startsWith("-") && !word.contains("=")) return false;
         String v = word.contains("=") ? word.substring(word.indexOf('=') + 1) : word;
