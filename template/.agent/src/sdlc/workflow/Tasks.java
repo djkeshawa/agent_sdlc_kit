@@ -271,7 +271,7 @@ public final class Tasks {
         for (String key : List.of(taskKey, story)) {
             if (!Ctx.cfg.keyPattern().matcher(key).matches()) continue;
             try {
-                w.sync.move(state, key, Ctx.cfg.str("jira.statuses.inProgress"), "OPEN".equals(Json.str(state, "pr.state")) ? IssueTracker.Cause.REWORK : IssueTracker.Cause.START, jira);
+                w.sync.move(state, key, Ctx.cfg.str("jira.statuses.inProgress"), () -> w.sync.pull(story, state), jira);
             } catch (RuntimeException e) {
                 w.console.err("[sdlc] could not move " + key + " in Jira: " + e.getMessage());
             }

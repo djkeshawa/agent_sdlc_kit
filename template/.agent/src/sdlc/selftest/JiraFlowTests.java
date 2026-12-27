@@ -24,7 +24,7 @@ import sdlc.util.Json;
 import sdlc.util.Proc;
 import sdlc.workflow.Ci;
 import sdlc.workflow.IssueTracker;
-import sdlc.workflow.IssueTracker.Cause;
+import sdlc.workflow.IssueTracker.Pull;
 import sdlc.workflow.Stops;
 import sdlc.workflow.Sync;
 import sdlc.workflow.Workflow;
@@ -57,6 +57,7 @@ final class JiraFlowTests {
             startingPoint();
             sharedAccount();
             readyNames();
+            secondCopy();
             fewerCalls();
             languages();
             noWay();
@@ -209,16 +210,16 @@ final class JiraFlowTests {
         forget();
         Site site = new Site(STORY);
         Jira jira = new Jira(Ctx.cfg, site);
-        check("jira, " + on + ": the ordinary way is moved as before, and a second time nothing", jira.forward(STORY, "In Progress", Cause.SYNC).moved() && jira.forward(STORY, "In Review", Cause.SYNC).moved()
-                && jira.forward(STORY, "In Review", Cause.SYNC).equals(IssueTracker.Move.NOTHING) && jira.forward(STORY, "In Progress", Cause.SYNC).equals(IssueTracker.Move.NOTHING) && site.status.get(STORY).equals("In Review"));
+        check("jira, " + on + ": the ordinary way is moved as before, and a second time nothing", jira.forward(STORY, "In Progress").moved() && jira.forward(STORY, "In Review").moved()
+                && jira.forward(STORY, "In Review").equals(IssueTracker.Move.NOTHING) && jira.forward(STORY, "In Progress").equals(IssueTracker.Move.NOTHING) && site.status.get(STORY).equals("In Review"));
         for (String set : List.of("Blocked", "Cancelled", "Won't Do", "Ready for QA")) {
             Site s = new Site(STORY);
             forget();
             // A new object each time, as a second copy of the repository has: only Jira knows whose status it is.
-            new Jira(Ctx.cfg, s).forward(STORY, "In Progress", Cause.SYNC);
+            new Jira(Ctx.cfg, s).forward(STORY, "In Progress");
             s.set(STORY, set, "Ann Lee");
             for (String target : List.of("In Progress", "In Review", "Done")) {
-                IssueTracker.Move m = new Jira(Ctx.cfg, s).forward(STORY, target, Cause.SYNC);
+                IssueTracker.Move m = new Jira(Ctx.cfg, s).forward(STORY, target);
                 check("jira, " + on + ": " + set + " set by a person stays when the work wants " + target + ", with who set it and what lets it go on: " + m.note(), !m.moved()
                         && s.status.get(STORY).equals(set) && m.note().contains(STORY + " is '" + set + "' in Jira, set by Ann Lee.") && m.note().contains("To let the work go on, move " + STORY + " to In Progress in Jira."));
             }
@@ -226,33 +227,33 @@ final class JiraFlowTests {
             check("jira, " + on + ": jira transition leaves " + set + " as well: " + no, no.contains("set by Ann Lee") && s.status.get(STORY).equals(set));
             forget();
             s.set(STORY, "In Progress", "Ann Lee");
-            check("jira, " + on + ": back in In Progress after " + set + " the kit goes on", new Jira(Ctx.cfg, s).forward(STORY, "In Review", Cause.SYNC).moved() && s.status.get(STORY).equals("In Review"));
+            check("jira, " + on + ": back in In Progress after " + set + " the kit goes on", new Jira(Ctx.cfg, s).forward(STORY, "In Review").moved() && s.status.get(STORY).equals("In Review"));
         }
         forget();
         site.set(STORY, "In Progress", "Ann Lee");
-        IssueTracker.Move back = jira.forward(STORY, "In Review", Cause.SYNC);
+        IssueTracker.Move back = jira.forward(STORY, "In Review");
         check("jira, " + on + ": a reviewer's move back to In Progress stays: " + back.note(), !back.moved() && back.note().contains("moved back from 'In Review' to 'In Progress' in Jira by Ann Lee.")
                 && back.note().contains("move " + STORY + " to In Review in Jira") && site.status.get(STORY).equals("In Progress"));
         site.set(STORY, "To Do", "Ann Lee");
-        back = jira.forward(STORY, "In Progress", Cause.SYNC);
+        back = jira.forward(STORY, "In Progress");
         check("jira, " + on + ": a move back to To Do stays: " + back.note(), !back.moved() && back.note().contains("moved back from 'In Review' to 'To Do' in Jira by Ann Lee.") && site.status.get(STORY).equals("To Do"));
         site.set(STORY, "Done", "Ann Lee");
-        check("jira, " + on + ": a manual Done stays, with nothing to say", jira.forward(STORY, "In Review", Cause.SYNC).equals(IssueTracker.Move.NOTHING) && site.status.get(STORY).equals("Done"));
+        check("jira, " + on + ": a manual Done stays, with nothing to say", jira.forward(STORY, "In Review").equals(IssueTracker.Move.NOTHING) && site.status.get(STORY).equals("Done"));
         String no = refusal(() -> jira.transition(STORY, "In Progress", true));
         check("jira, " + on + ": jira transition takes no issue back out of Done: " + no, no.contains("moves an issue only forward") && site.status.get(STORY).equals("Done"));
         site.set(STORY, "In Progress", "Ann Lee");
-        check("jira, " + on + ": an issue that a person opened again stays In Progress", !jira.forward(STORY, "In Review", Cause.SYNC).moved() && site.status.get(STORY).equals("In Progress"));
+        check("jira, " + on + ": an issue that a person opened again stays In Progress", !jira.forward(STORY, "In Review").moved() && site.status.get(STORY).equals("In Progress"));
     }
 
     // Cloud shows only the newest part of a long history with the issue.
     private static void longHistory() {
         Site site = new Site(STORY);
         Jira jira = new Jira(Ctx.cfg, site);
-        jira.forward(STORY, "In Progress", Cause.SYNC);
+        jira.forward(STORY, "In Progress");
         site.set(STORY, "To Do", "Ann Lee");
         for (int i = 0; i < 4; i++) site.history.get(STORY).add(Store.map("id", String.valueOf(5000 + i), "items", List.of(Store.map("field", "summary", "toString", "x"))));
         site.shown = 2;
-        check("jira: a move back behind many later edits is still seen", !jira.forward(STORY, "In Progress", Cause.SYNC).moved() && site.status.get(STORY).equals("To Do")
+        check("jira: a move back behind many later edits is still seen", !jira.forward(STORY, "In Progress").moved() && site.status.get(STORY).equals("To Do")
                 && site.count("GET /rest/api/2/issue/PROJ-1/changelog") == 3);
     }
 
@@ -261,7 +262,7 @@ final class JiraFlowTests {
         Jira jira = new Jira(Ctx.cfg, site);
         site.status.put(STORY, "Backlog");
         site.set(STORY, "To Do", "Ann Lee");
-        check("jira: a person's way through the statuses before the work is no stop", jira.forward(STORY, "In Progress", Cause.SYNC).moved());
+        check("jira: a person's way through the statuses before the work is no stop", jira.forward(STORY, "In Progress").moved());
         Jira bare = new Jira(Ctx.cfg, new Jira.Transport() {
             private final Site old = new Site(STORY);
 
@@ -271,31 +272,32 @@ final class JiraFlowTests {
                 return answer;
             }
         });
-        check("jira: a status without a category, before the work, is the start of the way", bare.forward(STORY, "In Progress", Cause.SYNC).moved());
+        check("jira: a status without a category, before the work, is the start of the way", bare.forward(STORY, "In Progress").moved());
         site = new Site(STORY);
         for (String parked : List.of("Parked", "On Hold", "Waiting for customer", "Blockiert")) {
             site = new Site(STORY);
             site.set(STORY, parked, "Ann Lee");
-            String note = new Jira(Ctx.cfg, site).forward(STORY, "In Progress", Cause.START).note();
+            String note = new Jira(Ctx.cfg, site).start(STORY, "In Progress", () -> Pull.NONE).note();
             check("jira: " + parked + " is no status that work starts from, whatever Jira counts it as, and the setting for it is named: " + note, site.status.get(STORY).equals(parked)
                     && note.contains("is '" + parked + "' in Jira, set by Ann Lee.") && note.endsWith("If work may start from '" + parked + "', a person adds it to jira.statuses.ready in .agent/sdlc.yml."));
         }
         Config ready = Config.parse(RULES.formatted("cloud") + "  statuses:\n    ready: [Blockiert]\n");
-        check("jira: a status of jira.statuses.ready is one", new Jira(ready, site).forward(STORY, "In Progress", Cause.START).moved());
+        check("jira: a status of jira.statuses.ready is one", new Jira(ready, site).start(STORY, "In Progress", () -> Pull.NONE).moved());
         site = new Site(STORY);
         site.status.put(STORY, "Neu");
-        check("jira: work starts from the status that an issue was created with", new Jira(Ctx.cfg, site).forward(STORY, "In Progress", Cause.START).moved());
+        check("jira: work starts from the status that an issue was created with", new Jira(Ctx.cfg, site).start(STORY, "In Progress", () -> Pull.NONE).moved());
         site.set(STORY, "Done", "Ann Lee");
         site.set(STORY, "Neu", "Ann Lee");
-        check("jira: a task start takes a reopened issue, a sync does not", !new Jira(Ctx.cfg, site).forward(STORY, "In Progress", Cause.SYNC).moved() && new Jira(Ctx.cfg, site).forward(STORY, "In Progress", Cause.START).moved());
-        check("jira: and then the work goes on, though it was Done before", new Jira(Ctx.cfg, site).forward(STORY, "In Review", Cause.SYNC).moved());
+        check("jira: a task start takes a reopened issue, a sync does not", !new Jira(Ctx.cfg, site).forward(STORY, "In Progress").moved() && new Jira(Ctx.cfg, site).start(STORY, "In Progress", () -> Pull.NONE).moved());
+        check("jira: and then the work goes on, though it was Done before", new Jira(Ctx.cfg, site).forward(STORY, "In Review").moved());
         site = new Site(STORY);
+        site.categories.put("Selected for Development", "new");
         for (String s : List.of("In Progress", "Backlog", "Selected for Development")) site.set(STORY, s, "Ann Lee");
-        check("jira: a task start takes an issue that was planned anew", new Jira(Ctx.cfg, site).forward(STORY, "In Progress", Cause.START).moved());
+        check("jira: a task start takes an issue that was planned anew", new Jira(Ctx.cfg, site).start(STORY, "In Progress", () -> Pull.NONE).moved());
         site = new Site(STORY);
         site.noHistory = true;
         site.set(STORY, "Blocked", "Ann Lee");
-        check("jira: without a history nobody knows how an issue was created, so Blocked stays", !new Jira(Ctx.cfg, site).forward(STORY, "In Progress", Cause.START).moved());
+        check("jira: without a history nobody knows how an issue was created, so Blocked stays", !new Jira(Ctx.cfg, site).start(STORY, "In Progress", () -> Pull.NONE).moved());
     }
 
     // This copy of the repository forgets what it moved: what is left is what a second copy knows, which is Jira's own history.
@@ -317,24 +319,24 @@ final class JiraFlowTests {
             site.offered = List.of("To Do", "Doing", "Checking", "Done");
             site.buttons.putAll(Map.of("Doing", "In Progress", "Checking", "In Review"));
             String how = List.of(" (this copy remembers)", " (a second copy)", " (without ids)").get(copy);
-            boolean started = new Jira(Ctx.cfg, site).forward(STORY, "In Progress", Cause.START).moved() && site.status.get(STORY).equals("Doing");
+            boolean started = new Jira(Ctx.cfg, site).start(STORY, "In Progress", () -> Pull.NONE).moved() && site.status.get(STORY).equals("Doing");
             if (copy == 1) forget();
-            check("jira: the kit knows the status that its move led to" + how, started && new Jira(Ctx.cfg, site).forward(STORY, "In Progress", Cause.SYNC).equals(IssueTracker.Move.NOTHING));
-            check("jira: and goes on from it" + how, new Jira(Ctx.cfg, site).forward(STORY, "In Review", Cause.SYNC).moved() && site.status.get(STORY).equals("Checking"));
+            check("jira: the kit knows the status that its move led to" + how, started && new Jira(Ctx.cfg, site).forward(STORY, "In Progress").equals(IssueTracker.Move.NOTHING));
+            check("jira: and goes on from it" + how, new Jira(Ctx.cfg, site).forward(STORY, "In Review").moved() && site.status.get(STORY).equals("Checking"));
             if (copy == 1) forget();
-            check("jira: and leaves it at the next status as well" + how, new Jira(Ctx.cfg, site).forward(STORY, "In Review", Cause.SYNC).equals(IssueTracker.Move.NOTHING));
+            check("jira: and leaves it at the next status as well" + how, new Jira(Ctx.cfg, site).forward(STORY, "In Review").equals(IssueTracker.Move.NOTHING));
             site.set(STORY, "To Do", "Ann Lee");
             site.set(STORY, "Doing", "Ann Lee");
-            check("jira: a person's move back to it stays" + how, !new Jira(Ctx.cfg, site).forward(STORY, "In Review", Cause.SYNC).moved() && site.status.get(STORY).equals("Doing"));
+            check("jira: a person's move back to it stays" + how, !new Jira(Ctx.cfg, site).forward(STORY, "In Review").moved() && site.status.get(STORY).equals("Doing"));
         }
         forget();
         Site site = new Site(STORY);
         site.offered = List.of("Doing", "In Progress");
         site.buttons.put("Doing", "In Progress");
-        check("jira: the name of a status counts before the name of a button", new Jira(Ctx.cfg, site).forward(STORY, "In Progress", Cause.START).moved() && site.status.get(STORY).equals("In Progress"));
+        check("jira: the name of a status counts before the name of a button", new Jira(Ctx.cfg, site).start(STORY, "In Progress", () -> Pull.NONE).moved() && site.status.get(STORY).equals("In Progress"));
         Site strict = new Site(STORY);
         strict.beforeBody = body -> Json.at(body, "historyMetadata") != null ? new Http.ApiException(400, "400: historyMetadata") : null;
-        check("jira: a Jira that takes no mark still gets the move", new Jira(Ctx.cfg, strict).forward(STORY, "In Progress", Cause.START).moved() && strict.status.get(STORY).equals("In Progress"));
+        check("jira: a Jira that takes no mark still gets the move", new Jira(Ctx.cfg, strict).start(STORY, "In Progress", () -> Pull.NONE).moved() && strict.status.get(STORY).equals("In Progress"));
     }
 
     // In Review -> To Do -> In Progress: each change alone looks like a step forward.
@@ -345,15 +347,15 @@ final class JiraFlowTests {
                 Site site = new Site(STORY);
                 site.marks = marks;
                 Jira jira = new Jira(Ctx.cfg, site);
-                jira.forward(STORY, "In Progress", Cause.START);
-                jira.forward(STORY, "In Review", Cause.SYNC);
+                jira.start(STORY, "In Progress", () -> Pull.NONE);
+                jira.forward(STORY, "In Review");
                 site.set(STORY, between, "Ann Lee");
                 site.set(STORY, "In Progress", "Ann Lee");
-                String note = jira.forward(STORY, "In Review", Cause.SYNC).note();
+                String note = jira.forward(STORY, "In Review").note();
                 check("jira: a move back by " + between + " to In Progress stays, " + (marks ? "with" : "without") + " the mark in the history: " + note, site.status.get(STORY).equals("In Progress")
                         && note.contains("moved back from 'In Review' to 'In Progress' in Jira by Ann Lee.") && note.contains("move " + STORY + " to In Review in Jira"));
                 site.set(STORY, "In Review", "Ann Lee");
-                check("jira: put to In Review by the person, it is in step again (" + between + ")", jira.forward(STORY, "In Review", Cause.SYNC).equals(IssueTracker.Move.NOTHING));
+                check("jira: put to In Review by the person, it is in step again (" + between + ")", jira.forward(STORY, "In Review").equals(IssueTracker.Move.NOTHING));
             }
         }
     }
@@ -361,30 +363,30 @@ final class JiraFlowTests {
     // What a person did before the task start is where the work begins, not a move back.
     private static void startingPoint() {
         for (List<String> before : List.of(List.of("In Progress", "In Review", "Done", "To Do", "In Progress"), List.of("In Progress", "In Review", "In Progress"))) {
-            for (Cause start : List.of(Cause.START, Cause.REWORK)) {
+            for (Pull start : List.of(Pull.NONE, Pull.OPEN)) {
                 forget();
                 Site site = new Site(STORY);
                 Jira jira = new Jira(Ctx.cfg, site);
                 for (String s : before) site.set(STORY, s, "Ann Lee");
-                check("jira: before the task start, " + before + " by a person is left by a sync", !jira.forward(STORY, "In Review", Cause.SYNC).moved());
-                jira.forward(STORY, "In Progress", start);
-                check("jira: after the task start (" + start + ") it is where the work begins", jira.forward(STORY, "In Review", Cause.SYNC).moved() && site.status.get(STORY).equals("In Review"));
+                check("jira: before the task start, " + before + " by a person is left by a sync", !jira.forward(STORY, "In Review").moved());
+                jira.start(STORY, "In Progress", () -> start);
+                check("jira: after the task start (" + start + ") it is where the work begins", jira.forward(STORY, "In Review").moved() && site.status.get(STORY).equals("In Review"));
                 site.set(STORY, "In Progress", "Ann Lee");
-                check("jira: and a move back after that stays (" + start + ")", !jira.forward(STORY, "In Review", Cause.SYNC).moved());
+                check("jira: and a move back after that stays (" + start + ")", !jira.forward(STORY, "In Review").moved());
             }
         }
         for (boolean closed : new boolean[] {true, false}) {
-            for (Cause start : List.of(Cause.START, Cause.REWORK)) {
+            for (Pull start : List.of(Pull.NONE, Pull.OPEN)) {
                 forget();
                 Site site = new Site(STORY);
                 Jira jira = new Jira(Ctx.cfg, site);
-                jira.forward(STORY, "In Progress", Cause.START);
-                jira.forward(STORY, "In Review", Cause.SYNC);
+                jira.start(STORY, "In Progress", () -> Pull.NONE);
+                jira.forward(STORY, "In Review");
                 for (String s : closed ? List.of("Done", "To Do", "In Progress") : List.of("In Progress")) site.set(STORY, s, "Ann Lee");
-                jira.forward(STORY, "In Progress", start);
-                boolean goesOn = closed || start == Cause.START;
+                jira.start(STORY, "In Progress", () -> start);
+                boolean goesOn = closed || start == Pull.NONE;
                 check("jira: work that the kit had in review, " + (closed ? "closed and opened again" : "sent back") + " by a person, " + (goesOn ? "goes on" : "stays") + " after a task start (" + start + ")",
-                        jira.forward(STORY, "In Review", Cause.SYNC).moved() == goesOn);
+                        jira.forward(STORY, "In Review").moved() == goesOn);
             }
         }
     }
@@ -400,30 +402,86 @@ final class JiraFlowTests {
                 site.marks = marks;
                 Jira jira = new Jira(cfg, site);
                 for (String s : List.of("In Progress", "In Review", "To Do")) site.set(STORY, s, "bot");
-                jira.forward(STORY, "In Progress", Cause.START);
-                check("jira: what the account did before the kit's own move does not hold the work" + how, jira.forward(STORY, "In Review", Cause.SYNC).moved());
+                jira.start(STORY, "In Progress", () -> Pull.NONE);
+                check("jira: what the account did before the kit's own move does not hold the work" + how, jira.forward(STORY, "In Review").moved());
                 for (String s : List.of("To Do", "In Progress")) site.set(STORY, s, "bot");
-                check("jira: a person's move back in two steps with the kit's account stays" + how, !jira.forward(STORY, "In Review", Cause.SYNC).moved() && site.status.get(STORY).equals("In Progress"));
+                check("jira: a person's move back in two steps with the kit's account stays" + how, !jira.forward(STORY, "In Review").moved() && site.status.get(STORY).equals("In Progress"));
                 if (!marks) continue;
                 forget();
-                check("jira: also in a copy that only has the marks" + how, !new Jira(cfg, site).forward(STORY, "In Review", Cause.SYNC).moved() && site.status.get(STORY).equals("In Progress"));
+                check("jira: also in a copy that only has the marks" + how, !new Jira(cfg, site).forward(STORY, "In Review").moved() && site.status.get(STORY).equals("In Progress"));
             }
         }
         forget();
         Site site = new Site(STORY);
         site.marks = false;
         for (String s : List.of("In Progress", "In Review", "To Do", "In Progress")) site.set(STORY, s, "bot");
-        check("jira: a copy without memory and marks takes a move forward by the bot for the kit's", new Jira(bot, site).forward(STORY, "In Review", Cause.SYNC).moved());
+        check("jira: a copy without memory and marks takes a move forward by the bot for the kit's", new Jira(bot, site).forward(STORY, "In Review").moved());
     }
 
     private static void readyNames() {
-        for (String name : List.of("Ready", "Ready for Dev", "READY_FOR_DEV", "Refined", "Sprint Backlog", "Approved", "Selected for Development", "Planned", "Groomed", "Open", "New", "Reopened", "Up next", "To-Do")) {
-            check("jira: work starts from " + name, starts(name, "indeterminate"));
+        for (String name : List.of("Ready", "Ready for Dev", "READY_FOR_DEV", "Ready to start", "Refined", "Sprint Backlog", "Approved", "Selected for Development", "Planned", "Groomed", "Open", "New", "Reopened", "Next up",
+                "To-Do", "Zu erledigen")) {
+            check("jira: work starts from " + name, starts(name, "new"));
         }
-        for (String name : List.of("Triage", "In Analysis", "Parked", "Waiting for customer", "Not ready", "Ready, on hold", "Open - Blocked", "Waiting for new info", "Ready for QA", "Unplanned", "Renewal")) {
-            check("jira: work does not start from " + name, !starts(name, "new"));
+        for (String name : List.of("Triage", "In Analysis", "Parked", "Waiting for customer", "Not ready", "Open - Blocked", "Ready for QA", "Ready for UAT", "Ready for Deployment", "Ready to Deploy", "Ready for Production",
+                "Acceptance", "Sign-off", "Validation", "PR Approved", "Ready for development review")) {
+            check("jira: work does not start from " + name + ", though Jira counts it as to do", !starts(name, "new"));
         }
-        check("jira: nor from Approved where Jira counts it as done", !starts("Approved", "done"));
+        for (String category : List.of("indeterminate", "done")) {
+            check("jira: nor from Approved or Ready for Dev where Jira counts them as " + category, !starts("Approved", category) && !starts("Ready for Dev", category));
+        }
+        check("jira: without a category only the exact names count", starts("Refined", "") && !starts("Ready for Dev", ""));
+    }
+
+    // The reviewer sends the story back while the pull request is open, and the task is started again in a copy that has only Jira's history.
+    private static void secondCopy() {
+        for (String to : List.of("In Progress", "To Do")) {
+            for (Pull pull : Pull.values()) {
+                String how = " (back to " + to + ", pull request " + pull + ")";
+                forget();
+                Site site = new Site(STORY);
+                Jira jira = new Jira(Ctx.cfg, site);
+                jira.start(STORY, "In Progress", () -> Pull.NONE);
+                jira.forward(STORY, "In Review");
+                site.set(STORY, to, "Ann Lee");
+                forget();
+                IssueTracker.Move m = jira.start(STORY, "In Progress", () -> pull);
+                check("jira: a task start in a second copy leaves or puts the story in In Progress" + how, site.status.get(STORY).equals("In Progress"));
+                check("jira: it says so when the pull request cannot be read" + how + ": " + m.note(), (pull == Pull.UNKNOWN) == m.note().contains("gh gives no answer whether its pull request is still open"));
+                IssueTracker.Move next = jira.forward(STORY, "In Review");
+                check("jira: the next sync returns it to the review only without an open pull request" + how, next.moved() == (pull == Pull.NONE));
+                if (pull == Pull.NONE) continue;
+                check("jira: and names the person's move" + how + ": " + next.note(), next.note().contains("was moved back from 'In Review' to '" + to + "' in Jira by Ann Lee."));
+                forget();
+                check("jira: nor does a third copy return it" + how, !new Jira(Ctx.cfg, site).forward(STORY, "In Review").moved());
+                site.set(STORY, "In Review", "Ann Lee");
+                site.set(STORY, "In Progress", "Bob");
+                check("jira: after a person's own In Review a later move back stays as well" + how, !new Jira(Ctx.cfg, site).forward(STORY, "In Review").moved());
+            }
+        }
+        int[] asked = {0};
+        forget();
+        Site site = new Site(STORY);
+        new Jira(Ctx.cfg, site).start(STORY, "In Progress", () -> {
+            asked[0]++;
+            return Pull.OPEN;
+        });
+        check("jira: an ordinary task start does not ask the host", asked[0] == 0 && site.status.get(STORY).equals("In Progress"));
+    }
+
+    private static void openPull() {
+        started();
+        Map<String, Object> state = Work.state(STORY);
+        Map<String, Pull> answers = new LinkedHashMap<>();
+        answers.put("[]", Pull.NONE);
+        answers.put("[{\"headRefName\":\"feature/PROJ-10-x\",\"title\":\"feat(PROJ-10): x\"}]", Pull.NONE);
+        answers.put("[{\"headRefName\":\"feature/PROJ-1-other\",\"title\":\"x\"}]", Pull.OPEN);
+        answers.put("[{\"headRefName\":\"dev/refunds\",\"title\":\"feat(PROJ-1): x\"}]", Pull.OPEN);
+        answers.put("[{\"headRefName\":\"dev/refunds\",\"title\":\"feat(" + TASK + "): x\"}]", Pull.OPEN);
+        answers.put("not json", Pull.UNKNOWN);
+        answers.put("", Pull.UNKNOWN);
+        answers.forEach((out, expected) -> check("merge: the host's open pull requests " + out + " mean " + expected,
+                new Sync(new Jira(Ctx.cfg, new Site(STORY)), new Fakes.Recorder(), java.time.Clock.systemUTC(), args -> new Proc(out.isEmpty() ? 1 : 0, out, "")).pull(STORY, state) == expected));
     }
 
     private static boolean starts(String name, String category) {
@@ -431,7 +489,7 @@ final class JiraFlowTests {
         Site site = new Site(STORY);
         site.categories.put(name, category);
         site.set(STORY, name, "Ann Lee");
-        return new Jira(Ctx.cfg, site).forward(STORY, "In Progress", Cause.START).moved();
+        return new Jira(Ctx.cfg, site).start(STORY, "In Progress", () -> Pull.NONE).moved();
     }
 
     // At the end of a turn nothing is asked twice: neither the history of an issue that is in step nor the names of the statuses.
@@ -439,18 +497,18 @@ final class JiraFlowTests {
         forget();
         Site site = new Site(STORY, TASK);
         Jira jira = new Jira(Ctx.cfg, site);
-        for (String key : List.of(STORY, TASK)) jira.forward(key, "In Progress", Cause.START);
+        for (String key : List.of(STORY, TASK)) jira.start(key, "In Progress", () -> Pull.NONE);
         site.set(TASK, "Blocked", "Ann Lee");
-        jira.forward(TASK, "In Progress", Cause.SYNC);
+        jira.forward(TASK, "In Progress");
         site.calls.clear();
-        new Jira(Ctx.cfg, site).forward(STORY, "In Progress", Cause.SYNC);
+        new Jira(Ctx.cfg, site).forward(STORY, "In Progress");
         check("jira: an issue in step costs one call: " + site.calls, site.calls.size() == 1);
         site.calls.clear();
-        boolean left = !new Jira(Ctx.cfg, site).inHook().forward(TASK, "In Progress", Cause.SYNC).moved();
+        boolean left = !new Jira(Ctx.cfg, site).inHook().forward(TASK, "In Progress").moved();
         check("jira: an issue that a person stopped costs one call in a hook: " + site.calls, left && site.calls.size() == 1);
         site.set(TASK, "Parked", "Ann Lee");
         site.calls.clear();
-        new Jira(Ctx.cfg, site).inHook().forward(TASK, "In Progress", Cause.SYNC);
+        new Jira(Ctx.cfg, site).inHook().forward(TASK, "In Progress");
         check("jira: a status that the last look did not know is looked up: " + site.calls, site.calls.stream().anyMatch(c -> c.endsWith("/project/PROJ/statuses")));
     }
 
@@ -463,15 +521,15 @@ final class JiraFlowTests {
             site.marks = marks;
             site.shownAs.putAll(Map.of("To Do", "Zu erledigen", "In Progress", "In Arbeit", "In Review", "In Pr\u00fcfung", "Done", "Fertig"));
             Jira jira = new Jira(german, site);
-            check("jira: the ordinary way with translated names", jira.forward(STORY, "In Arbeit", Cause.START).moved() && jira.forward(STORY, "In Pr\u00fcfung", Cause.SYNC).moved());
+            check("jira: the ordinary way with translated names", jira.start(STORY, "In Arbeit", () -> Pull.NONE).moved() && jira.forward(STORY, "In Pr\u00fcfung").moved());
             site.set(STORY, "In Progress", "Ann Lee");
             forget();
-            check("jira: a move back is seen by the ids of a history in another language", !new Jira(german, site).forward(STORY, "In Pr\u00fcfung", Cause.SYNC).moved() && site.status.get(STORY).equals("In Progress"));
+            check("jira: a move back is seen by the ids of a history in another language", !new Jira(german, site).forward(STORY, "In Pr\u00fcfung").moved() && site.status.get(STORY).equals("In Progress"));
         }
         Site renamed = new Site(STORY);
         renamed.set(STORY, "In Progress", "Ann Lee");
         renamed.shownAs.put("In Progress", "Doing");
-        check("jira: a status that has another name since then is still known by its id", new Jira(Ctx.cfg, renamed).forward(STORY, "In Review", Cause.SYNC).moved());
+        check("jira: a status that has another name since then is still known by its id", new Jira(Ctx.cfg, renamed).forward(STORY, "In Review").moved());
     }
 
     private static void noWay() {
@@ -682,7 +740,7 @@ final class JiraFlowTests {
         for (int status : new int[] {429, 503}) {
             Site site = new Site(STORY);
             site.before = first(2, "GET", new Http.ApiException(status, "busy", 7));
-            TestOutput t = TestOutput.both(() -> new Jira(Ctx.cfg, site).forward(STORY, "In Progress", Cause.SYNC).moved() ? 0 : 1);
+            TestOutput t = TestOutput.both(() -> new Jira(Ctx.cfg, site).forward(STORY, "In Progress").moved() ? 0 : 1);
             check("jira: a " + status + " with Retry-After is waited for, with a message: " + t.err(), t.code() == 0 && site.pauses.equals(List.of(7L, 7L))
                     && t.err().startsWith("[sdlc] Jira is busy (" + status + "). Waiting 7 s, then trying again.") && site.status.get(STORY).equals("In Progress"));
         }
@@ -731,7 +789,7 @@ final class JiraFlowTests {
         check("jira: the same words of long ago are not taken for the comment", old.said(STORY).size() == 2);
         Site site = new Site(STORY);
         site.after = first(1, "POST", new Http.ApiException(504, "no answer"));
-        TestOutput.both(() -> new Jira(Ctx.cfg, site).forward(STORY, "In Progress", Cause.SYNC).moved() ? 0 : 1);
+        TestOutput.both(() -> new Jira(Ctx.cfg, site).forward(STORY, "In Progress").moved() ? 0 : 1);
         check("jira: a move whose answer was lost is not made twice", site.count("POST") == 1 && site.status.get(STORY).equals("In Progress"));
         Site down = new Site(STORY);
         down.before = (method, path) -> new Http.ApiException(0, "cannot reach jira.test");
@@ -805,6 +863,7 @@ final class JiraFlowTests {
         nextBranch(repo);
         renamedBranch(repo);
         otherNameOnHost(repo);
+        openPull();
     }
 
     private static Map<String, Object> pr(int number, String state, String head) {

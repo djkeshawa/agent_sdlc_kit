@@ -263,4 +263,5 @@
 # Where the work begins in Jira, a shared account, the names of a ready status, fewer calls in a hook, and a branch that the host names otherwise
 # (JiraFlowTests): 58 checks, 8836 here.
 # Both joined: 9164 and 212.
-9376
+# Ready names by Jira's category and an exact list, and a review's move back seen from a second copy (JiraFlowTests): 47 checks, 9423 here.
+9423

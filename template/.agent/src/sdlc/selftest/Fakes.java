@@ -107,8 +107,9 @@ final class Fakes {
         }
         public void comment(String key, String body, boolean fromAgent) { say(key, body, "bot", false); }
         public List<Transition> transitions(String key) { return List.of(); }
-        public void transition(String key, String to, boolean fromAgent) { forward(key, to, Cause.SYNC); }
-        public Move forward(String key, String target, Cause cause) { return new Move(!target.equals(status.put(key, target)), "", ""); }
+        public void transition(String key, String to, boolean fromAgent) { forward(key, to); }
+        public Move forward(String key, String target) { return new Move(!target.equals(status.put(key, target)), "", ""); }
+        public Move start(String key, String target, java.util.function.Supplier<Pull> pull) { return forward(key, target); }
         // What a read of the children gives: all of them, unless a test changes it on the way (a search behind, a page that failed).
         java.util.function.UnaryOperator<List<Issue>> childrenRead = l -> l;
         int posts;

@@ -230,3 +230,17 @@ admin("/__admin/status", {"key": OTHER, "status": "In Progress"})
 lead_sdlc("task", "start", OTHER_PART)
 code, out = lead_sdlc("sync", OTHER)
 check("jira: a reviewer's move back stays when the task is started again for the rework", lead_status(OTHER) == "In Progress", out)
+
+# The same in a second copy, which knows of the review only from Jira and of the pull request only from the host.
+for back in ("In Progress", "To Do"):
+    admin("/__admin/status", {"key": OTHER, "status": "In Review"})
+    admin("/__admin/status", {"key": OTHER, "status": back})
+    shutil.rmtree(second, ignore_errors=True)
+    shutil.copytree(LEAD, second, symlinks=True)
+    (second / ".sdlc/jira-moves.json").unlink(missing_ok=True)
+    SAVED = json.loads(OTHER_STATE.read_text())
+    SAVED.pop("pr", None)
+    (second / ".sdlc" / OTHER / "state.json").write_text(json.dumps(SAVED))
+    run("sh", ".agent/bin/sdlc", "task", "start", OTHER_PART, cwd=second)
+    code, out = run("sh", ".agent/bin/sdlc", "sync", OTHER, cwd=second)
+    check("jira: a task start in a second copy keeps a reviewer's move back to %s" % back, lead_status(OTHER) == "In Progress", out)

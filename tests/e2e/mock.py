@@ -213,6 +213,8 @@ class H(BaseHTTPRequestHandler):
         if path == "/__gh/views":
             S["gh_views"] = S.get("gh_views", 0) + 1
             return self.send({"n": S["gh_views"]})
+        if path == "/__gh/prs":
+            return self.send(list(S["prs"].values()))
         if path == "/__gh/pr" and "number" in q:
             return self.send(next((p for p in S["prs"].values() if str(p["number"]) == q["number"]), {}))
         if path == "/__gh/pr":

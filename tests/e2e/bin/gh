@@ -138,6 +138,9 @@ if args[:2] == ["pr", "create"]:
     pr = call("POST", "/__gh/pr", {"branch": branch, "title": title, "head": git("rev-parse", "HEAD")})
     print(pr["url"])
     sys.exit(0)
+if args[:2] == ["pr", "list"]:
+    print(json.dumps([p for p in call("GET", "/__gh/prs") if p["state"] == "OPEN"]))
+    sys.exit(0)
 if args[:2] == ["pr", "view"]:
     which = args[2] if len(args) > 2 and not args[2].startswith("-") else ""
     number = which if which.isdigit() else ""

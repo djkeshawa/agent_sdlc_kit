@@ -261,33 +261,48 @@ public final class Jira implements IssueTracker {
         int now = p.step(), want = step(status);
         if (now == want) return;
         if (now > want) throw new UsageException(key + " is '" + p.status() + "' in Jira, and the kit moves an issue only forward. A person moves it back to " + status + " in Jira.");
-        String left = left(key, p, status, Cause.SYNC);
+        String left = left(key, p, status, false);
         if (!left.isEmpty()) throw new UsageException(left);
-        String none = move(key, p, status, transitions(key));
+        String none = move(key, p, status, transitions(key), false);
         if (!none.isEmpty()) throw new UsageException(none);
     }
 
     @Override
-    public Move forward(String key, String target, Cause cause) {
+    public Move forward(String key, String target) {
         Map<String, Object> row = issue(key);
         // The usual sync of an issue that is where the work is: nobody needs its history.
         int now = step(Json.str(row, "fields.status.id"), Json.str(row, "fields.status.name"));
-        if (cause == Cause.SYNC && now >= 0 && (now == 2 || now >= step(target))) return Move.NOTHING;
+        if (now >= 0 && (now == 2 || now >= step(target))) return Move.NOTHING;
         Place p = place(key, row);
+        return p.step() == 2 || p.step() >= step(target) ? Move.NOTHING : on(key, p, target, false, false);
+    }
+
+    @Override
+    public Move start(String key, String target, java.util.function.Supplier<Pull> pull) {
+        Place p = place(key, issue(key));
         if (p.step() == 2) return Move.NOTHING;
-        if (p.step() >= step(target)) {
-            if (cause == Cause.START || cause == Cause.REWORK && (since(p) < 0 || furthest(p) == 2)) remember("moved", key, p.changes().size());
-            return Move.NOTHING;
-        }
-        String left = left(key, p, target, cause);
+        boolean there = p.step() >= step(target);
+        // Sent back from the review after the kit's own last move. Every copy of the repository sees that in Jira's history.
+        boolean back = since(p) >= 0 && furthest(p) == 1 && p.step() < 1 && (there || ready(p));
+        Pull open = back ? pull.get() : Pull.NONE;
+        boolean rework = open != Pull.NONE;
+        Move m = there ? Move.NOTHING : on(key, p, target, true, rework);
+        if (there && !rework) remember("moved", key, p.changes().size());
+        if (open != Pull.UNKNOWN || !m.note().isEmpty()) return m;
+        return new Move(m.moved(), key + " was moved back from '" + name(1) + "' in Jira, and gh gives no answer whether its pull request is still open. So the kit takes it that the review waits for changes: "
+                + key + " stays in " + name(0) + ". When it is ready again, move it to " + name(1) + " in Jira.", name(0) + ", its pull request not known");
+    }
+
+    private Move on(String key, Place p, String target, boolean start, boolean rework) {
+        String left = left(key, p, target, start);
         if (!left.isEmpty()) return new Move(false, left, p.status());
         List<Transition> offered = transitions(key);
-        String none = move(key, p, target, offered);
+        String none = move(key, p, target, offered, rework);
         return none.isEmpty() ? Move.DONE : new Move(false, none, p.status() + ", wanted: " + target + ", possible: " + possible(offered));
     }
 
-    // Empty when the issue moved; else that Jira offers no such move, with those it does offer.
-    private String move(String key, Place p, String target, List<Transition> offered) {
+    // Empty when the issue moved; else that Jira offers no such move, with those it does offer. rework: the review's move back holds on after it.
+    private String move(String key, Place p, String target, List<Transition> offered, boolean rework) {
         int step = step(target);
         // The status counts before the name of the button: a button "In Progress" may lead to a status "Doing".
         Transition t = offered.stream().filter(o -> target.equalsIgnoreCase(o.to())).findFirst()
@@ -301,7 +316,7 @@ public final class Jira implements IssueTracker {
         Map<String, Object> body = Store.map("transition", Store.map("id", t.id()));
         // The mark stays in the issue's history, so that another copy of the repository knows the kit's own move, and the step it was.
         Map<String, Object> marked = new LinkedHashMap<>(body);
-        if (step >= 0) marked.put("historyMetadata", Store.map("type", MARK + STEPS.get(step)));
+        if (step >= 0) marked.put("historyMetadata", Store.map("type", MARK + (rework ? REWORK : STEPS.get(step))));
         String path = "/rest/api/2/issue/" + Http.enc(key) + "/transitions", what = "the move of " + key + " to " + t.to();
         java.util.function.BooleanSupplier there = () -> Json.str(issue(key), "fields.status.name").equalsIgnoreCase(t.to());
         try {
@@ -311,7 +326,7 @@ public final class Jira implements IssueTracker {
             write(path, body, what, there); // refused, so nothing moved: once more without the mark, in case that was the reason
         }
         if (step >= 0) {
-            remember("moved", key, p.changes().size());
+            if (!rework) remember("moved", key, p.changes().size());
             List<String> to = new ArrayList<>(reached(step));
             String status = t.toId().isEmpty() ? t.to() : t.toId();
             if (step(t.to()) < 0 && !to.contains(status)) {
@@ -328,11 +343,12 @@ public final class Jira implements IssueTracker {
     }
 
     private static final List<String> STEPS = List.of("inProgress", "inReview", "done");
-    private static final String MARK = "sdlc-kit.";
-    // Words in the name of a status from which work may start, and those that make it another one. Beside them count the status that an issue was
+    private static final String MARK = "sdlc-kit.", REWORK = "rework";
+    // Names of a status from which work may start, where Jira counts it as "to do" or does not say. Beside them count the status that an issue was
     // created with and jira.statuses.ready.
-    private static final java.util.regex.Pattern READY = java.util.regex.Pattern.compile(" (ready|refined|backlog|selected|approved|planned|groomed|open|reopened|new|to do|todo|next) "),
-            NOT_READY = java.util.regex.Pattern.compile(" (not|waiting|awaiting|blocked|hold|paused|parked|needs|needed|qa|test|testing|review|release|merge) ");
+    private static final List<String> READY = List.of("to do", "todo", "open", "reopened", "new", "backlog", "sprint backlog", "product backlog", "selected for development", "ready", "refined", "groomed",
+            "planned", "approved", "next", "next up", "zu erledigen");
+    private static final java.util.regex.Pattern READY_FOR = java.util.regex.Pattern.compile("ready (for|to) (dev|development|work|implementation|coding|sprint|build|start)");
 
     private String name(int step) {
         return cfg.str("jira.statuses." + STEPS.get(step));
@@ -380,7 +396,7 @@ public final class Jira implements IssueTracker {
         }
     }
 
-    // from and to: ids. account and who: whose change it was. mark: the step that the kit wrote with it, or empty.
+    // from and to: ids. account and who: whose change it was. mark: the step that the kit wrote with it (REWORK: In Progress, to answer a review), or empty.
     private record Change(String from, String fromName, String to, String toName, String account, String who, String mark) {}
 
     private Map<String, Object> issue(String key) {
@@ -428,7 +444,7 @@ public final class Jira implements IssueTracker {
             // An old name counts only when no status has it today.
             if (out.getOrDefault(s, -1) < 0) out.put(s, step >= 0 && now.containsKey(s) && now.values().stream().anyMatch(name::equalsIgnoreCase) ? -1 : step);
         });
-        for (Change c : changes) if (STEPS.contains(c.mark()) && out.getOrDefault(c.to(), -1) < 0) out.put(c.to(), STEPS.indexOf(c.mark()));
+        for (Change c : changes) if (!c.mark().isEmpty() && out.getOrDefault(c.to(), -1) < 0) out.put(c.to(), Math.max(0, STEPS.indexOf(c.mark())));
         return out;
     }
 
@@ -479,15 +495,20 @@ public final class Jira implements IssueTracker {
 
     // Why an issue stays where it is; empty when the kit may move it to target. What a person did since the kit's own last move counts, not only
     // the last change. A task start takes an issue from any ready status, also after somebody opened it again or planned it anew.
-    private String left(String key, Place p, String target, Cause cause) {
-        boolean start = cause != Cause.SYNC;
+    private String left(String key, Place p, String target, boolean start) {
         int now = p.step(), furthest = furthest(p);
         boolean ready = now < 0 && ready(p);
         if (ready && (start || furthest < 0) || now >= 0 && furthest <= now) return "";
-        Change last = p.changes().isEmpty() ? null : p.changes().get(p.changes().size() - 1);
-        String who = last == null || !last.to().equals(p.id()) ? "" : last.who();
+        int size = p.changes().size();
+        Change last = size == 0 ? null : p.changes().get(size - 1);
+        String who = last == null || !last.to().equals(p.id()) ? "" : last.who(), to = p.status();
+        if (last != null && last.mark().equals(REWORK) && size > 1) {
+            // The person's own move is the one before.
+            who = p.changes().get(size - 2).who();
+            to = last.fromName();
+        }
         boolean back = now >= 0 || ready;
-        String why = back ? key + " was moved back from '" + name(furthest) + "' to '" + p.status() + "' in Jira" + (who.isBlank() ? "" : " by " + who) + "."
+        String why = back ? key + " was moved back from '" + name(furthest) + "' to '" + to + "' in Jira" + (who.isBlank() ? "" : " by " + who) + "."
                 : key + " is '" + p.status() + "' in Jira" + (who.isBlank() ? "" : ", set by " + who) + ".";
         String next = name(Math.max(0, Math.min(furthest, step(target))));
         return why + " The kit did not set that and leaves it: it did not move " + key + " to " + target + ". To let the work go on, move " + key + " to " + next + " in Jira"
@@ -497,8 +518,8 @@ public final class Jira implements IssueTracker {
 
     private boolean ready(Place p) {
         if (p.id().equals(p.created()) || cfg.list("jira.statuses.ready").stream().anyMatch(p.status()::equalsIgnoreCase)) return true;
-        String name = " " + p.status().toLowerCase(java.util.Locale.ROOT).replaceAll("[^\\p{L}]+", " ").strip() + " ";
-        return !p.category().equals("done") && READY.matcher(name).find() && !NOT_READY.matcher(name).find();
+        String name = p.status().toLowerCase(java.util.Locale.ROOT).replaceAll("[^\\p{L}]+", " ").strip();
+        return p.category().equals("new") && READY_FOR.matcher(name).matches() || List.of("new", "").contains(p.category()) && READY.contains(name);
     }
 
     // The furthest step the issue had since then, with the one it had at that time; -1 for none.
@@ -514,7 +535,7 @@ public final class Jira implements IssueTracker {
     private int since(Place p) {
         List<Change> all = p.changes();
         int own = Json.map(Store.read(memory()).get("moved")).get(p.key()) instanceof Number n && n.intValue() <= all.size() ? n.intValue() : -1;
-        for (int i = 0; i < all.size(); i++) if (!all.get(i).mark().isEmpty()) own = Math.max(own, i);
+        for (int i = 0; i < all.size(); i++) if (!all.get(i).mark().isEmpty() && !all.get(i).mark().equals(REWORK)) own = Math.max(own, i);
         List<String> bots = cfg.list("gates.botAccounts");
         for (int i = all.size() - 1; own < 0 && i >= 0; i--) {
             Change c = all.get(i);

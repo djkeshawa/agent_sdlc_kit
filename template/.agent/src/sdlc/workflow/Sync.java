@@ -118,12 +118,27 @@ public final class Sync {
         return r.refused().isEmpty() ? 0 : 4;
     }
 
+    // Asked on the host, as another copy of the repository may have opened it: any open pull request that names the story, or a task of it, in its branch or title.
+    public IssueTracker.Pull pull(String story, Map<String, Object> state) {
+        Proc p = gh.run("pr", "list", "--state", "open", "--limit", "200", "--json", "title,headRefName");
+        List<String> keys = new ArrayList<>(Work.tasks(state).keySet());
+        keys.add(story);
+        try {
+            if (!p.ok()) return IssueTracker.Pull.UNKNOWN;
+            return Json.list(Json.parse(p.out())).stream().map(o -> Json.str(o, "headRefName") + " " + Json.str(o, "title")).anyMatch(text -> keys.stream().anyMatch(k -> Tasks.names(text, k)))
+                    ? IssueTracker.Pull.OPEN : IssueTracker.Pull.NONE;
+        } catch (RuntimeException e) {
+            return IssueTracker.Pull.UNKNOWN;
+        }
+    }
+
     // Moves one issue on and says what a person must know. state keeps what was said, so that the next command does not say it again.
-    void move(Map<String, Object> state, String key, String target, IssueTracker.Cause cause, Result r) {
+    // start: at a task start, how to learn of the pull request; else null.
+    void move(Map<String, Object> state, String key, String target, java.util.function.Supplier<IssueTracker.Pull> start, Result r) {
         Map<String, Object> said = new LinkedHashMap<>(Json.map(state.get("left")));
         IssueTracker.Move m;
         try {
-            m = issues.forward(key, target, cause);
+            m = start == null ? issues.forward(key, target) : issues.start(key, target, start);
         } catch (Http.ApiException e) {
             // Jira answered for this issue only (a required field, a permission, an issue that is gone): the others still move.
             if (!List.of(400, 403, 404, 409).contains(e.status)) throw e;
@@ -168,7 +183,7 @@ public final class Sync {
         if (key.reset(story).matches() && (!keys.isEmpty() || pr != null)) keys.add(story);
         boolean merged = prState.equals("MERGED"), over = merged && merged(state), close = over && Ctx.cfg.bool("jira.agentMayClose", false);
         String target = close ? done : Ctx.cfg.str(over || prState.equals("OPEN") ? "jira.statuses.inReview" : "jira.statuses.inProgress");
-        for (String k : keys) move(state, k, target, IssueTracker.Cause.SYNC, r);
+        for (String k : keys) move(state, k, target, null, r);
         moved.addAll(Stops.tell(issues, story, state, clock.instant()));
         if (pr != null && prState.equals("OPEN") && !Json.str(state, "pr.linked").equals("true")) {
             issues.link(story, String.valueOf(pr.get("url")), "Pull request #" + Json.str(pr, "number"));

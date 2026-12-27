@@ -366,21 +366,25 @@ story, from whichever branch you run it (it finds the pull request by its number
 **A person's status wins.** The kit moves an issue only forward: to In Progress at `task start`, to In
 Review when the pull request is open, to Done only with `jira.agentMayClose`.
 
-- **Work starts from a ready status.** `task start` moves an issue when its status is the one it was
-  created with, one that you name in `jira.statuses.ready`, or one whose name says so: with the word
-  ready, refined, backlog, selected, approved, planned, groomed, open, reopened, new, to do or next. A
-  name that also says something else does not count: not, waiting, blocked, hold, paused, parked, needs,
-  QA, test, review, release or merge ("Ready for QA"), nor does a status that Jira counts as done. This
-  holds also after you opened the issue again or planned it anew. `sync` moves an issue from there only
-  if it was never further.
+- **Work starts from a ready status.** `task start` moves an issue when its status is
+  - the one it was created with, or one that you name in `jira.statuses.ready`; or
+  - one that Jira counts as "to do", with a usual name: To Do, Todo, Open, Reopened, New, Backlog, Sprint
+    Backlog, Product Backlog, Selected for Development, Ready, Refined, Groomed, Planned, Approved, Next,
+    Next up, Zu erledigen; or "Ready for" (or "Ready to") dev, development, work, implementation, coding,
+    sprint, build or start.
+
+  This holds also after you opened the issue again or planned it anew. `sync` moves an issue from there
+  only if it was never further.
 - **Any other status stays**, for example Blocked, Triage or Waiting for customer, also when Jira counts
   it as "to do". No command and no hook moves the issue until you put it back on the way.
 - **What you did before `task start` is where the work begins.** You may open an issue again and set it
   to In Progress yourself; the kit goes on from there.
 - **A move back stays**, in one step or in several (In Review to To Do to In Progress). What you changed
-  since the kit's own last move or the last `task start` counts. While the pull request is open, a new
-  `task start` does not change that, unless the issue was Done in between. When the issue is ready
-  again, you move it forward yourself.
+  since the kit's own last move or the last `task start` counts. When the issue is ready again, you move
+  it forward yourself.
+- **A new `task start` after your move back from In Review** asks the host for the story's pull request.
+  While one is open, the issue is In Progress and stays there until you move it to In Review. If none is
+  open, the work begins anew. If `gh` gives no answer, the kit takes it as open and says so.
 
 The kit sees this in the issue's history in Jira, so it holds in every copy of the repository. It knows
 its own moves there, also when your workflow calls the status "Doing" and only the button "In
