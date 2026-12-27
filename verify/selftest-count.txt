@@ -295,4 +295,5 @@
 # AloneTextTests 1), and two came for the way that is allowed instead: 10444 less 4.
 # Sources compared by the launcher, refused commits in every state of the jar, the file pre-commit called by a merge, by a hook of
 # the team's own and by hand, and exported functions (HookStartTests): 10440 and 42.
-10482
+# A pass of verify that ends a session (AloneTests): 10482 and 5.
+10487

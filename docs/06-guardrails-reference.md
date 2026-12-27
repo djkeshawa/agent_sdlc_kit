@@ -190,8 +190,9 @@ workflow on, none of this holds. Protected branches, forced pushes, secrets and 
 - **A session may end after the project's own tests** in place of `verify`. The hook sees that a command that runs all
   tests ran to its end on this code (`npm test`, `node --test`, `mvn test`, `gradle check`, ...), not that they passed:
   in `npm test | tail` the failure is hidden from it, and an edit on the same line after the tests counts as tested. A line
-  in the docs or the lessons afterwards asks for nothing. The pre-push hook, `gh pr create` and `status` still ask for
-  `verify`, so nothing leaves the computer without it.
+  in the docs or the lessons afterwards asks for nothing. A pass of `verify` counts the same way, for the code as it was
+  when `verify` started. The pre-push hook, `gh pr create` and `status` still ask for `verify`, so nothing leaves the
+  computer without it.
 - **The hook after a tool starts only where it has work** in Claude Code and Codex: after an edit that names a test file
   or in a repository with `docs/agent/proven-lessons.md`, and after a command with a word of a test run or `gh pr`. After
   the others there is no line in `.sdlc/logs/tool-use.jsonl` and no note. The guard before a tool, which refuses, starts
