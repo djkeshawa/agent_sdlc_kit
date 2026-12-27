@@ -291,4 +291,6 @@
 # copy of a repository (HookStartTests): 10694 less 4.
 # Encodings, another comment sign, what verify leaves behind when it is stopped, and a write that stops (CommitRecordTests):
 # 10743 less 4.
-10739
+# One start for both hooks of a commit, sources compared by the launcher, and refused commits in every state of the jar
+# (HookStartTests): 10739 and 40.
+10779

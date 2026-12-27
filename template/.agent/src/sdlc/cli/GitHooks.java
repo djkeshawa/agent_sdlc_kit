@@ -32,7 +32,7 @@ public final class GitHooks {
     public static int run(String hook, String[] args, String stdin) throws IOException {
         return switch (hook) {
             case "pre-commit" -> preCommit();
-            case "commit-msg" -> commitMsg(Path.of(args[0]));
+            case "commit-msg" -> args.length > 1 && args[1].equals("pre-commit") ? both(Path.of(args[0])) : commitMsg(Path.of(args[0]));
             case "pre-push" -> prePush(stdin);
             default -> 0;
         };
@@ -120,6 +120,12 @@ public final class GitHooks {
             else if (added.contains(e.path())) e.check(hashes.get(e.path()), out);
         }
         return out;
+    }
+
+    // bin/sdlc leaves pre-commit to commit-msg where nothing can come between the two.
+    private static int both(Path file) throws IOException {
+        int code = preCommit();
+        return code != 0 ? code : commitMsg(file);
     }
 
     static int commitMsg(Path file) throws IOException {

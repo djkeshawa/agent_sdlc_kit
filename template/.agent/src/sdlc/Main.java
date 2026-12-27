@@ -411,7 +411,7 @@ public final class Main {
         return Gates.guard(null).files.safeInput(f);
     }
 
-    static String fingerprint(Path src) throws IOException {
+    public static String fingerprint(Path src) throws IOException {
         var md = sdlc.util.Digests.sha256();
         try (Stream<Path> files = Files.walk(src)) {
             for (Path p : files.filter(f -> f.toString().endsWith(".java")).sorted().toList()) {
