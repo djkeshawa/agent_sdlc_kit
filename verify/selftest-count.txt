@@ -283,4 +283,6 @@
 # The hooks start from one jar with an archive of its classes without the workflow (HookStartTests): 10069 and 13.
 # Code typed into a command that only reads and writes files it names runs without the workflow (TypedCodeTests, AloneTextTests): 10082 and 305.
 # The record of an agent's commit (CommitRecordTests): 10387 and 159.
-10546
+# Lower on purpose: JavaScript typed into a command asks again, so the tests of its reader went, and tests of Python file names
+# came (TypedCodeTests: 304 to 300): 10546 less 4.
+10542

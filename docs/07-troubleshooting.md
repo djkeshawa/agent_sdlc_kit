@@ -131,7 +131,7 @@ Refusals are logged in `.sdlc/logs/guard-decisions.jsonl`; Jira/Confluence write
 | CI digest shows the failed Sonar gate but no "Files with uncovered new lines" | Kit versions before November 2026 sorted SonarQube's new-code metrics without `metricPeriodSort` and read only `period.value`; SonarQube Cloud returned nothing. Update `.agent/src`. |
 | Node: CI digest shows no failed test names | The runner writes no JUnit XML. Vitest: `reporters: ["default", "junit"]`; Jest: `jest-junit` (`snippets/node-quality.md`). |
 | `trace`: test 'refuses ...' not found in a `.ts` file | JS test links use the exact string in `it(...)` / `test(...)`, after the `#`. |
-| `node -e` / `python -c` asks for approval | Inline code cannot be checked by the guard. Approve only after reading it, or put the code in a script file. With the workflow off, `python3 -I - <<'EOF'` runs without a question when it only reads and writes files it names ([docs/06](06-guardrails-reference.md#what-is-weaker-with-the-workflow-off)). |
+| `node -e` / `node - <<'EOF'` / `python -c` asks for approval | Inline code cannot be checked by the guard. Approve only after reading it, or put the code in a script file. With the workflow off, `python3 -I - <<'EOF'` runs without a question when it only reads and writes files it names; typed JavaScript asks all the same ([docs/06](06-guardrails-reference.md#what-is-weaker-with-the-workflow-off)). |
 | `check-pr` in Jenkins: `Branch '' matches the naming rule` fails | Old kit version: the tool now reads `CHANGE_BRANCH` (Jenkins) or `GITHUB_HEAD_REF` when HEAD is detached. Update `.agent/src`. |
 | SonarQube Cloud shows two projects for the repo | The GitHub app imported it with automatic analysis. Delete that one or turn automatic analysis off. |
 

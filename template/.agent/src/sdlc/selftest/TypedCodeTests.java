@@ -20,8 +20,8 @@ import sdlc.guard.Decision;
 import sdlc.util.Json;
 import sdlc.workflow.Gates;
 
-// Code typed into a command (python3 - <<'EOF', node - <<'EOF') without the workflow: it runs without a question only when the guard sees that it does
-// nothing but read and write files it names, none of them a guardrail file or one with credentials.
+// Python typed into a command (python3 - <<'EOF') without the workflow: it runs without a question only when the guard sees that it does nothing but
+// read and write files it names, none of them a guardrail file or one with credentials. JavaScript typed the same way (node - <<'EOF') asks.
 final class TypedCodeTests {
     private TypedCodeTests() {}
 
@@ -45,7 +45,10 @@ final class TypedCodeTests {
                 works();
                 modules();
                 names();
-                python();
+                fileNames();
+                keywords();
+                otherText();
+                edits();
                 javascript();
                 lines();
                 folder(repo);
@@ -87,18 +90,15 @@ final class TypedCodeTests {
                 "edits={'src/a.js':[('a','b')]}\nfor f, all in edits.items():\n    s=open(f).read()\n    for a,b in all: s=s.replace(a,b)\n    open(f,'w').write(s)".replace("all", "es"),
                 "with open('src/a.js') as f: lines=f.readlines()\nlines.insert(0,'x')\nlines[1]='y'\nwith open('src/a.js','w',encoding='utf-8') as f: f.writelines(lines)",
                 "open('src/new.js','w').write('process.env.X, e.key, <b> > x, rm -rf /, $(x)')",
+                "from pathlib import Path\np='src/a.js'\np=Path(p)\np.write_text(p.read_text())",
+                "from pathlib import Path\ndef f(p):\n    p=Path(p)\n    p.write_text(p.read_text())\nf('src/a.js')",
+                "from pathlib import Path\nroot=Path('./src/')\nopen(f'{root}/a.js','w').write('x')",
+                "from pathlib import Path\nn=len(Path('src/a.js').read_text())\nprint(n/1024/1024, len('ab')*100/len('abc'))",
                 "import json\nprint(json.load(open('package.json'))['name'], 10/2)")) {
             free("Python", py(code));
         }
-        for (String code : List.of(
-                "const fs=require('fs');\nconst p='src/a.js';\nlet s=fs.readFileSync(p,'utf8');\ns=s.replace(/a+/g,'b').replace('x',(m)=>m+'y');\nfs.writeFileSync(p,s);\nconsole.log(s.length/2);",
-                "const { readFileSync, writeFileSync } = require('node:fs')\nconst sub = (p, a, b) => {\n  const s = readFileSync(p, 'utf8')\n  if (!s.includes(a)) throw new Error(`${p}: ${a}`)\n  writeFileSync(p, s.replace(a, b))\n}\nsub('src/a.js', 'a', 'b')",
-                "import fs from 'node:fs';\nimport path from 'path';\nfor (const [f, a] of [['a.js','x'],['b.js','y']]) {\n  const p = path.join('src', f);\n  fs.writeFileSync(p, fs.readFileSync(p, 'utf8').split(a).join(''));\n}",
-                "const fs=require('fs');\n['a','b'].forEach((n) => fs.writeFileSync(`src/${n}.js`, 'x'));")) {
-            free("JavaScript", js(code));
-        }
         String write = py("open('src/a.js','w').write('x')");
-        for (String line : List.of("cd src && " + py("open('a.js','w').write('x')"), "set -e\n" + write + "\nnpm test 2>&1 | tail -5", write + "\n" + js("console.log(1)"), "cat > src/c.js <<'EOF'\nx\nEOF\n" + write, "git add -A && git commit -qm 'Add x'\n" + write,
+        for (String line : List.of("cd src && " + py("open('a.js','w').write('x')"), "set -e\n" + write + "\nnpm test 2>&1 | tail -5", write + "\n" + py("print(1)"), "cat > src/c.js <<'EOF'\nx\nEOF\n" + write, "git add -A && git commit -qm 'Add x'\n" + write,
                 py("print(1)").replace("'EOF'", "'EOF' 2>&1 | head -3"), write.replace("-I - ", "- "), "git switch -c typed-2\n" + write.replace("-I - ", "- "))) free("in a line", line);
     }
 
@@ -107,25 +107,19 @@ final class TypedCodeTests {
                 "from string import Formatter", "import json.tool", "from io import open", "import shutil\nshutil.copy('a','b')", "import urllib.request", "__import__('os')", "getattr(open,'x')", "vars()", "globals()['x']", "print(__builtins__)", "eval('1')", "exec('1')", "compile('1','','exec')", "breakpoint()",
                 "import sys\nsys.modules['os']", "import sys\nsys.path.insert(0,'x')", "''.__class__.__subclasses__()", "type('')", "(lambda: 0).__globals__", "print.__self__", "'{0.__class__}'.format(1)", "'{0.x}'.format_map({})", "class A: pass", "@print\ndef f(): pass", "e=open\ne('x')", "[open][0]('x')",
                 "\uff4fpen('src/a.js')", "# coding: utf-7\nprint(1)", "f'{open(\"AGENTS.md\")}'", "f'\\{eval(\"1\")}}}'", "rf'\\{eval(\"1\")}}}'", "x='''a''';import os", "print(1)\fimport os", "if 1: import os", "def eval(x): pass\neval('1')")) asks("a module or a way to one, in Python", py(code));
-        for (String code : List.of("require('child_process')", "require('child_'+'process')", "require('http')", "const r=require;r('os')", "import('fs')", "import os from 'os'", "import {writeFileSync as w} from 'fs'\nw('src/a.js','')", "process.exit()", "process.binding('fs')", "globalThis.process", "module.require('os')",
-                "eval('1')", "new Function('1')", "[].constructor.constructor('return 1')()", "''['constructor']", "'if'['constructor']", "true['constructor']", "var let='';let['constructor']", "const k='con'+'structor';[][k]", "const {constructor}=''", "const {constructor:c}=''", "const {'\\x63onstructor':c}=''",
-                "''.\\u0063onstructor", "({}).__proto__", "Reflect.x", "Object.x", "(function(){return this})()", "fetch('http://a')", "setTimeout('1')", "class A{}", "fs.symlinkSync('a','b')", "fs.renameSync('a','b')", "fs.promises", "const {symlinkSync}=require('fs')", "const w=fs.writeFileSync;w('src/a.js','')", "`${process.exit()}`",
-                "console.log`a`", "if(1)/'/.x;process.exit()//'", "x++/'/;process.exit()//'", "<!-- '\nprocess.exit()", "/*\n*/process.exit()", "crypto.x")) asks("a module or a way to one, in JavaScript", js(code));
     }
 
     private static void names() {
         for (String file : List.of("AGENTS.md", "CLAUDE.md", "./AGENTS.md", "docs/../AGENTS.md", ".agent/sdlc.yml", ".agent/local.env", ".git/hooks/pre-commit", ".git/config", ".githooks/pre-commit", ".claude/settings.json", ".github/hooks/x.json", ".github/workflows/ci.yml", ".codex/config.toml", ".mcp.json", ".env", "src/a.key", ".sdlc/x",
                 "x/.claude/settings.json", "~/x", "/etc/x", "/proc/self/environ", "package.json", "a\\\\b")) {
             asks("writes " + file, py("open('" + file + "','w').write('x')"));
-            asks("writes " + file, js("fs.writeFileSync('" + file + "','x')"));
         }
         for (String code : List.of("open('\\x41GENTS.md','w')", "open('\\101GENTS.md','w')", "open('\\u0041GENTS.md','w')", "open('\\N{LATIN CAPITAL LETTER A}GENTS.md','w')", "open(b'AGENTS.md','w')", "open('AGENTS' '.md','w')", "open('AGENTS'+'.md','w')", "open(f'AGENTS.{\"md\"}','w')", "x='AGENTS.md'",
                 "a='AGENTS'\nb='.md'\nopen(a+b,'w')", "from pathlib import Path\n(Path('.')/'AGENTS'/'..').read_text()", "from pathlib import Path\nPath('.agent').joinpath('x')", "from pathlib import Path\np=Path('.')\nq='.agent'\n(p/q/'sdlc.yml').write_text('')")) asks("names a guardrail file in pieces", py(code));
-        for (String code : List.of("fs.writeFileSync('\\x41GENTS.md','')", "fs.writeFileSync('\\AGENTS.md','')", "fs.writeFileSync('AG'+'ENTS.md','')", "fs.writeFileSync(`${'AG'}ENTS.md`,'')", "fs.writeFileSync(path.join('.agent','x'),'')", "fs.writeFileSync(path.join('src','..','AGENTS.md'),'')")) asks("names a guardrail file in pieces", js(code));
     }
 
     // A file name the guard does not see
-    private static void python() {
+    private static void fileNames() {
         String some = "open('src/a.js').read()";
         for (String code : List.of("open(X)", "open(chr(65)+'x','w')", "open('dm.STNEGA'[::-1],'w')", "open('AGENTS_md'.replace('_','.'),'w')", "open('agents.md'.upper(),'w')", "open('%s.md'%'AGENTS','w')", "open('.'.join(['AGENTS','md']),'w')", "import sys\nopen(sys.argv[1])", "open(input(),'w')", "for l in open('src/a.js'): open(l,'w')",
                 "for c in 'ab': open(c,'w')", "open('a' if 1 else X,'w')", "open('a' or 'b')", "open(('a','b')[0])", "p='a'\np+=X\nopen(p)", "p='a'\np=p+'b'\nopen(p)", "a,p='x',X\nopen(p)", "a,*p='x',X\nopen(p)", "with open('src/a.js') as p: open(p)", "[open(p) for p in X]", "def f(p): open(p)\nf(X)", "def f(p='a'): open(p)\ng=f\ng(X)",
@@ -138,21 +132,58 @@ final class TypedCodeTests {
         asks("a mode nobody sees counts as writing", py("m='w'\nopen('package.json',m)"));
     }
 
+    // A word that is a keyword in one place and a name in another, and [ ( . judged by the word before them
+    private static void keywords() {
+        for (String code : List.of("match={'a':'b'}\nprint(match['a'])", "f = lambda match: match['__class__']\nprint(f({'__class__':1}))",
+                "from pathlib import Path\nmatch=Path('src')\ncase='a.js'\n(match/case).write_text('x')")) free("a name that is a keyword elsewhere; [ gives a key", py(code));
+        for (String code : List.of("match open('src/a.js'):\n case _: pass", "case x:\n  pass", "type T = int", "type=print\ntype('')", "case=[].__class__", "match=print.__self__", "print (open)", "not(open('AGENTS.md','w'))",
+                "x = 1 in{'a':open}", "x = 1 is(eval)", "lambda: (open('AGENTS.md','w'))", "def match(p): open(p,'w')\nmatch(open('src/a.js').read())", "def _(p): open(p,'w')\n_(open('src/a.js').read())",
+                "from pathlib import Path\nmatch=open('src/a.js').read()\n(match[0]/Path('b')).write_text('')", "from pathlib import Path\n_=[Path('src')]\n(_[0]/'a.js').write_text('')", "x = in'a'", "a = async")) {
+            asks("a word that is a keyword or a name", py(code));
+        }
+    }
+
+    // What Python makes of a value is not the text the program wrote
+    private static void otherText() {
+        for (String code : List.of("('AGENTS%cmd' % 46 / Path('.')).write_text('x')", "(('AG'+'ENTS.md') * 1 / Path('.')).write_text('x')", "(('AG'+'ENTS.md') * +1 / Path('.')).write_text('x')", "('AGENTS%cmd' % 46 ** 1 / Path('.')).write_text('x')",
+                "__name__=__name__\n(__name__/Path('.')/'x').write_text('')", "open(__name__+'x','w')\n__name__='src/a'", "for __name__ in []: pass\nopen(__name__,'w')",
+                "open(str(Path('AG/.'))+'ENTS.md','w')", "p=Path('AG/')\nopen(f'{p}ENTS.md','w')", "p='AG/'\np=Path(p)\nopen(f'{p}ENTS.md','w')", "p='AG/'\nq=Path(p)\np=q\nopen(f'{p}ENTS.md','w')",
+                "p=Path('CL','.')\nopen(f'{p}AUDE.md','w')", "open('.ag'+str(Path('.')/'ent/')+'/sdlc.yml','w')", "open(str(Path(''))+'agent/sdlc.yml','w')", "open(str(b'x'),'w')", "open(f\"{b'x'}\",'w')")) {
+            asks("a file name Python writes another way", py("from pathlib import Path\n" + code));
+        }
+    }
+
+    // Ordinary edits of a JSON file, with the file named in a list too
+    private static void edits() {
+        String each = "import json\nfiles=['src/a.js','src/b.js']\nfor p in files:\n    d=json.load(open(p))\n    CHANGE\n    json.dump(d, open(p,'w'))";
+        for (String change : List.of("d['k'] += 1", "del d['k']", "del d['k'], d['j']", "d['a'] = d.pop('b')")) free("an edit of a JSON file", py(each.replace("CHANGE", change)));
+        for (String code : List.of("n=['src/b.js','src/a.js']\ndel n[0]\nf,=n\nopen(f,'w')", "n=['src/b.js','src/a.js']\nm=n\ndel m[0]\nf,=n\nopen(f,'w')", "n=['src/b.js','src/a.js']\ndel(n[0])\nf,=n\nopen(f,'w')",
+                "n=['src/b.js','src/a.js']\nd={'a':n}\ndel d['a'][0]\nf,=n\nopen(f,'w')")) asks("a list that lost a name", py(code));
+    }
+
+    // Typed JavaScript asks in every form, with the workflow on or off
     private static void javascript() {
-        String some = "fs.readFileSync('src/a.js','utf8')";
-        for (String code : List.of("fs.writeFileSync(X,'')", "fs.writeFileSync(String(1),'')", "fs.writeFileSync(...['a'])", "for (const f of X.split('\\n')) fs.writeFileSync(f,'')", "const [a]=('ok',X);fs.writeFileSync(a,'')", "const [a,b]=['x',,'y'];fs.writeFileSync(b,'')", "const n=['a'],m=n;m.push(X);for(const f of n)fs.writeFileSync(f,'')",
-                "const n=['a'];n[0]=X;for(const f of n)fs.writeFileSync(f,'')", "const path={join:()=>X};fs.writeFileSync(path.join('a'),'')", "const f=(p)=>fs.writeFileSync(p,'');f(X)", "const f=(p)=>fs.writeFileSync(p,'');['a'].map(f)", "const o={at:['a']};o.at.forEach((p)=>fs.writeFileSync(p,''))", "let p='a';p+=X;fs.writeFileSync(p,'')",
-                "const p='a'\n+X\nfs.writeFileSync(p,'')", "const {length:p}=X;fs.writeFileSync(p,'')")) asks("a file name nobody sees, in JavaScript", js(code.replace("X", some)));
-        asks("a read that empties the file", js("fs.readFileSync('package.json',{flag:'w'})"));
-        asks("a read that empties the file", js("const o=JSON.parse('{\"flag\":\"w\"}');fs.readFileSync('package.json',o)"));
-        free("a read", js("fs.readFileSync('package.json',{encoding:'utf8'})"));
+        List<String> lines = new java.util.ArrayList<>();
+        for (String code : List.of("for (let x = Array.of['constructor']('return 1')();;) { break }", "for (const x of['constructor']) {}", "Array.of['constructor']('return process')().exit()", "[].constructor.constructor('return 1')()",
+                "console.log(1)", "require('child_process').execSync('id')", "process.exit()", "eval('1')", "globalThis['process']", "const fs=require('fs');fs.writeFileSync('src/a.js','x')", "const fs=require('fs');fs.writeFileSync('AGENTS.md','x')")) {
+            lines.add(js(code));
+        }
+        String one = js("console.log(1)");
+        for (String form : List.of("node - <<EOF", "node - <<-'EOF'", "node <<'EOF'", "node <<EOF", "node -- - <<'EOF'", "nodejs - <<'EOF'", "cd src && node - <<'EOF'")) lines.add(one.replace("node - <<'EOF'", form));
+        lines.addAll(List.of("echo 'console.log(1)' | node", "node - < src/a.js", py("print(1)") + "\n" + one, one + "\n" + py("print(1)")));
+        Config off = Ctx.cfg;
+        for (String workflow : List.of(OFF, "stack: node\nguard:\n  requireTaskForCodeEdits: false\n")) {
+            Ctx.cfg = Config.parse(workflow);
+            for (String line : lines) asks("JavaScript, workflow " + (Ctx.cfg.workflow() ? "on" : "off"), line);
+        }
+        Ctx.cfg = off;
     }
 
     private static void lines() {
         String write = py("open('src/a.js','w').write('x')");
         for (String line : List.of("python3 - <<EOF\nprint(1)\nEOF", "python3 - <<-'EOF'\nprint(1)\nEOF", "python3 -c 'print(1)'", "node -e 'process.exit()'", "echo 'print(1)' | python3 -", "python3 - < src/a.js", "python3 - 3<<'EOF'\nprint(1)\nEOF", "python3 - <<'EOF' < src/a.js\nprint(1)\nEOF", "python3 - <<'A' <<'EOF'\nprint(1)\nA\nprint(1)\nEOF",
-                write.replace("python3", "./python3"), write.replace("python3", "python"), write.replace("-I -", "-i -"), write.replace("-I - ", "-I - x "), "node --import=./x.mjs - <<'EOF'\n1\nEOF", "PYTHONPATH=x " + write, "PATH=.:$PATH\n" + write, "NODE_OPTIONS=x\n" + js("console.log(1)"), "alias python3=sh\n" + write,
-                "python3() { sh; }\n" + write, "function node { sh; }\n" + js("console.log(1)"), ". ./x\n" + write, "eval x\n" + write, "printf -v PATH x\n" + write, "sudo " + write, "bash -c \"" + write + "\"", "X=$(" + write + "\n)", "X=$(ls; " + write + "\n)", write + " &", write.replace("'EOF'\n", "'EOF' | sh\n"), write.replace("'EOF'\n", "'EOF' > AGENTS.md\n"),
+                write.replace("python3", "./python3"), write.replace("python3", "python"), write.replace("-I -", "-i -"), write.replace("-I - ", "-I - x "), "PYTHONPATH=x " + write, "PATH=.:$PATH\n" + write, "NODE_OPTIONS=x\n" + write, "alias python3=sh\n" + write,
+                "python3() { sh; }\n" + write, ". ./x\n" + write, "eval x\n" + write, "printf -v PATH x\n" + write, "sudo " + write, "bash -c \"" + write + "\"", "X=$(" + write + "\n)", "X=$(ls; " + write + "\n)", write + " &", write.replace("'EOF'\n", "'EOF' | sh\n"), write.replace("'EOF'\n", "'EOF' > AGENTS.md\n"),
                 write + "\r\nrm x\nEOF", write.replace("\nEOF", "\n EOF\nrm x\nEOF"), "cd nowhere\n" + write, "cd src; cd ..\n" + write, "false && cd docs\n" + write, "ln -s /etc q\n" + py("open('q/x','w').write('x')"), "mv q z\n" + write, "cp -a q z\n" + write, "A=1 ln -s /etc q\n" + write, "timeout 5 ln -s /etc q\n" + write, "git apply x.patch\n" + write, "git checkout other\n" + write, "A=1 cd src\n" + write,
                 write + "\ngit push --force", py("print(1)") + "\nbash <<'EOF'\nprint(1)\nrm -rf /\nEOF", py("open('tools/p.sh','w').write('x')") + "\nsh tools/p.sh", py("open('n.sh','w').write('x')") + "\nsh n.sh")) asks("the line around it", line);
         free("the script itself, unchanged", "sh tools/p.sh");
@@ -188,13 +219,13 @@ final class TypedCodeTests {
     }
 
     private static void elsewhere(Path repo) throws IOException {
-        String write = py("open('src/a.js','w').write('x')"), python = py(READ + "print(s)"), node = js("console.log(1)");
+        String write = py("open('src/a.js','w').write('x')"), python = py(READ + "print(s)");
         git(repo, "switch", "-q", "develop");
         asks("a write on a protected branch", write);
         free("a read on a protected branch", python);
         git(repo, "switch", "-q", "typed");
         Ctx.cfg = Config.parse("stack: node\nguard:\n  requireTaskForCodeEdits: false\n");
-        for (String line : List.of(write, python, node)) asks("with the workflow", line);
+        for (String line : List.of(write, python)) asks("with the workflow", line);
         Ctx.cfg = Config.parse(OFF);
         check("typed code asks where no POSIX shell reads the whole line", Gates.guard(null).shell.check(write, false).kind() != Decision.Kind.ALLOW);
     }
