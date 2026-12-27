@@ -277,4 +277,5 @@
 # A setter and := in a file that is settings and code, such as a Jenkinsfile (SecretFormTests 26, LessonTests 3): 9960 and 29.
 # A plain word in backticks between single quotes is no command without the workflow (AloneTests): 9989 and 27.
 # The short rules say what the guard lets through, and leave the ticket check to people (AloneTextTests): 10016 and 1.
-10017
+# A session without the workflow ends after the project's own tests (AloneTests): 10017 and 26.
+10043

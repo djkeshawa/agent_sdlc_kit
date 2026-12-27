@@ -91,6 +91,7 @@ names it. `config check` also says whether the workflow is on. `lanes.enabled` n
 | Editing code | needs `task start`, inside the task's scope | on any branch that is not protected; `paths.ask` still asks |
 | `gh pr create` | needs the story's reviews, QA and pages | needs what every change needs: all committed, `verify` passed for these files, and the rules of `check-pr` (no secret, no test switched off, tests with main code, locks and contracts) |
 | Running a changed code file or a new test file by its name | when the task's scope covers it | when it is under `paths.code`; a new file must also be a test (`paths.test`, `tests.codeExtensions`) |
+| The end of a session | needs `verify` passed for these files | needs that, or that all the project's own tests ran on this code; a push still runs `verify` |
 | Branch names, commit subjects, PR titles | must name an issue | free, unless you set `git.branchPattern` or `git.commitPattern` yourself |
 | `jira.*`, `confluence.*`, the project profile | needed | not needed, `doctor` does not look at them |
 | A story or task left open in `.sdlc/` | in force | ignored |

@@ -16,6 +16,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 import sdlc.core.Console;
 import sdlc.core.Ctx;
@@ -28,6 +29,8 @@ import sdlc.util.Digests;
 import sdlc.util.GitQuote;
 import sdlc.util.Glob;
 import sdlc.util.Proc;
+import sdlc.util.ShellScript;
+import sdlc.util.ShellWords;
 
 public final class Verify {
     private static final List<String> IGNORE = List.of(".sdlc/**", ".agent/.build/**", "**/.gradle/**", "**/node_modules/**", "**/.next/**", ".idea/**",
@@ -211,6 +214,33 @@ public final class Verify {
         return m.get(key) instanceof Number n ? n.longValue() : 0;
     }
 
+    // The commands that run all tests of a project, as the first words of a command, for the hooks of a project without the workflow. One with a
+    // test file or a test's name behind it runs a part only.
+    private static final Pattern TESTS = Pattern.compile("(?:npx )?(?:(?:npm|pnpm|yarn|bun)(?: run)? (?:test|t|verify|check)|node --test|vitest|jest|(?:\\S*/)?(?:mvnw?|gradlew?)(?:\\.cmd|\\.bat)? (?:.* )?(?:test|verify|check|build|install))(?: .*)?"),
+            PART = Pattern.compile("[^*]*(?:[._-](?:test|spec)\\.[a-z]+|Tests?\\.java)|-D(?:it\\.)?test=.*|--tests(?:=.*)?|-t|-g|--grep(?:=.*)?|--test-?[nN]ame-?[pP]attern(?:=.*)?");
+
+    public static boolean isTest(String command) {
+        List<List<String>> commands = ShellWords.commands(ShellScript.read(command).line(), false, true), own = ShellWords.commands(Ctx.cfg.verifyCommand(), false, true);
+        return !own.isEmpty() && commands.containsAll(own) || commands.stream().anyMatch(Verify::runsTests);
+    }
+
+    private static boolean runsTests(List<String> command) {
+        int at = 0;
+        while (at < command.size() && (command.get(at).matches("time|[A-Za-z_][A-Za-z0-9_]*=.*") || command.get(at).equals("timeout"))) at += command.get(at).equals("timeout") ? 2 : 1;
+        List<String> words = command.subList(Math.min(at, command.size()), command.size());
+        return TESTS.matcher(String.join(" ", words)).matches() && words.stream().noneMatch(w -> PART.matcher(w).matches());
+    }
+
+    /** The hook after a command keeps the code on which the project's own tests ran. Never a proof: only verify writes verify.json. */
+    public static void testsRan() {
+        Store.write(Ctx.work("tests.json"), Store.map("fingerprint", fingerprint(Glob.matching(sources())), "at", Instant.now().toString()));
+    }
+
+    /** Whether the tests ran on the code and build files as they are. A line in the docs or the lessons since then changes nothing for them. */
+    public static boolean testsCurrent() {
+        return Store.read(Ctx.work("tests.json")).get("fingerprint") instanceof String saved && !saved.isEmpty() && saved.equals(fingerprint(Glob.matching(sources())));
+    }
+
     public static boolean current() {
         return matches(last());
     }
@@ -223,6 +253,10 @@ public final class Verify {
     // (LANG=C), is hashed by git like any other. A name git cannot hash gets a fixed mark, so unchanged files give the same print.
     // Empty where git did not list the files, or gave no answer for one (it ran out of time): no build matches that.
     public static String fingerprint() {
+        return fingerprint(name -> true);
+    }
+
+    private static String fingerprint(Predicate<String> of) {
         Predicate<String> output = output();
         // Keep Git's skip-worktree flag so one missing path never makes us stat the entire checkout.
         Map<byte[], Boolean> names = new TreeMap<>(Arrays::compareUnsigned);
@@ -236,7 +270,7 @@ public final class Verify {
         }
         if (code != 0) return "";
         var ignored = ignored();
-        names.keySet().removeIf(name -> ignored.test(GitQuote.name(name)));
+        names.keySet().removeIf(name -> ignored.test(GitQuote.name(name)) || !of.test(GitQuote.name(name)));
         return names.isEmpty() ? Digests.sha256("\n") : hashes(names);
     }
 

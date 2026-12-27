@@ -187,6 +187,11 @@ workflow on, none of this holds. Protected branches, forced pushes, secrets and 
 - **The short rules file says less.** It no longer names `project-profile.md`, asks for a test that fails without the
   fix, or lists the ways to switch a test off. The hooks refuse a switched-off test all the same. A session that
   starts with this file in place hears the rules once, from the file.
+- **A session may end after the project's own tests** in place of `verify`. The hook sees that a command that runs all
+  tests ran to its end on this code (`npm test`, `node --test`, `mvn test`, `gradle check`, ...), not that they passed:
+  in `npm test | tail` the failure is hidden from it, and an edit on the same line after the tests counts as tested. A line
+  in the docs or the lessons afterwards asks for nothing. The pre-push hook, `gh pr create` and `status` still ask for
+  `verify`, so nothing leaves the computer without it.
 - **A plain word in backticks between single quotes is not read as a command**, as in
   ``git commit -m 'Say what `src/files` is'``. The shell does not run it either. This holds for one word, on a line
   whose commands only search, print, change or keep text (`grep`, `sed`, `echo`, `printf`, `git commit`, ...). With a

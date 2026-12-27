@@ -79,6 +79,7 @@ final class AloneTests {
             commits(repo);
             pullRequest(repo);
             session(repo);
+            ends(repo);
             commands(repo);
             judgedByBase(repo);
         });
@@ -223,6 +224,53 @@ final class AloneTests {
         String text = said(() -> hook(repo, "session-start", ""));
         check("no workflow: the first words of a session ask for no task and no approval: " + text, text.contains("works without the kit's workflow") && text.contains("docs/agent/lessons.md")
                 && text.contains("Sdlc.java verify") && !text.contains("blocked") && !text.contains("PAY-1") && !text.contains("Humans approve") && !text.contains("task scope"));
+    }
+
+    // The end of a session asks for the project's own tests on the code as it is, or for verify. With the workflow only verify counts.
+    private static void ends(Path repo) throws IOException {
+        Files.deleteIfExists(repo.resolve(".sdlc/verify.json"));
+        write(repo, "src/label.js", "exports.label = () => 2;\n");
+        check("no workflow: a session does not end on code whose tests did not run, and hears which ones to run", stops(repo).contains("Run all the project's own tests now, or `java .agent/Sdlc.java verify`"));
+        for (String no : List.of("git commit -m 'npm test passes'", "echo npm test", "cat > src/x.md <<'EOF'\nnpm test\nEOF", "npm install", "node --test test/label.test.js", "npx vitest run test/label.test.js", "mvn -q -Dtest=LabelTest test", "npm test -- -t 'one label'")) {
+            ran(repo, no, "");
+            check("no workflow: this runs no tests, or a part of them only, so the session does not end: " + no, stops(repo).contains("\"block\""));
+        }
+        ran(repo, "npm test", ",\"tool_response\":{\"interrupted\":true}");
+        ran(repo, "npm test", ",\"tool_response\":{\"exit_code\":1}");
+        hook(repo, "post-tool-use", ",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"npm test\",\"run_in_background\":true}");
+        check("no workflow: tests that were stopped, failed or run in the background do not count", stops(repo).contains("\"block\""));
+        ran(repo, "npm test 2>&1 | tail -5", ",\"tool_response\":{\"interrupted\":false}");
+        check("no workflow: a session ends after the project's own tests: " + stops(repo), stops(repo).isEmpty());
+        write(repo, "docs/agent/lessons.md", "- src: labels are plain\n");
+        check("no workflow: a line in the lessons after the tests asks for nothing", stops(repo).isEmpty());
+        check("no workflow: a pull request still needs verify after the project's own tests", shell(CREATE).denied() && Verify.last().isEmpty());
+        Config off = Ctx.cfg;
+        Ctx.cfg = Config.parse("stack: node\n" + BUILD);
+        ran(repo, "npm test", "");
+        check("with the workflow the project's own tests do not end a session", stops(repo).contains("The code changed since the last passing build. Run `java .agent/Sdlc.java verify` now"));
+        Ctx.cfg = off;
+        write(repo, "src/label.js", "exports.label = () => 3;\n");
+        check("no workflow: code changed after the tests asks again", stops(repo).contains("\"block\""));
+        for (String all : List.of("npm run test", "timeout 60 npm test", "CI=1 pnpm test", "node --test", "node --test test/*.test.js", "npx vitest run", "./mvnw -q verify", "cd web && gradle test", "exit 0")) {
+            check("no workflow: this runs the project's tests: " + all, Verify.isTest(all));
+        }
+        String edited = said(() -> hook(repo, "post-tool-use", ",\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"src/label.js\"}"));
+        check("no workflow: an edit of main code brings no note: " + edited, edited.isEmpty());
+        Ctx.cfg = Config.parse("stack: node\nverify:\n  ignore: []\n");
+        check("with the workflow the note after an edit of main code stays", said(() -> hook(repo, "post-tool-use", ",\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"src/label.js\"}")).contains("You changed main code (src/label.js)."));
+        Ctx.cfg = off;
+        git(repo, "checkout", "-q", "--", "src/label.js");
+        Files.delete(repo.resolve("docs/agent/lessons.md"));
+    }
+
+    private static void ran(Path repo, String command, String more) throws IOException {
+        said(() -> hook(repo, "post-tool-use", ",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":" + sdlc.util.Json.quote(command) + "}" + more));
+    }
+
+    // Each question of the Stop hook counts; the counts are cleared, so that every one is the first.
+    private static String stops(Path repo) throws IOException {
+        Files.deleteIfExists(repo.resolve(".sdlc/stop-blocks.json"));
+        return said(() -> hook(repo, "stop", ""));
     }
 
     private static int hook(Path repo, String name, String more) {
