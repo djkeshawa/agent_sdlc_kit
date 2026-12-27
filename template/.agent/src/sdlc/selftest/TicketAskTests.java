@@ -109,6 +109,10 @@ final class TicketAskTests {
             TestOutput said = ask(repo, ASK.replace(TOTALS + ":3", TOTALS + wrong));
             check("ticket ask: words that stand once in the file get their right line, written '" + wrong + "': " + said, shown(said, TOTALS + ":3  \"All limits count after discounts.\""));
         }
+        if (sdlc.util.Proc.WINDOWS) {
+            TestOutput back = ask(repo, ASK.replace(TOTALS, TOTALS.replace('/', '\\')));
+            check("ticket ask: a path of the project written with \\ is shown like others: " + back, shown(back, TOTALS + ":3  \"All limits count after discounts.\""));
+        }
         String card = ASK.replace(RULE, "- Says: " + TOTALS + ":4 \"Refunds go to the card\"\n");
         TestOutput said = ask(repo, card);
         check("ticket ask: words that stand on several lines need the right one: " + said, kept(said, TOTALS + " says \"Refunds go to the card\" on lines 6, 8: name the one you mean\n"));
@@ -132,11 +136,11 @@ final class TicketAskTests {
             check("ticket ask: nor a line without its quotation marks or its file: " + said, kept(said, "` is not `<file>:<line> \"<the exact words>\"`\n"));
         }
         // Each of these files holds the words that are quoted.
-        List<String> places = Stream.of("docs/draft.md", "docs/none.md", "docs", "../" + sdlc.util.Fs.name(repo) + "/" + TOTALS, repo.resolve(TOTALS).toString().replace('\\', '/'), links ? "docs/link.md" : "", OLD, "./" + OLD, OLD.replace("/agent/", "//agent/./"), FILE).filter(p -> !p.isEmpty()).toList();
+        List<String> places = Stream.of("docs/draft.md", "docs/none.md", "docs", "../" + sdlc.util.Fs.name(repo) + "/" + TOTALS, repo.resolve(TOTALS).toString().replace('\\', '/'), links ? "docs/link.md" : "", OLD, "./" + OLD, OLD.replace("/agent/", "//agent/./"), sdlc.util.Proc.WINDOWS ? OLD.replace('/', '\\') : "", "C:" + TOTALS, FILE).filter(p -> !p.isEmpty()).toList();
         for (String place : places) {
             String words = place.equals("docs/draft.md") || place.contains("ticket-answers") ? "All limits count before discounts" : "All limits count after discounts";
             said = ask(repo, ASK.replace(RULE, "- Says: " + place + ":1 \"" + words + "\"\n"));
-            check("ticket ask: words from " + place.replace(repo.toString().replace('\\', '/'), "<an absolute path>") + " are no question: " + said, kept(said, (place.contains("//") || place.startsWith("./") ? OLD : place) + " is no text file (UTF-8, at most 1 MB) that git tracks here\n"));
+            check("ticket ask: words from " + place.replace(repo.toString().replace('\\', '/'), "<an absolute path>") + " are no question: " + said, kept(said, (place.contains("//") || place.startsWith("./") || place.contains("\\") ? OLD : place) + " is no text file (UTF-8, at most 1 MB) that git tracks here\n"));
         }
         Files.write(repo.resolve("docs/logo.txt"), new byte[] {'l', 'o', 'g', 'o', (byte) 0xff, '\n'});
         git(repo, "add", "docs/logo.txt");
@@ -220,7 +224,7 @@ final class TicketAskTests {
         check("ticket ask: the ticket may be quoted by its key too: " + said, shown(said, "ticket:5  \"Orders of 50 EUR or more ship free\""));
         said = ask(repo, jira.replace("PAY-7", "PAY-8"));
         check("ticket ask: words that are not in the Jira issue are no question: " + said, kept(said, "The ticket (PAY-8) does not say \"Orders of 50 EUR or more ship free\""));
-        for (String[] t : new String[][] {{"Ticket: ./" + FILE + "\n\n", " a file of answers"}, {HEAD + "Ticket: PAY-7\n", FILE + " names two tickets. Each ticket has a file of its own"}, {"<<<<<<< HEAD\n" + HEAD, " holds a merge that is not finished."}}) {
+        for (String[] t : new String[][] {{"Ticket: ./" + FILE + "\n\n", " a file of answers"}, {"Ticket: " + FILE.replace("/agent/", "//agent/./") + "\n\n", " a file of answers"}, {HEAD + "Ticket: PAY-7\n", FILE + " names two tickets. Each ticket has a file of its own"}, {"<<<<<<< HEAD\n" + HEAD, " holds a merge that is not finished."}}) {
             String why = refusal(repo, ASK.replace(HEAD, t[0]));
             check("ticket ask: a file that answers itself, two tickets or an open merge is refused: " + why, why.contains(t[1]));
         }

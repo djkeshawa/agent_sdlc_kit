@@ -130,7 +130,7 @@ public final class TicketAsk {
             else if (last != null) last.set(last.size() - 1, (last.get(last.size() - 1) + " " + line).strip());
         }
         if (ticket.isEmpty()) throw new UsageException(rel + " names no ticket. Its first line is `Ticket: <KEY>`, `Ticket: <file>` or `Ticket: typed` (the words of this chat)");
-        if (ticket.contains(FOLDER)) throw new UsageException(rel + ": the ticket is " + ticket + ", a file of answers");
+        if (plainName(ticket).contains(FOLDER)) throw new UsageException(rel + ": the ticket is " + ticket + ", a file of answers");
         if (out.isEmpty()) throw new UsageException(rel + " holds no question (`## 1. ...?`). A ticket that leaves nothing open needs no file: remove it");
         return out;
     }
@@ -166,7 +166,7 @@ public final class TicketAsk {
     private static String looked(String places) {
         List<String> named = Pattern.compile("[,;`]|\\sand\\s").splitAsStream(places).map(String::strip).filter(p -> !p.isEmpty()).toList();
         if (named.isEmpty()) return "It quotes one line only. Add the line that disagrees with it. If the ticket leaves something out: `- Looked:` with the files where the answer could stand";
-        for (String p : named) if (p.matches("[./]+") || !tracked(p)) return "`- Looked:` names " + p + ", which is no file or folder that git tracks here";
+        for (String p : named) if (p.matches("[./]+") || !tracked(plainName(p))) return "`- Looked:` names " + p + ", which is no file or folder that git tracks here";
         return "";
     }
 
@@ -241,8 +241,9 @@ public final class TicketAsk {
         return DOCUMENT.matcher(place).matches();
     }
 
-    // docs/./a.md and docs//a.md are docs/a.md.
-    private static String plainName(String place) {
+    // docs/./a.md and docs//a.md are docs/a.md, and on Windows docs\a.md is too.
+    private static String plainName(String name) {
+        String place = Proc.WINDOWS ? name.replace('\\', '/') : name;
         return (place.startsWith("/") ? "/" : "") + Stream.of(place.split("/")).filter(p -> !p.isEmpty() && !p.equals(".")).collect(Collectors.joining("/"));
     }
 
@@ -255,8 +256,9 @@ public final class TicketAsk {
         }
     }
 
+    // A name from the project's root on: no full path, and on Windows none with a drive (C:/a.md, C:a.md).
     private static boolean inside(String place) {
-        return possible(place) && !place.startsWith("/") && !place.startsWith(":") && !List.of(place.split("/")).contains("..");
+        return possible(place) && Path.of(place).getRoot() == null && !place.startsWith("/") && !place.startsWith(":") && !List.of(place.split("/")).contains("..");
     }
 
     private static boolean tracked(String place) {
