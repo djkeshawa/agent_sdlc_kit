@@ -113,6 +113,8 @@ printf '%s\n' "$refs" | sh "$root/.agent/bin/sdlc" git-hook pre-push "$1"
 
 For a hook that the kit has no file for, such as `post-checkout`, add an executable file with that name to `.githooks`.
 Commit the change: `upgrade` writes the kit's own three files again, and you put your lines back from Git.
+Husky's own `prepare` script can set `core.hooksPath` back at `npm install`, and then the kit's hooks stop: look with
+`git config core.hooksPath`, which must say `.githooks`.
 
 ## Step 3. Fill in `.agent/sdlc.yml`
 
