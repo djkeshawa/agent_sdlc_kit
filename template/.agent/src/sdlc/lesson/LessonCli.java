@@ -149,7 +149,8 @@ public final class LessonCli {
     private static boolean secret(Lesson l, List<Place> gone) {
         List<String> own = List.of(l.find(), l.without()), globs = new ArrayList<>(l.files());
         gone.forEach(p -> globs.add(p.path()));
-        return Shown.secret(globs, l.say(), l.diff()) || Shown.secret(globs, l.say(), own);
+        // it is committed, so its lines are held to the stricter rule, whatever file they are from
+        return Shown.config(l.diff()) || Shown.secret(globs, l.say(), l.diff()) || Shown.secret(globs, l.say(), own);
     }
 
     // Many a fix moves the risky code into one place that does it right, and every other place calls that.

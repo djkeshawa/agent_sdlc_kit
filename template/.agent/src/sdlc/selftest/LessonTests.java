@@ -50,6 +50,7 @@ final class LessonTests {
             proof(lessons(repos.temp("sdlc-lesson-proof")), repos.temp("sdlc-lesson-shallow"));
             squashed(repos.temp("sdlc-lesson-squash"));
             hides(repos);
+            namesOnly(repos);
             limits(lessons(repos.temp("sdlc-lesson-limits")), repos.temp("sdlc-lesson-elsewhere"));
         });
     }
@@ -602,7 +603,10 @@ final class LessonTests {
     private static void hides(TestRepo repos) throws IOException {
         String java = "class Client {\n    String apiToken = \"%s\";\n}\n", split = "class Client {\n    String apiToken =\n            \"%s\";\n}\n";
         for (String[] c : new String[][] {{"src/main/java/shop/Client.java", java, "String apiToken = $STRING", "2"}, {"src/main/java/shop/Client.java", split, "String apiToken = $STRING", "2"},
-                {"app/application.yml", "db:\n  password: %s\n", "password: $NAME", "2"}, {"app/.env", "MODE=test\nAPI_TOKEN=%s\n", "API_TOKEN=$NAME", "2"}}) {
+                {"app/application.yml", "db:\n  password: %s\n", "password: $NAME", "2"}, {"app/.env", "MODE=test\nAPI_TOKEN=%s\n", "API_TOKEN=$NAME", "2"},
+                {"app/.env.production", "MODE=live\nDB_PASSWORD=%s\n", "DB_PASSWORD=$NAME", "2"}, {"app/client.py", "MODE = 1\npassword = \"%s\"\n", "password = $STRING", "2"},
+                {"app/client.ts", "const db = {\n  password: \"%s\" };\n", "password: $STRING", "2"},
+                {"src/test/java/shop/ClientTest.java", java.replace("apiToken", "password"), "String password = $STRING", "2"}}) {
             Path repo = shop(repos.temp("sdlc-lesson-secret"));
             String path = c[0], other = path.replace("Client", "Other").replace("app/", "web/"), at = ":" + c[3] + HIDDEN, leak = String.format(c[1], SECRET), of = " (" + path + ", " + c[1].length() + ")";
             write(repo, path, leak);
@@ -649,6 +653,42 @@ final class LessonTests {
                 all += out;
                 check("lesson: a secret that somebody wrote into a lesson is shown nowhere: " + by[0] + of, all.split(hidden, -1).length == 5 && !all.contains(SECRET));
             }
+        }
+    }
+
+    // Code that only names a password is shown, in a place and in a lesson.
+    private static void namesOnly(TestRepo repos) throws IOException {
+        for (String[] c : new String[][] {{"src/main/java/shop/Login.java", "password = request.getPassword();", "password = $X.getPassword()"}, {"app/login.ts", "token: string;", "token: string"},
+                {"app/login.py", "password = request.get_password()", "password = $X.get_password()"}, {"app/login.rb", "password = request.password_value", "password = $X.password_value"}}) {
+            Path repo = shop(repos.temp("sdlc-lesson-names"));
+            String glob = "**/*" + c[0].substring(c[0].lastIndexOf('.')), mine = "\n## Ask the session, not the request.\n- files: `" + glob + "`\n- find: `" + c[2] + "`\n```diff\n-" + c[1] + "\n+ask()\n```\n";
+            git(repo, "switch", "-q", "-c", "chore/SHOP-1-lessons");
+            write(repo, FILE, mine);
+            commit(repo, "Lesson");
+            write(repo, c[0], c[1] + "\n");
+            String place = c[0] + ":1  " + c[1];
+            check("lesson: a line that only names a password or a token is shown after an edit (" + c[0] + ")", edit(repo, "s1", "Write", c[0]).contains(place));
+            checkIt(repo);
+            check("lesson: and by the check (" + c[0] + ")", out.contains("REPEATED  " + place));
+            commit(repo, "Login");
+            sdlc(repo, "", "lesson", "list");
+            check("lesson: and in the list (" + c[0] + ")", code == 0 && out.contains(c[0] + ":1  " + c[2].replace("$X", "request")));
+
+            write(repo, FILE, mine.replace("the request.", "password=" + SECRET + "."));
+            sdlc(repo, "", "lesson", "list");
+            check("lesson: password=... in a sentence is a secret for every kind of file (" + c[0] + ")", code == 1 && out.contains("looks like it holds a password") && !out.contains(SECRET));
+            write(repo, FILE, mine.replace("the request.", "the password: attackers read it."));
+            sdlc(repo, "", "lesson", "list");
+            check("lesson: a sentence on passwords is none (" + c[0] + ")", code == 0 && out.contains("not the password: attackers"));
+        }
+        Path repo = shop(repos.temp("sdlc-lesson-comment"));
+        write(repo, "src/main/java/shop/Client.java", "class Client {\n    // password=" + SECRET + "\n    int a = open(1);\n}\n");
+        commit(repo, "Client");
+        write(repo, "src/main/java/shop/Client.java", "class Client {\n    int a = open(2);\n}\n");
+        commit(repo, "Fix the client");
+        for (String[] say : new String[][] {{}, {"--say", "Open two."}}) {
+            learn(repo, java.util.stream.Stream.concat(java.util.stream.Stream.of("HEAD", "--find", "open(1)"), java.util.stream.Stream.of(say)).toArray(String[]::new));
+            check("lesson: an unquoted password beside the mistake is not kept, with " + say.length + " more words", code == 1 && out.contains("Not saved: this lesson looks like it holds") && !out.contains(SECRET) && !Files.exists(repo.resolve(FILE)));
         }
     }
 
