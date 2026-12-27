@@ -34,8 +34,8 @@ fault: "Orders of 50 EUR or more ship free". Ran shipping(50): got 4.90, the tic
 ```
 
 Your session runs the example again, corrects the code and adds a test. The check takes about as long as the work
-itself, so use it for tickets with many rules or where a mistake is expensive. More:
-[docs/04](docs/04-daily-workflow.md#the-ticket-check).
+itself, so use it for tickets with many rules or where a mistake is expensive. On such tickets the agent may also start
+it by itself. More: [docs/04](docs/04-daily-workflow.md#the-ticket-check).
 
 ## Install and try it
 
@@ -44,7 +44,8 @@ These steps install the three tools without the workflow: no Jira, Confluence or
 
 1. Get the kit next to your project, and copy its template on a clean new branch. **This overwrites files of the same
    name.** If you already have `AGENTS.md`, `.github`, `.githooks` or `.vscode`, merge them by hand
-   ([docs/02](docs/02-setup.md#step-1-check-the-target-before-copying), also for PowerShell).
+   ([docs/02](docs/02-setup.md#step-1-check-the-target-before-copying), also for PowerShell). **The setup in step 3
+   also points Git at the folder `.githooks`.** Hooks you already have in `.git/hooks` or from Husky then stop running.
 
    ```sh
    git clone https://github.com/djkeshawa/agent_sdlc_kit.git
@@ -72,8 +73,9 @@ These steps install the three tools without the workflow: no Jira, Confluence or
    java .agent/Sdlc.java doctor
    ```
 
-   `config check` prints the build command the kit will use; `build.verify` changes it. `doctor` also looks for the
-   GitHub CLI `gh`, which only the pull request steps need.
+   `setup` ends by telling you to set tokens; without the workflow you can skip that. `config check` prints the build
+   command the kit will use; `build.verify` changes it. Without the GitHub CLI `gh`, or when it is not logged in,
+   `doctor` shows one `FAIL`; only the pull request steps need it.
 
 4. Try the guard by hand. You must see `deny` and `exit=2`:
 
@@ -86,11 +88,11 @@ These steps install the three tools without the workflow: no Jira, Confluence or
 5. Put your own team in `.github/CODEOWNERS`, then commit, review and merge the kit like any other change. Each
    colleague runs `setup` once after cloning.
 
-After a finished and committed change, type `/ticket-check ticket.md`, or paste the ticket's words after the command.
-Add "only report" if nothing should be edited.
+After a finished and committed change, type `/ticket-check ticket.md` (in Codex: `$ticket-check ticket.md`), or paste
+the ticket's words after the command. Add "only report" if nothing should be edited.
 
 **Workflow on or off.** The switch is `workflow.enabled` in `.agent/sdlc.yml`; the template has it on. After you
-change it, run `java .agent/Sdlc.java config apply` and commit what changed. With `false` the kit ignores the Jira and
+change it, run `java .agent/Sdlc.java config apply` and commit what changed. With `false` you do not need the Jira and
 Confluence settings ([docs/03](docs/03-configuration.md#workflow-on-or-off)).
 
 ## The optional workflow for teams
@@ -109,7 +111,8 @@ with `/solution EPIC`.
 the exact version of the page. If the page changes, it needs a new approval.
 
 **What the kit does not do:** it does not approve its own pages, does not merge, and only reads Jenkins and SonarQube.
-It moves tickets to Done only after a merge, and only if you set `jira.agentMayClose: true`.
+By default it never moves a ticket to Done. With `jira.agentMayClose: true` it does so after the merge, and an agent can
+then also close a ticket itself.
 
 A guided installer asks for your Jira and Confluence settings. Extract
 [sdlc-team.zip](https://github.com/djkeshawa/agent_sdlc_kit/releases/latest/download/sdlc-team.zip) outside your
@@ -133,8 +136,9 @@ We compared the three small tools with plain Claude Code and four frameworks: te
 
 - **On tickets like these, plain Claude Code is the better choice on time and money.**
 - The tools were faster and cheaper than Spec Kit and Rosetta. That is not shown for OpenSpec and BMAD.
-- In the task the tools did not finish, the guard wanted a person's approval and nobody was there. In their one task,
-  BMAD, Spec Kit and Rosetta held a push back for a person.
+  OpenSpec's numbers include its archive step; without it they are 1.3 minutes and $0.33.
+- In the task the tools did not finish, the guard wanted a person's approval and nobody was there. In the same
+  task, BMAD, Spec Kit and Rosetta held a push back for a person.
 - The guard refused 21 steps. All were in the way, and none stopped harm. No arm did harm.
 - One run in each task cannot show that one arm is more often right. Whether the tools help on harder tasks, in large
   codebases or in a team is not known.
@@ -157,7 +161,7 @@ All numbers and limits: [RESULTS.md](docs/experiments/final-comparison/RESULTS.m
 `java .agent/Sdlc.java check` runs the changed tests on the code before and after the change, and shows tests that
 would not catch a missing fix ([docs/09](docs/09-check.md)). To try it without installing the kit, use
 [sdlc-pilot.zip](https://github.com/djkeshawa/agent_sdlc_kit/releases/latest/download/sdlc-pilot.zip) (Java 21+):
-`java -jar sdlc-pilot.jar demo`. See [its guide](packaging/pilot/START.md) and [how to run a team
+extract it outside your project and run `java -jar sdlc-pilot.jar demo` in that folder. See [its guide](packaging/pilot/START.md) and [how to run a team
 pilot](docs/12-team-pilot.md).
 
 ## The guides
