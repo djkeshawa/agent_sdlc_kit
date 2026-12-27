@@ -271,4 +271,5 @@
 # A reference with a default and the ARN of an AWS secret pass, a password beside a reference does not (SecretFormTests): 9866 and 30.
 # Setup says which git hooks of the project stop (HooksPathTests): 9896 and 12.
 # A default is judged as a password when its name is one (SecretFormTests): 9908 and 9.
-9917
+# Long runs of one sign take no time (SecretFormTests): 9917 and 7.
+9924

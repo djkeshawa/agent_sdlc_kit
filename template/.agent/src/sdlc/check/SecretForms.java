@@ -55,7 +55,7 @@ final class SecretForms {
 
     private static boolean holds(Pattern form, String line) {
         Matcher m = form.matcher(line);
-        while (m.find()) if (secretName(m.group(1)) && real(form == SENTENCE ? m.group(3).replaceFirst("[.,;)]++$", "") : m.group(3), m.group(1))) return true;
+        while (m.find()) if (secretName(m.group(1)) && real(form == SENTENCE ? withoutEnd(m.group(3), ".,;)") : m.group(3), m.group(1))) return true;
         return false;
     }
 
@@ -69,13 +69,20 @@ final class SecretForms {
         return !DiffRules.REFERENCE_VALUE.matcher(value).matches() && !STANDS_FOR.matcher(value).matches() && !madeUp(value) && !words(value, name);
     }
 
+    // From the back: a pattern that ends in $ would start again at every sign.
+    private static String withoutEnd(String text, String signs) {
+        int end = text.length();
+        while (end > 0 && signs.indexOf(text.charAt(end - 1)) >= 0) end--;
+        return text.substring(0, end);
+    }
+
     private static boolean madeUp(String value) {
         return MADE_UP.matcher(value).replaceAll("").chars().noneMatch(Character::isLetter);
     }
 
     // color-blue-500, auth.password.min8, oauth2Token. One word with a number (Winter + 2024) is how people write passwords, but no token.
     private static boolean words(String value, String name) {
-        String[] parts = WITH_NUMBER.matcher(value).replaceAll("x").replaceFirst("[!?*]++$", "").split("[-+_./:|,;]+");
+        String[] parts = withoutEnd(WITH_NUMBER.matcher(value).replaceAll("x"), "!?*").split("[-+_./:|,;]+");
         boolean number = parts.length > 1 || !name.toLowerCase(java.util.Locale.ROOT).matches(".*(?:pass|pwd).*");
         for (String part : parts) {
             boolean plain = LETTERS.matcher(part).matches() || DIGITS.matcher(part).matches() || NUMBER_FIRST.matcher(part).matches();

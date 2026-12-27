@@ -132,6 +132,21 @@ final class SecretFormTests {
         for (String line : List.of(deep, blanks, words, "set" + "Token".repeat(50_000), "<token".repeat(50_000), "token :" + " ".repeat(200_000), "password=${" + "a${b}".repeat(50_000) + "}1x", "password=" + "${A}".repeat(50_000) + "1", "secret: arn:aws:secretsmanager:" + "${A}".repeat(50_000),
                 "a b".repeat(70_000) + " token=" + VALUE)) for (String file : List.of("a.json", "a.java", "a.xml")) hits(file, line);
         check("secret form: very long lines take no time", System.nanoTime() - start < 5_000_000_000L);
+        longRuns();
+    }
+
+    // 1 MB of one sign, in a value and in a sentence. A search for the end of the value from every sign on took minutes.
+    private static void longRuns() {
+        for (String sign : List.of("!", "?", "*", ".", ",", ";", ")")) {
+            String text = "q8" + sign.repeat(1_000_000) + "x";
+            long start = System.nanoTime();
+            hits("a.json", "\"password\": \"" + text + "\"");
+            long value = System.nanoTime();
+            DiffRules.said("It was password: " + text);
+            long sentence = System.nanoTime();
+            check("secret form: 1 MB of " + sign + " in a value and in a sentence takes no time (" + (value - start) / 1_000_000 + " and " + (sentence - value) / 1_000_000 + " ms)",
+                    value - start < 2_000_000_000L && sentence - value < 2_000_000_000L);
+        }
     }
 
     // Test files hold made-up passwords, and a file that is neither code nor settings is not read for these forms.
