@@ -36,6 +36,12 @@ public final class Checks {
         return DiffRules.containsDisabled(Ctx.cfg, text);
     }
 
+    /** A hit, "file: line", without the value when the line looks like it holds a secret. */
+    public static String shown(String hit) {
+        int at = hit.indexOf(": ");
+        return hit.substring(0, at + 2) + DiffRules.shown(Ctx.cfg, hit.substring(0, at), hit.substring(at + 2));
+    }
+
     public static List<String> disabledTests(Map<String, List<String>> added) {
         return DiffRules.disabledTests(Ctx.cfg, added);
     }
@@ -170,16 +176,16 @@ public final class Checks {
         Map<String, List<String>> added = Git.addedLines(Git.patch(base + "...HEAD"));
         Set<String> disabled = new LinkedHashSet<>();
         Predicate<String> configured = Integrity.configuredSwitch();
-        for (String hit : disabledTests(added)) if (configured.test(hit.substring(hit.indexOf(": ") + 2))) disabled.add(hit);
+        for (String hit : disabledTests(added)) if (configured.test(hit.substring(hit.indexOf(": ") + 2))) disabled.add(shown(hit));
         Predicate<String> tests = Integrity.testFiles();
         for (String f : files) {
             if (!tests.test(f)) continue;
             List<String> lines = added.getOrDefault(f, List.of());
             Integrity.Lint lint = Integrity.lint(lines);
-            for (String hit : lint.sure()) disabled.add(f + ": " + hit);
+            for (String hit : lint.sure()) disabled.add(shown(f + ": " + hit));
             if (!lint.notes().isEmpty()) {
                 warns.add(f + ": may switch a test off under a condition or in a test's body, or is no switch at all (a text check; sdlc check shows whether a test"
-                        + " stopped running): " + lint.notes());
+                        + " stopped running): " + lint.notes().stream().map(hit -> DiffRules.shown(Ctx.cfg, f, hit)).toList());
             }
             int unread = Integrity.unlinted(lines);
             if (unread > 0) {

@@ -60,7 +60,7 @@ public final class GitHooks {
         else if (!branch.isEmpty() && !BranchRule.ok(branch)) errors.add(BranchRule.problem(branch));
         Map<String, List<String>> added = Git.addedLines(Git.patch("--cached"));
         for (String s : Checks.secrets(added)) errors.add("Possible secret: " + s + "  (false positive? add the comment guard:allow-secret on that line)");
-        for (String s : Checks.disabledTests(added)) errors.add("Disabled or focused test: " + s + "  (fix the test; do not switch it off)");
+        for (String s : Checks.disabledTests(added)) errors.add("Disabled or focused test: " + Checks.shown(s) + "  (fix the test; do not switch it off)");
         Git.Changes index = Git.stagedChanges();
         List<String> staged = index == null ? staged("ACMR") : index.edited();
         int maxKb = Ctx.cfg.num("guard.maxFileKb", 1024);
