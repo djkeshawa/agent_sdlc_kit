@@ -1,12 +1,11 @@
 package sdlc.lesson;
 
 import java.io.PrintStream;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
-import sdlc.check.DiffRules;
-import sdlc.core.Ctx;
 import sdlc.core.UsageException;
 import sdlc.lesson.Fix.Place;
 import sdlc.lesson.Fix.Proof;
@@ -120,6 +119,10 @@ public final class LessonCli {
             out.println("Not saved: the lines that show it are too long or too far apart to keep with the lesson as its proof. Keep it as a plain line in " + Lessons.PLAIN + ".");
             return 1;
         }
+        if (secret(full, proof.gone())) {
+            out.println("Not saved: this lesson looks like it holds a password or a token, and a lesson is committed. Write it as a plain line without that in " + Lessons.PLAIN + ".");
+            return 1;
+        }
         out.println("Kept with the lesson as its proof:");
         for (String l : full.diff()) out.println("  " + l);
         out.println("It watches " + String.join(", ", lesson.files()) + (lesson.except().isEmpty() ? "" : ", except " + String.join(", ", lesson.except())) + ".");
@@ -138,7 +141,16 @@ public final class LessonCli {
             out.println("Not saved: more than " + MANY + " places match. Narrow the check or --files, or add --many if they are all wrong and only new ones matter.");
             return 1;
         }
-        return save(full);
+        Lessons.add(full);
+        out.println("Saved in " + Lessons.FILE + ". Commit it with your change: a person reviews it there.");
+        return 0;
+    }
+
+    private static boolean secret(Lesson l, List<Place> gone) {
+        List<String> own = List.of(l.find(), l.without()), globs = new ArrayList<>(l.files());
+        gone.forEach(p -> globs.add(p.path()));
+        // it is committed, so its lines are held to the stricter rule, whatever file they are from
+        return Shown.config(l.diff()) || Shown.secret(globs, l.say(), l.diff()) || Shown.secret(globs, l.say(), own);
     }
 
     // Many a fix moves the risky code into one place that does it right, and every other place calls that.
@@ -147,18 +159,8 @@ public final class LessonCli {
         if (paths.size() == 1) out.println("If that file is the one place where this code is right, add: --except " + SafeOut.oneLine(paths.get(0)));
     }
 
-    private int save(Lesson lesson) {
-        if (!DiffRules.secrets(Ctx.cfg, Map.of("application.yml", lesson.diff())).isEmpty()) {
-            out.println("Not saved: the lines of this fix look like they hold a password or a token, and a lesson is committed. Write the lesson as a plain line in " + Lessons.PLAIN + ".");
-            return 1;
-        }
-        Lessons.add(lesson);
-        out.println("Saved in " + Lessons.FILE + ". Commit it with your change: a person reviews it there.");
-        return 0;
-    }
-
     private void places(List<Place> places) {
-        for (Place p : places.subList(0, Math.min(SHOWN, places.size()))) out.println("  " + SafeOut.oneLine(p.path()) + ":" + p.hit().line() + "  " + SafeOut.oneLine(SafeOut.abbreviate(p.hit().shown(), 120)));
+        for (Place p : places.subList(0, Math.min(SHOWN, places.size()))) out.println("  " + Shown.code(p));
         if (places.size() > SHOWN) out.println("  and " + (places.size() - SHOWN) + " more");
     }
 

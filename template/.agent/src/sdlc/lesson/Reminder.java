@@ -35,11 +35,7 @@ public final class Reminder {
     // A file before and after a change; "" where there is none.
     private record Edited(String path, String before, String now) {}
 
-    private record Repeat(Lesson lesson, String path, int line, String code) {
-        String place() {
-            return SafeOut.oneLine(path) + ":" + line + "  " + SafeOut.oneLine(SafeOut.abbreviate(code, 160));
-        }
-    }
+    private record Repeat(Lesson lesson, Place at) {}
 
     // Files of a change that a lesson watches. from, to: a commit, a tree or "" for the index; to null: as they are on disk.
     private static List<Edited> read(List<Finder> finders, Collection<String> paths, String from, String to) {
@@ -87,8 +83,7 @@ public final class Reminder {
                 if (work.spent()) skipped++;
                 else if (now.size() > before.size() && f.lesson.unproven().isEmpty()) {
                     now.sort(Comparator.comparing(p -> wrote(edited.get(p.path()), p.hit())));
-                    Map<String, String[]> lines = new HashMap<>();
-                    for (Place p : added(now, before)) out.add(new Repeat(f.lesson, p.path(), p.hit().line(), lines.computeIfAbsent(p.path(), x -> edited.get(x).now.split("\n", -1))[p.hit().line() - 1].strip()));
+                    for (Place p : added(now, before)) out.add(new Repeat(f.lesson, p));
                 }
             }
             return out;
@@ -178,7 +173,7 @@ public final class Reminder {
         for (String p : read.problems()) if (told.first(p)) notes.add("A proven lesson is not used: " + p);
         Map<Lesson, List<Repeat>> fresh = new LinkedHashMap<>();
         Search search = new Search(Work.SECOND / 2, "HEAD");
-        for (Repeat r : ofEdit(search, finders(read), paths)) if (told.first(r.lesson.say() + "\0" + r.path + "\0" + r.code)) fresh.computeIfAbsent(r.lesson, l -> new ArrayList<>()).add(r);
+        for (Repeat r : ofEdit(search, finders(read), paths)) if (told.first(r.lesson.say() + "\0" + r.at.path() + "\0" + r.at.hit().lines().get(0).strip())) fresh.computeIfAbsent(r.lesson, l -> new ArrayList<>()).add(r);
         fresh.forEach((lesson, repeats) -> notes.add(full(lesson, repeats)));
         for (String l : search.left()) if (told.first(l)) notes.add(l);
         told.save();
@@ -193,7 +188,7 @@ public final class Reminder {
         Set<String> all = new LinkedHashSet<>(paths);
         all.addAll(Git.names("diff", "--name-only", "-z", "--no-renames", "HEAD"));
         all.addAll(Git.names("ls-files", "--others", "--exclude-standard", "-z"));
-        return search.repeats(speak, read(speak, all, "HEAD", null)).stream().filter(r -> paths.contains(r.path)).toList();
+        return search.repeats(speak, read(speak, all, "HEAD", null)).stream().filter(r -> paths.contains(r.at.path())).toList();
     }
 
     // Said when an agent writes a plain lesson, and not in the rules that every session reads.
@@ -203,7 +198,7 @@ public final class Reminder {
 
     private static String full(Lesson lesson, List<Repeat> repeats) {
         StringBuilder text = new StringBuilder("This edit repeats a mistake that this team already corrected.\n");
-        for (Repeat r : repeats.subList(0, Math.min(SHOWN, repeats.size()))) text.append(r.place()).append('\n');
+        for (Repeat r : repeats.subList(0, Math.min(SHOWN, repeats.size()))) text.append(Shown.line(r.at)).append('\n');
         if (repeats.size() > SHOWN) text.append("and ").append(repeats.size() - SHOWN).append(" more\n");
         return text.append("Lesson: ").append(lesson.say()).append("\nIt was corrected like this").append(lesson.fix().isEmpty() ? "" : " in " + lesson.fix()).append(":\n").append(String.join("\n", lesson.diff()))
                 .append("\nCorrect it now in the same way. If this place is right as it is, leave it and tell the person why.").toString();
@@ -243,7 +238,7 @@ public final class Reminder {
             List<Finder> finders = finders(read);
             List<String> out = new ArrayList<>();
             Search search = new Search(Work.SECOND, "--cached");
-            for (Repeat r : search.repeats(finders, read(finders, staged, "HEAD", ""))) out.add("Repeats a corrected mistake: " + r.place() + "  (" + r.lesson.say() + ")");
+            for (Repeat r : search.repeats(finders, read(finders, staged, "HEAD", ""))) out.add("Repeats a corrected mistake: " + Shown.line(r.at) + "  (" + r.lesson.say() + ")");
             out.addAll(search.left());
             for (String p : read.problems()) out.add("A proven lesson is not used: " + p);
             return out.stream().map(SafeOut::oneLine).toList();
@@ -270,7 +265,7 @@ public final class Reminder {
         Search search = new Search(30 * Work.SECOND, change.base, change.head);
         List<Repeat> repeats = search.repeats(finders, read(finders, paths, change.base, change.head));
         for (Repeat r : repeats) {
-            out.add("REPEATED  " + r.place());
+            out.add("REPEATED  " + Shown.line(r.at));
             out.add("          " + r.lesson.say() + (r.lesson.fix().isEmpty() ? "" : " (corrected in " + r.lesson.fix() + ")"));
         }
         for (String l : search.left()) out.add("note      " + l);
