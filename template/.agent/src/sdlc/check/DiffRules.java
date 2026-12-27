@@ -25,8 +25,8 @@ public final class DiffRules {
     private static final Pattern CONFIG_ASSIGNMENT = Pattern.compile("(?i)(?<![\\w.-])(?=[\\w.-]*(?:password|passwd|pwd|secret|api[_-]?key|token|credentials?))"
             + "([\\w.-]++)\\s*[:=]\\s*[\"']?([^\\s\"'#,)]{8,})");
     private static final Pattern CODE_LITERAL = Pattern.compile("(?i)((?:password|passwd|secret|api_?key|token)\\w*)\\s*[:=]\\s*[\"'`]([^\"'`\\s]{8,})[\"'`]");
-    private static final Pattern REFERENCE_KEY = Pattern.compile("(?i).*(id|ids|variable|var|name|names|path|paths|file|files|env|ref|url|uri|location|type|length|policy|header|param|field|prefix|suffix|expiry|expires|ttl|timeout|enabled|required|pattern|regex)$");
-    private static final Pattern REFERENCE_VALUE = Pattern.compile("^(\\$\\{.*|\\{\\{.*|<.*|%.*|\\$[A-Za-z_].*|env\\..*|process\\.env.*|[A-Z][A-Z0-9_]+|(?i:changeme|dummy|example|placeholder|your[-_]|xxxx|\\*\\*\\*\\*).*|(?i:true|false|null|none|undefined))$");
+    static final Pattern REFERENCE_KEY = Pattern.compile("(?i).*(id|ids|variable|var|name|names|path|paths|file|files|env|ref|url|uri|location|type|length|policy|header|param|field|prefix|suffix|expiry|expires|ttl|timeout|enabled|required|pattern|regex)$");
+    static final Pattern REFERENCE_VALUE = Pattern.compile("^(\\$\\{.*|\\{\\{.*|<.*|%.*|\\$[A-Za-z_].*|env\\..*|process\\.env.*|[A-Z][A-Z0-9_]+|(?i:changeme|dummy|example|placeholder|your[-_]|xxxx|\\*\\*\\*\\*).*|(?i:true|false|null|none|undefined))$");
     private static final Pattern CONFIG_FILE = Pattern.compile("(?i).*\\.(properties|ya?ml|xml|json|conf|cfg|ini|env|sh|ps1|bat|cmd|tf|tfvars|groovy|toml)$|(^|.*/)Jenkinsfile$");
     private static final List<Predicate<String>> TOKENS = List.of(
             tokenRule("", "AKIA", "[0-9A-Z]{16}"),
@@ -72,16 +72,21 @@ public final class DiffRules {
         for (Map.Entry<String, List<String>> e : added.entrySet()) {
             String file = e.getKey();
             boolean configFile = CONFIG_FILE.matcher(file).matches();
-            boolean code = exts.contains(ext(file)) && !tests.test(file);
+            boolean test = tests.test(file), code = exts.contains(ext(file)) && !test, forms = (configFile || code) && !test;
             for (String line : e.getValue()) {
                 if (line.contains("guard:allow-secret")) continue;
                 boolean assignmentMark = line.indexOf('=') >= 0 || line.indexOf(':') >= 0;
-                if (token(line) || assignmentMark && (configFile && assigns(assignment.reset(line)) || code && assigns(literal.reset(line)))) {
+                if (token(line) || assignmentMark && (configFile && assigns(assignment.reset(line)) || code && assigns(literal.reset(line))) || forms && SecretForms.found(line, configFile)) {
                     hits.add(file + ": " + mask(line.trim()));
                 }
             }
         }
         return hits;
+    }
+
+    /** Whether a sentence holds a password or a token: "It was password: ...". */
+    public static boolean said(String sentence) {
+        return SecretForms.said(sentence);
     }
 
     private static boolean token(String line) {

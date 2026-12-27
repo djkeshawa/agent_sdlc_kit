@@ -89,7 +89,8 @@ the kept lines with the commit: that is for the person who reviews the file.
 A section that the kit cannot read is named in one line, with its lesson: a file pattern such as `{a,`, a missing closing
 code fence, or markers that a merge left. The other lessons go on.
 
-**No secret is shown.** A line that looks like it holds a password or a token is named by its path and line number only, with
+**No secret is shown.** The rules are those of the commit check, and a sentence such as "It was password: ..." counts
+too when the value looks real. A line that looks like it holds a password or a token is named by its path and line number only, with
 `(not shown: looks like a password or a token)`. A fix that takes such a line away is not saved as a lesson. A
 lesson in the file that holds one, also in its sentence or its check, is not used, and the kit names only its line. Take the secret out,
 or say it in other words when it is none.

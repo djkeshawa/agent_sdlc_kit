@@ -266,4 +266,5 @@
 # Ready names by Jira's category and an exact list, and a review's move back seen from a second copy (JiraFlowTests): 47 checks, 9423 here.
 # Ready for another look after a move back, and a Jira without marks (JiraFlowTests): 57 checks, 9480 here.
 # Joined with the secrets that a lesson does not show (LessonTests, 118 checks since 9164): 9480 and 118.
-9598
+# The secrets that are written beside their name in JSON, a setter, XML, Go and a sentence, and the ordinary lines that look like them (SecretFormTests 237, LessonTests 8): 9598 and 245.
+9843
