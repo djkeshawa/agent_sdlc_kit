@@ -1,30 +1,8 @@
 #!/bin/sh
+# Where sh is bash, a function that the caller exported would take the place of a command here.
+unset -f '[' cat cd command diff echo env java locale printf pwd read
 case $0 in */*) dir=${0%/*}/.. ;; *) dir=.. ;; esac
 dir=$(CDPATH='' cd -- "$dir" && pwd)
-# Git calls pre-commit and then commit-msg, for one commit and on one index. Where nothing can come between them (no editor, which git says with
-# GIT_EDITOR=:, no prepare-commit-msg, no build.preCommit, which may change files, no line of the team's in commit-msg), Java starts once for both,
-# at commit-msg. Both hooks of .githooks ask this and name themselves, so what the first leaves to the second is done there. $1: that name.
-together() {
-  [ "${GIT_EDITOR-}" = : ] && [ -x "${1%/*}/commit-msg" ] && [ ! -e "${1%/*}/prepare-commit-msg" ] || return 1
-  if grep -qs preCommit "$dir/sdlc.yml" "$dir/org.yml"; then return 1; fi
-  { read -r first && read -r root && read -r last && ! read -r more; } < "${1%/*}/commit-msg" || return 1
-  # shellcheck disable=SC2016 # the text of the hook, not its values
-  [ "$first$root$last$more" = '#!/bin/shroot=.; [ -f .agent/bin/sdlc ] || root=$(git rev-parse --show-toplevel) || exit 1exec sh "$root/.agent/bin/sdlc" git-hook commit-msg "$1" "$0"' ]
-}
-if [ "$1" = git-hook ]; then
-  case $2 in
-    pre-commit)
-      if [ -n "${3-}" ] && together "$3"; then exit 0; fi
-      set -- git-hook pre-commit
-      ;;
-    commit-msg)
-      both=
-      # a merge has its message in another file, and git calls no pre-commit for it
-      case ${3-} in COMMIT_EDITMSG | */COMMIT_EDITMSG) if [ -n "${4-}" ] && together "$4"; then both=pre-commit; fi ;; esac
-      set -- git-hook commit-msg "${3-}" ${both:+"$both"}
-      ;;
-  esac
-fi
 # In the C locale, and where a category such as LC_TIME names a locale this computer lacks, Java on Linux can name no file beyond
 # ASCII, so the guard could not tell where a path with an umlaut leads. locale charmap names an ASCII charmap then, or complains.
 if [ -d /proc/self ]; then
@@ -49,11 +27,12 @@ run() {
     [ "$made" = "$(CDPATH='' cd -- "$dir/.build" && pwd -P)" ] || quick=
   fi
   if [ -n "$quick" ] && [ "$quick" = "$classes" ]; then
-    # The same classes from one jar (QuickStart). An archive that this Java cannot use is left aside without a word.
+    # The same classes from one jar (QuickStart). An archive that this Java cannot use is left aside without a word, and a jar that it
+    # cannot open too: the classes it was made of come next.
     # Whether the sources changed since then: diff compares them with the copy that QuickStart keeps, in a tenth of the time Java needs for it.
-    # Where it finds a difference, or no copy, Java looks itself, as it does without the jar.
-    if diff -rq "$dir/src" "$dir/.build/src" >/dev/null 2>&1; then checked=-Dsdlc.bootstrapped=true; fi
-    java -XX:SharedArchiveFile="$dir/.build/kit.jsa" -Xshare:auto -Xlog:disable -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:-UsePerfData ${checked:+"$checked"} -cp "$dir/.build/kit.jar" sdlc.Main "$@"
+    # Where it finds a difference, or no copy, Java looks itself, as it does without the jar. BusyBox ends with 0 over a file that it cannot read, but says so.
+    if said=$(diff -rq "$dir/src" "$dir/.build/src" 2>&1) && [ -z "$said" ]; then checked=-Dsdlc.bootstrapped=true; fi
+    java -XX:SharedArchiveFile="$dir/.build/kit.jsa" -Xshare:auto -Xlog:disable -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:-UsePerfData ${checked:+"$checked"} -cp "$dir/.build/kit.jar:$dir/.build" sdlc.Main "$@"
   elif [ -f "$dir/.build/sdlc/Main.class" ] && [ -f "$dir/.build/.stamp" ]; then
     java -cp "$dir/.build" sdlc.Main "$@"
   else

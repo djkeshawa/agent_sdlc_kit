@@ -78,8 +78,8 @@ public final class QuickStart {
             Files.deleteIfExists(archive);
             Files.move(part, jar, StandardCopyOption.REPLACE_EXISTING);
             // one run of the guard and of the commit hooks writes the archive, and one with the words of bin/sdlc shows that the hooks can start this way
-            return starts(jar, "-XX:ArchiveClassesAtExit=" + archive, seconds, "sdlc.cli.QuickStart") && Files.isRegularFile(archive)
-                    && starts(jar, "-XX:SharedArchiveFile=" + archive, seconds, "sdlc.Main", "hook", "pre-tool-use");
+            return starts(jar.toString(), "-XX:ArchiveClassesAtExit=" + archive, seconds, "sdlc.cli.QuickStart") && Files.isRegularFile(archive)
+                    && starts(jar + ":" + build, "-XX:SharedArchiveFile=" + archive, seconds, "sdlc.Main", "hook", "pre-tool-use");
         } finally {
             Files.deleteIfExists(part);
         }
@@ -106,10 +106,10 @@ public final class QuickStart {
         System.exit(0);
     }
 
-    private static boolean starts(Path jar, String archive, int seconds, String... words) {
+    private static boolean starts(String classPath, String archive, int seconds, String... words) {
         List<String> cmd = new ArrayList<>(List.of(Ctx.javaBinary(), archive));
         cmd.addAll(OPTIONS);
-        cmd.addAll(List.of("-cp", jar.toString()));
+        cmd.addAll(List.of("-cp", classPath));
         cmd.addAll(List.of(words));
         return Proc.raw(Ctx.root, CALL.getBytes(StandardCharsets.UTF_8), seconds, cmd.toArray(String[]::new)).code() == 0;
     }

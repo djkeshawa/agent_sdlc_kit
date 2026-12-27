@@ -102,10 +102,6 @@ above the last line:
 "$(git rev-parse --git-common-dir)/hooks/pre-commit" "$@" || exit 1   # or ".husky/_/pre-commit"
 ```
 
-At a commit without an editor (`git commit -m`), the kit checks files and message in one start, at `commit-msg`: `pre-commit`
-then says nothing. With a line of yours in `commit-msg`, a `prepare-commit-msg` hook or a `build.preCommit`, each hook
-checks its own part, as with an editor.
-
 A `pre-push` hook reads what is pushed from its input, and the kit's check needs the same text. Give it to both, in place
 of the last line of `.githooks/pre-push`:
 
