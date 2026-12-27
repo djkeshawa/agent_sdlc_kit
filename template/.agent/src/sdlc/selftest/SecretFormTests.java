@@ -23,6 +23,24 @@ final class SecretFormTests {
         values();
         places();
         sentences();
+        hidden();
+    }
+
+    // A message goes into a terminal, a CI log and an agent's transcript: the key of the line at most, and nothing of the value.
+    private static void hidden() {
+        String token = "gh" + "p_" + VALUE.repeat(3), odd = "q8Zk2" + "Lm";
+        for (String[] c : new String[][] {{"a.properties", "pwd=" + VALUE, "pwd: (masked)"}, {"a.yml", "  - db-password: \"" + VALUE + "\"", "db-password: (masked)"}, {"a.sh", "export API_TOKEN=" + VALUE, "API_TOKEN: (masked)"},
+                {"a.txt", token, "(masked)"}, {"a.md", token + " is the token: use it", "(masked)"}, {"a.txt", token + "_token=" + VALUE, "(masked)"}, {"a.yml", odd + "token=" + VALUE, "(masked)"},
+                {"a.yml", "AK" + "IAABCDEFGHIJKLMNOP_token: " + VALUE, "(masked)"}, {"a.xml", "<a>" + odd + "token=" + VALUE + "</a>", "(masked)"},
+                {"a.json", "\"password\": \"" + VALUE + "\",", "password: (masked)"}, {"a.json", "{\"user\": \"shop\", \"password\": \"" + VALUE + "\"}", "(masked)"}, {"a.py", "'client_secret': '" + VALUE + "',", "client_secret: (masked)"},
+                {"a.xml", "<password>" + VALUE + "</password>", "password: (masked)"}, {"a.xml", "<db:password xml:space=\"preserve\">" + VALUE + "</db:password>", "db:password: (masked)"},
+                {"A.java", "private static final String apiKey = \"" + VALUE + "\";", "apiKey: (masked)"}, {"A.java", "source.setPassword(\"" + VALUE + "\");", "source.setPassword: (masked)"}, {"a.go", "\ttoken := \"" + VALUE + "\"", "token: (masked)"},
+                {"a.md", "Authorization: Bearer " + token, "(masked)"}, {"a.yml", "password: " + "a7".repeat(250) + VALUE, "password: (masked)"}, {"a.yml", "p".repeat(300) + "password: " + VALUE, "(masked)"}}) {
+            List<String> hits = hits(c[0], c[1]);
+            check("secret form: a message shows at most the key: " + c[0] + " " + c[2] + " (" + (hits.isEmpty() ? "no hit" : hits.get(0).length() + " signs") + ")", hits.equals(List.of(c[0] + ": " + c[2])));
+        }
+        String off = "it.only('signs in', () => login('" + token + "'));";
+        check("secret form: another message about such a line shows nothing of it", DiffRules.shown(RULES, "web/login.test.ts", off).equals("(masked)") && DiffRules.shown(RULES, "web/login.test.ts", "it.only('signs in');").equals("it.only('signs in');"));
     }
 
     // Collected first, by kind of file, before there was a rule for these forms.

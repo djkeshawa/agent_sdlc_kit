@@ -77,7 +77,7 @@ public final class DiffRules {
                 if (line.contains("guard:allow-secret")) continue;
                 boolean assignmentMark = line.indexOf('=') >= 0 || line.indexOf(':') >= 0;
                 if (token(line) || assignmentMark && (configFile && assigns(assignment.reset(line)) || code && assigns(literal.reset(line))) || forms && SecretForms.found(line, configFile)) {
-                    hits.add(file + ": " + mask(line.trim()));
+                    hits.add(file + ": " + SecretForms.masked(line));
                 }
             }
         }
@@ -89,7 +89,7 @@ public final class DiffRules {
         return SecretForms.said(sentence);
     }
 
-    private static boolean token(String line) {
+    static boolean token(String line) {
         for (Predicate<String> rule : TOKENS) if (rule.test(line)) return true;
         return false;
     }
@@ -99,8 +99,9 @@ public final class DiffRules {
         return false;
     }
 
-    private static String mask(String line) {
-        return line.length() > 24 ? line.substring(0, 12) + "...(masked)" : "(masked)";
+    /** The line for a message on something else, such as a switched-off test: nothing of the value when it looks like it holds a secret. */
+    public static String shown(Config config, String file, String line) {
+        return secrets(config, Map.of(file, List.of(line))).isEmpty() ? line : SecretForms.masked(line);
     }
 
     public static String ext(String file) {

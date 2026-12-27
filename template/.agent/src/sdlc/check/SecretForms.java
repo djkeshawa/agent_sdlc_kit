@@ -29,7 +29,20 @@ final class SecretForms {
     // fontSize2xl, RFC6750 and 100k, but not Zk2LmP0: every run of letters is a word, with one or two numbers between them
     private static final Pattern WORDS_WITH_NUMBER = Pattern.compile("\\d{0,3}+(?:(?:[A-Z]?[a-z]{2,}+|[A-Z]{2,}+[a-z]*+)++\\d{0,4}+){1,2}+|\\d{1,3}[a-z]"), NUMBER_FIRST = Pattern.compile("\\d{1,2}[a-z]{4,}"), LETTERS = Pattern.compile("[A-Za-z]*"), DIGITS = Pattern.compile("[0-9]*");
 
+    // The first name of a line, behind marks and words such as `export` or `private String`; or the name of its first element.
+    private static final Pattern KEY = Pattern.compile("^[^\\w$]{0,40}+(?:[\\w<>\\[\\]]{1,40}+\\s{1,9}+){0,6}((?=[\\w.-]{0,80}?" + WORD + ")[\\w.-]{1,80}+)[\"']?\\]?\\s{0,20}+(?:=>|[:=(])");
+    private static final Pattern FIRST_ELEMENT = Pattern.compile("^\\s{0,200}+<((?=[\\w.:-]{0,80}?" + WORD + ")[\\w.:-]{1,80}+)[\\s>]");
+
     private SecretForms() {}
+
+    /** What a message shows of a line that holds a secret: the key, when the line starts with one that reads as a name, and no part of the value. */
+    static String masked(String line) {
+        for (Pattern p : new Pattern[] {FIRST_ELEMENT, KEY}) {
+            Matcher m = p.matcher(line);
+            if (m.find() && words(m.group(1), "") && !DiffRules.token(m.group(1))) return m.group(1) + ": (masked)";
+        }
+        return "(masked)";
+    }
 
     static boolean found(String line, boolean settings) {
         return holds(QUOTED_KEY, line) || (settings ? line.indexOf("</") >= 0 && holds(ELEMENT, line) : holds(SETTER, line) || holds(SHORT_DECLARATION, line));

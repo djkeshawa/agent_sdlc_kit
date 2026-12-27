@@ -1339,7 +1339,7 @@ public final class Integrity {
             List<String> lines = patch.added().getOrDefault(path, List.of());
             Lint lint = lint(lines);
             for (String hit : lint.sure()) switchedOff(path, hit);
-            for (String hit : lint.notes()) note(FOCUSED.matcher(hit).find() ? "may focus a test" : "may switch a test off", path, "the run of the file judges it: " + hit);
+            for (String hit : lint.notes()) note(FOCUSED.matcher(hit).find() ? "may focus a test" : "may switch a test off", path, "the run of the file judges it: " + shown(path, hit));
             int unread = unlinted(lines);
             if (unread > 0) {
                 note("lines too long for the switch lint", path, unread + (unread == 1 ? " added line is" : " added lines are") + " longer than " + LONGEST
@@ -1496,8 +1496,8 @@ public final class Integrity {
     }
 
     private void switchedOff(String path, String line) {
-        if (FOCUSED.matcher(line).find()) problem("test focused", path, "only this test runs, the others in the file are skipped: " + line);
-        else problem("test switched off", path, line);
+        if (FOCUSED.matcher(line).find()) problem("test focused", path, "only this test runs, the others in the file are skipped: " + shown(path, line));
+        else problem("test switched off", path, shown(path, line));
     }
 
     private static final java.util.regex.Pattern GENERATED = java.util.regex.Pattern.compile(
@@ -1507,11 +1507,19 @@ public final class Integrity {
             "stack: java-maven\ntests:\n  codeExtensions: [java, kt, groovy, scala, js, jsx, ts, tsx, mjs, cjs, vue, svelte, py, go, rb, cs, php, rs]\n"
                     + "paths:\n  test: [\"**/src/test/**\", \"**/*.test.*\", \"**/*.spec.*\", \"**/__tests__/**\", \"**/test/**\", \"**/tests/**\"]\n");
 
-    private void secrets() {
+    private static sdlc.core.Config secretRules() {
         boolean configured = sdlc.core.Trusted.inCi()
                 ? sdlc.core.Git.refExists(sdlc.core.Trusted.baseRef()) && sdlc.core.Trusted.config(sdlc.core.Trusted.baseRef()) != null
                 : java.nio.file.Files.isRegularFile(Ctx.root.resolve(".agent/sdlc.yml"));
-        List<String> hits = DiffRules.secrets(configured ? Ctx.cfg : EVERY_LANGUAGE, added);
+        return configured ? Ctx.cfg : EVERY_LANGUAGE;
+    }
+
+    private static String shown(String path, String line) {
+        return DiffRules.shown(secretRules(), path, line);
+    }
+
+    private void secrets() {
+        List<String> hits = DiffRules.secrets(secretRules(), added);
         DiffRules.forEachHit(hits, (path, line) -> {
             if (GENERATED.matcher(path).matches()) note("possible secret in a generated file", path, line);
             else problem("possible secret", path, line);
@@ -1705,21 +1713,21 @@ public final class Integrity {
         // Every rule here looks for a command-line flag or a setting whose value is true.
         if (line.indexOf('-') < 0 && !line.contains("true")) return;
         String text = line.trim();
-        if (!readAsXml && XML_SKIP.matcher(line).find() || GRADLE_EXCLUDE.matcher(line).find()) problem("tests skipped by the build", path, text);
-        if (!readAsXml && XML_IGNORE.matcher(line).find() || GRADLE_IGNORE.matcher(line).find()) problem("test failures ignored by the build", path, text);
+        if (!readAsXml && XML_SKIP.matcher(line).find() || GRADLE_EXCLUDE.matcher(line).find()) problem("tests skipped by the build", path, shown(path, text));
+        if (!readAsXml && XML_IGNORE.matcher(line).find() || GRADLE_IGNORE.matcher(line).find()) problem("test failures ignored by the build", path, shown(path, text));
         Matcher d = D_FLAG.matcher(line);
         while (d.find()) {
             if (d.group(2) != null && !d.group(2).isEmpty() && !d.group(2).equalsIgnoreCase("true")) continue;
             boolean ignore = d.group(1).toLowerCase().contains("ignore");
-            problem(ignore ? "test failures ignored by the build" : "tests skipped by the build", path, text);
+            problem(ignore ? "test failures ignored by the build" : "tests skipped by the build", path, shown(path, text));
         }
-        if (PASS_EMPTY.matcher(line).find()) problem("tests skipped by the build", path, "the test run passes even when it finds no tests: " + text);
+        if (PASS_EMPTY.matcher(line).find()) problem("tests skipped by the build", path, "the test run passes even when it finds no tests: " + shown(path, text));
     }
 
     private void madeToPass(String path, String line) {
         for (String command : commandsMadeToPass(line)) {
             if (!runsTests(command)) continue;
-            problem("test failures ignored by the build", path, "a failing test command still counts as success: " + line.trim());
+            problem("test failures ignored by the build", path, "a failing test command still counts as success: " + shown(path, line.trim()));
             return;
         }
     }
@@ -1759,7 +1767,7 @@ public final class Integrity {
                 plugin = t;
             } else if (PLUGIN_SKIP.matcher(t).find() && plugin != null && inPlugin && plugin.matches(".*(surefire|failsafe).*") && fresh.getOrDefault(t, 0) > 0) {
                 fresh.merge(t, -1, Integer::sum);
-                problem("tests skipped by the build", path, (plugin.contains("failsafe") ? "Failsafe" : "Surefire") + " is told to skip: " + t);
+                problem("tests skipped by the build", path, (plugin.contains("failsafe") ? "Failsafe" : "Surefire") + " is told to skip: " + shown(path, t));
             }
         }
     }
@@ -1834,7 +1842,7 @@ public final class Integrity {
         String version = was == null ? now : was;
         String detail = was == null || now == null ? name + (version.isEmpty() ? "" : " " + version)
                 : name + ": " + (was.isEmpty() ? "no version" : was) + " to " + (now.isEmpty() ? "no version" : now);
-        changes.put(name, new Finding(Finding.Level.NOTE, "dependency " + change, path, Check.brief(detail, MAX_DETAIL, MAX_DETAIL - 3)));
+        changes.put(name, new Finding(Finding.Level.NOTE, "dependency " + change, path, Check.brief(DiffRules.token(detail) ? name + " (masked)" : detail, MAX_DETAIL, MAX_DETAIL - 3)));
     }
 
     private void lockFiles() {
