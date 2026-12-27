@@ -395,6 +395,23 @@ PAY-9 is 'Blocked' in Jira, set by Ann Lee. The kit did not set that and leaves 
 to In Review. To let the work go on, move PAY-9 to In Review in Jira.
 ```
 
+**After a move back, one comment says when to look again.** You moved the issue back, a new commit is in the
+pull request, and its CI is green:
+
+```
+[sdlc-bot] @Ann Lee The changes after the move back of 2026-01-16 14:05 UTC are in and CI is green: ready
+for another look. Pull request: https://github.com/acme/payments/pull/7
+The kit leaves the status to you; move PAY-9 to In Review.
+```
+
+It comes once for each move back, on the story (on the task if you moved only that), and addresses you if
+the history names you. Without a commit made after your move there is none. `ci wait`, `status` and `sync`
+say the same in one line.
+
+**If your Jira keeps no marks** (some do not store the kit's note beside a move), name the kit's account in
+`gates.botAccounts`. Without it, a second copy of the repository cannot tell the kit's moves from yours;
+`task start` then says so where it matters.
+
 When a status cannot be reached (renamed, or a step lies between), `sync` and `task start` name the
 issue, the wanted status and the ones that Jira offers.
 

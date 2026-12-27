@@ -127,6 +127,17 @@ for steps in (["In Progress"], ["To Do", "In Progress"]):
     code, out = lead_sdlc("sync", STORY)
     check("jira: a move back by %s stays while the pull request is open" % ", ".join(steps), lead_status(STORY) == "In Progress"
           and "%s was moved back from 'In Review' to 'In Progress' in Jira by Ann Lee." % STORY in out, out)
+    if len(steps) == 1:
+        line = "%s was moved back in Jira by Ann Lee. The changes are in and CI is green: ready for another look." % STORY
+        code, out = lead_sdlc("sync", STORY)
+        check("jira: without a new commit nobody is told to look again", "another look" not in out and "Still not moved in Jira: %s (In Progress)." % STORY in out, out)
+        run("git", "commit", "-q", "--no-verify", "--allow-empty", "-m", "fix(%s): as the reviewer asked" % STORY, cwd=LEAD)
+        code, out = lead_sdlc("ci", "wait")
+        told = lead_said(STORY, "ready for another look")
+        check("jira: the changes with a green CI are told once to the person who sent the work back", code == 0 and len(told) == 1 and "lead-1]" in told[-1]
+              and "https://github.test/acme/payments/pull/7" in told[-1] and told[-1].endswith("move %s to In Review." % STORY) and line in out, out + str(told))
+        outs = [lead_sdlc("status")[1], lead_sdlc("sync", STORY)[1]]
+        check("jira: status and sync say the same", all(line in o for o in outs) and len(lead_said(STORY, "ready for another look")) == 1, str(outs))
     admin("/__admin/status", {"key": STORY, "status": "In Review"})
     lead_sdlc("sync", STORY)
 code, out = lead_sdlc("jira", "transition", STORY, "In Progress")

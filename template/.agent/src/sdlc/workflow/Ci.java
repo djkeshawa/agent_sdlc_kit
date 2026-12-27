@@ -195,7 +195,7 @@ public final class Ci {
             if (red && Gates.failedCi(rounds) >= Ctx.cfg.num("loops.ci.max", 3)) sb.append("STOP: the CI fix loop used all its failed rounds (loops.ci.max). Fix nothing more: hand over to the human (java .agent/Sdlc.java retro ").append(story).append(").\n");
             System.out.println(sb);
             // Jira gets no comment for each round: the agent's tries tell a reader nothing to act on. It hears of a green CI, when that is over, and of a stop.
-            Stops.afterRound(issues, story);
+            Stops.afterCi(issues, story);
             return green ? 0 : 1;
         }
         System.out.println(sb);

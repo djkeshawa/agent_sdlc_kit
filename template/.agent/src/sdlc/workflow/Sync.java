@@ -92,10 +92,11 @@ public final class Sync {
 
     // moved: what this sync changed. notes: what a person is told now, once for each cause. left: every issue that is not where the work is.
     // refused: those of them that Jira answered with an error.
+    // ready: said before, that work which a person moved back is ready for another look.
     // pr: what the sync command says of a pull request that is closed or could not be read.
-    public record Result(List<String> moved, List<String> notes, List<String> left, List<String> refused, List<String> pr) {
+    public record Result(List<String> moved, List<String> notes, List<String> left, List<String> refused, List<String> ready, List<String> pr) {
         public Result() {
-            this(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+            this(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
         }
 
         /** One text for a person or an agent; empty when nothing moved and nothing was left. */
@@ -103,7 +104,9 @@ public final class Sync {
             List<String> out = new ArrayList<>();
             if (!moved.isEmpty()) out.add("Jira: " + String.join(", ", moved) + ".");
             out.addAll(notes);
-            if (notes.size() < left.size()) out.add("Still not moved in Jira: " + String.join(", ", left) + ".");
+            List<String> still = left.stream().filter(l -> notes.stream().noneMatch(n -> n.startsWith(l.substring(0, l.indexOf(' ') + 1)))).toList();
+            if (!still.isEmpty()) out.add("Still not moved in Jira: " + String.join(", ", still) + ".");
+            out.addAll(ready);
             return String.join("\n", out);
         }
     }
@@ -154,6 +157,20 @@ public final class Sync {
         }
         if (said.isEmpty()) state.remove("left");
         else state.put("left", said);
+        if (start == null) Stops.keep(state, key, m.back());
+    }
+
+    // The issues whose work has begun: the started tasks, and with them or a pull request the story.
+    static List<String> keys(String story, Map<String, Object> state, boolean pr) {
+        List<String> keys = new ArrayList<>();
+        var key = Ctx.cfg.keyPattern().matcher("");
+        for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {
+            String status = String.valueOf(Json.obj(e.getValue()).get("status"));
+            if (!key.reset(e.getKey()).matches() || status.equals("new") || status.equals("null")) continue;
+            keys.add(e.getKey());
+        }
+        if (key.reset(story).matches() && (!keys.isEmpty() || pr)) keys.add(story);
+        return keys;
     }
 
     /** What this sync changed and left, including when the audit log is unavailable. */
@@ -173,18 +190,20 @@ public final class Sync {
         } else if (!known.isEmpty()) {
             r.pr().add("Pull request #" + known + " could not be read with gh (is it installed and logged in?), so Jira does not hear whether it is merged.");
         }
-        List<String> keys = new ArrayList<>();
-        var key = Ctx.cfg.keyPattern().matcher("");
-        for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {
-            String status = String.valueOf(Json.obj(e.getValue()).get("status"));
-            if (!key.reset(e.getKey()).matches() || status.equals("new") || status.equals("null")) continue;
-            keys.add(e.getKey());
-        }
-        if (key.reset(story).matches() && (!keys.isEmpty() || pr != null)) keys.add(story);
         boolean merged = prState.equals("MERGED"), over = merged && merged(state), close = over && Ctx.cfg.bool("jira.agentMayClose", false);
         String target = close ? done : Ctx.cfg.str(over || prState.equals("OPEN") ? "jira.statuses.inReview" : "jira.statuses.inProgress");
-        for (String k : keys) move(state, k, target, null, r);
+        for (String k : keys(story, state, pr != null)) move(state, k, target, null, r);
+        String before = Stops.saidReady(state);
         moved.addAll(Stops.tell(issues, story, state, clock.instant()));
+        Stops.Ready ready = Stops.ready(story, state);
+        // Its line says more than that the issue is left, and also who moved it back.
+        if (ready != null) {
+            for (String k : ready.keys()) {
+                r.left().removeIf(l -> l.startsWith(k + " "));
+                r.notes().removeIf(n -> n.startsWith(k + " "));
+            }
+            (before.equals(Stops.saidReady(state)) ? r.ready() : r.notes()).add(ready.line());
+        }
         if (pr != null && prState.equals("OPEN") && !Json.str(state, "pr.linked").equals("true")) {
             issues.link(story, String.valueOf(pr.get("url")), "Pull request #" + Json.str(pr, "number"));
             issues.commentOnce(story, Approvals.BOT_MARK + " Pull request opened: " + pr.get("url") + "\nA person reviews and merges it.");

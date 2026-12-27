@@ -16,8 +16,20 @@ public interface IssueTracker {
 
     // What a move forward came to. note: for a person, why the issue was not moved although the work is further; else empty.
     // where: the status it was left in (and the wanted one it cannot reach), so that a note is new only when that changes.
-    record Move(boolean moved, String note, String where) {
+    record Move(boolean moved, String note, String where, Back back) {
         public static final Move DONE = new Move(true, "", ""), NOTHING = new Move(false, "", "");
+
+        public Move(boolean moved, String note, String where) {
+            this(moved, note, where, null);
+        }
+    }
+
+    // A person's move back that an issue still has. at: when, as an instant. mention: how a comment addresses that person; empty for nobody and for the kit's own account.
+    record Back(String at, String who, String mention) {}
+
+    /** The move back by a person that keeps this issue where it is; null for none. */
+    default Back back(String key) {
+        return null;
     }
 
     String text(String key, int maxComments);

@@ -218,24 +218,33 @@ public final class Jira implements IssueTracker {
 
     // Whether this account wrote these words in the last minutes. Without the right to read its own name, the words and the time decide.
     private boolean commented(String key, String body) {
-        String me = "";
-        try {
-            me = accountId(Json.obj(call("GET", "/rest/api/2/myself", null)));
-        } catch (Http.ApiException e) {
-            if (e.status != 401 && e.status != 403) throw e;
-        }
+        String me = me();
         for (Comment c : comments(key)) {
             if ((me.isEmpty() || me.equals(c.authorId())) && IssueTracker.words(c.body()).equals(IssueTracker.words(body)) && recent(c.created())) return true;
         }
         return false;
     }
 
-    private static boolean recent(String created) {
+    // This account; empty without the right to read its own name.
+    private String me() {
         try {
-            java.time.Instant at = java.time.OffsetDateTime.parse(created.replaceFirst("([+-]\\d\\d)(\\d\\d)$", "$1:$2")).toInstant();
-            return at.isAfter(java.time.Instant.now().minus(java.time.Duration.ofMinutes(10)));
+            return accountId(Json.obj(call("GET", "/rest/api/2/myself", null)));
+        } catch (Http.ApiException e) {
+            if (e.status != 401 && e.status != 403) throw e;
+            return "";
+        }
+    }
+
+    private static boolean recent(String created) {
+        java.time.Instant at = instant(created);
+        return at == null || at.isAfter(java.time.Instant.now().minus(java.time.Duration.ofMinutes(10)));
+    }
+
+    private static java.time.Instant instant(String created) {
+        try {
+            return java.time.OffsetDateTime.parse(created.replaceFirst("([+-]\\d\\d)(\\d\\d)$", "$1:$2")).toInstant();
         } catch (java.time.format.DateTimeParseException e) {
-            return true;
+            return null;
         }
     }
 
@@ -283,11 +292,16 @@ public final class Jira implements IssueTracker {
         if (p.step() == 2) return Move.NOTHING;
         boolean there = p.step() >= step(target);
         // Sent back from the review after the kit's own last move. Every copy of the repository sees that in Jira's history.
-        boolean back = since(p) >= 0 && furthest(p) == 1 && p.step() < 1 && (there || ready(p));
+        boolean sentBack = furthest(p) == 1 && p.step() < 1 && (there || ready(p)), unnamed = sentBack && since(p) < 0 && ownReview(p), back = sentBack && (since(p) >= 0 || unnamed);
         Pull open = back ? pull.get() : Pull.NONE;
         boolean rework = open != Pull.NONE;
         Move m = there ? Move.NOTHING : on(key, p, target, true, rework);
         if (there && !rework) remember("moved", key, p.changes().size());
+        if (open == Pull.OPEN && unnamed && m.note().isEmpty()) {
+            return new Move(m.moved(), key + " was moved back from '" + name(1) + "' in Jira while its pull request is open, so it stays in " + name(0) + ". When it is ready again, move it to " + name(1)
+                    + " in Jira. This Jira does not show which moves are the kit's: a person adds the kit's account to gates.botAccounts in .agent/sdlc.yml, so that every copy of the repository knows them.",
+                    name(0) + ", gates.botAccounts is empty");
+        }
         if (open != Pull.UNKNOWN || !m.note().isEmpty()) return m;
         return new Move(m.moved(), key + " was moved back from '" + name(1) + "' in Jira, and gh gives no answer whether its pull request is still open. So the kit takes it that the review waits for changes: "
                 + key + " stays in " + name(0) + ". When it is ready again, move it to " + name(1) + " in Jira.", name(0) + ", its pull request not known");
@@ -295,7 +309,7 @@ public final class Jira implements IssueTracker {
 
     private Move on(String key, Place p, String target, boolean start, boolean rework) {
         String left = left(key, p, target, start);
-        if (!left.isEmpty()) return new Move(false, left, p.status());
+        if (!left.isEmpty()) return new Move(false, left, p.status(), back(p));
         List<Transition> offered = transitions(key);
         String none = move(key, p, target, offered, rework);
         return none.isEmpty() ? Move.DONE : new Move(false, none, p.status() + ", wanted: " + target + ", possible: " + possible(offered));
@@ -397,7 +411,7 @@ public final class Jira implements IssueTracker {
     }
 
     // from and to: ids. account and who: whose change it was. mark: the step that the kit wrote with it (REWORK: In Progress, to answer a review), or empty.
-    private record Change(String from, String fromName, String to, String toName, String account, String who, String mark) {}
+    private record Change(String from, String fromName, String to, String toName, String account, String who, String mark, String at) {}
 
     private Map<String, Object> issue(String key) {
         return Json.obj(call("GET", "/rest/api/2/issue/" + Http.enc(key) + "?fields=status&expand=changelog", null));
@@ -414,7 +428,7 @@ public final class Jira implements IssueTracker {
                 if (!Json.str(i, "field").equals("status")) continue;
                 String from = Json.str(i, "fromString"), to = Json.str(i, "toString");
                 changes.add(new Change(or(Json.str(i, "from"), from), from, or(Json.str(i, "to"), to), to, account, Json.str(h, "author.displayName"),
-                        type.startsWith(MARK) ? type.substring(MARK.length()) : ""));
+                        type.startsWith(MARK) ? type.substring(MARK.length()) : "", Json.str(h, "created")));
             }
         }
         String status = Json.str(row, "fields.status.name"), id = Json.str(row, "fields.status.id");
@@ -502,7 +516,8 @@ public final class Jira implements IssueTracker {
         int size = p.changes().size();
         Change last = size == 0 ? null : p.changes().get(size - 1);
         String who = last == null || !last.to().equals(p.id()) ? "" : last.who(), to = p.status();
-        if (last != null && last.mark().equals(REWORK) && size > 1) {
+        boolean rework = last != null && (last.mark().equals(REWORK) || last.mark().isEmpty() && p.steps().get(last.from()) < 0 && p.steps().get(last.to()) == 0 && own(p).contains(last.account()));
+        if (rework && size > 1) {
             // The person's own move is the one before.
             who = p.changes().get(size - 2).who();
             to = last.fromName();
@@ -514,6 +529,43 @@ public final class Jira implements IssueTracker {
         return why + " The kit did not set that and leaves it: it did not move " + key + " to " + target + ". To let the work go on, move " + key + " to " + next + " in Jira"
                 + (ready ? ", or start its task again with task start." : ".")
                 + (back || !start && furthest >= 0 ? "" : " If work may start from '" + p.status() + "', a person adds it to jira.statuses.ready in .agent/sdlc.yml.");
+    }
+
+    @Override
+    public Back back(String key) {
+        return back(place(key, issue(key)));
+    }
+
+    // The change that took the issue out of the furthest step it had: what follows, by whomever, only goes on from there.
+    private Back back(Place p) {
+        int furthest = furthest(p);
+        if (p.step() >= furthest || p.step() < 0 && !ready(p)) return null;
+        for (int i = p.changes().size() - 1; i >= 0; i--) {
+            Change c = p.changes().get(i);
+            if (p.steps().get(c.from()) != furthest || p.steps().get(c.to()) >= furthest) continue;
+            String mention = c.account().isBlank() || own(p).contains(c.account()) ? "" : "[~" + (cfg.cloud() ? "accountid:" : "") + c.account() + "]";
+            java.time.Instant at = instant(c.at());
+            return at == null ? null : new Back(at.toString(), c.who(), mention);
+        }
+        return null;
+    }
+
+    // The accounts that are known as the kit's: named as a bot, seen with its mark, or asked for by a task start.
+    private java.util.Set<String> own(Place p) {
+        java.util.Set<String> out = new java.util.HashSet<>(cfg.list("gates.botAccounts"));
+        p.changes().stream().filter(c -> !c.mark().isEmpty()).forEach(c -> out.add(c.account()));
+        out.add(Json.str(Store.read(memory()), "account.me"));
+        out.remove("");
+        return out;
+    }
+
+    // Without marks and without a bot account: whether this account put the issue in review.
+    private boolean ownReview(Place p) {
+        if (!cfg.list("gates.botAccounts").isEmpty()) return false;
+        String me = me();
+        if (me.isEmpty() || p.changes().stream().noneMatch(c -> c.account().equals(me) && p.steps().get(c.to()) == 1)) return false;
+        remember("account", "me", me);
+        return true;
     }
 
     private boolean ready(Place p) {
@@ -531,17 +583,21 @@ public final class Jira implements IssueTracker {
     }
 
     // Where in the history the kit's part begins: its own last move, by the mark in the history or the memory of this copy, or the last task start.
-    // Only where neither is there, a move forward by a bot account is taken for the kit's: a person may use the same account. -1 for none.
+    // Only where neither is there, a move forward by a bot account is taken for the kit's: a person may use the same account. One to In Progress may
+    // answer a review, so a move to In Review before it counts more, unless the issue was Done in between. -1 for none.
     private int since(Place p) {
         List<Change> all = p.changes();
         int own = Json.map(Store.read(memory()).get("moved")).get(p.key()) instanceof Number n && n.intValue() <= all.size() ? n.intValue() : -1;
         for (int i = 0; i < all.size(); i++) if (!all.get(i).mark().isEmpty() && !all.get(i).mark().equals(REWORK)) own = Math.max(own, i);
         List<String> bots = cfg.list("gates.botAccounts");
+        int bot = -1;
         for (int i = all.size() - 1; own < 0 && i >= 0; i--) {
             Change c = all.get(i);
-            if (bots.contains(c.account()) && p.steps().get(c.to()) > p.steps().get(c.from())) own = i;
+            int to = p.steps().get(c.to());
+            if (bots.contains(c.account()) && to > p.steps().get(c.from()) && (bot < 0 || to == 1)) bot = i;
+            if (bot >= 0 && (to == 2 || bot == i && to == 1)) break;
         }
-        return own;
+        return Math.max(own, bot);
     }
 
     @Override

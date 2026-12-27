@@ -68,6 +68,8 @@ final class JiraFlowTests {
             busy();
             lostAnswers();
             otherBranch(repo);
+            anotherLook(repo);
+            withoutMarks();
         });
     }
 
@@ -87,6 +89,7 @@ final class JiraFlowTests {
         final List<Long> pauses = new ArrayList<>();
         java.util.function.Function<Object, RuntimeException> beforeBody = body -> null;
         private int last = 1000;
+        java.time.Instant now = java.time.Instant.parse("2026-01-10T08:00:00.500Z");
 
         public void pause(long seconds) {
             pauses.add(seconds);
@@ -110,7 +113,7 @@ final class JiraFlowTests {
         }
 
         private void set(String key, String to, String who, Object mark) {
-            Map<String, Object> h = Store.map("id", String.valueOf(++last), "author", Store.map("displayName", who, "accountId", who),
+            Map<String, Object> h = Store.map("id", String.valueOf(++last), "author", Store.map("displayName", who, "accountId", who, "name", who), "created", now.toString().replace("Z", "+0000"),
                     "items", new ArrayList<>(List.of(Store.map("field", "status", "fromString", status.get(key), "toString", to))));
             if (ids) Json.obj(Json.list(h.get("items")).get(0)).putAll(Map.of("from", id(status.get(key)), "to", id(to)));
             if (marks && mark != null) h.put("historyMetadata", mark);
@@ -414,7 +417,8 @@ final class JiraFlowTests {
         forget();
         Site site = new Site(STORY);
         site.marks = false;
-        for (String s : List.of("In Progress", "In Review", "To Do", "In Progress")) site.set(STORY, s, "bot");
+        for (String s : List.of("In Progress", "In Review", "To Do")) site.set(STORY, s, "Ann Lee");
+        site.set(STORY, "In Progress", "bot");
         check("jira: a copy without memory and marks takes a move forward by the bot for the kit's", new Jira(bot, site).forward(STORY, "In Review").moved());
     }
 
@@ -930,6 +934,134 @@ final class JiraFlowTests {
         }
         TestRepo.git(repo, "switch", "-q", "feature/PROJ-1-x");
         Ctx.cfg = saved;
+    }
+
+    // A commit with nothing in it, made at this time.
+    private static String commitAt(Path repo, String at) {
+        Proc.runWithEnv(repo, Map.of("GIT_COMMITTER_DATE", at, "GIT_AUTHOR_DATE", at), "", 30, "git", "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "--allow-empty", "--no-verify", "-m", "fix(PROJ-2): x");
+        return sdlc.core.Git.head();
+    }
+
+    // A person moved the story back in review: who hears that the changes are in.
+    private static void anotherLook(Path repo) {
+        Config saved = Ctx.cfg;
+        for (String deployment : List.of("cloud", "datacenter")) {
+            Ctx.cfg = Config.parse(RULES.formatted(deployment) + "loops:\n  ci: {max: 9}\n");
+            forget();
+            Site site = new Site(STORY, TASK);
+            Jira jira = new Jira(Ctx.cfg, site);
+            Fakes.Recorder said = new Fakes.Recorder();
+            Gh gh = new Gh(new LinkedHashMap<>(), new ArrayList<>());
+            Sync sync = new Sync(jira, said, java.time.Clock.systemUTC(), gh);
+            started();
+            Work.setCurrent(STORY, TASK);
+            gh.prs().put("feature/PROJ-1-x", pr(7, "OPEN"));
+            String how = " (" + deployment + ")", old = commitAt(repo, "2026-01-10T09:00:00Z");
+            sync.run(STORY);
+            digest(jira, old, true);
+            int before = site.said(STORY).size();
+            site.now = java.time.Instant.parse("2026-01-10T10:00:00.500Z");
+            site.set(STORY, "In Progress", "Ann Lee");
+            sync.run(STORY);
+            said.out.clear();
+            sync.run(STORY);
+            check("again: moved back and nothing new, it is only still not moved" + how + ": " + said.out, said.out.equals(List.of("Still not moved in Jira: PROJ-1 (In Progress).")));
+            String out = digest(jira, old, true);
+            check("again: another green run of the same commit is no news" + how + ": " + out, site.said(STORY).size() == before && !out.contains("another look"));
+            // The person looks at it once more meanwhile: what counts is when it left the review.
+            site.now = java.time.Instant.parse("2026-01-10T12:00:00.500Z");
+            site.set(STORY, "To Do", "Bob");
+            site.set(STORY, "In Progress", "Bob");
+            String fix = commitAt(repo, "2026-01-10T11:00:00Z"), line = "PROJ-1 was moved back in Jira by Ann Lee. The changes are in and CI is green: ready for another look. The kit leaves the status to a person: move PROJ-1 to In Review.";
+            digest(jira, fix, false);
+            check("again: nor is a red one of a new commit" + how, site.said(STORY).stream().noneMatch(c -> c.contains("another look")));
+            before = site.said(STORY).size();
+            out = digest(jira, fix, true);
+            List<String> all = site.said(STORY);
+            check("again: a new commit with a green CI is one comment, to the person who moved it back, with the pull request" + how + ": " + all, all.size() == before + 1 && all.get(before).equals("[sdlc-bot] [~"
+                    + (deployment.equals("cloud") ? "accountid:" : "") + "Ann Lee] The changes after the move back of 2026-01-10 10:00 UTC are in and CI is green: ready for another look. Pull request: https://github.test/pull/7"
+                    + "\nThe kit leaves the status to you; move PROJ-1 to In Review."));
+            check("again: ci wait says it" + how + ": " + out, out.contains("Jira: " + line));
+            String status = TestOutput.stdout(sdlc.cli.Status::run);
+            check("again: status says it" + how + ": " + status, status.contains("\nJira: " + line + "\n"));
+            said.out.clear();
+            sync.run(STORY);
+            check("again: sync says it instead of only that the issue is left" + how + ": " + said.out, said.out.equals(List.of(line)));
+            Map<String, Object> state = Work.state(STORY);
+            state.remove("readySaid");
+            state.remove("back");
+            Work.save(STORY, state);
+            forget();
+            List<String> first = sync.update(STORY).notes();
+            site.calls.clear();
+            List<String> second = sync.update(STORY).notes();
+            check("again: the end of a turn that sees it first tells the person once, and then no comments are read" + how + ": " + first + second, first.equals(List.of(line)) && second.isEmpty() && site.count("GET /rest/api/2/issue/PROJ-1/comment") == 0);
+            digest(jira, fix, true);
+            check("again: it is said once, also from a second copy" + how, site.said(STORY).size() == before + 1 && site.status.get(STORY).equals("In Progress"));
+            site.set(STORY, "In Review", "Ann Lee");
+            said.out.clear();
+            sync.run(STORY);
+            check("again: moved on by the person, all is in step" + how + ": " + said.out, said.out.equals(List.of("Jira is up to date for PROJ-1.")) && !Work.state(STORY).containsKey("back"));
+            // The next round, of the task and the story, moved back with the kit's account and by a person.
+            site.now = java.time.Instant.parse("2026-01-10T14:00:00Z");
+            site.set(STORY, "In Progress", "bot");
+            site.set(TASK, "In Progress", "Bob");
+            out = digest(jira, commitAt(repo, "2026-01-10T14:00:00Z"), true);
+            all = site.said(STORY);
+            check("again: the next move back is a comment of its own, one for the story and its task, and the kit's account is not addressed" + how + ": " + all, all.size() == before + 2 && all.get(before + 1).startsWith("[sdlc-bot] [~"
+                    + (deployment.equals("cloud") ? "accountid:" : "") + "Bob] The changes after the move back of 2026-01-10 14:00 UTC are in") && all.get(before + 1).endsWith("move PROJ-1, PROJ-2 to In Review.") && site.said(TASK).isEmpty());
+            check("again: a commit that a sync did not see before is found by ci wait alone" + how + ": " + out, out.contains("PROJ-1, PROJ-2 were moved back in Jira by Bob and bot."));
+            site.set(STORY, "In Review", "Bob");
+            site.set(TASK, "In Review", "Bob");
+            site.now = java.time.Instant.parse("2026-01-10T15:00:00Z");
+            site.set(TASK, "In Progress", "Bob");
+            digest(jira, commitAt(repo, "2026-01-10T16:00:00Z"), true);
+            check("again: only the task moved back: the comment is there" + how + ": " + site.said(TASK), site.said(TASK).size() == 1 && site.said(STORY).size() == before + 2);
+            gh.prs().put("feature/PROJ-1-x", pr(7, "MERGED"));
+            sync.run(STORY);
+            check("again: nothing waits for a look after the merge" + how, Stops.readyLine(STORY, Work.state(STORY)).isEmpty());
+        }
+        Ctx.cfg = saved;
+        try {
+            Files.deleteIfExists(Ctx.work("current.json"));
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    // A Jira that keeps no marks: a task start in a second copy, after a reviewer's move back, with the kit's account named as a bot or not.
+    private static void withoutMarks() {
+        Config bot = Config.parse(RULES.formatted("cloud") + "gates:\n  botAccounts: [bot]\n");
+        for (Config cfg : List.of(bot, Ctx.cfg)) {
+            for (String to : List.of("In Progress", "To Do")) {
+                for (Pull pull : List.of(Pull.OPEN, Pull.NONE)) {
+                    String how = " (back to " + to + ", pull request " + pull + (cfg == bot ? ", a bot account)" : ", no bot account)");
+                    forget();
+                    Site site = new Site(STORY);
+                    site.marks = false;
+                    Jira jira = new Jira(cfg, site);
+                    jira.start(STORY, "In Progress", () -> Pull.NONE);
+                    jira.forward(STORY, "In Review");
+                    site.set(STORY, to, "Ann Lee");
+                    forget();
+                    IssueTracker.Move m = jira.start(STORY, "In Progress", () -> pull);
+                    check("no marks: the setting is named only where it is needed" + how + ": " + m.note(), (cfg != bot && pull == Pull.OPEN) == m.note().contains("a person adds the kit's account to gates.botAccounts in .agent/sdlc.yml"));
+                    IssueTracker.Move next = jira.forward(STORY, "In Review");
+                    check("no marks: a task start in a second copy keeps the move back while the pull request is open" + how + ": " + next.note(), next.moved() == (pull == Pull.NONE));
+                    if (pull == Pull.NONE) continue;
+                    check("no marks: and names the person" + how, next.note().contains("was moved back from 'In Review' to '" + to + "' in Jira by Ann Lee.") && next.back().mention().equals("[~accountid:Ann Lee]"));
+                    forget();
+                    check("no marks: nor does a third copy move it on" + how, !new Jira(cfg, site).forward(STORY, "In Review").moved());
+                }
+            }
+        }
+        forget();
+        Site site = new Site(STORY);
+        site.marks = false;
+        for (String s : List.of("In Progress", "In Review")) site.set(STORY, s, "bot");
+        for (String s : List.of("Done", "To Do")) site.set(STORY, s, "Ann Lee");
+        site.set(STORY, "In Progress", "bot");
+        check("no marks: a start after the issue was closed and opened again begins anew", new Jira(bot, site).forward(STORY, "In Review").moved());
     }
 
     private static void renamedBranch(Path repo) {
