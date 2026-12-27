@@ -25,10 +25,11 @@ public final class DiffRules {
     private static final Pattern CONFIG_ASSIGNMENT = Pattern.compile("(?i)(?<![\\w.-])(?=[\\w.-]*(?:password|passwd|pwd|secret|api[_-]?key|token|credentials?))"
             + "([\\w.-]++)\\s*[:=]\\s*[\"']?([^\\s\"'#,)]{8,})");
     private static final Pattern CODE_LITERAL = Pattern.compile("(?i)((?:password|passwd|secret|api_?key|token)\\w*)\\s*[:=]\\s*[\"'`]([^\"'`\\s]{8,})[\"'`]");
-    static final Pattern REFERENCE_KEY = Pattern.compile("(?i).*(id|ids|variable|var|name|names|path|paths|file|files|env|ref|url|uri|location|type|length|policy|header|param|field|prefix|suffix|expiry|expires|ttl|timeout|enabled|required|pattern|regex)$");
+    static final Pattern REFERENCE_KEY = Pattern.compile("(?i).*(id|ids|variable|var|name|names|path|paths|file|files|env|ref|url|uri|location|type|length|policy|header|param|field|prefix|suffix|expiry|expires|ttl|timeout|enabled|required|pattern|regex|publickeytoken)$");
     static final Pattern REFERENCE_VALUE = Pattern.compile("^(\\$\\{.*|\\{\\{.*|<.*|%.*|\\$[A-Za-z_].*|env\\..*|process\\.env.*|[A-Z][A-Z0-9_]+|(?i:changeme|dummy|example|placeholder|your[-_]|xxxx|\\*\\*\\*\\*).*|(?i:true|false|null|none|undefined))$");
     // The address of a secret in AWS, as a whole value
     private static final Pattern SECRET_ARN = Pattern.compile("(?<![^\\s\"'`=:>(\\[])arn:aws[\\w-]*+:secretsmanager:(?:[\\w-]*+|\\$\\{[\\w.:]{1,60}\\}):(?:\\d*+|\\$\\{[\\w.:]{1,60}\\}):secret:[\\w/+=.@:-]++(?![^\\s\"'`,;)\\]<}])");
+    private static final Pattern LOGIN = Pattern.compile("://[^\\s/:@]{0,100}+:(?![$<{%])[^\\s/@]{1,300}+@");
     private static final Pattern CONFIG_FILE = Pattern.compile("(?i).*\\.(properties|ya?ml|xml|json|conf|cfg|ini|env|sh|ps1|bat|cmd|tf|tfvars|groovy|toml)$|(^|.*/)Jenkinsfile$");
     private static final List<Predicate<String>> TOKENS = List.of(
             tokenRule("", "AKIA", "[0-9A-Z]{16}"),
@@ -117,7 +118,18 @@ public final class DiffRules {
 
     /** The line for a message on something else, such as a switched-off test: nothing of the value when it looks like it holds a secret. */
     public static String shown(Config config, String file, String line) {
-        return secrets(config, Map.of(file, List.of(line))).isEmpty() ? line : SecretForms.masked(line);
+        boolean allowed = line.contains("guard:allow-secret");
+        return allowed || secrets(config, Map.of(file, List.of(line))).isEmpty() && !anyForm(line) ? line : SecretForms.masked(line);
+    }
+
+    // A message hides more than the commit check finds: every form in every file, also in a test, and a login in an address.
+    private static boolean anyForm(String line) {
+        return SecretForms.found(line, true) || SecretForms.found(line, false) || login(line) || assigns(CODE_LITERAL.matcher(line), line);
+    }
+
+    /** A token of a known form or `user:password@` in an address. */
+    static boolean login(String text) {
+        return token(text) || LOGIN.matcher(text).find();
     }
 
     public static String ext(String file) {

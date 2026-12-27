@@ -20,9 +20,10 @@ final class SecretForms {
 
     private static final Pattern REFERENCE = Pattern.compile("\\$\\{[^{}]*+(?:\\$\\{[^{}]*+\\}[^{}]*+){0,9}+\\}");
     private static final Pattern PLAIN = Pattern.compile("(?=.*[A-Za-z])(?=.*[0-9])[!-~]+");
-    // What stands for a value: a variable, a template, an encrypted text, an address, a type, a version, a date, a file, a pattern.
+    // What stands for a value: a variable, a template, an encrypted text, an address, a type, a version, a date, a file, a pattern, a colour, a time, a selector.
     private static final Pattern STANDS_FOR = Pattern.compile("(?i).*(?:example|\\$[{(]|#\\{|\\{\\{|\\{[\\w.-]*\\}|\\\\u[0-9a-f]{4}|&#?\\w+;|\\[a-z|\\(\\?).*" + "|\\{.*\\}|\\[.*\\]|<.*|@.*@|__.*__|%.*%|\\*{3}.*|enc[(\\[].*"
-            + "|[a-z][a-z0-9+-]{1,15}:.*|\\w+[(\\[]\\d+[)\\]]|[\\^~>=v]*\\d+\\.\\d+.*|\\d{4}-\\d\\d-\\d\\d.*|[\\w./-]+\\.[a-z]{2,5}|\\^.*");
+            + "|[a-z][a-z0-9+-]{1,15}:.*|\\w+[(\\[]\\d+[)\\]]|[\\^~>=v]*\\d+\\.\\d+.*|\\d{4}-\\d\\d-\\d\\d.*|[\\w./-]+\\.[a-z]{2,5}|\\^.*"
+            + "|#[0-9a-f]{8}|(?:\\d{1,9}(?:ms|us|ns|[dhms])){1,6}|[a-z]{1,20}\\[[\\w.,=~^$*|-]+\\]|(?-i:V\\d{1,2}(?:[a-z]+\\d{1,2})?(?:[A-Z][a-z]+){1,12})");
     // The words that made-up passwords are put together from; what is left of one has no letter.
     private static final Pattern MADE_UP = Pattern.compile("(?i)p[a@]ss(?:w[o0]rd|wd)?|pwd|s[e3]cr[e3]t|token|admin|root|user|test|demo|fake|mock|sample|example|dummy|default|local|dev|change|your?|some|the|key|api|my|me"
             + "|abcdefgh|abcdef|abcd|abc|qwerty|foo|bar|baz|letmein|welcome|invalid|wrong|valid|string|value|x{3,}");

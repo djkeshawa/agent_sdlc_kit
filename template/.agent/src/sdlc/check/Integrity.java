@@ -1842,7 +1842,7 @@ public final class Integrity {
         String version = was == null ? now : was;
         String detail = was == null || now == null ? name + (version.isEmpty() ? "" : " " + version)
                 : name + ": " + (was.isEmpty() ? "no version" : was) + " to " + (now.isEmpty() ? "no version" : now);
-        changes.put(name, new Finding(Finding.Level.NOTE, "dependency " + change, path, Check.brief(DiffRules.token(detail) ? name + " (masked)" : detail, MAX_DETAIL, MAX_DETAIL - 3)));
+        changes.put(name, new Finding(Finding.Level.NOTE, "dependency " + change, path, Check.brief(DiffRules.login(detail) ? name + " (masked)" : detail, MAX_DETAIL, MAX_DETAIL - 3)));
     }
 
     private void lockFiles() {
