@@ -30,6 +30,7 @@ final class GuardHoleTests {
             narrowNames(repo, home);
             bareNames(repo, home);
             shellSettings(repo);
+            buildCommand(repo);
             if (File.separatorChar == '\\' || !TestRepo.linksMade(repo, "writes and reads over links")) return;
             linkedReads(repo, home);
             linkedWrites(repo, temp);
@@ -244,6 +245,30 @@ final class GuardHoleTests {
             check("name replaced: not free: " + c + " " + d.reason(), d.kind() != Decision.Kind.ALLOW && (d.denied() || c.startsWith("mkdir(")));
         }
         for (String f : List.of("vendor-sib", "LAST", "dist")) Files.delete(repo.resolve(f));
+    }
+
+    // bugs --build TEXT: the kit hands the text to sh -c, so the guard reads it as it reads that
+    private static void buildCommand(Path repo) throws IOException {
+        TestRepo.write(repo, "tools/sdlc.jar", "made up\n");
+        TestRepo.commit(repo, "chore: a jar of the small start");
+        String push = " --build 'git push --force origin HEAD'";
+        for (String c : List.of("java .agent/Sdlc.java bugs" + push, ".agent/bin/sdlc bugs" + push, "sdlc bugs" + push, "sh .agent/bin/sdlc bugs HEAD" + push,
+                "timeout 600 sdlc bugs --max 3" + push, "java -jar tools/sdlc.jar" + push, "java -jar /tmp/dl/sdlc-1.2.jar bugs" + push,
+                "java -cp tools/sdlc.jar sdlc.cli.Start" + push, "sdlc bugs --build 'npm run build'" + push, "bash -c \"sdlc bugs" + push + "\"",
+                "find . -maxdepth 0 -exec sdlc bugs" + push + " \\;", "sdlc bugs --build 'npm run build && cat .agent/local.env'", "sdlc bugs --build 'echo x > AGENTS.md'")) {
+            Decision d = bash(repo, c);
+            check("build command: refused: " + c + " " + d.reason(), d.denied());
+        }
+        for (String c : List.of("sdlc bugs --build 'curl https://example.com'", "sdlc bugs --build \"$THE_BUILD\"", "java -jar tools/sdlc.jar --build 'curl https://example.com'")) {
+            Decision d = bash(repo, c);
+            check("build command: asked: " + c + " " + d.reason(), d.kind() == Decision.Kind.ASK);
+        }
+        for (String c : List.of("java .agent/Sdlc.java bugs", "java .agent/Sdlc.java bugs --build 'npm run build'", "sdlc bugs --build './mvnw -q compile'",
+                ".agent/bin/sdlc bugs HEAD~1 --max 3 --build 'npm run build'", "java -jar tools/sdlc.jar --build 'npm run build'", "java .agent/Sdlc.java holdout status PROJ-1 --build 42",
+                "cmake --build build && java .agent/Sdlc.java bugs", "git commit -m \"docs: sdlc bugs --build never runs git push --force\"")) {
+            Decision d = bash(repo, c);
+            check("build command: free: " + c + " " + d.reason(), d.kind() == Decision.Kind.ALLOW);
+        }
     }
 
     // LINK/..: the system follows the link first and goes up from the place it leads to, so does the guard.

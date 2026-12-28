@@ -378,6 +378,10 @@ final class AuditTests {
             refused.put("a way up behind a link", repo.resolve("deep").resolve("..").resolve("j.html"));
             refused.put("a link to nowhere", repo.resolve("gone/k.html"));
         }
+        // a pattern of the team's own with capitals holds the page too, however the folder is typed
+        write(repo, ".agent/sdlc.yml", RULES + "paths:\n  protected+: [Web/**]\n  agentWritable+: [Web/drafts/**]\n");
+        refused.put("a protected pattern with capitals", repo.resolve("Web/x.html"));
+        refused.put("its folder in other letters", repo.resolve("web/y.html"));
         Map<String, String> person = AgentRun.useEnv(Map.of("CLAUDECODE", "1"));
         try {
             for (Map.Entry<String, Path> no : refused.entrySet()) {
@@ -386,12 +390,13 @@ final class AuditTests {
                         code == 3 && !Files.exists(no.getValue()) && said.strip().lines().count() == 1);
             }
             check("audit: nothing was written outside", outside.toFile().list().length == 1 && outside.resolve("sub").toFile().list().length == 0);
-            for (String yes : new String[] {"report.html", "reports/new/audit.html", "vendor/../report2.html"}) {
+            for (String yes : new String[] {"report.html", "reports/new/audit.html", "vendor/../report2.html", "Web/drafts/d.html", "website/s.html"}) {
                 check("audit: an agent's page inside the project is written, " + yes + ": " + said,
                         run(repo, "audit", "main..HEAD", "--no-host", "--html", repo.resolve(yes).toString()) == 0 && Files.exists(repo.resolve(yes).normalize()));
             }
         } finally {
             AgentRun.useEnv(person);
+            write(repo, ".agent/sdlc.yml", RULES);
         }
         for (String name : new String[] {"a.html", "c.html"}) {
             Path where = name.equals("a.html") ? outside.resolve(name) : repo.resolve(".agent").resolve(name);

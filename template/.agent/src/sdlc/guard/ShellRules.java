@@ -713,6 +713,7 @@ public final class ShellRules {
         write.runs(command);
         question = question.strictest(write.unknownTarget(command)).strictest(code.check(command)).strictest(inside(command)).strictest(feed.check(command));
         for (String hidden : HiddenCommands.of(command.name(), command.args())) question = question.strictest(alone(hidden));
+        for (String text : HiddenCommands.builds(command.name(), command.args())) question = question.strictest(alone(text, scriptShell && !sdlc.util.Proc.WINDOWS)); // cmd /c there
         question = question.strictest(HiddenCommands.onFiles(command.name(), command.args()));
         Decision first = firstRule(command);
         return first == null ? question : first.strictest(question);
@@ -720,9 +721,13 @@ public final class ShellRules {
 
     // A command that a program runs for an option, judged as if typed: a cd in it leaves the line's own folder as it is.
     Decision alone(String text) {
+        return alone(text, scriptShell);
+    }
+
+    private Decision alone(String text, boolean posixScript) {
         Path before = g.folders.cd();
         try {
-            return check(text);
+            return check(text, posixScript);
         } finally {
             g.folders.returnTo(before);
         }

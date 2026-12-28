@@ -175,9 +175,12 @@ public final class Audit {
     private static Path agentsPage(String name, Path given) throws IOException {
         Path root = Ctx.root.toRealPath(), file = followed(given.toAbsolutePath(), 0);
         if (file != null && file.startsWith(root)) {
-            String rel = Fs.relative(root, file).toLowerCase(Locale.ROOT); // .Claude is .claude on macOS and Windows
+            String typed = Fs.relative(root, file), rel = typed.toLowerCase(Locale.ROOT); // .Claude is .claude on macOS and Windows
             boolean git = List.of(rel.split("/")).stream().anyMatch(part -> part.equals(".git") || part.equals("git~1"));
-            if (!git && !(Glob.any(Ctx.cfg.list("paths.protected"), rel) && !Glob.any(Ctx.cfg.list("paths.agentWritable"), rel))) return file;
+            List<String> kept = Ctx.cfg.list("paths.protected"), open = Ctx.cfg.list("paths.agentWritable");
+            // and Web/** holds web/ there too: the patterns are read in small letters as well, and an open one as the path is typed
+            boolean held = !Glob.any(open, rel) && (Glob.any(kept, rel) || Glob.any(kept.stream().map(k -> k.toLowerCase(Locale.ROOT)).toList(), rel) && !Glob.any(open, typed));
+            if (!git && !held) return file;
         }
         throw new UsageException("--html " + SafeOut.oneLine(name) + " is refused: under a coding agent (" + AgentRun.marker()
                 + " is set) the page must lie inside the project, off the guardrail paths and out of .git.");
