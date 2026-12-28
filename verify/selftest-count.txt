@@ -295,8 +295,7 @@
 # AloneTextTests 1), and two came for the way that is allowed instead: 10444 less 4.
 # A pass of verify counts as a run of the tests at the end of a session (AloneTests), and what an agent reads of a build
 # (BuildLogTests): 10467 less 4.
-# `sdlc audit`: each kind of commit, forged records, another's text, ranges, tickets and what the git host says (AuditTests 89):
-# 10556 less 4.
-# The page of an agent's `audit --html` stays inside the project, off the guardrail paths and out of .git (AuditTests 106):
-# 10573 less 4.
-10569
+# A failed build shown as it is, a file for each run and a failure that takes the pass back: 10477 less 4.
+# `sdlc audit`: each kind of commit, forged records, merges, ranges, what GitHub shows and does not, and where an agent may write the page
+# (AuditTests 161): 10638 less 4.
+10634

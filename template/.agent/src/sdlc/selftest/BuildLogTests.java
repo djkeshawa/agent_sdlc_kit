@@ -10,6 +10,8 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 import sdlc.core.AgentRun;
@@ -21,107 +23,18 @@ import sdlc.util.Proc;
 import sdlc.workflow.Gates;
 import sdlc.workflow.Verify;
 
-// What an agent reads of a build. The logs below are cut from real runs of each tool.
+// What an agent reads of a build. A pass: the counts of the test tool. A failure: the log, or its end; nothing reads which test failed.
 final class BuildLogTests {
     private BuildLogTests() {}
 
-    private static final String LOG = ".sdlc/logs/verify.log";
-
     private static final String NODE_PASS = "ℹ tests 300\nℹ suites 0\nℹ pass 300\nℹ fail 0\nℹ cancelled 0\nℹ skipped 2\nℹ todo 0\n";
-    private static final String NODE_FAIL = """
-            ▶ labels
-              ✖ prints the price (2.371538ms)
-              ✖ throws (0.184591ms)
-            ✖ labels (3.873828ms)
-            ℹ tests 302
-            ℹ pass 300
-            ℹ fail 2
-
-            ✖ failing tests:
-
-            test at b.test.js:4:3
-            ✖ prints the price (2.371538ms)
-              AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
-
-              'EUR 3' !== 'EUR 4'
-
-                  at TestContext.<anonymous> (/p/b.test.js:4:41)
-                  at Test.runInAsyncScope (node:async_hooks:226:14)
-                  at Test.run (node:internal/test_runner/test:1397:25)
-                  at Test.start (node:internal/test_runner/test:1257:17) {
-                code: 'ERR_ASSERTION',
-                actual: 'EUR 3',
-                expected: 'EUR 4'
-              }
-            """;
-    private static final String VITEST_FAIL = """
-             ❯ b.test.js (2 tests | 1 failed) 15ms
-
-            ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
-
-             FAIL  b.test.js > labels > prints the price
-            AssertionError: expected { price: 3 } to deeply equal { price: 4 }
-
-            \u001B[32m- Expected\u001B[39m
-            \u001B[31m+ Received\u001B[39m
-
-              {
-            -   "price": 4,
-            +   "price": 3,
-              }
-
-             ❯ b.test.js:2:91
-
-            ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
-
-             Test Files  1 failed | 1 passed (2)
-                  Tests  1 failed | 40 passed (41)
-            """;
-    private static final String MAVEN_FAIL = """
-            [INFO] Running demo.PriceTest
-            [ERROR] Tests run: 2, Failures: 1, Errors: 1, Skipped: 0, Time elapsed: 0.104 s <<< FAILURE! -- in demo.PriceTest
-            [ERROR] demo.PriceTest.cents -- Time elapsed: 0.046 s <<< FAILURE!
-            org.opentest4j.AssertionFailedError: expected: <EUR 3.50> but was: <EUR 3>
-            \tat org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
-            \tat org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
-            \tat org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:1145)
-            \tat demo.PriceTest.cents(PriceTest.java:5)
-            \tat java.base/java.lang.reflect.Method.invoke(Method.java:580)
-
-            [ERROR] demo.PriceTest.missing -- Time elapsed: 0.006 s <<< ERROR!
-            java.lang.NullPointerException: Cannot invoke "String.length()" because "s" is null
-            \tat demo.PriceTest.missing(PriceTest.java:6)
-
-            [INFO] Results:
-            [ERROR] Failures:\s
-            [ERROR]   PriceTest.cents:5 expected: <EUR 3.50> but was: <EUR 3>
-            [ERROR] Errors:\s
-            [ERROR]   PriceTest.missing:6 NullPointer Cannot invoke "String.length()" because "s" is null
-            [ERROR] Tests run: 3, Failures: 1, Errors: 1, Skipped: 0
-            [INFO] BUILD FAILURE
-            [ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.5.2:test (default-test) on project demo: There are test failures.
+    // Maven names a cause in one line that ends like its own boilerplate
+    private static final String MAVEN = """
+            [INFO] b .................................................. FAILURE [  0.008 s]
+            [ERROR] Failed to execute goal on project b: Could not resolve dependencies for project x:b:jar:1: no such artifact -> [Help 1]
             [ERROR]\s
-            [ERROR] -> [Help 1]
             [ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
-            """;
-    private static final String GRADLE_FAIL = """
-            > Task :test FAILED
-
-            PriceTest > cents() FAILED
-                org.opentest4j.AssertionFailedError at PriceTest.java:5
-
-            3 tests completed, 1 failed
-
-            FAILURE: Build failed with an exception.
-
-            * What went wrong:
-            Execution failed for task ':test'.
-            > There were failing tests. See the report at: file:///p/build/reports/tests/test/index.html
-
-            * Try:
-            > Run with --scan to get full insights.
-
-            BUILD FAILED in 12s
+            [ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/DependencyResolutionException
             """;
 
     static void run() throws IOException {
@@ -137,13 +50,20 @@ final class BuildLogTests {
     }
 
     private record Ran(int code, String screen) {
-        long lines() {
-            return screen.lines().count();
+        List<String> lines() {
+            return screen.lines().toList();
         }
 
         boolean has(String... parts) {
             for (String part : parts) if (!screen.contains(part)) return false;
             return true;
+        }
+
+        // What stands between the line that names the command and the line that names the file.
+        List<String> shown() {
+            List<String> lines = lines();
+            for (int i = lines.size() - 1; i > 0; i--) if (lines.get(i).startsWith("[sdlc] all it printed: ")) return lines.subList(1, i);
+            return List.of();
         }
     }
 
@@ -154,69 +74,123 @@ final class BuildLogTests {
         TestRepo.commit(repo, "Start");
         Ctx.init(repo);
 
+        passes(repo);
+        failures(repo);
+        files(repo);
+        takenBack(repo);
+    }
+
+    private static void passes(Path repo) throws IOException {
         Ran pass = verify(repo, numbered("✔ label ", 300) + NODE_PASS, 0);
-        check("agent, pass: at most five lines, with the result, the counts of the tool and where the rest is: " + pass.screen(),
-                pass.code() == 0 && pass.lines() <= 5 && pass.has("VERIFY PASSED", LOG, "tests 300, pass 300, fail 0, skipped 2") && !pass.has("label 17"));
-        check("agent, pass: the file holds all the build printed", log(repo).contains("✔ label 17\n") && log(repo).contains("ℹ tests 300"));
+        check("agent, pass: three lines, with the result, the counts of the tool and where the rest is: " + pass.screen(),
+                pass.code() == 0 && pass.lines().size() == 3 && pass.has("VERIFY PASSED", log(repo), "tests 300, pass 300, fail 0, skipped 2") && !pass.has("label 17"));
+        check("agent, pass: the file holds all the build printed", read(repo).contains("✔ label 17\n") && read(repo).contains("ℹ tests 300"));
         Ran colours = verify(repo, "\n \u001B[2mTest Files \u001B[22m 1 passed\n \u001B[2m     Tests \u001B[22m \u001B[1m\u001B[32m40 passed\u001B[39m\u001B[22m\u001B[90m (40)\u001B[39m\n", 0);
-        check("agent, pass: the colours of a tool are not part of its count: " + colours.screen(), colours.has("Tests  40 passed (40)") && !colours.has("\u001B") && !log(repo).contains("label 17"));
+        check("agent, pass: the colours of a tool are not part of its count: " + colours.screen(), colours.has("Tests  40 passed (40)") && !colours.has("\u001B"));
+    }
 
-        Ran maven = verify(repo, numbered("[INFO] Downloading ", 100_000) + MAVEN_FAIL, 3);
-        check("agent, failure: the exit status is the build's", maven.code() == 3 && maven.has("VERIFY FAILED (exit 3)", LOG));
-        check("agent, Maven: each failed test with its message and its own line, without the frames of the framework: " + maven.screen(), maven.has(
-                "expected: <EUR 3.50> but was: <EUR 3>", "at demo.PriceTest.cents(PriceTest.java:5)", "because \"s\" is null", "PriceTest.missing:6",
-                "Tests run: 3, Failures: 1, Errors: 1") && !maven.has("AssertionFailureBuilder") && !maven.has("-> [Help"));
-        check("agent, a log of 100,000 lines: little of it, and how much is left out: " + maven.lines(),
-                maven.lines() < 60 && maven.has("of 100025 lines are not shown") && !maven.has("Downloading 500\n") && log(repo).lines().count() > 100_000);
+    private static void failures(Path repo) throws IOException {
+        Ran maven = verify(repo, MAVEN, 3);
+        check("agent, failure: a short log as it is, the exit status of the build: " + maven.screen(), maven.code() == 3 && maven.shown().equals(MAVEN.lines().toList()));
+        check("agent, failure: the file and then the failure are the last lines read: " + maven.screen(),
+                maven.lines().subList(maven.lines().size() - 2, maven.lines().size()).equals(List.of("[sdlc] all it printed: " + log(repo),
+                        "[sdlc] VERIFY FAILED (exit 3). Fix the failures above.")));
+        Ran whole = verify(repo, numbered("row ", 200), 1);
+        check("agent, failure: 200 lines are shown whole", whole.shown().size() == 200 && whole.shown().get(0).equals("row 0") && !whole.has("not shown"));
 
-        Ran node = verify(repo, numbered("✔ label ", 200) + NODE_FAIL, 1);
-        check("agent, node --test: the details of a failed test, not only its name: " + node.screen(),
-                node.has("test at b.test.js:4:3", "'EUR 3' !== 'EUR 4'", "at TestContext.<anonymous> (/p/b.test.js:4:41)", "actual: 'EUR 3'", "throws", "fail 2")
-                        && !node.has("node:internal") && !node.has("label 17") && node.lines() < 50);
-        Ran vitest = verify(repo, numbered(" ✓ label ", 200) + VITEST_FAIL, 1);
-        check("agent, Vitest: the failed test with both values, without colours: " + vitest.screen(),
-                vitest.has("FAIL  b.test.js > labels > prints the price", "+   \"price\": 3,", "-   \"price\": 4,", "b.test.js:2:91", "1 failed | 40 passed")
-                        && !vitest.has("\u001B") && vitest.lines() < 45);
-        Ran gradle = verify(repo, numbered("> Task :part", 200) + GRADLE_FAIL, 1);
-        check("agent, Gradle: the failed test, the count and what went wrong: " + gradle.screen(), gradle.has("PriceTest > cents() FAILED",
-                "AssertionFailedError at PriceTest.java:5", "3 tests completed, 1 failed", "Execution failed for task ':test'.") && gradle.lines() < 40);
+        // 1000 lines: 850 are left out of the end. Of those, 32 mention an error: the first and the last ten of them are shown.
+        List<String> log = new ArrayList<>();
+        for (int i = 1; i <= 1000; i++) log.add(i == 3 ? "cannot reach the database" : i >= 100 && i < 130 ? "[ERROR] e" + i : i == 850 ? "2 tests FAILED" : i == 900 ? "Error: late" : "row " + i);
+        List<String> expected = new ArrayList<>(List.of("[sdlc] lines in the part left out that mention an error (the first and the last 10 of 32):", "3: cannot reach the database"));
+        for (int i = 100; i < 109; i++) expected.add(i + ": [ERROR] e" + i);
+        for (int i = 121; i < 130; i++) expected.add(i + ": [ERROR] e" + i);
+        expected.add("850: 2 tests FAILED");
+        expected.add("[sdlc] the last 150 lines:");
+        expected.addAll(log.subList(850, 1000));
+        expected.add("[sdlc] 830 of 1000 lines are not shown.");
+        Ran longer = verify(repo, String.join("\n", log) + "\n", 1);
+        check("agent, a long failure: the end, before it the lines left out that mention an error, and how much is not shown: " + longer.screen(), longer.shown().equals(expected));
+        Ran quiet = verify(repo, numbered("row ", 201), 1);
+        check("agent, a long failure with no error left out: the end only: " + quiet.screen().substring(0, 200),
+                quiet.shown().size() == 152 && quiet.shown().get(0).equals("[sdlc] the last 150 lines:") && quiet.shown().get(151).equals("[sdlc] 51 of 201 lines are not shown."));
 
-        Ran unknown = verify(repo, "starting\nthe check\nerror: the database refused the connection\n" + numbered("row ", 500), 1);
-        check("agent, a tool not known: an error at the top of a long log is shown, with its line, and the end: " + unknown.screen(),
-                unknown.has("3: error: the database refused the connection", "row 499", "of 503 lines are not shown") && !unknown.has("row 100\n") && unknown.lines() < 75);
-        Ran early = verify(repo, "> app@1.0 build\n> tsc\n\nsh: 1: tsc: not found\n", 127);
-        check("agent, a build that stops before its tests: a short log is shown whole: " + early.screen(), early.code() == 127 && early.has("> tsc", "sh: 1: tsc: not found") && !early.has("not shown"));
-        Ran silent = verify(repo, "", 1);
-        check("agent, a build that prints nothing: " + silent.screen(), silent.has("the command printed nothing", "VERIFY FAILED (exit 1)"));
+        Ran wide = verify(repo, "a".repeat(400) + "b".repeat(1_000_000) + " REAL CAUSE: no space left\n" + "c".repeat(500) + "\n", 1);
+        check("agent, a very long line: its start and its end, with a sign that it is cut: " + wide.shown(), wide.shown().equals(List.of(
+                "a".repeat(350) + " [sdlc: line cut] " + "b".repeat(124) + " REAL CAUSE: no space left", "c".repeat(500))));
+        Ran returns = verify(repo, "compiling\rerror: module pay not found\r\ndone 100%\r\n\u001B[31mred\u001B[0m\n\nlast", 1);
+        check("agent: a carriage return ends a line, with or without a line feed, and colours are gone: " + returns.shown(),
+                !returns.screen().contains("\r") // lines() would split on one itself
+                && returns.shown().equals(List.of("compiling", "error: module pay not found", "done 100%", "red", "", "last")));
+        Ran silent = verify(repo, "", 127);
+        check("agent, a build that prints nothing: " + silent.screen(), silent.code() == 127 && silent.has("the command printed nothing", "VERIFY FAILED (exit 127)"));
 
         write(repo, ".sdlc/build.txt", NODE_PASS);
         Ctx.cfg = config("cat .sdlc/build.txt", "type .sdlc\\build.txt", "  mutation: 'echo mutant survived in label.js&& exit 2'\n");
         Ran mutant = ran();
         check("agent, mutation tests fail: their lines, after the count of the tests: " + mutant.screen(),
-                mutant.code() == 1 && mutant.has("tests 300", "mutant survived in label.js", "mutants no test kills") && !mutant.has("ℹ suites"));
+                mutant.code() == 1 && mutant.has("tests 300", "mutant survived in label.js", "mutants no test kills", "all it printed: " + log(repo)) && !mutant.has("ℹ suites"));
+    }
+
+    private static void files(Path repo) throws IOException {
+        String first = log(repo);
+        verify(repo, "one\n", 0);
+        String second = log(repo);
+        check("agent: each run writes a file of its own: " + first + " " + second, !first.equals(second) && read(repo).equals("one\n")
+                && second.matches("\\.sdlc/logs/verify-\\d{8}-\\d{6}-\\d{3}-\\d+\\.log") && Files.isRegularFile(repo.resolve(first)));
+        for (int i = 0; i < 6; i++) verify(repo, "run " + i + "\n", 0);
+        check("agent: the files of the newest five runs stay: " + logs(repo), logs(repo).size() == 5 && !logs(repo).contains(second) && logs(repo).get(4).equals(log(repo)));
         if (!Proc.WINDOWS) {
-            Ctx.cfg = config("echo early; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do grep -q early " + LOG + " && exit 0; sleep 0.5; done; exit 1", "exit 0", "");
+            Ctx.cfg = config("echo early; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do grep -qs early .sdlc/logs/verify-*.log && exit 0; sleep 0.5; done; exit 1", "exit 0", "");
+            for (String old : logs(repo)) Files.delete(repo.resolve(old));
             check("agent: the file is written while the build runs, so a run that is broken off leaves it", ran().code() == 0);
             Ctx.cfg = config("echo first && echo second > /dev/stderr && echo last >&2", "exit 0", "");
             Ran both = ran();
-            check("agent: a script that opens /dev/stderr does not empty the file, and both streams are in it in their order: " + log(repo),
-                    both.code() == 0 && log(repo).equals("first\nsecond\nlast\n"));
+            check("agent: a script that opens /dev/stderr does not empty the file, and both streams are in it in their order: " + read(repo),
+                    both.code() == 0 && read(repo).equals("first\nsecond\nlast\n"));
         }
         check("agent: it reads the file and does not change it",
-                Gates.guard(null).shell.check("cat " + LOG).kind() == Decision.Kind.ALLOW && Gates.guard(null).files.checkEdit(java.util.List.of(LOG)).denied()
-                        && Gates.guard(null).shell.check("echo ok > " + LOG).kind() != Decision.Kind.ALLOW);
+                Gates.guard(null).shell.check("cat " + log(repo)).kind() == Decision.Kind.ALLOW && Gates.guard(null).files.checkEdit(List.of(log(repo))).denied()
+                        && Gates.guard(null).shell.check("echo ok > " + log(repo)).kind() != Decision.Kind.ALLOW);
 
-        Files.deleteIfExists(repo.resolve(LOG));
-        write(repo, LOG + "/kept", "x\n");
+        for (String old : logs(repo)) Files.delete(repo.resolve(old));
+        AgentRun.useEnv(Map.of("CLAUDECODE", "1", "CI", "true"));
         Ctx.cfg = config("exit 0", "exit 0", "");
-        Ran blocked = ran();
-        check("agent, where no file can be made: the build prints as before: " + blocked.screen(), blocked.code() == 0 && !blocked.has("all it prints"));
-        Files.delete(repo.resolve(LOG + "/kept"));
-        Files.delete(repo.resolve(LOG));
-
+        Ran ci = ran();
+        check("agent in CI: no file, the screen as for a person: " + ci.screen(), ci.code() == 0 && !ci.has("all it prints") && logs(repo).isEmpty());
+        AgentRun.useEnv(Map.of("CLAUDECODE", "1", "CI", "false"));
+        check("agent, CI=false is no CI", ran().has("all it prints") && logs(repo).size() == 1);
+        for (String old : logs(repo)) Files.delete(repo.resolve(old));
         AgentRun.useEnv(Map.of());
         Ran person = ran();
-        check("a person: no file, and the screen as before: " + person.screen(), person.code() == 0 && !person.has("all it prints") && !Files.exists(repo.resolve(LOG)));
+        check("a person: no file, and the screen as before: " + person.screen(), person.code() == 0 && !person.has("all it prints") && logs(repo).isEmpty());
+        AgentRun.useEnv(Map.of("CLAUDECODE", "1"));
+
+        Path folder = repo.resolve(".sdlc/logs");
+        sdlc.util.Fs.removeTree(folder);
+        write(repo, ".sdlc/logs", "not a folder\n");
+        Ran blocked = ran();
+        check("agent, where no file can be made: the build prints as before: " + blocked.screen(), blocked.code() == 0 && !blocked.has("all it prints"));
+        Files.delete(folder);
+    }
+
+    private static void takenBack(Path repo) throws IOException {
+        for (String settings : List.of("workflow:\n  enabled: false\n", "")) {
+            String mode = settings.isEmpty() ? "with the workflow" : "no workflow";
+            Config pass = Config.parse("stack: node\n" + settings + "build:\n  verify: exit 0\n  verifyWindows: exit 0\n");
+            Config fail = Config.parse("stack: node\n" + settings + "build:\n  verify: exit 1\n  verifyWindows: exit 1\n");
+            Ctx.cfg = pass;
+            ran();
+            write(repo, "src/label.js", "exports.label = () => 2;\n");
+            Ctx.cfg = fail;
+            ran();
+            write(repo, "src/label.js", "exports.label = () => 1;\n");
+            check(mode + ": a failure on other files leaves the pass of these", Verify.current());
+            ran();
+            check(mode + ": a failure on the same files takes their pass back", !Verify.current() && Verify.last().isEmpty());
+            Ctx.cfg = pass;
+            ran();
+            check(mode + ": and the next pass gives it again", Verify.current());
+        }
     }
 
     private static String numbered(String text, int count) {
@@ -251,8 +225,23 @@ final class BuildLogTests {
         return new Ran(code, said.toString(StandardCharsets.UTF_8).replace("\r\n", "\n"));
     }
 
+    // The files of the runs, the oldest first.
+    private static List<String> logs(Path repo) throws IOException {
+        Path folder = repo.resolve(".sdlc/logs");
+        if (!Files.isDirectory(folder)) return List.of();
+        try (var all = Files.list(folder)) {
+            return all.map(path -> String.valueOf(path.getFileName())).filter(name -> name.startsWith("verify-")).sorted().map(name -> ".sdlc/logs/" + name).toList();
+        }
+    }
+
     private static String log(Path repo) throws IOException {
-        if (!Files.isRegularFile(repo.resolve(LOG))) return "";
-        return new String(Files.readAllBytes(repo.resolve(LOG)), StandardCharsets.UTF_8).replace("\r\n", "\n");
+        List<String> all = logs(repo);
+        return all.isEmpty() ? ".sdlc/logs/none" : all.get(all.size() - 1);
+    }
+
+    private static String read(Path repo) throws IOException {
+        Path file = repo.resolve(log(repo));
+        if (!Files.isRegularFile(file)) return "";
+        return new String(Files.readAllBytes(file), StandardCharsets.UTF_8).replace("\r\n", "\n");
     }
 }
