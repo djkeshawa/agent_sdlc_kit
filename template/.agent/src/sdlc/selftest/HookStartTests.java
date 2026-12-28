@@ -28,6 +28,11 @@ final class HookStartTests {
             registered();
             Path launcher = kit.resolve(".agent/bin/sdlc");
             if (Proc.WINDOWS || !Files.isRegularFile(launcher)) return;
+            // the launcher and the stand-in for Java read with cat, a copy of a project is made with cp
+            if (!Proc.run(repo, "sh", "-c", "command -v cat && command -v cp").ok()) {
+                System.out.println("(the hook start tests were not run: cat or cp is not on the PATH)");
+                return;
+            }
             Files.createDirectories(repo.resolve(".agent/bin"));
             Files.copy(launcher, repo.resolve(".agent/bin/sdlc"));
             write(repo, ".agent/.build/.stamp", "1");
@@ -200,7 +205,8 @@ final class HookStartTests {
     }
 
     private static Proc guard(Path repo, String line) {
-        return Proc.runWithEnv(repo, Map.of(), "{\"cwd\":" + Json.quote(repo.toString()) + ",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":" + Json.quote(line) + "}}", 120, "sh", repo.resolve(".agent/bin/sdlc").toString(), "hook", "pre-tool-use", "--for", "claude");
+        // a build server says CI=true, and nobody is asked there
+        return Proc.runWithEnv(repo, Map.of("CI", ""), "{\"cwd\":" + Json.quote(repo.toString()) + ",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":" + Json.quote(line) + "}}", 120, "sh", repo.resolve(".agent/bin/sdlc").toString(), "hook", "pre-tool-use", "--for", "claude");
     }
 
     private static String edited(String path) {
