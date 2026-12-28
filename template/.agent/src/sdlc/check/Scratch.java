@@ -98,6 +98,7 @@ final class Scratch implements AutoCloseable {
     }
 
     private static void clean(Path folder, Map<Path, FileTime> keep) throws IOException {
+        sdlc.util.Fs.open(folder); // a test may have closed it
         for (Path p : sdlc.util.Fs.children(folder)) {
             if (!keep.containsKey(p)) sdlc.util.Fs.removeTree(p);
             else if (Files.isDirectory(p, java.nio.file.LinkOption.NOFOLLOW_LINKS) && !packages(p)) clean(p, keep);

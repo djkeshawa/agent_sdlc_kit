@@ -6,8 +6,8 @@ a passing boundary test beside a test that catches the change is advisory in the
 The standard check and mandate keep the stricter rule below.
 
 `sdlc check` needs no configuration, no account and no tracker. It works in any git repository,
-with or without the rest of the kit, and it writes nothing to your working tree or index (but for
-Vitest's own cache in the ignored `node_modules`: see [Which tests it can run](#which-tests-it-can-run)).
+with or without the rest of the kit, and it writes nothing to your working tree or index (but for what
+Vitest and your tests write into the ignored `node_modules`: see [Which tests it can run](#which-tests-it-can-run)).
 
 It answers one question about the change you (or your agent) just made: **would its own tests
 notice if the change were missing?**
@@ -854,9 +854,11 @@ check removes between the runs of one side are those in
 `build/classes/java/test`; a build that moved its build folder keeps them, and then relies on
 Gradle's own check of what changed. The check was run with Gradle 9.9.2 and 8.14.8 only.
 
-Both sides run in throw-away copies outside the repository, written by git. For Vitest the
-copies link to the repository's `node_modules` folders. Running a test runs the repository's
-code, with your user's rights, as your normal test run does.
+Both sides run in throw-away copies outside the repository, written by git. For JavaScript the
+copies link to your project's installed packages (`node_modules`), so the tests use the same ones as
+your own test run. A test that writes into an installed package changes it, and `npm ci` puts it back;
+[`sdlc bugs`](14-small-start.md) works with a copy of them. Running a test runs the repository's code,
+with your user's rights, as your normal test run does.
 
 Vitest's JUnit report writes a test that failed and then passed when Vitest ran it again (the
 `retry` of the test, of its `describe` block or of the configuration; a test's own wins over the
