@@ -299,4 +299,6 @@
 # The limit on the screen and on the disk, the file of a run still going and line numbers as the file counts them: 10489 less 4.
 # The first lines of a cut log: 10491 less 4.
 # rules.askFirst: off changes no byte, on adds one paragraph to the short rules (AloneTextTests): 10520 less 4.
-10516
+# rules.askFirst goes only below a short text that ends its line, and two planted faults have their tests (AloneTextTests):
+# 10558 less 4.
+10554

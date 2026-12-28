@@ -147,15 +147,19 @@ paragraph more, which Claude Code (through `CLAUDE.md`), Codex and Copilot read:
 > not mention this check.
 
 After you change it, run `java .agent/Sdlc.java config apply` and commit what it changed. `false` takes the paragraph
-out again, and your own lines stay. Where `AGENTS.md` does not hold the kit's short text word for word, `config apply`
-does not add the paragraph and says so.
+out again, and your own lines stay. `config apply` does not add the paragraph, and says so, where `AGENTS.md` is
+missing, where it does not hold the kit's short text word for word, or where words stand behind the last line of that
+text (blanks are fine).
+
+A paragraph that somebody edited is theirs: `false` leaves it, and `true` adds the kit's own again. Take the old one
+out by hand.
 
 **It is for a project without the workflow** (`workflow.enabled: false`). With the workflow on, no file gets the
 paragraph, and `config check` and `config apply` say so: the full rules have their own way to ask, and these sentences
 were not tried with them.
 
 What was measured, with Claude Haiku on 12 practice tickets that contradicted themselves, a rule or the code, 2 runs
-each:
+each. The paragraph stood alone in the rules file, without the rest of the kit:
 
 | In 24 runs | With the paragraph | Without it |
 | --- | --- | --- |

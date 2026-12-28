@@ -167,7 +167,7 @@ final class AloneTextTests {
             check("askFirst: a paragraph with a line of the team's above it stays where it is, line ends " + ends, apply(repo, ASKS).text(RULES).equals(between));
             check("askFirst off: and goes alone, the team's line stays, line ends " + ends, apply(repo, OFF).text(RULES).equals(mine + SHORT.strip().replace("\n", end) + end + TEAM.replace("\n", end) + after));
         }
-        String inside = SHORT.replace("- No secrets.", "- No secrets, says Ann."), not = "- AGENTS.md: rules.askFirst is on, but its paragraph was not added: the kit's short text was not found in it word for word. To take over by hand: .agent/templates/alone/ask-first.md\n";
+        String inside = SHORT.replace("- No secrets.", "- No secrets, says Ann."), not = "- AGENTS.md: rules.askFirst is on, but its paragraph was not added: the kit's short text, with nothing behind its last line, was not found in it word for word. To take over by hand: .agent/templates/alone/ask-first.md\n";
         write(repo, RULES, inside);
         Done edited = apply(repo, ASKS);
         check("askFirst: an edited short text stays as it is, and it is said that the paragraph was not added: " + edited.said, edited.text(RULES).equals(inside) && edited.said.contains(not));
@@ -181,6 +181,43 @@ final class AloneTextTests {
         Done odd = apply(repo, OFF + "rules:\n  askFirst: ture\n");
         check("askFirst: a value that is neither yes nor no keeps it off and config check names it: " + Ctx.cfg.problems(), odd.files.equals(none.files) && Ctx.cfg.problems().equals(List.of("rules.askFirst must be true or false; as it stands it is off")));
         for (String yes : List.of("true", "yes", "on", "false", "no", "off")) check("askFirst: " + yes + " is a value", Config.parse(OFF + "rules:\n  askFirst: " + yes + "\n").problems().isEmpty());
+        // the paragraph goes only below a short text that ends its line: on, on, off, off gives the first bytes again
+        for (String end : List.of("\n", "\r\n")) {
+            String ends = end.equals("\n") ? "LF" : "CRLF", block = SHORT.strip().replace("\n", end);
+            for (String last : List.of("", end, "  ", " \t" + end, end + TEAM)) {
+                String first = block + last, shown = ends + ", behind the short text: " + last.replace("\r", "CR").replace("\n", "LF").replace("\t", "TAB");
+                write(repo, RULES, first);
+                Done one = apply(repo, ASKS), two = apply(repo, ASKS);
+                int at = block.length() + (!last.startsWith(" ") ? 0 : last.endsWith(end) ? last.length() - end.length() : last.length());
+                check("askFirst: the paragraph goes behind the line, blanks and all, once, " + shown, one.text(RULES).equals(first.substring(0, at) + end + end + ASK + first.substring(at)) && two.files.equals(one.files));
+                Done off1 = apply(repo, OFF), off2 = apply(repo, OFF);
+                check("askFirst off twice: and the first bytes are back, " + shown, off1.text(RULES).equals(first) && off2.files.equals(off1.files));
+            }
+            String words = block + " Ask Ann if unsure." + end;
+            write(repo, RULES, words);
+            Done one = apply(repo, ASKS), two = apply(repo, ASKS), gone = apply(repo, OFF);
+            check("askFirst: with words behind the last line the file is never touched and it is said, " + ends + ": " + one.said, one.text(RULES).equals(words) && two.text(RULES).equals(words) && gone.text(RULES).equals(words) && one.said.contains(not) && two.said.contains(not));
+            String blanks = block + end + end + ASK + " \t" + end;
+            write(repo, RULES, blanks);
+            check("askFirst: a paragraph with blanks behind it is there, " + ends, apply(repo, ASKS).text(RULES).equals(blanks));
+            check("askFirst off: and it goes with its blanks, " + ends, apply(repo, OFF).text(RULES).equals(block + end));
+            // an edited paragraph is the team's: off leaves it, on adds the kit's own again
+            for (String theirs : List.of(ASK + " Ask Ann.", "Ann: " + ASK)) {
+                String edit = block + end + end + theirs + end;
+                write(repo, RULES, edit);
+                check("askFirst off: an edited paragraph stays, " + ends + ", " + theirs, apply(repo, OFF).text(RULES).equals(edit));
+                check("askFirst: and the kit's own is added again, " + ends + ", " + theirs, apply(repo, ASKS).text(RULES).equals(block + end + end + ASK + end + end + theirs + end));
+            }
+        }
+        write(repo, RULES, SHORT);
+        apply(repo, ASKS);
+        check("askFirst still on while the workflow goes on: the paragraph goes with the short rules", apply(repo, ON + "rules:\n  askFirst: true\n").files.equals(full.files));
+        apply(repo, OFF);
+        Files.delete(repo.resolve(RULES));
+        String absent = "- AGENTS.md: rules.askFirst is on, but there is no such file, so its paragraph is nowhere\n";
+        Done missing = apply(repo, ASKS);
+        check("askFirst: no AGENTS.md is made where the team has none, and it is said: " + missing.said, !missing.files.containsKey(RULES) && missing.said.contains(absent));
+        check("askFirst off: nothing is said of a missing AGENTS.md", !apply(repo, OFF).said.contains("askFirst"));
         // an upgrade brings the next short text and leaves the paragraph in its place
         write(repo, RULES, SHORT);
         apply(repo, ASKS);
@@ -192,6 +229,21 @@ final class AloneTextTests {
         Ctx.cfg = Config.parse(ASKS);
         Done r2 = upgraded(repo, next, false);
         check("askFirst: an upgrade brings the new short text and keeps the paragraph: " + r2.said, r2.text(RULES).equals(SHORT + "- New in r2.\n\n" + ASK + "\n") && apply(repo, ASKS).text(RULES).equals(r2.text(RULES)));
+        // a folder of short texts that became a link, after AGENTS.md got the short text: nothing else would look at it with Copilot only
+        if (!TestRepo.linksMade(repo, "a folder of the paragraph that is a link")) return;
+        String held = Files.readString(repo.resolve(ALONE + "rules.md"));
+        write(repo, RULES, held);
+        sdlc.util.Fs.makeParent(repo.resolve("docs/alone"));
+        Files.move(repo.resolve(ALONE), repo.resolve("docs/alone"));
+        TestRepo.link(repo, ".agent/templates/alone", "../../docs/alone");
+        Ctx.cfg = Config.parse(ASKS.replace("copilot, claude, codex", "copilot"));
+        String refused = "";
+        try {
+            Setup.configApply();
+        } catch (UsageException e) {
+            refused = e.getMessage();
+        }
+        check("askFirst: a paragraph behind a folder that is a link is refused, and AGENTS.md stays: " + refused, refused.startsWith(".agent/templates/alone is a link: ") && Files.readString(repo.resolve(RULES)).equals(held));
     }
 
     private static Set<String> made(Done done) {

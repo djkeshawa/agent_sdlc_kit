@@ -71,13 +71,19 @@ record RulesText(String flow, String alone) {
         return m.find() ? m.replaceAll(part -> Matcher.quoteReplacement(parts.get(part.group()))) : null;
     }
 
-    // Off, the paragraph goes wherever it stands as a line of its own. On, one that is there stays where it is; null when the short
-    // text to put it below is not found.
+    // Off, the paragraph goes wherever it stands as a line of its own, blanks behind it too. On, one that is there stays where it is; it
+    // is added where the short text ends its line (blanks behind it stay), and null where it does so nowhere.
     private static String askFirst(String text, String paragraph, String alone, boolean on) {
-        if (paragraph.isEmpty()) return on ? null : text;
-        Matcher m = Pattern.compile("(?:\\r?\\n){0,2}^" + Pattern.quote(paragraph) + "$", Pattern.MULTILINE).matcher(text);
-        if (!on) return m.replaceAll("");
-        return m.find() ? text : exchange(text, List.of(alone), alone + "\n\n" + paragraph);
+        if (paragraph.isEmpty() || alone.isEmpty()) return on ? null : text;
+        Matcher there = Pattern.compile("(?:\\r?\\n){0,2}^" + Pattern.quote(paragraph) + "[ \\t]*$", Pattern.MULTILINE).matcher(text);
+        if (!on) return there.replaceAll("");
+        if (there.find()) return text;
+        Matcher rules = Pattern.compile("(?:" + Pattern.quote(alone) + "|" + Pattern.quote(alone.replace("\n", "\r\n")) + ")[ \\t]*$", Pattern.MULTILINE).matcher(text);
+        if (!rules.find()) return null;
+        return rules.replaceAll(found -> {
+            String end = found.group().contains("\r\n") ? "\r\n" : "\n";
+            return Matcher.quoteReplacement(found.group() + end + end + paragraph);
+        });
     }
 
     // An edited short text, not a file of the team's that shares a line or two with it.
@@ -104,7 +110,10 @@ record RulesText(String flow, String alone) {
         if (workflow && Ctx.cfg.askFirst()) plan.lines().add("- " + Config.ASK_FIRST_ALONE);
         for (String rel : FILES) {
             Path file = Ctx.root.resolve(rel);
-            if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) continue;
+            if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+                if (ask && rel.equals("AGENTS.md")) plan.lines().add("- " + rel + ": rules.askFirst is on, but there is no such file, so its paragraph is nowhere");
+                continue;
+            }
             RulesText kit = of(Ctx.root, rel);
             String text = text(file), now = text == null ? null : kit.in(text, workflow);
             if (now == null) {
@@ -117,7 +126,7 @@ record RulesText(String flow, String alone) {
             if (!rel.equals("AGENTS.md")) continue;
             String base = now == null ? text : now, with = base == null ? null : askFirst(base, kit(Ctx.root.resolve(ASK)), kit.alone(), ask);
             if (with == null) {
-                if (ask) plan.lines().add("- " + rel + ": rules.askFirst is on, but its paragraph was not added: the kit's short text was not found in it word for word. To take over by hand: " + ASK);
+                if (ask) plan.lines().add("- " + rel + ": rules.askFirst is on, but its paragraph was not added: the kit's short text, with nothing behind its last line, was not found in it word for word. To take over by hand: " + ASK);
             } else if (!with.equals(base)) {
                 Links.none(Ctx.root.resolve(ASK));
                 plan.text(file, with);
