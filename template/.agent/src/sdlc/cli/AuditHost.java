@@ -224,30 +224,29 @@ final class AuditHost {
         return out;
     }
 
-    // byHand: merges with lines of their own, which nobody reviewed unless a pull request lists them as its commits.
+    // byHand: merges with lines of their own. Each was reviewed only in a pull request that lists it as a commit: as merge commit or link, not.
     static Approval approval(Found found, List<String> commits, Set<String> byHand, String head) {
         if (found.unknown() != null) return new Approval("Approval not known: the git host was not read.", List.of(), List.of(), List.of(), List.of());
         if (commits.isEmpty()) return new Approval("Merge commits only: there is no change to approve.", List.of(), List.of(), List.of(), List.of());
-        Set<String> approved = new HashSet<>(), vetoed = new HashSet<>(), shown = new HashSet<>(), own = new HashSet<>();
+        Set<String> approved = new HashSet<>(), vetoed = new HashSet<>(), shown = new HashSet<>(), unread = new HashSet<>();
         List<Pull> approving = found.pulls().stream().filter(p -> !p.approvers().isEmpty()).toList();
         for (Pull p : found.pulls()) {
-            own.addAll(p.commits());
-            shown.addAll(p.all());
-            if (p.open() && !p.changes().isEmpty()) vetoed.addAll(p.all());
-            if (!p.approvers().isEmpty()) approved.addAll(p.all());
+            Set<String> all = p.all(), unlisted = all.stream().filter(c -> byHand.contains(c) && !p.commits().contains(c)).collect(java.util.stream.Collectors.toSet());
+            unread.addAll(unlisted);
+            shown.addAll(all);
+            if (p.open() && !p.changes().isEmpty()) vetoed.addAll(all);
+            all.removeAll(unlisted);
+            if (!p.approvers().isEmpty()) approved.addAll(all);
         }
-        Set<String> unread = new HashSet<>(byHand);
-        unread.retainAll(shown);
-        unread.removeAll(own);
         approved.removeAll(vetoed);
-        approved.removeAll(unread);
+        unread.removeAll(approved);
         List<String> none = new ArrayList<>(), unsure = new ArrayList<>();
         int nowhere = 0;
         for (String c : commits) {
             if (approved.contains(c)) continue;
             if (!shown.contains(c)) nowhere++;
             boolean cannotTell = found.cut() != null || !shown.contains(c) || unread.contains(c)
-                    || found.pulls().stream().anyMatch(p -> p.commits().contains(c) && !p.unsure().isEmpty());
+                    || found.pulls().stream().anyMatch(p -> p.all().contains(c) && !p.unsure().isEmpty());
             (cannotTell && !vetoed.contains(c) ? unsure : none).add(c);
         }
         // an approval says nothing of what came after it, where GitHub does not have that
@@ -258,7 +257,7 @@ final class AuditHost {
         else if (nowhere > 0) why.add(NOWHERE + Audit.count(nowhere, "commit", "commits"));
         List<String> merged = new ArrayList<>();
         for (Pull p : found.pulls()) {
-            if (p.brought().stream().anyMatch(unread::contains)) {
+            if (p.brought().stream().anyMatch(c -> unread.contains(c) && !p.commits().contains(c))) {
                 merged.add("#" + p.number());
                 why.add("#" + p.number() + ": the merge changes files itself");
             }

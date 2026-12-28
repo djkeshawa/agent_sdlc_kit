@@ -457,7 +457,7 @@ public final class Audit {
             if (!p.closed() && !checks.isEmpty()) bad.add("#" + p.number() + ": " + checks);
         }
         if (!bad.isEmpty()) out.add(new Look("host-checks", "!", "Checks on the host that did not pass", String.join("; ", bad), List.of()));
-        String why = String.join("; ", approval.why());
+        String why = String.join("; ", approval.why()), alone = AuditHost.NOWHERE + count(approval.unsure().size(), "commit", "commits");
         if (!commits.isEmpty() && found.unknown() != null) {
             out.add(new Look("approval-unknown", "?", "Approval not known", "The git host was not read: " + found.unknown(), List.of()));
         }
@@ -465,7 +465,7 @@ public final class Audit {
             out.add(new Look("approval", "!", "No approval found on GitHub",
                     approval.why().stream().filter(w -> !w.startsWith(AuditHost.NOWHERE)).collect(Collectors.joining("; ")), approval.none()));
         }
-        if (!approval.unsure().isEmpty()) out.add(new Look("approval-unknown", "?", "Approval not known", why, approval.unsure()));
+        if (!approval.unsure().isEmpty()) out.add(new Look("approval-unknown", "?", "Approval not known", approval.why().contains(alone) ? alone : why, approval.unsure()));
         refusals(out, commits);
         return out;
     }

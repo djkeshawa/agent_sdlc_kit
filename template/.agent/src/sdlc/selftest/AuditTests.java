@@ -492,7 +492,41 @@ final class AuditTests {
                         : r.verdict().endsWith(" Approval not known: the merge of #1 changes files itself.") && r.answers().get(2).known().equals("part")
                                 && r.looks().stream().anyMatch(l -> l.kind().equals("approval-unknown") && l.ids().equals(List.of(landed))));
             }
+            pull.put("landed", "");
+            if (how.equals("a squash")) unjudged(head, landed);
+            if (own) released(pull, head, landed);
         }
+    }
+
+    // A pull request that cannot be judged leaves its squash not known: an author with no account, more commits or more reviews than were given.
+    private static void unjudged(String head, String landed) {
+        List<Map<String, Object>> reviews = List.of(review("ann", APPROVES, head)), named = List.of(node(head, "pat"));
+        for (Map<String, Object> odd : List.of(pull(1, "MERGED", head, List.of(node(head, "")), reviews), more(pull(1, "MERGED", head, named, reviews), "commits"),
+                more(pull(1, "MERGED", head, named, reviews), "reviews"))) {
+            odd.put("mergeCommit", Map.of("oid", landed));
+            Audit.Report r = Audit.report("main..HEAD", gh(odd));
+            check("audit: a squash of a pull request that cannot be judged is not known: " + r.verdict() + r.looks(), r.verdict().endsWith(" Approval not known.")
+                    && r.answers().get(2).known().equals("no") && !looks(r).contains("approval"));
+        }
+    }
+
+    // Another pull request lists the merge, as a release from develop to main does: only an approval of one that lists it covers the merge.
+    private static void released(Map<String, Object> pull, String head, String landed) {
+        List<Map<String, Object>> listed = List.of(node(head, "pat"), node(landed, "pat"));
+        for (String state : new String[] {"OPEN", "CLOSED"}) {
+            Audit.Report r = Audit.report("main..HEAD", gh(pull, pull(2, state, landed, listed, List.of())));
+            check("audit: a release pull request that nobody approved, " + state + ", covers no merge with lines of its own: " + r.verdict(),
+                    r.verdict().endsWith(" Approval not known: the merge of #1 changes files itself.") && r.answers().get(2).known().equals("part"));
+        }
+        Map<String, Object> release = pull(2, "OPEN", landed, listed, List.of(review("ann", APPROVES, landed)));
+        for (Audit.Report r : List.of(Audit.report("main..HEAD", gh(pull, release)), Audit.report("main..HEAD", gh(pull, pull(3, "CLOSED", landed, listed, List.of()), release)))) {
+            check("audit: a release pull request that was approved covers the merge it lists, beside one that was not: " + r.verdict() + r.looks(),
+                    r.verdict().contains("Approved on GitHub") && !looks(r).contains("approval-unknown") && r.answers().get(2).known().equals("yes"));
+        }
+        Map<String, Object> twin = pull(3, "MERGED", head, List.of(node(head, "pat")), List.of(review("ann", APPROVES, head)));
+        twin.put("mergeCommit", Map.of("oid", landed));
+        Audit.Report r = Audit.report("main..HEAD", gh(pull, twin));
+        check("audit: the merge commit of two approved pull requests that neither lists: " + r.verdict(), r.verdict().endsWith(" Approval not known: the merge of #3, #1 changes files itself."));
     }
 
     // A merge inside the branch, with lines of its own, is one of the pull request's commits: it was reviewed with them.
@@ -795,7 +829,7 @@ final class AuditTests {
         r = Audit.report("", gh(pull(5, "OPEN", head, List.of(node(head, "bob")), List.of())));
         check("audit: some not approved and some not known, each said once: " + r.verdict() + r.looks(), r.verdict().endsWith(" Approval on GitHub: none found for 1, not known for 1.")
                 && looks(r).equals(List.of("approval", "approval-unknown")) && !r.looks().get(0).why().contains("no pull request")
-                && r.looks().get(1).why().contains("no pull request was found for 1 commit"));
+                && r.looks().get(1).why().equals("no pull request was found for 1 commit"));
         commit(repo, "feat: not pushed", record(PASSED, QUIET, CLEAN));
         r = Audit.report("", gh(pull(5, "OPEN", head, commits, List.of(ann))));
         check("audit: an approval says nothing of commits made after it here: " + r.verdict(), r.verdict().endsWith(" Approval not known: the last commits are on no pull request that GitHub shows.")
