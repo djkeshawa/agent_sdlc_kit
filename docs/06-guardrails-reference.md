@@ -176,6 +176,68 @@ without the step and report it as an open point.
 | Acceptance tests locked by QE before code (`tests.lockAcceptance`) | `task start`; `verify` refuses while a locked test is changed |
 | Agents cannot lock tests or run the scoping eval | PreToolUse on `sdlc tests lock` / `sdlc eval` |
 
+## What is weaker with the workflow off
+
+With [`workflow.enabled: false`](03-configuration.md#workflow-on-or-off) an agent works in its own way, and a
+rule that stops it often and finds little costs more than it gives. So these rules ask for less there. With the
+workflow on, none of this holds. Protected branches, forced pushes, secrets and guardrail files are refused in both.
+
+- **Nobody compares the change with its ticket unless a person asks** for
+  [`/ticket-check`](04-daily-workflow.md#the-ticket-check). In 60 runs it was most of the extra time and found one fault.
+- **The short rules file says less.** It no longer names `project-profile.md`, asks for a test that fails without the
+  fix, or lists the ways to switch a test off. The hooks refuse a switched-off test all the same. A session that
+  starts with this file in place hears the rules once, from the file.
+- **A session may end after the project's own tests** in place of `verify`. The hook sees that a command that runs all
+  tests ran to its end on this code (`npm test`, `node --test`, `mvn test`, `gradle check`, ...), not that they passed:
+  in `npm test | tail` the failure is hidden from it, and an edit on the same line after the tests counts as tested. A line
+  in the docs or the lessons afterwards asks for nothing. A pass of `verify` counts the same way, for the code as it was
+  when `verify` started. The pre-push hook, `gh pr create` and `status` still ask for `verify`, so nothing leaves the
+  computer without it.
+- **The hook after a tool starts only where it has work** in Claude Code and Codex: after an edit that names a test file
+  or in a repository with `docs/agent/proven-lessons.md`, and after a command with a word of a test run or `gh pr`. After
+  the others there is no line in `.sdlc/logs/tool-use.jsonl` and no note. The guard before a tool, which refuses, starts
+  before every tool as ever. A file written with `cat > FILE` gets no note about a switched-off test or a lesson, as
+  before; an agent that works this way more often sees fewer notes. The commit hook refuses the switched-off test.
+- **A plain word in backticks between single quotes is not read as a command**, as in
+  ``git commit -m 'Say what `src/files` is'``. The shell does not run it either. This holds for one word, on a line
+  whose commands only search, print, change or keep text (`grep`, `sed`, `echo`, `printf`, `git commit`, ...). With a
+  shell, a pipe into another program or `eval` on the line, the guard still asks.
+
+## The record of an agent's commit: what it proves
+
+With `audit.commitRecord: on` ([docs/03](03-configuration.md#the-record-of-an-agents-commit)) a commit
+that an agent made says what the kit saw: which agent and model, how many commands, what the guard
+refused, whether `verify` passed on these files. It is a record, not a proof.
+
+- **A person with full rights on the computer can forge all of it**: the message, the files in
+  `.git` and `.sdlc` that it is made from, the transcript, the history before the push.
+- **So can a program the agent is allowed to run.** The project's own tests run any code, which could
+  write a passing `verify.json` or a commit message.
+- **No hook, no lines.** `git commit --no-verify`, another `core.hooksPath`, `git commit-tree`, a
+  commit made on a server, `git cherry-pick`, `git revert` and `git rebase` run no commit hook (the hook
+  is git's, so whatever skips it skips the refusals of typed lines too: those lines then stand in the
+  message as typed). The
+  guard refuses the first two to an agent. A reverted commit gets no lines. A picked or rebased one,
+  and one a person amends, keeps the old ones: `Audit-Tree` shows it where the files differ. So a
+  commit with no lines says nothing: not that a person made it, and not that an agent did not.
+- **An agent is known by its terminal's variables.** The guard refuses a command that takes them
+  away, or asks a person (`env -i`). A person who commits in an agent's terminal (Claude Code's
+  `!`) gets the lines of that session. A person who commits work of an agent in their own terminal
+  gets none.
+- **A changed session id** (`CLAUDE_CODE_SESSION_ID`) is not refused: the counts and the model then
+  read `not known`, or, where another session's id is given, show that session's.
+- **`Audit-Verify` is about files, not about the run.** It does not say which tests ran or that there
+  were any, and it cannot see ignored files (a `.env`, installed packages, build output), other
+  programs, or the network. A test run changed by any of these reads the same.
+- **A look-alike is not refused**, such as a line with a letter of another alphabet in `Audit`. A
+  person may take it for the record; git's trailer reader does not.
+- **`assume-unchanged` inside a submodule is not looked at**: a change to such a file can read `passed`.
+- **An honest line that starts with such a name** (`Audit-Run: ...`) is refused too: reword it.
+- **The lines say nothing about who reviewed or approved.** That is the host's to keep: protect the
+  branch and require a review by another person.
+- **What can be checked elsewhere counts more**: CI that runs the tests itself on the commit, and a
+  branch that nobody can rewrite. No check of these lines runs on a server yet.
+
 ## Limits - be honest with your team
 
 - **The guard is not a lock.** It reads the text of a command, and the shell decides afterwards

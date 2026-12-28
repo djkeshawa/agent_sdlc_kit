@@ -339,6 +339,7 @@ public final class Config {
         if (workflow()) workflowProblems(p);
         for (String line : list("paths.fullRoute")) if (!bracesClose(line)) p.add("paths.fullRoute: the braces of " + line + " do not match, so no file name can be compared with it");
         if (!str("guard.unattended", "auto").matches("auto|always|never")) p.add("guard.unattended must be auto, always or never");
+        if (!str("audit.commitRecord", "off").matches("(?i)true|yes|on|false|no|off")) p.add("audit.commitRecord must be on or off; as it stands the record is off");
         for (String re : List.of("git.branchPattern", "git.commitPattern")) {
             if (!valid(re)) p.add(re + " is not a valid regular expression");
         }

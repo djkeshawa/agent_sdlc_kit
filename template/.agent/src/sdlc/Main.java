@@ -211,13 +211,20 @@ public final class Main {
         t.start();
     }
 
+    // The folder .build: its classes, or the jar of them that the hooks start from (QuickStart). As bin/sdlc starts them, the class path names it,
+    // links and all; a Java agent adds itself after that. Not where a class says it is from: one out of the archive beside the jar names the jar
+    // that stood there when the archive was made, in a copy of a repository the original. Sdlc.java has a loader of its own, without an archive.
+    private static Path build() throws java.net.URISyntaxException {
+        Path from = Main.class.getClassLoader() == ClassLoader.getSystemClassLoader()
+                ? Path.of(System.getProperty("java.class.path").split(java.io.File.pathSeparator)[0]).toAbsolutePath().normalize()
+                : Path.of(Main.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        return from.endsWith(".build/kit.jar") ? from.getParent() : from;
+    }
+
     private static Path home() {
         try {
-            var source = Main.class.getProtectionDomain().getCodeSource();
-            if (source != null) {
-                Path agent = Path.of(source.getLocation().toURI()).getParent();
-                if (agent != null && agent.getParent() != null && String.valueOf(agent.getFileName()).equals(".agent")) return agent.getParent();
-            }
+            Path agent = build().getParent();
+            if (agent != null && agent.getParent() != null && String.valueOf(agent.getFileName()).equals(".agent")) return agent.getParent();
         } catch (Exception e) {
         }
         return Path.of("").toAbsolutePath();
@@ -422,9 +429,7 @@ public final class Main {
     private static Integer rerunIfStale(String[] args) {
         if (Boolean.getBoolean("sdlc.bootstrapped")) return null;
         try {
-            var source = Main.class.getProtectionDomain().getCodeSource();
-            if (source == null) return null;
-            Path build = Path.of(source.getLocation().toURI());
+            Path build = build();
             if (!Files.isDirectory(build) || !sdlc.util.Fs.name(build).equals(".build")) return null;
             Path stamp = build.resolve(".stamp");
             Path src = sdlc.util.Fs.parent(build).resolve("src");

@@ -91,6 +91,7 @@ names it. `config check` also says whether the workflow is on. `lanes.enabled` n
 | Editing code | needs `task start`, inside the task's scope | on any branch that is not protected; `paths.ask` still asks |
 | `gh pr create` | needs the story's reviews, QA and pages | needs what every change needs: all committed, `verify` passed for these files, and the rules of `check-pr` (no secret, no test switched off, tests with main code, locks and contracts) |
 | Running a changed code file or a new test file by its name | when the task's scope covers it | when it is under `paths.code`; a new file must also be a test (`paths.test`, `tests.codeExtensions`) |
+| The end of a session | needs `verify` passed for these files | needs that, or that all the project's own tests ran on this code; a push still runs `verify` |
 | Branch names, commit subjects, PR titles | must name an issue | free, unless you set `git.branchPattern` or `git.commitPattern` yourself |
 | `jira.*`, `confluence.*`, the project profile | needed | not needed, `doctor` does not look at them |
 | A story or task left open in `.sdlc/` | in force | ignored |
@@ -102,7 +103,7 @@ Your coding agent then reads and finds only what holds:
 
 | | `true` | `false` |
 | --- | --- | --- |
-| `AGENTS.md`, `.github/copilot-instructions.md` | the full text | a short one (`.agent/templates/alone/`): the team's lessons, the hard rules, `/ticket-check` |
+| `AGENTS.md`, `.github/copilot-instructions.md` | the full text | a short one (`.agent/templates/alone/`): the team's lessons, the ways of working that pass the guard, what it refuses. It leaves `/ticket-check` to you |
 | Agents for Claude Code and Codex | all | `checker` and `ci-fixer` |
 | Commands for Claude Code and Codex | all | `/ticket-check` and `/fix-ci`. The CI fixer has its own words here, with no task and no story |
 | Skills | all | without `jira-confluence` and `code-review` |
@@ -120,6 +121,11 @@ agent of the workflow. Switching back to `true` and running `config apply` gives
   from `.agent/templates/alone/`. `config apply` names an edited one once an `upgrade` has recorded
   what the kit shipped; before that it cannot tell.
 - **A prompt of yours with no `agent:` line is left out** and named, as it goes to the orchestrator.
+- **The hooks start faster** with `false`: the first session puts the tool's classes into one file with an
+  archive for Java, about 10 MB in `.agent/.build`, which git ignores. That takes 2 to 3 seconds once.
+  Each later start took 0.18 in place of 0.26 seconds here (Linux, Java 21). Not on Windows. Where Java
+  cannot use the archive, the hooks start as before. So do they in a copied or moved project folder,
+  until its next session has made them for that folder.
 - **Copilot reads its agents and prompts from `.github` itself**, the source of all the others. They
   stay there, so Copilot still lists the commands of the workflow.
 
@@ -129,6 +135,58 @@ a person may have edited, or an older kit made. To clear that list:
 - A file with somebody's edits: move them where they belong, then delete the file.
 - Nobody's edits in any of them: set `workflow.enabled: true`, run `config apply`, set it to `false`,
   run `config apply`. This writes over the files, then removes them.
+
+## The record of an agent's commit
+
+`audit.commitRecord` (`on` or `off`; a new installation has it on, and without the key it is off).
+With `on`, the kit's commit hook adds these lines to the message of each commit that a coding agent
+makes. A program writes them, not the model, and they travel with the commit to every clone:
+
+```
+Audit-Version: 1
+Audit-Tree: 0c38c4aaabe6b9b364d4478df86f4413a69e2672
+Audit-Agent: claude-code 2.1.353; model claude-sonnet-5-5; session d3252c01
+Audit-Run: 5 commands; guard refused 1, asked a person 0
+Audit-Verify: passed on the files of this commit
+Audit-Checks: tests switched off 0; secret checks waived 0; guardrail files changed 0
+Audit-Rules: sdlc.yml f732d9be16; org.yml none; kit code b25655e53e15; kit version not known
+```
+
+| Line | Meaning |
+| --- | --- |
+| `Audit-Tree` | the files the lines were written for (`git rev-parse <commit>^{tree}`). Where it differs from the commit's own tree, git carried the lines to other files: a cherry-pick, a rebase, or an amend by a person |
+| `Audit-Agent` | the agent's program and version, the models that answered in the session so far (its subagents too), and a short hash of the session's id |
+| `Audit-Run` | shell commands the agent called in the session so far, this commit's one included, and calls the guard refused or asked a person about. Commits of one session count up |
+| `Audit-Verify` | `passed` or `failed`, each `on the files of this commit` or `on other files`; `not run`; or `not known`. "On the files of this commit" means that when `verify` started, the work tree as git would commit it (modes, links and submodules too, untracked files too) was exactly this commit's tree. **Ignored files are not looked at**, nor anything outside the repository: a build that reads them may pass here and fail elsewhere |
+| `Audit-Checks` | what the commit adds against its first parent: tests switched off, lines marked `guard:allow-secret`, guardrail files (`paths.protected`) changed. `not known` where an amend cannot be told from a new commit (Windows, a commit within seconds of the one before) |
+| `Audit-Rules` | git's ids of `.agent/sdlc.yml` and `org.yml` (compare `git rev-parse <commit>:.agent/sdlc.yml`), and the version of the kit's code that ran |
+
+The short rules ask an agent to run `verify` before it commits code, so such a commit reads `passed on the files of
+this commit`, as long as the commit takes in every change `verify` saw. A commit of docs or lessons alone needs no
+run: it reads `not run`, or `passed on other files` where an earlier `verify` is on record.
+
+`verify` reads `not known` where a file is marked `assume-unchanged` or `skip-worktree` (a sparse
+checkout), a submodule has changes of its own or is not checked out, or the last run was by an older
+kit. It reads so too where the files git does not track yet come to more than 50 MB together, and
+where `verify` ran after a merge conflict but before the resolved files were added. A value the kit
+cannot read is written as `not known`. No prompt, no command, no file content, no name of a person,
+no path and no session id goes in.
+
+Only the kit writes these lines. **An agent's commit is refused** where its message holds any line
+that reads as one of them (typed, pasted or given with `--trailer`); only a whole older record, as
+an amend or a squash carries it, is taken out and written anew. It is also refused where the message
+is empty, only comments or the commit template as it was, and where `i18n.commitEncoding` is set to
+anything but UTF-8, US-ASCII, ISO-8859-x or windows-125x. A person's own commit is never touched and
+gets no lines.
+
+The program is told by the variables of the agent's terminal. **Claude Code** gives every line: the
+version, the models and the commands are read from its session transcript, whose format it does not
+promise, so after an update of Claude Code they may read `not known`. A transcript over 32 MB is not
+read. Only a plain version number and the public name of a Claude model (`claude-sonnet-4-5`, with a
+date or `[1m]`) are written; any other name, such as a company's own or a cloud account's id, reads
+`other model`. **Codex, Copilot and other agents** get the program's name, `not known` for version, model and
+commands, and the refusals only where the session can be told (Codex). Read the lines with
+`git log --format='%h %(trailers:key=Audit-Verify,valueonly)'`.
 
 ## Jira
 
@@ -278,6 +336,21 @@ does not use these keys: it runs the task `test` of a test's Gradle project itse
 `stack` ([docs/09](09-check.md#which-tests-it-can-run)). See
 `.agent/src/sdlc/core/Defaults.java` for the exact lists. Test links for JS name the test by its
 string: `| TS-01 | src/refund/policy.test.ts#refuses a refund after day 30 |`.
+
+**What an agent reads of `verify`.** Under an agent, all the build prints goes to a file of the run's own,
+`.sdlc/logs/verify-<time>-<pid>.log`, which the agent may read and not change; the files of the newest five runs stay,
+and that of a run still going. Of a log over 20 MB only the last 20 MB stay once the run is over. On a pass the agent
+reads two or three lines: the command and the file, the count of the tests where the test tool prints one, and the
+result. After a failure it reads a log of up to 200 lines as it is; of a longer one the first 20 lines, then up to 20
+lines from between that mention an error, then the last 150 lines, and is told that older lines are not shown. The first
+lines and the error lines carry their line numbers in the file as `grep -n` counts them, and show at most 200 characters
+each. Colours are removed and a line of more than 500 characters keeps its start and its end. The whole screen stays
+under about 10,000 characters, which is what Claude Code shows of a failing command: where it would not, the start of
+the last lines gives way, and a shorter log is cut in the same way. Nothing tries to tell which test failed. In a
+person's terminal, in a person's push and wherever `CI` is set to anything but `false` or nothing, the build prints as
+it always did.
+
+A failed `verify` also takes back an earlier pass of the same files, so a push does not go through on that pass.
 
 ## Guard
 

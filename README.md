@@ -64,8 +64,8 @@ fault: "Orders of 50 EUR or more ship free". Ran shipping(50): got 4.90, the tic
 ```
 
 Your session runs the example again, corrects the code and adds a test. The check takes about as long as the work
-itself, so use it for tickets with many rules or where a mistake is expensive. On such tickets the agent may also start
-it by itself. More: [docs/04](docs/04-daily-workflow.md#the-ticket-check).
+itself, so use it for tickets with many rules or where a mistake is expensive. It runs only when you ask for
+it. More: [docs/04](docs/04-daily-workflow.md#the-ticket-check).
 
 ## Install and try it
 
