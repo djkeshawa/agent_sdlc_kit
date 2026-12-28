@@ -98,20 +98,23 @@ final class BuildLogTests {
         Ran whole = verify(repo, numbered("row ", 200), 1);
         check("agent, failure: 200 lines are shown whole", whole.shown().size() == 200 && whole.shown().get(0).equals("row 0") && !whole.has("not shown"));
 
-        // 1000 lines: 850 are left out of the end. Of those, 32 mention an error: the first and the last ten of them are shown.
+        // 1000 lines: the first 20 and the last 150 are shown. Between them 31 mention an error: the first and the last ten are shown.
         List<String> log = new ArrayList<>();
         for (int i = 1; i <= 1000; i++) log.add(i == 3 ? "cannot reach the database" : i >= 100 && i < 130 ? "[ERROR] e" + i : i == 850 ? "2 tests FAILED" : i == 900 ? "Error: late" : "row " + i);
-        List<String> expected = new ArrayList<>(List.of("[sdlc] lines in the part left out that mention an error (the first and the last 10 of 32):", "3: cannot reach the database"));
-        for (int i = 100; i < 109; i++) expected.add(i + ": [ERROR] e" + i);
+        List<String> expected = new ArrayList<>(List.of("[sdlc] the first 20 lines:"));
+        for (int i = 1; i <= 20; i++) expected.add(i + ": " + log.get(i - 1));
+        expected.add("[sdlc] lines in the part left out that mention an error (the first and the last 10 of 31):");
+        for (int i = 100; i < 110; i++) expected.add(i + ": [ERROR] e" + i);
         for (int i = 121; i < 130; i++) expected.add(i + ": [ERROR] e" + i);
         expected.add("850: 2 tests FAILED");
         expected.add("[sdlc] older lines are not shown. The end of the log:");
         expected.addAll(log.subList(850, 1000));
         Ran longer = verify(repo, String.join("\n", log) + "\n", 1);
-        check("agent, a long failure: the end, before it the lines left out that mention an error: " + longer.screen(), longer.shown().equals(expected));
+        check("agent, a long failure: the start, the lines left out that mention an error, and the end: " + longer.screen(), longer.shown().equals(expected));
         Ran quiet = verify(repo, numbered("row ", 201), 1);
-        check("agent, a long failure with no error left out: the end only: " + quiet.screen().substring(0, 200),
-                quiet.shown().size() == 151 && quiet.shown().get(0).equals("[sdlc] older lines are not shown. The end of the log:") && quiet.shown().get(1).equals("row 51") && quiet.shown().get(150).equals("row 200"));
+        check("agent, a long failure with no error left out: the start and the end only: " + quiet.screen().substring(0, 200),
+                quiet.shown().size() == 172 && quiet.shown().get(0).equals("[sdlc] the first 20 lines:") && quiet.shown().get(20).equals("20: row 19")
+                        && quiet.shown().get(21).equals("[sdlc] older lines are not shown. The end of the log:") && quiet.shown().get(22).equals("row 51") && quiet.shown().get(171).equals("row 200"));
 
         Ran wide = verify(repo, "a".repeat(400) + "b".repeat(1_000_000) + " REAL CAUSE: no space left\n" + "c".repeat(500) + "\n", 1);
         check("agent, a very long line: its start and its end, with a sign that it is cut: " + wide.shown(), wide.shown().equals(List.of(
@@ -133,18 +136,26 @@ final class BuildLogTests {
         int tail = shown.size() - head - 1;
         check("agent, a failure of long lines: the whole screen fits: " + capped.screen().length(), capped.screen().length() <= 9_500);
         check("agent, a failure of long lines: the start of the end gives way, never the last lines: " + tail,
-                head >= 0 && tail > 5 && tail < 150 && shown.subList(head + 1, shown.size()).equals(big.subList(300 - tail, 300)));
+                head >= 0 && tail >= 3 && tail < 150 && shown.subList(head + 1, shown.size()).equals(big.subList(300 - tail, 300)));
         check("agent, a failure of long lines: the lines that mention an error stay, also those the end gave up, each one shorter: " + shown.subList(0, Math.max(0, head)),
-                head == 3 && shown.get(1).startsWith("3: error: first xx") && shown.get(2).startsWith("200: fatal: within the last 150 xx") && shown.get(1).contains(" [sdlc: line cut] ")
-                        && shown.get(1).length() < 230);
+                head == 23 && shown.get(3).startsWith("3: error: first xx") && shown.get(22).startsWith("200: fatal: within the last 150 xx") && shown.get(3).contains(" [sdlc: line cut] ")
+                        && shown.get(3).length() == 203 && shown.stream().filter(line -> line.contains("error: first")).count() == 1);
+        List<String> widest = new ArrayList<>();
+        for (int i = 1; i <= 300; i++) widest.add((i > 20 && i <= 60 ? "error " : "row ") + i + rest);
+        Ran full = verify(repo, String.join("\n", widest) + "\n", 1);
+        check("agent, long lines at the start, in the errors and at the end: it still fits, with the last line: " + full.screen().length(),
+                full.screen().length() <= 9_500 && full.has("\n1: row 1 x", "60: error 60 x", "\n" + widest.get(299) + "\n"));
+        Ran twenty = verify(repo, numbered("q".repeat(490), 20), 1);
+        check("agent, 20 very long lines: each shown once, cut, and nothing said to be left out: " + twenty.shown().size(),
+                twenty.shown().size() == 21 && !twenty.has("older lines") && twenty.screen().length() <= 9_500);
         Ran few = verify(repo, numbered("y".repeat(480), 100), 1);
         check("agent, few lines that are very long: cut as a long log is: " + few.screen().length(), few.screen().length() <= 9_500
-                && few.shown().get(0).equals("[sdlc] older lines are not shown. The end of the log:") && few.has("y".repeat(480) + "99\n") && !few.has("y".repeat(480) + "0\n"));
+                && few.shown().get(0).equals("[sdlc] the first 20 lines:") && few.has("y".repeat(480) + "99\n") && !few.has("y".repeat(480) + "0\n"));
 
         // the numbers are those `grep -n` and `sed -n` count in the file: a carriage return alone ends no line there
-        Ran bars = verify(repo, "5%\r50%\r100%\r\nerror: before\r\ndone\rerror: within a line\r\n" + numbered("row ", 300), 1);
-        check("agent, a long failure of a build with progress bars: the numbers are those of the file: " + bars.shown().subList(0, 3),
-                bars.shown().subList(1, 3).equals(List.of("2: error: before", "3: error: within a line")) && numbersHold(repo, bars, 2));
+        Ran bars = verify(repo, numbered("row ", 20) + "5%\r50%\r100%\r\nerror: before\r\ndone\rerror: within a line\r\n" + numbered("row ", 300), 1);
+        check("agent, a long failure of a build with progress bars: the numbers are those of the file: " + bars.shown().subList(20, 24),
+                bars.shown().subList(22, 24).equals(List.of("22: error: before", "23: error: within a line")) && numbersHold(repo, bars, 22));
         write(repo, ".sdlc/build.txt", numbered("built ", 40) + "no line feed at the end");
         write(repo, ".sdlc/mutants.txt", " and more\nerror: mutant 1\n" + numbered("row ", 300));
         Ctx.cfg = config("cat .sdlc/build.txt", "type .sdlc\\build.txt",
@@ -179,7 +190,7 @@ final class BuildLogTests {
 
         Ran cut = verify(repo, "error: early\n" + ("z".repeat(999) + "\n").repeat(22_000), 1);
         check("agent, a log over 20 MB: the screen says that its numbers are from before the cut",
-                cut.has("lines in the part left out that mention an error (numbered as before the log was cut to its last 20 MB):\n1: error: early\n"));
+                cut.has("the first 20 lines (numbered as before the log was cut to its last 20 MB):\n1: error: early\n"));
         String block = ("z".repeat(999) + "\n").repeat(22_000);
         for (int status : new int[] {1, 0}) {
             Ran huge = verify(repo, block + "ℹ tests 7\nℹ pass 7\nTHE END\n", status);

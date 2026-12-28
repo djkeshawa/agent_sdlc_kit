@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import sdlc.core.Ctx;
 import sdlc.util.Proc;
@@ -32,8 +33,8 @@ import sdlc.util.Proc;
  * here reads which test failed or why.
  */
 final class BuildLog implements AutoCloseable {
-    // lines: a log of this size is shown whole; else its end, and at the most this many of the rest that mention an error
-    private static final int WHOLE = 200, END = 150, MENTIONS = 20, KEPT = 5;
+    // lines: a log of this size is shown whole; else its start, its end, and at the most this many of the rest that mention an error
+    private static final int WHOLE = 200, START = 20, END = 150, MENTIONS = 20, KEPT = 5;
     private static final int START_OF_LINE = 350, END_OF_LINE = 150, READ = 4000; // characters shown of a longer line, and read of one
     // Claude Code shows about 10,000 characters of what a failing command prints and cuts the rest out of the middle
     private static final int MOST_SHOWN = 9000, KEPT_BYTES = 20 << 20;
@@ -147,9 +148,10 @@ final class BuildLog implements AutoCloseable {
 
     private record At(int line, String text) {}
 
-    // What the last command printed: all of a short log, else its end, and before that the lines left out that mention an error,
-    // the first and the last of them where there are many. The end gives way from its start until the whole fits.
+    // What the last command printed: all of a short log, else its first lines, the lines left out that mention an error (the
+    // first and the last of them where there are many) and its end. The end gives way from its start until the whole fits.
     List<String> failure() {
+        List<At> start = new ArrayList<>();
         Deque<At> end = new ArrayDeque<>();
         List<At> first = new ArrayList<>();
         Deque<At> last = new ArrayDeque<>();
@@ -165,36 +167,44 @@ final class BuildLog implements AutoCloseable {
         };
         boolean[] older = {false}; // lines were dropped from the start
         read(at -> {
-            end.add(at);
-            if (end.size() > WHOLE) {
+            if (start.size() < START) start.add(at);
+            else end.add(at);
+            if (end.size() > WHOLE - START) {
                 older[0] = true;
                 leaveOut.accept(end.removeFirst());
             }
         });
-        if (end.isEmpty()) return List.of("[sdlc] the command printed nothing.");
-        List<String> whole = end.stream().map(At::text).toList();
+        if (start.isEmpty()) return List.of("[sdlc] the command printed nothing.");
+        List<String> whole = Stream.concat(start.stream(), end.stream()).map(At::text).toList();
         if (!older[0] && length(whole) <= MOST_SHOWN) return whole;
         while (end.size() > END) leaveOut.accept(end.removeFirst());
-        List<String> out = excerpt(end, first, last, mentions[0]);
+        List<String> out = excerpt(start, end, first, last, mentions[0]);
         while (length(out) > MOST_SHOWN && end.size() > 1) {
             leaveOut.accept(end.removeFirst());
-            out = excerpt(end, first, last, mentions[0]);
+            out = excerpt(start, end, first, last, mentions[0]);
         }
         return out;
     }
 
-    private List<String> excerpt(Deque<At> end, List<At> first, Deque<At> last, int mentions) {
+    private List<String> excerpt(List<At> start, Deque<At> end, List<At> first, Deque<At> last, int mentions) {
         List<String> out = new ArrayList<>();
         int shown = first.size() + last.size();
+        out.add("[sdlc] the first " + start.size() + " lines"
+                + (file.toFile().length() > KEPT_BYTES ? " (numbered as before the log was cut to its last " + (KEPT_BYTES >> 20) + " MB)" : "") + ":");
+        start.forEach(at -> out.add(numbered(at)));
         if (shown > 0) {
-            out.add("[sdlc] lines in the part left out that mention an error" + (mentions > shown ? " (the first and the last " + MENTIONS / 2 + " of " + mentions + ")" : "")
-                    + (file.toFile().length() > KEPT_BYTES ? " (numbered as before the log was cut to its last " + (KEPT_BYTES >> 20) + " MB)" : "") + ":");
-            first.forEach(at -> out.add(at.line() + ": " + cut(at.text(), 140, 60)));
-            last.forEach(at -> out.add(at.line() + ": " + cut(at.text(), 140, 60)));
+            out.add("[sdlc] lines in the part left out that mention an error" + (mentions > shown ? " (the first and the last " + MENTIONS / 2 + " of " + mentions + ")" : "") + ":");
+            first.forEach(at -> out.add(numbered(at)));
+            last.forEach(at -> out.add(numbered(at)));
         }
-        out.add("[sdlc] older lines are not shown. The end of the log:");
+        if (!end.isEmpty()) out.add("[sdlc] older lines are not shown. The end of the log:");
         end.forEach(at -> out.add(at.text()));
         return out;
+    }
+
+    // a line before the end: its number, and at the most 200 characters of it
+    private static String numbered(At at) {
+        return at.line() + ": " + cut(at.text(), 122, 60);
     }
 
     private static int length(List<String> lines) {
