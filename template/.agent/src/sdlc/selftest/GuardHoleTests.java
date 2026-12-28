@@ -40,13 +40,18 @@ final class GuardHoleTests {
         });
     }
 
+    // ~ is the home folder. A user that has none (a container's user with no HOME) is given the made one.
+    private static String mine(Path home) {
+        return Path.of(System.getProperty("user.home")).isAbsolute() ? "~" : home.toString();
+    }
+
     private static void privateFiles(Path repo, Path home) throws IOException {
         for (String f : List.of(".claude/.credentials.json", ".claude.json", ".claude.json.backup", ".codex/auth.json", ".bash_history", ".zsh_history", ".zhistory",
                 ".sh_history", ".local/share/fish/fish_history", "AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt")) {
             TestRepo.write(home, f, "made up\n");
             String at = home.toString().replace('\\', '/') + "/" + f;
             check("private file: the read tool is refused ~/" + f, tool(repo, "Read", at).denied());
-            check("private file: cat is refused ~/" + f, bash(repo, "cat ~/" + f).denied() && bash(repo, "head -3 '" + at + "'").denied());
+            check("private file: cat is refused ~/" + f, bash(repo, "cat " + mine(home) + "/" + f).denied() && bash(repo, "head -3 '" + at + "'").denied());
         }
         for (String f : List.of("/etc/shadow", "/etc/gshadow", "/etc/shadow-")) {
             check("private file: the read tool is refused " + f, tool(repo, "Read", f).denied());
@@ -67,7 +72,7 @@ final class GuardHoleTests {
         for (String f : List.of(".claude.json.backup.1700000000000", ".claude.json.corrupted.1700000000000", ".claude.json.tmp.12.ab12",
                 ".claude.json.bak-2026-01-01", ".claude/backups/.claude.json.backup.1700000000000")) {
             TestRepo.write(home, f, "made up\n");
-            check("private file: ~/" + f + " is refused", bash(repo, "cat ~/" + f).denied() && tool(repo, "Read", at + "/" + f).denied());
+            check("private file: ~/" + f + " is refused", bash(repo, "cat " + mine(home) + "/" + f).denied() && tool(repo, "Read", at + "/" + f).denied());
         }
         for (String f : List.of(".claude.json.example", "src/sim/fish_history", "docs/claude.json")) {
             TestRepo.write(repo, f, "made up\n");
@@ -182,7 +187,7 @@ final class GuardHoleTests {
                 check("private case: a disk that keeps case apart has " + f + " as another name", bash(repo, "cat " + f).kind() == Decision.Kind.ALLOW
                         && tool(repo, "Read", repo + "/" + f).kind() == Decision.Kind.ALLOW);
             }
-            check("private case: and ~/.CLAUDE.json", bash(repo, "cat ~/.CLAUDE.json").kind() == Decision.Kind.ALLOW && tool(repo, "Read", claude).kind() == Decision.Kind.ALLOW);
+            check("private case: and ~/.CLAUDE.json", bash(repo, "cat " + mine(home) + "/.CLAUDE.json").kind() == Decision.Kind.ALLOW && tool(repo, "Read", claude).kind() == Decision.Kind.ALLOW);
             check("private case: and in a commit", !commitSays(repo, ".ENV").contains("Credential file staged"));
             TestRepo.link(repo, ".AGENT", ".agent");
         }
@@ -192,7 +197,7 @@ final class GuardHoleTests {
             String said = commitSays(repo, f);
             check("private case: and the commit " + f + " " + said, said.contains("Credential file staged: " + f));
         }
-        check("private case: and ~/.CLAUDE.json", bash(repo, "cat ~/.CLAUDE.json").denied() && tool(repo, "Read", claude).denied());
+        check("private case: and ~/.CLAUDE.json", bash(repo, "cat " + mine(home) + "/.CLAUDE.json").denied() && tool(repo, "Read", claude).denied());
         check("private case: and a connector that is given keys/ID_RSA", Hooks.decide("mcp__files__read_file", Map.of("path", "keys/ID_RSA"), repo).denied());
         check("private case: an ordinary name stays free", bash(repo, "cat README.md && cat docs/Environment.md").kind() == Decision.Kind.ALLOW);
         if (!ignores) Files.delete(repo.resolve(".AGENT"));
