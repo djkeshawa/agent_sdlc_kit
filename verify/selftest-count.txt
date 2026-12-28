@@ -323,4 +323,5 @@
 # The five changes joined: 11313 less 4.
 # Self tests keep their stderr to themselves, audit says when a count or the record is missing, upgrade names the setting:
 # 11323 less 4.
-11319
+# Three more checks of the counts audit cannot give (computed from the measured run, not measured again): 11326 less 4.
+11322
