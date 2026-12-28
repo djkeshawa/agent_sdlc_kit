@@ -19,7 +19,7 @@ UNNOTICED  3576b412da65  2026-07-31  fix(isTaxID): correct dk-DK century digit 5
 CAUGHT     ae1323ba55df  2026-07-29  fix(isTaxID): reduce pl-PL and lv-LV check digit modulo 10 (#2827)
            by validators.test.js > Validators should validate taxID
 
-RESULT  Your tests notice 4 of 5 past fixes. Look at the other one.
+RESULT  5 past fixes: 4 noticed, 1 not noticed. Look at the one that is not noticed.
 ```
 
 These lines are from [validator.js](https://github.com/validatorjs/validator.js), started with

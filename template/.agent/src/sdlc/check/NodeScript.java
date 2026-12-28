@@ -27,7 +27,10 @@ abstract sealed class NodeScript extends NodePackages permits NodeScript.Mocha, 
     private static final int MAX_TEST_FILE = 2 << 20;
     private static final Pattern CODE = Pattern.compile(".*\\.[cm]?[jt]sx?");
     private static final Pattern TEST_DIR = Pattern.compile("(?:.*/)?(?:__tests__|tests?|specs?)/.*");
-    private static final Pattern HELPER = Pattern.compile("(?:.*/)?(?:node_modules|fixtures?|__fixtures__|__mocks__|helpers?|support|utils?)/.*|.*\\.d\\.[cm]?ts");
+    // A file with such a name is a test wherever it lies
+    private static final Pattern NAMED = Pattern.compile("(?:.*/)?(?:[^/]*[._-])?(?:test|spec)\\.[cm]?[jt]sx?|(?:.*/)?test-[^/]*");
+    private static final Pattern NO_TEST = Pattern.compile("(?:.*/)?(?:node_modules|fixtures?|__fixtures__|__mocks__)/.*|.*\\.d\\.[cm]?ts");
+    private static final Pattern HELPER = Pattern.compile("(?:.*/)?(?:helpers?|support|utils?)/.*"), EXPORTS = Pattern.compile("(?m)^\\s*(?:module\\.exports|exports\\.|export )");
     private static final Pattern ASSIGNMENT = Pattern.compile("([A-Za-z_][A-Za-z0-9_]*)=(.*)", Pattern.DOTALL);
     private static final Pattern OTHER_SCRIPT = Pattern.compile("\\b(?:npm|pnpm|yarn)(?:\\s+run)?\\s+([A-Za-z0-9:_.-]+)");
 
@@ -43,6 +46,14 @@ abstract sealed class NodeScript extends NodePackages permits NodeScript.Mocha, 
         this.reporter = reporter;
     }
 
+    static boolean named(String path) {
+        return NAMED.matcher(path).matches();
+    }
+
+    static boolean helper(String path, String text) {
+        return !named(path) && HELPER.matcher(path).matches() && EXPORTS.matcher(text).find();
+    }
+
     abstract boolean hasTests(String text);
     abstract List<String> command(Path checkout, String project, Script script, Path reporter, Path results, List<String> files);
     abstract Script script(List<String> words);
@@ -50,11 +61,12 @@ abstract sealed class NodeScript extends NodePackages permits NodeScript.Mocha, 
     @Override public final Predicate<String> tests(Path checkout) {
         var project = projects(checkout);
         return path -> {
-            if (!CODE.matcher(path).matches() || HELPER.matcher(path).matches() || !(testFile(path) || TEST_DIR.matcher(path).matches())) return false;
+            if (!CODE.matcher(path).matches() || NO_TEST.matcher(path).matches() || !(named(path) || TEST_DIR.matcher(path).matches())) return false;
             Path source = checkout.resolve(path);
             try {
-                return Files.isRegularFile(source, java.nio.file.LinkOption.NOFOLLOW_LINKS) && Files.size(source) <= MAX_TEST_FILE
-                        && hasTests(Files.readString(source)) && project.apply(path) != null;
+                if (!Files.isRegularFile(source, java.nio.file.LinkOption.NOFOLLOW_LINKS) || Files.size(source) > MAX_TEST_FILE) return false;
+                String text = Files.readString(source);
+                return !helper(path, text) && hasTests(text) && project.apply(path) != null;
             } catch (IOException | java.io.UncheckedIOException e) {
                 return false;
             }
@@ -144,7 +156,7 @@ abstract sealed class NodeScript extends NodePackages permits NodeScript.Mocha, 
 
     private static String reason(String text) {
         String last = "";
-        for (String line : text.lines().map(String::strip).filter(l -> !l.isEmpty()).toList()) {
+        for (String line : text.lines().map(l -> OldBugs.safe(l, MAX_TEST_FILE)).filter(l -> !l.isEmpty()).toList()) {
             Matcher m = REASON.matcher(line);
             if (m.find()) return Check.brief(m.group(), 200);
             last = line;
@@ -342,7 +354,8 @@ abstract sealed class NodeScript extends NodePackages permits NodeScript.Mocha, 
                       : e.code === 'ERR_ASSERTION' || /Assertion/.test(String(e.name)) || ('actual' in e && 'expected' in e) ? 'failed' : 'errored';
                     const name = [...names.slice(0, data.nesting), data.name].join(' > ');
                     if (state === 'errored' && data.nesting === 0 && data.file.endsWith(data.name)) {
-                      const words = said.get(resolve(data.file)) || ''; // why the file did not load, or did not reach its end
+                      let words = said.get(resolve(data.file)) || ''; // why the file did not load, or did not reach its end
+                      if (words.length === 4000) words = words.replace(/[^\\n]*$/, ''); // half a line may hide half a password
                       process.stderr.write(words);
                       appendFileSync(to, JSON.stringify({ file: data.file, state: 'ended', message: words || `exit ${error.exitCode ?? error.signal}` }) + '\\n');
                       continue;

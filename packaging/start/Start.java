@@ -22,7 +22,7 @@ public final class Start {
     private static final String HELP = """
             One command, in the root of your project:
               java -jar sdlc.jar                 take past bug fixes out again, one at a time, in a copy: do your tests notice?
-              java -jar sdlc.jar bugs COMMIT...  ask it of these commits. Exit code 1 when one is not noticed
+              java -jar sdlc.jar bugs COMMIT...  ask it of these commits. Exit code 0 when all are noticed, 1 when one is not, 2 without an answer
 
               --max N                            how many fixes, 5 without it
               --minutes N                        when to stop, 5 without it
@@ -78,6 +78,7 @@ public final class Start {
         Path here = Path.of("").toAbsolutePath();
         Proc top = Proc.run(here, "git", "rev-parse", "--show-toplevel");
         if (top.code() == 127) throw new UsageException("Install Git and put it on the PATH.");
+        if (top.err().contains("dubious ownership")) throw new UsageException("Git does not open this folder, because it belongs to another user. If you trust it, run: git config --global --add safe.directory \"" + here + '"');
         if (!top.ok()) throw new UsageException("This folder is not a Git repository. Run it in the root of your project.");
         Path root = Path.of(top.out().strip());
         if (!Files.isSameFile(root, here)) throw new UsageException("Run it in the root of your project: " + root);

@@ -23,16 +23,20 @@ final class Scratch implements AutoCloseable {
     // Short-lived tool directories. Record each one before resolving links or creating the next,
     // so a later setup failure still cleans up everything already created.
     static final class Temps implements AutoCloseable {
+        // Those of every Temps that is still open, for a program that is stopped
+        static final java.util.Set<Path> OPEN = java.util.concurrent.ConcurrentHashMap.newKeySet();
         private final List<Path> made = new ArrayList<>();
 
         Path dir(String label) throws IOException {
             Path path = Files.createTempDirectory("sdlc-" + label);
             made.add(path);
+            OPEN.add(path);
             return path;
         }
 
         @Override public void close() {
             made.forEach(sdlc.util.Fs::removeTree);
+            made.forEach(OPEN::remove);
         }
     }
 
@@ -67,6 +71,28 @@ final class Scratch implements AutoCloseable {
         if (paths.isEmpty()) return;
         for (String path : paths) prepare(path, false);
         checkout(tree, paths);
+    }
+
+    // Everything in the copy now, as the file system names it: a name in a tree may have no form in the encoding of this computer
+    java.util.Set<Path> entries() throws IOException {
+        try (var all = Files.walk(dir)) {
+            return all.collect(java.util.stream.Collectors.toSet());
+        }
+    }
+
+    // Takes the copy back to the tree, and to the entries it had then. The packages stay as they are.
+    void clean(String tree, java.util.Set<Path> keep) throws IOException {
+        clean(dir, keep);
+        checkout(tree, List.of());
+    }
+
+    private static void clean(Path folder, java.util.Set<Path> keep) throws IOException {
+        for (Path p : sdlc.util.Fs.children(folder)) {
+            boolean real = Files.isDirectory(p, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            if (real && sdlc.util.Fs.name(p).equals("node_modules")) continue;
+            if (!keep.contains(p)) sdlc.util.Fs.removeTree(p);
+            else if (real) clean(p, keep);
+        }
     }
 
     // A deletion must not follow a link left by a build in the temporary tree either.

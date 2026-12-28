@@ -173,6 +173,8 @@ public record Proc(int code, String out, String err) {
         return new Raw(r.code(), r.out().bytes(), r.err().text());
     }
 
+    private static final java.util.regex.Pattern OTHER_FOLDER = java.util.regex.Pattern.compile("OLDPWD|INIT_CWD|PROJECT_CWD|PNPM_SCRIPT_SRC_DIR|npm_(?:package|lifecycle)_.*|npm_config_(?:local_prefix|dir)");
+
     private record Ran(int code, Kept out, Kept err, String error) {}
 
     private static Ran launch(Path dir, java.util.Map<String, String> env, byte[] stdin, int asked, int head, int tail,
@@ -182,6 +184,9 @@ public record Proc(int code, String out, String err) {
         if (timeoutSeconds < 1) return new Ran(124, null, null, "not started: too little time was left");
         try {
             ProcessBuilder pb = new ProcessBuilder(cmd).directory(dir.toFile());
+            // These name the folder that this program was started from. What a build or a test writes there would land in the project and not in its copy.
+            pb.environment().keySet().removeIf(k -> OTHER_FOLDER.matcher(k).matches());
+            pb.environment().put("PWD", dir.toAbsolutePath().toString());
             pb.environment().putAll(ENV);
             env.forEach((k, v) -> {
                 if (v == null || v.isEmpty()) pb.environment().remove(k);

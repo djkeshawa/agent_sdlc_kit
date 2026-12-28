@@ -74,10 +74,10 @@ def old_bugs(b):
     bare = b.commit(r, "Fix the fee of express orders", {"src/shop.js": SHOP.format(">=", 9)})
     b.commit(r, "Fix the words on top", {"src/shop.js": SHOP.format(">=", 9).replace("shp", "shop")})
     before = tree(r)
-    out = b.sdlc(r)
+    out = b.sdlc(r, code=1)
     b.check("the first command puts old bugs back and says which one no test notices",
             "3 look like a small bug fix, and 1 of them came with a test" in out and "CAUGHT" in out and "by limit.test.js > at the limit" in out
-            and f"UNNOTICED  {bare}" in out and "Your tests notice 1 of 2 past fixes. Look at the other one." in out and "a question, not a verdict" in out
+            and f"UNNOTICED  {bare}" in out and "2 past fixes: 1 noticed, 1 not noticed. Look at the one" in out and "your project as it is now" in out and "a question, not a verdict" in out
             and "1 left out: it changed only comments or types" in out, out)
     b.check("it asks nothing, ends with where to get more, and leaves the project as it was",
             out.rstrip().endswith("agent_sdlc_kit#install-and-try-it") and "(yes/no)" not in out and tree(r) == before, out)
@@ -159,8 +159,8 @@ def answers(b):
     r = b.repo("left behind", {"package.json": script, "src/shop.js": old})
     b.commit(r, "Fix the limit", {"src/shop.js": new})
     b.commit(r, "Add tests", {"test/limit.test.js": NODE + far + "test('writes a folder', () => require('fs').mkdirSync('out'));\n"})
-    out = b.sdlc(r, "bugs")
-    b.check("a test that fails on its second run whatever the code is does not catch", "UNNOTICED" in out, out)
+    out = b.sdlc(r, "bugs", code=2)
+    b.check("a test that fails on its second run whatever the code is does not catch", "UNCLEAR" in out and "fails now and then" in out, out)
 
     r = b.repo("settings", {"package.json": script, "src/limits.json": '{"limit":51}\n', "src/shop.js": "const l = require('./limits.json').limit;\nexports.free = (total) => total >= l;\n"})
     b.commit(r, "Fix the limit", {"src/limits.json": '{"limit":50}\n', "src/shop.js": "const { limit } = require('./limits.json');\nexports.free = (total) => total >= limit;\n",
@@ -172,6 +172,40 @@ def answers(b):
     b.check("where only a part can come out, nobody is said to miss it", "UNCLEAR" in out and "package.json stays as it is today" in out, out)
     b.check("--build takes no install", "Leave the install out" in b.sdlc(r, "bugs", "--build", "npm ci && npm run build", code=3))
     b.check("the project's packages survive a build that empties the copy's", packages(b))
+    folders(b)
+
+
+def folders(b):
+    """Started by `npm run`, the environment names the project in many ways. What is written there lands in the copy."""
+    r = b.repo("folders", {".gitignore": "node_modules\n", "package.json": '{"scripts":{"test":"node --test"}}\n', "src/shop.js": SHOP.format(">", 0)})
+    names = "'PWD', 'OLDPWD', 'INIT_CWD', 'npm_config_local_prefix'"
+    b.commit(r, "Fix the limit", {"src/shop.js": SHOP.format(">=", 0), "test/limit.test.js": f"for (const k of [{names}]) if (process.env[k]) require('fs').writeFileSync(process.env[k] + '/' + k, 'x');\n"
+             + NODE.replace("'../src/shop'", "process.env.PWD + '/src/shop'") + "test('at the limit', () => assert.equal(shop.free(50), true));\n"})
+    env = dict(PWD=str(r), OLDPWD=str(r), INIT_CWD=str(r), npm_config_local_prefix=str(r), npm_package_json=str(r / "package.json"))
+    build = ()
+    if UNIX:
+        tool = r / "node_modules/.bin/generate"
+        tool.parent.mkdir(parents=True)
+        tool.write_text('#!/bin/sh\necho x > "$(dirname "$0")/../client.js"\n')
+        tool.chmod(0o755)
+        env["PATH"], build = f"{tool.parent}{os.pathsep}{b.env['PATH']}", ("--build", "generate")
+    before = tree(r)
+    out = b.sdlc(r, "bugs", *build, **env)
+    b.check("a test that finds the project by the names of the environment sees the old bug", "by limit.test.js > at the limit" in out, out)
+    b.check("and neither it nor a tool on the PATH of npm run writes into the project", tree(r) == before, str(set(tree(r)) ^ set(before)))
+    b.run(r, "git", "switch", "-qc", "work")
+    out = b.run(r, "java", "-cp", str(b.jar), "sdlc.Main", "check", "--base", "HEAD~1", **env)
+    b.check("nor does that hold for check alone", "1 fails before the change and passes after it" in out and {k: v for k, v in tree(r).items() if not k.startswith(".sdlc")} == before, out)
+
+    if sys.platform == "linux":
+        b.commit(r, "Fix the words", {"docs/\u65e5\u672c.md": "x\n"})
+        (r / "node_modules/\u65e5\u672c.js").write_text("x\n")
+        b.check("names that the encoding of the computer cannot say stop nothing", "CAUGHT" in b.sdlc(r, "bugs", LC_ALL="C"))
+    shallow = b.work / "shallow"
+    b.run(b.work, "git", "clone", "-q", "--depth", "1", r.as_uri(), str(shallow))
+    b.check("a shallow clone says how to get the rest", "git fetch --unshallow" in b.sdlc(shallow, "bugs", "HEAD", code=2) and "git fetch --unshallow" in b.sdlc(shallow, code=2))
+    if UNIX:
+        b.check("a folder of another user is not called no repository", "belongs to another user" in b.sdlc(r, code=3, GIT_TEST_ASSUME_DIFFERENT_OWNER="1"))
 
 
 def packages(b):
@@ -197,7 +231,7 @@ def workspace(b):
     except OSError:
         return
     out = b.sdlc(r, "bugs")
-    b.check("a test of a workspace sees the old bug in the package beside it", "Your tests notice this past fix" in out, out)
+    b.check("a test of a workspace sees the old bug in the package beside it", "1 past fix: 1 noticed" in out, out)
     b.commit(r, "Add a test to lib", {"lib/test/index.test.js": "require('node:test')('far', () => require('node:assert').equal(require('../index').free(99), true));\n"})
     out = b.sdlc(r, "bugs")
     b.check("the tests of the other packages are asked too", "app.test.js > at" in out, out)

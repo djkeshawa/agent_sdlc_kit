@@ -136,72 +136,15 @@ abstract sealed class NodePackages implements Runner permits Jest, NodeScript, R
             Path link = checkout.resolve(dir).resolve("node_modules");
             if (Files.isDirectory(real)) {
                 try {
-                    if (!Files.exists(link, java.nio.file.LinkOption.NOFOLLOW_LINKS)) Files.createSymbolicLink(link, real);
+                    if (!PackageCopy.owns(checkout) && !Files.exists(link, java.nio.file.LinkOption.NOFOLLOW_LINKS)) Files.createSymbolicLink(link, real);
                 } catch (IOException | UnsupportedOperationException e) {
                     return null;
                 }
-                Path candidate = real.resolve(executable);
-                if (entry == null && Files.isRegularFile(candidate)) entry = link.resolve(executable);
+                Path candidate = link.resolve(executable);
+                if (entry == null && Files.isRegularFile(candidate)) entry = candidate;
             }
         }
         return entry;
-    }
-
-    /** Links each installed package by itself into the folders of a copy, so that a build that empties or fills the copy's node_modules leaves the project's alone. */
-    static void linkEach(Path checkout, java.util.Collection<String> folders) {
-        for (String dir : folders) {
-            Path real = Ctx.root.resolve(dir).resolve("node_modules"), link = checkout.resolve(dir).resolve("node_modules");
-            if (!Files.isDirectory(real) || !Files.isDirectory(checkout.resolve(dir)) || Files.exists(link, java.nio.file.LinkOption.NOFOLLOW_LINKS)) continue;
-            try {
-                link(checkout, link, real);
-            } catch (IOException | UnsupportedOperationException e) {
-                sdlc.util.Fs.removeTree(link); // dependencies() then says what it cannot link
-            }
-        }
-    }
-
-    // In a workspace some of the installed packages are links to folders of the repository itself. Point those at the copy, else a test that
-    // names such a package would run the code of the checkout and not the code in question.
-    private static void link(Path checkout, Path link, Path real) throws IOException {
-        Path root = Ctx.root.toRealPath();
-        Map<Path, Path> own = new LinkedHashMap<>();
-        List<Path> scopes = new ArrayList<>(), entries = new ArrayList<>(list(real));
-        for (Path e : List.copyOf(entries)) {
-            String name = sdlc.util.Fs.name(e);
-            if (CACHES.contains(name)) entries.remove(e);
-            if (!name.startsWith("@") && !name.equals(".bin") || Files.isSymbolicLink(e) || !Files.isDirectory(e)) continue;
-            scopes.add(e);
-            entries.remove(e);
-            entries.addAll(list(e));
-        }
-        for (Path e : entries) {
-            if (!Files.isSymbolicLink(e)) continue;
-            try {
-                Path to = e.toRealPath();
-                if (!to.startsWith(root)) continue;
-                Path rel = root.relativize(to);
-                boolean installed = false;
-                for (Path part : rel) installed |= part.toString().equals("node_modules");
-                if (!installed && Files.isDirectory(checkout.resolve(rel))) own.put(e, checkout.resolve(rel));
-            } catch (IOException dangling) {
-                // a link to nothing is nothing to follow
-            }
-        }
-        Files.createDirectory(link);
-        for (Path s : scopes) Files.createDirectory(link.resolve(real.relativize(s)));
-        for (Path e : entries) {
-            Path to = link.resolve(real.relativize(e));
-            if (Files.isRegularFile(e, java.nio.file.LinkOption.NOFOLLOW_LINKS)) Files.copy(e, to);
-            else Files.createSymbolicLink(to, own.getOrDefault(e, e));
-        }
-    }
-
-    private static final Set<String> CACHES = Set.of(".cache", ".vite", ".vitest", ".vite-temp");
-
-    private static List<Path> list(Path dir) throws IOException {
-        try (var s = Files.list(dir)) {
-            return s.sorted().toList();
-        }
     }
 
     // The folders whose node_modules a test run of the project links, and only these: the project's folder and each folder above it.

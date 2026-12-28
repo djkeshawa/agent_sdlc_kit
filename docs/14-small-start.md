@@ -16,23 +16,27 @@ must be installed, as for your normal test run. `sdlc.jar` comes with the kit's
 Think of a fire drill. You do not wait for a fire to learn whether the alarm works.
 
 1. It reads your Git history and picks small commits that look like bug fixes.
-2. It copies your last commit to a temporary folder and takes one fix back out, as `git revert` would.
-   The old bug is now back in today's code.
-3. It runs your tests: those that came with the fix, then those near it, then all the others. A test that did not
-   come with the fix must fail with the bug, pass without it, and fail with it again before it counts.
+2. It copies your project as it is now to a temporary folder, changes you have not committed included, and the
+   packages in `node_modules` too. There it takes one fix back out, as `git revert` would. The old bug is now back in
+   today's code.
+3. It runs your tests: those that came with the fix, then those near it, then all the others. A test that fails must
+   pass once more with the fix and fail once more without it, each time in a clean copy, before it counts.
 4. It says whether one of them failed, and does the same with the next fix.
 
 By default it takes the five newest fixes that still come out cleanly, and stops after five minutes.
-Your project stays as it is, also changes you have not committed. Ctrl-C stops it and removes the copy.
+Your project stays as it is: a build or a test that writes into a package writes into the copy. Ctrl-C stops it and
+removes the copy. The copy of the packages takes about a third of a second for 11,000 files, and 4 to 15 seconds for
+134,000. Nothing runs, and one sentence says why, where they are more than 300,000 files or 2 GB, where the temporary
+folder would have less than 1 GB left, or where a package is a link to a folder outside your project.
 
 ## How to read an answer
 
 | Answer | What it means | What to do |
 | --- | --- | --- |
 | `CAUGHT` | A test that passes today fails, hangs or no longer starts with the old bug back | Nothing. This bug cannot return unseen |
-| `UNNOTICED` | Every test that could run still passes | Read the commit. If it was a real bug, a test is missing. If not, nothing is |
+| `UNNOTICED` | The tests that came with the fix, and every other test that could run, still pass | Read the commit. If it was a real bug, a test is missing. If not, nothing is |
 | `NO BUILD` | The project does not compile with the bug back | Nothing. The compiler notices |
-| `UNCLEAR` | It cannot be judged here, with the reason: a test near the fix does not run on this computer, only a part of the fix comes out, or the time is up | Read the reason. Often `--build` or `--minutes` helps |
+| `UNCLEAR` | It cannot be judged here, with the reason: the test that came with the fix is gone or is none that it can run, a test fails now and then, only a part of the fix comes out, or the time is up | Read the reason. Often `--build` or `--minutes` helps |
 
 `UNNOTICED` is a question, not a verdict. Some commits are called a fix and change nothing a test could see:
 a refactoring, a faster way to the same result, a message. So look before you act. In Express, for example,
@@ -47,7 +51,7 @@ writes one test and proves it with the same command:
 java -jar sdlc.jar bugs 31ea74cdd893
 ```
 
-With commits named, it ends with exit code 0 when all are noticed, 1 when one is not, and 2 when there is no answer.
+The exit code is 0 only when every fix it asked about is noticed. It is 1 when one is not, and 2 when one has no answer.
 
 | Option | What it does |
 | --- | --- |
@@ -62,7 +66,11 @@ With commits named, it ends with exit code 0 when all are noticed, 1 when one is
 - Tests of other tools (AVA, tap, Jasmine, Karma, pytest). It says which tools it can run.
 - Integration tests that a normal local run leaves out.
 
-Your tests run as you, with your permissions. Use it on code you trust.
+Your tests run as you, with your permissions. Git runs as you have set it up, so a filter such as Git LFS or a file
+watcher (`core.fsmonitor`) of yours runs too. A test that writes to a fixed place outside your project, such as a database
+or your home folder, still writes there. Use it on code you trust.
+
+A line of your project that seems to hold a password or a token is shown as `(masked)`.
 
 The idea is not ours alone. Tools such as [Bite](https://pypi.org/project/bite-check/) replay past fixes too, and
 mutation testing asks the same question with invented bugs.
