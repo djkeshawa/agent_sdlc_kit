@@ -53,7 +53,7 @@ public final class SelfTest {
                 stray.write(b);
                 err.write(b);
             }
-        }, true));
+        }, true, java.nio.charset.Charset.defaultCharset()));
         try {
             Files.createDirectories(tmp.resolve(".agent"));
             Files.writeString(tmp.resolve(".agent/sdlc.yml"), "stack: java-maven\njira:\n  projectKeys: [PROJ]\nci:\n  jenkins:\n    url: https://ci.x.com\n");
