@@ -295,4 +295,5 @@
 # AloneTextTests 1), and two came for the way that is allowed instead: 10444 less 4.
 # A pass of verify counts as a run of the tests at the end of a session (AloneTests), and what an agent reads of a build
 # (BuildLogTests): 10467 less 4.
-10463
+# A failed build shown as it is, a file for each run and a failure that takes the pass back: 10477 less 4.
+10473

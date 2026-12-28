@@ -13,8 +13,8 @@ Work in your own way. What you cannot guess here:
   `git ls-files ':!.*'` and `git grep -n TEXT -- ':!.*'`.
 - Change files with your edit tool, or several in one command with `cat > FILE <<'EOF'` or `sed -i`.
 - A guard refuses a whole command for one part of it: secrets (`.agent/local.env`, tokens, keystores, `~/.m2/settings.xml`), a change to
-  a guardrail file (every folder with a dot, `AGENTS.md`, `CLAUDE.md`), code typed into the command (`node -e`, `python3 -c`),
-  a file named through a variable (`$TMPDIR/x`).
+  a guardrail file (`.claude`, `AGENTS.md`, ...). With a person there it asks, else refuses, for most typed
+  code (`node -e`, `python3 -c`) and variable paths (`$TMPDIR/x`).
   In place of typed code, write a script file in your scratch folder and run it in a command of its own.
   When it or a git hook refuses a step, change your approach. Never work around it.
 - Never skip or weaken a test or a check. Say what is not done or not verified.

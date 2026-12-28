@@ -327,7 +327,7 @@ final class AloneTextTests {
             for (String rule : List.of("Write down in `docs/agent/lessons.md` what people tell you that holds for later, and commit it before you answer:", "Read that file before coding.", "A bug in merged code gets a line there too",
                     "make the branch in a command of its own (`git switch -c NAME`)", "Never commit, merge, tag or push to a protected branch: people merge.", "Test single files freely.", "Before you commit code, run `java .agent/Sdlc.java verify` instead of all tests. The push reuses it.",
                     "`/ticket-check` (a fresh agent compares the change with its ticket) is for a person to ask for. Do not start it yourself.", "`git ls-files ':!.*'` and `git grep -n TEXT -- ':!.*'`", "for one part of it: secrets (", "a change to\n  a guardrail file (",
-                    "In place of typed code, write a script file in your scratch folder and run it in a command of its own.", "Never work around it.", "Never skip or weaken a test or a check. Say what is not done or not verified.")) {
+                    "In place of typed code, write a script file in your scratch folder and run it in a command of its own.", "With a person there it asks, else refuses, for most typed", "Never work around it.", "Never skip or weaken a test or a check. Say what is not done or not verified.")) {
                 check("short rules: " + rule, rules.contains(rule));
             }
             git(repo, "symbolic-ref", "HEAD", "refs/heads/feature/x");

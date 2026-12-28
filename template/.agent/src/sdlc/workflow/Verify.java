@@ -65,8 +65,10 @@ public final class Verify {
         String saw = Ctx.cfg.bool("audit.commitRecord", false) ? workTree() : ""; // for the record of an agent's commit
         // without the workflow the end of a session takes a pass for a run of the tests, on the code as it was read here
         String tested = Ctx.cfg.workflow() ? "" : fingerprint(Glob.matching(sources()));
-        BuildLog log = AgentRun.marker() == null ? null : BuildLog.open(); // an agent gets the result, the whole output is in a file
-        System.out.println("[sdlc] running: " + cmd + (log == null ? "" : " (all it prints: " + BuildLog.NAME + ")"));
+        // an agent gets the result, and the whole output is in a file; a person, and a run in CI, sees all of it as it comes
+        String ci = AgentRun.env("CI");
+        BuildLog log = AgentRun.marker() == null || ci != null && !ci.isEmpty() && !ci.equalsIgnoreCase("false") ? null : BuildLog.open();
+        System.out.println("[sdlc] running: " + cmd + (log == null ? "" : " (all it prints: " + log.name() + ")"));
         System.out.flush();
         int code = build(log, cmd);
         if (code == 0) {
@@ -77,7 +79,7 @@ public final class Verify {
                 System.out.println("[sdlc] running mutation tests: " + mutation);
                 int m = build(log, mutation);
                 if (m != 0) {
-                    if (log != null) log.failure().forEach(System.out::println);
+                    showFailure(log);
                     System.err.println("[sdlc] VERIFY FAILED: mutation tests (exit " + m + "): changed code has mutants no test kills. Add assertions that would notice the code breaking.");
                     failed(before, saw, tested, m);
                     Store.log("verify", Store.map("exit", m, "step", "mutation", "commit", Git.shortHead(), "story", Work.currentStory()));
@@ -96,7 +98,7 @@ public final class Verify {
             if (!tested.isEmpty()) noteTested(tested);
             System.out.println("[sdlc] VERIFY PASSED for the current files.");
         } else {
-            if (log != null) log.failure().forEach(System.out::println);
+            showFailure(log);
             failed(before, saw, tested, code);
             System.err.println("[sdlc] VERIFY FAILED (exit " + code + "). Fix the failures above.");
         }
@@ -106,6 +108,14 @@ public final class Verify {
 
     private static int build(BuildLog log, String command) {
         return log == null ? Proc.shell(Ctx.root, command) : log.run(command);
+    }
+
+    // The path comes last, before the line that says it failed: that is where to look.
+    private static void showFailure(BuildLog log) {
+        if (log == null) return;
+        log.failure().forEach(System.out::println);
+        System.out.println("[sdlc] all it printed: " + log.name());
+        System.out.flush();
     }
 
     private static final String CHANGED = "[sdlc] files changed while the build ran; run verify again. "
@@ -532,7 +542,8 @@ public final class Verify {
 
     private static void failed(String fingerprint, String tree, String tested, int code) {
         Store.write(Ctx.work("verify-failed.json"), Store.map("fingerprint", fingerprint, "tree", tree, "at", Instant.now().toString(), "exit", code));
-        // a run of the tests noted on this code no longer stands for a pass of it
+        // an earlier pass of these files no longer stands: a push must not go through on it, nor a session end on a run of the tests
+        if (fingerprint.equals(last().get("fingerprint"))) Store.write(Ctx.work("verify.json"), Store.map());
         if (!tested.isEmpty() && tested.equals(Store.read(Ctx.work("tests.json")).get("fingerprint"))) Store.write(Ctx.work("tests.json"), Store.map());
     }
 }
