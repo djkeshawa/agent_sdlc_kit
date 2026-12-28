@@ -290,6 +290,10 @@ final class GuardHoleTests {
             Decision d = bash(repo, c);
             check("build command: free: " + c + " " + d.reason(), d.kind() == Decision.Kind.ALLOW);
         }
+        check("build command: the question for $@ gives its reason", bash(repo, "java .agent/Sdlc.java check \"$@\"").reason().startsWith("The guard cannot see what `$@` holds"));
+        long start = System.nanoTime(); // half a minute before the word was taken part by part
+        check("build command: a word full of ${ is judged in seconds", bash(repo, "sdlc bugs '" + "${".repeat(29_000) + "'").kind() == Decision.Kind.ALLOW
+                && System.nanoTime() - start < 10_000_000_000L);
     }
 
     // The guard looks again where a folder went away under it (Folders.real); a link to nowhere fails every look, and is no folder of temp.

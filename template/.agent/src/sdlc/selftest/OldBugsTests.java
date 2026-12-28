@@ -440,6 +440,26 @@ final class OldBugsTests {
         said = OldBugs.report(List.of("HEAD~1"), null);
         check("old bugs: nor one that puts a link in its place, and nothing goes through the link", said.contains("by limit.test.js > at the limit")
                 && Files.getPosixFilePermissions(repo.resolve(".git/other")).size() == 6 && Fs.children(repo.resolve(".git/other")).isEmpty());
+        // The copy's own folder renamed, and a link to a folder outside put where it was
+        Path outside = repo.resolve(".git/other");
+        Files.setPosixFilePermissions(outside, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
+        write(outside, "keep.txt", "kept\n");
+        write(outside, "src/keep.txt", "kept\n");
+        Files.setPosixFilePermissions(outside.resolve("src"), java.nio.file.attribute.PosixFilePermissions.fromString("r-xr-xr-x"));
+        write(repo, "test/limit.test.js", TEST + "test('at the limit', () => { const free = require('../src/shop').free, here = process.cwd(); fs.renameSync(here, "
+                + sdlc.util.Json.quote(repo.resolve(".git/moved").toString()) + "); fs.symlinkSync(" + sdlc.util.Json.quote(outside.toString())
+                + ", here, 'junction'); assert.equal(free(50), true); });\n");
+        commit(repo, "Put a link where the copy is");
+        String thrown = "";
+        try {
+            OldBugs.report(List.of("HEAD~2"), null);
+        } catch (RuntimeException e) {
+            thrown = String.valueOf(e.getMessage());
+        }
+        check("old bugs: a link where the copy's own folder was stops the check, and nothing is listed, deleted or opened through it",
+                thrown.contains("no longer a folder") && Files.exists(outside.resolve("keep.txt")) && Files.exists(outside.resolve("src/keep.txt"))
+                        && Files.getPosixFilePermissions(outside.resolve("src")).size() == 6);
+        Files.setPosixFilePermissions(outside.resolve("src"), java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
     }
 
     private static void slowBuild(Path repo) throws IOException {

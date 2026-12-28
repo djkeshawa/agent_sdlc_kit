@@ -92,6 +92,7 @@ final class Scratch implements AutoCloseable {
     // Takes the copy back to the tree, and to the entries it had then. What is in the packages stays as it is, and so do the times of the files:
     // Babel and other tools keep what they made of a file there, and know by the time whether it is still true.
     void clean(String tree, Map<Path, FileTime> keep) throws IOException {
+        own();
         clean(dir, keep);
         checkout(tree, List.of());
         for (var e : keep.entrySet()) if (Files.isRegularFile(e.getKey(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) Files.setLastModifiedTime(e.getKey(), e.getValue());
@@ -114,7 +115,22 @@ final class Scratch implements AutoCloseable {
         prepare(path, true);
     }
 
+    // A test may have renamed the copy and put a link to a folder outside where it was: nothing is written, listed or deleted through that.
+    static boolean own(Path dir) {
+        try {
+            var a = Files.readAttributes(dir, java.nio.file.attribute.BasicFileAttributes.class, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            return a.isDirectory() && !a.isOther(); // the second: a junction of Windows
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private void own() throws IOException {
+        if (!own(dir)) throw new IOException("the copy's folder is no longer a folder of its own (a test may have put a link in its place): " + dir);
+    }
+
     private void prepare(String path, boolean remove) throws IOException {
+        own();
         Path target = dir.resolve(path).normalize();
         if (target.equals(dir) || !target.startsWith(dir)) throw new UsageException("a path that leaves the checkout: " + path);
         // Never through a link: a link on the way may lead out of the checkout.

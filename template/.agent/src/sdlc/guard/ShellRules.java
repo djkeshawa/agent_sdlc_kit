@@ -714,8 +714,11 @@ public final class ShellRules {
         question = question.strictest(write.unknownTarget(command)).strictest(code.check(command)).strictest(inside(command)).strictest(feed.check(command));
         for (String hidden : HiddenCommands.of(command.name(), command.args())) question = question.strictest(alone(hidden));
         for (String text : HiddenCommands.builds(command, write.inputFiles())) {
-            question = question.strictest(alone(text));
-            if (sdlc.util.Proc.WINDOWS) question = question.strictest(alone(text, false)); // the line's own shell fills in "$X", and cmd /c runs what comes out
+            Decision built = alone(text);
+            if (sdlc.util.Proc.WINDOWS) built = built.strictest(alone(text, false)); // the line's own shell fills in "$X", and cmd /c runs what comes out
+            if (built.kind() == Decision.Kind.ASK && HiddenCommands.holdsMore(text)) built = Decision.ask("The guard cannot see what `" + sdlc.util.SafeOut.oneLine(text)
+                    + "` holds, and the kit's `bugs` runs the text after --build as a command. To go on without a question, write the arguments out.");
+            question = question.strictest(built);
         }
         question = question.strictest(HiddenCommands.onFiles(command.name(), command.args()));
         Decision first = firstRule(command);

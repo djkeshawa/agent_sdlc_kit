@@ -31,12 +31,26 @@ final class HiddenCommands {
             for (int i = -1; i < words.size(); i++) {
                 String a = i < 0 ? program : words.get(i), next = i + 1 < words.size() ? words.get(i + 1) : null;
                 if (kit && a.equals("--build") && next != null) out.add(next);
-                if (kit && runs && a.matches("(?s).*\\$(\\{[^}]*)?[@*].*|\\$.*--build.*")) out.add(a); // "$@", ${O:---build}
+                if (kit && runs && (every(a) || a.startsWith("$") && a.contains("--build"))) out.add(a); // "$@", ${O:---build}
                 if (kit && runs && next != null && next.indexOf(' ') >= 0 && (a.indexOf('$') >= 0 || a.indexOf('`') >= 0)) out.add(next); // $F 'a b'
                 kit |= KIT.matcher(a.replace('\\', '/')).matches() && !("holdout".equals(next) && !inputFiles.contains(next));
             }
         }
         return out;
+    }
+
+    // "$@", ${O:---build}: one word that may stand for the option and its command, and names no program
+    static boolean holdsMore(String word) {
+        return word.startsWith("$") && word.indexOf(' ') < 0 && (every(word) || word.contains("--build"));
+    }
+
+    // $@, $*, ${a[@]}. Part by part: one pattern over the whole word takes half a minute on a word full of ${.
+    private static boolean every(String word) {
+        for (String part : word.split("}")) {
+            int open = part.indexOf("${");
+            if (part.contains("$@") || part.contains("$*") || open >= 0 && (part.indexOf('@', open) >= 0 || part.indexOf('*', open) >= 0)) return true;
+        }
+        return false;
     }
 
     static List<String> of(String program, List<String> args) {

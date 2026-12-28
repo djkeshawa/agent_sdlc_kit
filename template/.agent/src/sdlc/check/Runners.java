@@ -357,6 +357,7 @@ public final class Runners {
     }
 
     static boolean inside(Path checkout, Path dir) {
+        if (!Scratch.own(checkout)) return false;
         try {
             Path real = checkout.toRealPath();
             Path at = dir;
