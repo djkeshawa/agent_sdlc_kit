@@ -46,6 +46,8 @@ final class AuditTests {
                 kinds(repo);
                 forged(repo);
                 counts(repo);
+                unknownCounts(repo);
+                recordOff(repo);
                 noKeys(repo);
                 text(repos, repo);
                 agentPage(repos, repo);
@@ -282,6 +284,37 @@ final class AuditTests {
         check("audit: tickets of subjects and branch: " + report().answers().get(0).answer(),
                 report().answers().get(0).answer().startsWith("PAY-7, PAY-9, named in 1 of 2 commit subjects."));
         check("audit: the branch stood on names no ticket of a range that ends elsewhere", Audit.report("main..HEAD~1", null).answers().get(0).answer().startsWith("PAY-7, named in 1 of 1 commit subject."));
+    }
+
+    // A count of commands may be missing for one session and there for another: the number is then not all of them.
+    private static void unknownCounts(Path repo) throws IOException {
+        fresh(repo, "feature/unknown-counts");
+        String none = "commands not known; guard refused 0, asked a person 0";
+        commit(repo, "feat: a", record(PASSED, "2 commands; guard refused 0, asked a person 0", CLEAN));
+        commit(repo, "feat: b", record("TREE", "session abcd1234", PASSED, none, CLEAN));
+        commit(repo, "feat: c", record(PASSED, none, CLEAN));
+        String said = "2 shell commands in 1 session, counted up to the last commit here. ", rest = "The commands themselves are not in the commits.";
+        String ran = report().answers().get(5).answer();
+        check("audit: a session whose count of commands is not known is said beside the count: " + ran, ran.equals(said + "For 1 more session the number is not known. " + rest));
+        commit(repo, "feat: d", record("TREE", "session cdef5678", PASSED, none, CLEAN));
+        ran = report().answers().get(5).answer();
+        check("audit: two of them: " + ran, ran.equals(said + "For 2 more sessions the number is not known. " + rest));
+    }
+
+    // A project from before the setting has none: the report says why new commits show no record.
+    private static void recordOff(Path repo) throws IOException {
+        fresh(repo, "feature/record-off");
+        commit(repo, "feat: x", "");
+        String how = " New commits get no record here: to turn it on, put commitRecord: on under audit: in .agent/sdlc.yml.";
+        check("audit: with the record on, nothing is said of the setting: " + report().verdict(), !report().verdict().contains("commitRecord"));
+        for (String setting : new String[] {"", "audit:\n  commitRecord: off\n"}) {
+            write(repo, ".agent/sdlc.yml", RULES.replace("audit:\n  commitRecord: on\n", setting));
+            Ctx.init(repo);
+            check("audit: with the record missing or off, the report says how to turn it on: " + report().verdict(), report().verdict().endsWith(how)
+                    && run(repo, "audit", "main..HEAD", "--no-host") == 0 && said.replaceAll("\\s+", " ").contains(how.strip()));
+        }
+        write(repo, ".agent/sdlc.yml", RULES);
+        Ctx.init(repo);
     }
 
     // With no jira.projectKeys a ticket is taken only from where one is written, never a UTF-8 from the middle of a sentence.

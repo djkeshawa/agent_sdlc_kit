@@ -37,7 +37,7 @@ final class MustPassTests {
 
     record Parsed(List<Entry> entries, List<String> problems) {}
 
-    static void run(Path kit) throws IOException {
+    static void run(Path kit, boolean kitTexts) throws IOException {
         judging();
         Path list = kit.resolve(LIST);
         if (!Files.isRegularFile(list)) {
@@ -87,8 +87,9 @@ final class MustPassTests {
                 if (e.known() != null && e.known().startsWith("deny: ")) deny++;
             }
             long refused = parsed.entries().stream().filter(e -> "refused".equals(e.known())).count();
-            System.out.println("must-pass list: " + (parsed.entries().size() - refused) + " ordinary commands, " + refused + " that must not pass, " + (ask + deny) + " known false alarms (" + ask + " ask, " + deny + " deny)");
-            if (!threw.isEmpty()) System.out.println("must-pass list: on this platform the guard throws on " + threw.size() + " of them: " + threw);
+            // counts for the kit's own runs: a person who runs setup reads "false alarms" as something gone wrong
+            if (kitTexts) System.out.println("must-pass list: " + (parsed.entries().size() - refused) + " ordinary commands, " + refused + " that must not pass, " + (ask + deny) + " known false alarms (" + ask + " ask, " + deny + " deny)");
+            if (kitTexts && !threw.isEmpty()) System.out.println("must-pass list: on this platform the guard throws on " + threw.size() + " of them: " + threw);
             scratchRecord(repo, pad, linked);
             patches(repo);
             scratchNamed(repo);
