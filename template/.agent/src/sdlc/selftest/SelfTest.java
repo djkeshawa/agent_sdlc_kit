@@ -92,6 +92,7 @@ public final class SelfTest {
             ReviewModeTests.run();
             if (!quick) PlanningTests.run(tmp);
             ChangeHunkTests.run();
+            OldBugsTests.run(quick);
             if (!quick) LandedTests.run();
             if (!quick) VitestStartTests.run();
             SettingsTests.run();
@@ -103,6 +104,7 @@ public final class SelfTest {
             BuildLogTests.run();
             HookStartTests.run(savedRoot, quick);
             CommitRecordTests.run(quick, kitTexts ? savedRoot : null);
+            AuditTests.run();
             ConfigApplyTests.run();
             UpgradeTests.run();
             LineBreakNameTests.run();
@@ -118,6 +120,7 @@ public final class SelfTest {
             LoadedCodeTests.run();
             CodeFilesTests.run();
             ProgramOutputTests.run();
+            GuardHoleTests.run();
             HiddenCommandTests.run();
             SubmoduleProgramTests.run();
             TimeBudgetTests.run();

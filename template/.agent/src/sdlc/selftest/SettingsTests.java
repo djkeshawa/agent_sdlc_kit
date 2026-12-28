@@ -109,6 +109,8 @@ final class SettingsTests {
         check("settings: a guard that fails for another cause asks a human to run the self test",
                 Main.advice(new IllegalStateException(".agent/sdlc.yml is not valid: YAML line 1: x")).equals("Ask a human to run: java .agent/Sdlc.java selftest")
                 && Main.advice(new StackOverflowError()).equals("Ask a human to run: java .agent/Sdlc.java selftest"));
+        check("settings: a guard that cannot load one of its classes asks a human to run setup, which makes them again",
+                Main.advice(new NoClassDefFoundError("sdlc/guard/Guard")).equals("Ask a human to run: java .agent/Sdlc.java setup"));
         Files.writeString(org, "stack: [java-gradle]\n");
         Files.writeString(rules, "stack: node\n");
         main(repo, "", "status");

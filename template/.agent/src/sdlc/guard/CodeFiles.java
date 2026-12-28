@@ -112,9 +112,9 @@ record CodeFiles(Guard g, ShellRules shell, RunRules run) {
     }
 
     // /usr/../tmp/x is /tmp/x
-    private static String plain(String path) {
+    private String plain(String path) {
         try {
-            return path.startsWith("/") ? Path.of(path).normalize().toString().replace('\\', '/') : path;
+            return path.startsWith("/") ? g.folders.physical(Path.of(path)).normalize().toString().replace('\\', '/') : path;
         } catch (InvalidPathException e) {
             return path;
         }
@@ -146,7 +146,7 @@ record CodeFiles(Guard g, ShellRules shell, RunRules run) {
         if (word.isEmpty() || word.equals("-") || word.indexOf('$') >= 0 || word.indexOf('`') >= 0) return null;
         try {
             String path = ShellRules.expandHome(word), rel = g.files.relative(path);
-            if (rel.startsWith("..") && !Path.of(path).normalize().startsWith("..") && !RunRules.outside(path) && !Path.of(path).isAbsolute()) return null; // cd COPY && pytest tests/test_x.py
+            if (rel.startsWith("..") && !Path.of(path).normalize().startsWith("..") && !RunRules.outside(path) && !Path.of(path).isAbsolute() && g.folders.resolve(path).equals(g.folders.asWritten(path))) return null; // cd COPY && pytest tests/test_x.py
             if (!RunRules.outside(rel) && !rel.startsWith(".sdlc/") || Files.isDirectory(g.folders.resolve(path))) return null;
             Decision d = run.file(word);
             // A copy of the project in the scratch folder is built without a question, as cd COPY && mvn test is. Where the guard can keep a copy of the file, it does.

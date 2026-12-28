@@ -3,6 +3,7 @@ package sdlc.check;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -23,16 +24,20 @@ final class Scratch implements AutoCloseable {
     // Short-lived tool directories. Record each one before resolving links or creating the next,
     // so a later setup failure still cleans up everything already created.
     static final class Temps implements AutoCloseable {
+        // Those of every Temps that is still open, for a program that is stopped
+        static final java.util.Set<Path> OPEN = java.util.concurrent.ConcurrentHashMap.newKeySet();
         private final List<Path> made = new ArrayList<>();
 
         Path dir(String label) throws IOException {
             Path path = Files.createTempDirectory("sdlc-" + label);
             made.add(path);
+            OPEN.add(path);
             return path;
         }
 
         @Override public void close() {
             made.forEach(sdlc.util.Fs::removeTree);
+            made.forEach(OPEN::remove);
         }
     }
 
@@ -67,6 +72,40 @@ final class Scratch implements AutoCloseable {
         if (paths.isEmpty()) return;
         for (String path : paths) prepare(path, false);
         checkout(tree, paths);
+    }
+
+    // Everything in the copy now with its time, but for what is in the packages. As the file system names it: a name in a tree may have no form
+    // in the encoding of this computer.
+    Map<Path, FileTime> entries() throws IOException {
+        Map<Path, FileTime> out = new java.util.HashMap<>();
+        entries(dir, out);
+        return out;
+    }
+
+    private static void entries(Path folder, Map<Path, FileTime> out) throws IOException {
+        for (Path p : sdlc.util.Fs.children(folder)) {
+            out.put(p, Files.getLastModifiedTime(p, java.nio.file.LinkOption.NOFOLLOW_LINKS));
+            if (Files.isDirectory(p, java.nio.file.LinkOption.NOFOLLOW_LINKS) && !packages(p)) entries(p, out);
+        }
+    }
+
+    // Takes the copy back to the tree, and to the entries it had then. What is in the packages stays as it is, and so do the times of the files:
+    // Babel and other tools keep what they made of a file there, and know by the time whether it is still true.
+    void clean(String tree, Map<Path, FileTime> keep) throws IOException {
+        clean(dir, keep);
+        checkout(tree, List.of());
+        for (var e : keep.entrySet()) if (Files.isRegularFile(e.getKey(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) Files.setLastModifiedTime(e.getKey(), e.getValue());
+    }
+
+    private static void clean(Path folder, Map<Path, FileTime> keep) throws IOException {
+        for (Path p : sdlc.util.Fs.children(folder)) {
+            if (!keep.containsKey(p)) sdlc.util.Fs.removeTree(p);
+            else if (Files.isDirectory(p, java.nio.file.LinkOption.NOFOLLOW_LINKS) && !packages(p)) clean(p, keep);
+        }
+    }
+
+    private static boolean packages(Path p) {
+        return sdlc.util.Fs.name(p).equals("node_modules");
     }
 
     // A deletion must not follow a link left by a build in the temporary tree either.

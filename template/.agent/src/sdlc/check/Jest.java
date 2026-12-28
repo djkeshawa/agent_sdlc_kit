@@ -18,6 +18,8 @@ import sdlc.util.Proc;
 final class Jest extends NodePackages {
     private static final Pattern DIRECTORY = Pattern.compile("(?:.*/)?__tests__/.*\\.[cm]?[jt]sx?");
 
+    private static final Pattern MATCHER = Pattern.compile("Error: (?:\u001b\\[\\d+m)*expect\\(");
+
     @Override public String name() { return "Jest"; }
 
     private static Object manifest(Path dir) {
@@ -130,7 +132,10 @@ final class Jest extends NodePackages {
         if (name.isBlank()) throw new IOException("Unnamed Jest test.");
         String status = Json.str(test, "status");
         if (List.of("pending", "todo", "skipped", "disabled").contains(status)) return new Case(file, name, Status.SKIPPED, "", "");
-        if (!"1".equals(Json.str(test, "invocations")) || !Json.list(Json.at(test, "retryReasons")).isEmpty()) {
+        // Jest before 27 ran tests with Jasmine, which cannot retry and reports neither field.
+        Map<String, Object> fields = Json.map(test);
+        boolean jasmine = !fields.containsKey("invocations") && !fields.containsKey("retryReasons");
+        if (!jasmine && !"1".equals(Json.str(test, "invocations")) || !Json.list(Json.at(test, "retryReasons")).isEmpty()) {
             throw new IOException("Jest retried a test or did not report its invocation count for " + name);
         }
         if ("passed".equals(status)) return new Case(file, name, Status.PASSED, "", "");
@@ -138,6 +143,9 @@ final class Jest extends NodePackages {
         // Jest serializes thrown exceptions as {}. Only a structured matcher failure is evidence.
         List<Object> details = Json.list(Json.at(test, "failureDetails"));
         if (details.size() == 1 && Json.at(details.get(0), "matcherResult.pass") instanceof Boolean) {
+            return new Case(file, name, Status.FAILED, "AssertionError", "Jest assertion failed");
+        }
+        if (jasmine && !fields.containsKey("failureDetails") && Json.list(fields.get("failureMessages")).stream().allMatch(m -> MATCHER.matcher(String.valueOf(m)).lookingAt())) {
             return new Case(file, name, Status.FAILED, "AssertionError", "Jest assertion failed");
         }
         return new Case(file, name, Status.ERRORED, "Error", "Jest reported an exception or unclassified failure");

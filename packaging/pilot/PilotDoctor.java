@@ -137,6 +137,7 @@ final class PilotDoctor {
                 jest |= packages.containsKey("jest");
                 vitest |= packages.containsKey("vitest");
             }
+            if (!jest && !vitest && nodeTests(dir, json)) return onPath("node") || note("Put the project's Node.js executable (node) on PATH.");
             if (!jest && !vitest) continue;
             if (jest && vitest) {
                 String script = Json.str(json, "scripts.test").strip();
@@ -148,7 +149,16 @@ final class PilotDoctor {
             }
             return installedRunner(root, dir, jest);
         }
-        return note("Declare Jest or Vitest in package.json before replay.");
+        return note("No Jest, Vitest, Mocha or node --test found in package.json. Another test tool cannot be replayed.");
+    }
+
+    // Mocha is a package, node's own runner only a word in a script.
+    private static boolean nodeTests(Path dir, Object json) {
+        boolean mocha = List.of("devDependencies", "dependencies").stream().anyMatch(s -> Json.map(Json.at(json, s)).containsKey("mocha"));
+        boolean own = Json.map(Json.at(json, "scripts")).values().stream().anyMatch(s -> String.valueOf(s).matches("(?s).*\\b(?:node|tsx)\\b.*--test\\b.*"));
+        if (mocha && !Files.isDirectory(dir.resolve("node_modules/mocha"))) return false;
+        if (mocha || own) System.out.println((mocha ? "Mocha" : "node:test") + " | Local runner found.");
+        return mocha || own;
     }
 
     // Like NodePackages.dependencies, start at the declaring package, never at a child install.

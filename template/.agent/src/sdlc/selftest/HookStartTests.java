@@ -41,6 +41,7 @@ final class HookStartTests {
             write(repo, "stub/java", "#!/bin/sh\nshift 3\necho \"$*\"\ncat\n");
             repo.resolve("stub/java").toFile().setExecutable(true);
             started(repo);
+            functions(repo, kit.resolve(".githooks"));
             if (!quick) quickStart(repos.temp("sdlc-quick-start"), launcher, repos.temp("sdlc-quick-copy"), repos.temp("sdlc-quick-link"));
         });
     }
@@ -89,6 +90,44 @@ final class HookStartTests {
         check("hooks: --after belongs to this hook alone", start(repo, "x", "setup", "a", "b", "c", "--after", "edit").startsWith("setup a b c --after edit"));
     }
 
+    // Where sh is bash, it takes functions out of the environment. None may stand in for a command of the hooks.
+    private static void functions(Path repo, Path hooks) throws IOException {
+        if (!Files.isRegularFile(hooks.resolve("pre-commit")) || !Proc.run(repo, "bash", "-c", "ln -s \"$BASH\" stub/sh").ok()) return;
+        TestRepo.git(repo, "init", "-q");
+        for (String hook : List.of("pre-commit", "commit-msg", "pre-push")) hook(repo, hook, Files.readString(hooks.resolve(hook)));
+        List<List<String>> starts = List.of(List.of(".githooks/pre-commit"), List.of(".githooks/commit-msg", ".git/COMMIT_EDITMSG"), List.of(".githooks/pre-push", "origin"),
+                List.of(".agent/bin/sdlc", "hook", "pre-tool-use"), List.of(".agent/bin/sdlc", "hook", "post-tool-use", "--for", "claude", "--after", "command"));
+        for (List<String> start : starts) functions(repo, "stub/sh", start);
+        // The bash of a Mac (3.2), run as sh, removes no function whose name is no identifier, such as [. Seen on every system this way.
+        for (String script : List.of(".githooks/pre-commit", ".githooks/commit-msg", ".githooks/pre-push", ".agent/bin/sdlc")) {
+            String text = Files.readString(repo.resolve(script));
+            check("hooks: no command of the name [ in " + script, !java.util.regex.Pattern.compile("(?m)(?:^|[\\s;&|(!])\\[\\s").matcher(text.replaceAll("(?m)^\\s*#.*", "")).find() && !text.contains("unset -f '['"));
+        }
+        // bash by its own name keeps to POSIX less: there a function goes before exec too
+        for (List<String> start : starts.subList(0, 3)) functions(repo, "bash", start);
+        Files.delete(repo.resolve("stub/sh"));
+    }
+
+    private static void functions(Path repo, String shell, List<String> start) {
+        String plain = bash(repo, shell, "", start);
+        List<String> replaced = java.util.stream.Stream.of("[", "cat", "cd", "command", "diff", "dirname", "echo", "env", "exec", "exit", "git", "grep", "java", "locale", "printf", "pwd", "read", "sh", "test", "true", "unset")
+                .filter(name -> !bash(repo, shell, name, start).equals(plain)).toList();
+        check("hooks: an exported function takes the place of no command: " + shell + " " + start + " " + replaced, plain.contains(start.get(0).equals(".agent/bin/sdlc") ? "hook p" : "git-hook " + start.get(0).substring(10)) && replaced.isEmpty());
+    }
+
+    private static String bash(Path repo, String shell, String function, List<String> start) {
+        Map<String, String> env = new java.util.HashMap<>(Map.of("PATH", repo.resolve("stub") + ":" + System.getenv("PATH")));
+        if (!function.isEmpty()) env.put("BASH_FUNC_" + function + "%%", "() {  return 0\n}");
+        List<String> cmd = new java.util.ArrayList<>(List.of(shell));
+        cmd.addAll(start);
+        return Proc.runWithEnv(repo, env, ran("npm test", ""), 120, cmd.toArray(String[]::new)).out();
+    }
+
+    private static void hook(Path repo, String name, String text) throws IOException {
+        write(repo, ".githooks/" + name, text);
+        repo.resolve(".githooks/" + name).toFile().setExecutable(true);
+    }
+
     // The jar and its archive, made from the classes this test runs from.
     private static void quickStart(Path repo, Path launcher, Path copy, Path link) throws IOException {
         Path classes;
@@ -122,7 +161,7 @@ final class HookStartTests {
             String at = build.toRealPath().toString();
             check("quick start: a repository without the workflow gets the jar and its archive, and says of which classes: " + Files.readString(made), Files.readString(made).equals("first\n" + at) && Files.isRegularFile(build.resolve("kit.jar")) && Files.isRegularFile(build.resolve("kit.jsa")));
             String fast = start(repo, "{}", "hook", "pre-tool-use", "--for", "claude");
-            check("quick start: a hook starts from the jar, with the words it was tried with: " + fast, fast.strip().equals("-XX:SharedArchiveFile=" + build.resolve("kit.jsa") + " " + String.join(" ", QuickStart.OPTIONS) + " -cp " + build.resolve("kit.jar") + " sdlc.Main hook pre-tool-use --for claude"));
+            check("quick start: a hook starts from the jar, with the words it was tried with: " + fast, fast.strip().equals("-XX:SharedArchiveFile=" + build.resolve("kit.jsa") + " " + String.join(" ", QuickStart.OPTIONS) + " -cp " + build.resolve("kit.jar") + ":" + build + " sdlc.Main hook pre-tool-use --for claude"));
             check("quick start: other commands start from the classes", start(repo, "", "status").contains("-cp " + build + " sdlc.Main status") && start(repo, "", "git-hook", "pre-push").contains("-cp " + build + " sdlc.Main"));
             for (String line : List.of("git status", "git push --force origin HEAD", "echo x > .agent/sdlc.yml", "curl https://example.com/a")) {
                 Proc jar = guard(repo, line);
@@ -131,6 +170,13 @@ final class HookStartTests {
                 write(repo, ".agent/.build/kit.stamp", "first\n" + at);
                 check("quick start: the guard answers the same from the jar and from the classes: " + line + ": " + jar.out(), jar.code() == plain.code() && jar.out().equals(plain.out()) && jar.code() == (line.startsWith("git push") || line.startsWith("echo") ? 2 : 0));
             }
+            // the launcher compares the sources with diff, which a small system may not have; Java then looks itself
+            if (Proc.run(repo, "sh", "-c", "command -v diff").ok()) sources(repo, build);
+            else System.out.println("(the tests of the sources beside the jar were not run: diff is not on the PATH)");
+            commits(repo, launcher.resolveSibling("../../.githooks").normalize());
+            write(repo, ".agent/.build/.stamp", "first");
+            write(repo, ".agent/.build/kit.stamp", "first\n" + at);
+            damaged(repo, build);
             copied(repo, copy, link);
             Ctx.init(repo);
             write(repo, ".agent/src/sdlc/Changed.java", "class Changed {}\n");
@@ -142,10 +188,13 @@ final class HookStartTests {
             QuickStart.refresh(false);
             check("quick start: what could not be made is not tried at every session, and the hooks start from the classes", Files.readString(made).equals("failed second\n" + at) && start(repo, "{}", "hook", "stop").contains("-cp " + build + " sdlc.Main"));
             write(repo, ".agent/.build/kit.stamp", "second\n" + at);
-            Files.delete(repo.resolve(".agent/src/sdlc/Changed.java"));
-            Files.delete(repo.resolve(".agent/Sdlc.java"));
+            Proc.run(repo, "rm", "-rf", ".agent/src", ".agent/Sdlc.java");
             write(repo, ".agent/.build/kit.jar", "no jar");
-            check("quick start: a broken jar never lets a call through", guard(repo, "git push --force origin HEAD").code() == 2 && guard(repo, "git status").code() == 2);
+            Proc refused = guard(repo, "git push --force origin HEAD"), let = guard(repo, "git status");
+            check("quick start: with a broken jar the guard answers from the classes: " + refused.err() + let.err() + let.out(), refused.code() == 2 && let.code() == 0);
+            Files.move(build.resolve("sdlc"), build.resolve("away"));
+            check("quick start: without the classes too it lets no call through", guard(repo, "git push --force origin HEAD").code() == 2 && guard(repo, "git status").code() == 2);
+            Files.move(build.resolve("away"), build.resolve("sdlc"));
             Ctx.cfg = Config.parse("stack: node\n");
             QuickStart.refresh(false);
             check("quick start: with the workflow there is none, and the hooks start as before", !Files.exists(made) && !Files.exists(build.resolve("kit.jar")) && !Files.exists(build.resolve("kit.jsa")) && start(repo, "{}", "hook", "pre-tool-use").contains("-cp " + build + " sdlc.Main"));
@@ -153,6 +202,191 @@ final class HookStartTests {
             Ctx.root = root;
             Ctx.cfg = before;
         }
+    }
+
+    // Java looks for changed sources itself, unless bin/sdlc has compared them with the copy beside the jar.
+    private static void sources(Path repo, Path build) throws IOException {
+        String checked = "-Dsdlc.bootstrapped=true";
+        check("quick start: without a copy of the sources Java looks for changes itself", !Files.exists(build.resolve("src")) && !start(repo, "{}", "hook", "pre-tool-use").contains(checked));
+        write(repo, ".agent/src/sdlc/A.java", "class A {}\n");
+        write(repo, ".agent/src/sdlc/b/B.java", "class B {}\n");
+        write(repo, ".agent/.build/.stamp", "not of these sources");
+        QuickStart.refresh(true);
+        check("quick start: sources that are not those of the classes are not kept", Files.exists(build.resolve("kit.jar")) && !Files.exists(build.resolve("src")) && !start(repo, "{}", "hook", "pre-tool-use").contains(checked));
+        write(repo, ".agent/.build/.stamp", sdlc.Main.fingerprint(repo.resolve(".agent/src")));
+        QuickStart.refresh(true);
+        for (String hook : List.of("hook pre-tool-use", "git-hook pre-commit", "git-hook commit-msg")) {
+            String got = start(repo, "{}", hook.split(" "));
+            check("quick start: sources that are as they were are not read again by Java: " + got, got.contains(checked + " -cp " + build.resolve("kit.jar") + ":" + build + " sdlc.Main " + hook));
+        }
+        String push = start(repo, "", "git-hook", "pre-push");
+        check("quick start: other commands look for themselves", !push.contains(checked) && push.contains("-cp " + build + " sdlc.Main"));
+        Path a = repo.resolve(".agent/src/sdlc/A.java"), moved = a.resolveSibling("C.java"), kept = build.resolve("src/sdlc/A.java");
+        write(repo, ".agent/src/sdlc/A.java", "class A { }\n");
+        boolean changed = start(repo, "{}", "hook", "pre-tool-use").contains(checked);
+        write(repo, ".agent/src/sdlc/A.java", "class A {}\n");
+        write(repo, ".agent/src/sdlc/b/New.java", "");
+        boolean added = start(repo, "{}", "hook", "pre-tool-use").contains(checked);
+        Files.delete(repo.resolve(".agent/src/sdlc/b/New.java"));
+        Files.move(a, moved);
+        boolean renamed = start(repo, "{}", "hook", "pre-tool-use").contains(checked);
+        Files.delete(moved);
+        boolean gone = start(repo, "{}", "hook", "pre-tool-use").contains(checked);
+        write(repo, ".agent/src/sdlc/A.java", "class A {}\n");
+        Files.delete(kept);
+        boolean lost = start(repo, "{}", "hook", "pre-tool-use").contains(checked);
+        Files.copy(a, kept);
+        // BusyBox says so of a file it cannot read, and ends with 0
+        write(repo, "stub/diff", "#!/bin/sh\necho \"diff: can't open 'A.java': Permission denied\" >&2\n");
+        repo.resolve("stub/diff").toFile().setExecutable(true);
+        boolean unreadable = start(repo, "{}", "hook", "pre-tool-use").contains(checked);
+        Files.delete(repo.resolve("stub/diff"));
+        check("quick start: a source changed, added, renamed or gone, not to be read, or a copy not whole: Java looks itself", !changed && !added && !renamed && !gone && !lost && !unreadable && start(repo, "{}", "hook", "pre-tool-use").contains(checked));
+        check("quick start: no agent writes the copy", guard(repo, "echo x > .agent/.build/src/sdlc/A.java").code() == 2 && guard(repo, "cp a .agent/.build/kit.stamp").code() == 2);
+    }
+
+    // Whatever became of the jar, a commit that the hooks refuse is refused.
+    private static void commits(Path repo, Path hooks) throws IOException {
+        if (!Files.isRegularFile(hooks.resolve("commit-msg"))) return;
+        for (String hook : List.of("pre-commit", "commit-msg")) hook(repo, hook, Files.readString(hooks.resolve(hook)));
+        for (String[] s : new String[][] {{"core.hooksPath", ".githooks"}, {"user.name", "selftest"}, {"user.email", "selftest@example.com"}, {"commit.gpgsign", "false"}}) TestRepo.git(repo, "config", s[0], s[1]);
+        write(repo, ".agent/sdlc.yml", OFF + "git:\n  commitPattern: \"^(feat|chore): .+\"\n");
+        write(repo, ".gitignore", ".agent/.build/\n.sdlc/\nstub/\n");
+        TestRepo.git(repo, "switch", "-q", "-c", "chore/start");
+        Path build = repo.resolve(".agent/.build"), away = repo.resolve(".sdlc/away");
+        String stamp = Files.readString(build.resolve("kit.stamp")), classes = Files.readString(build.resolve(".stamp"));
+        byte[] jar = Files.readAllBytes(build.resolve("kit.jar"));
+        Files.createDirectories(sdlc.util.Fs.parent(away));
+        judged(repo, "from the jar", true);
+        called(repo);
+        write(repo, ".agent/.build/kit.stamp", "older\n" + build.toRealPath());
+        judged(repo, "with an older jar", true);
+        write(repo, ".agent/.build/kit.stamp", classes + "\n/another/folder");
+        judged(repo, "with a jar that came along with a copy", true);
+        Files.delete(build.resolve("kit.stamp"));
+        Files.delete(build.resolve("kit.jar"));
+        judged(repo, "without a jar", true);
+        write(repo, ".agent/.build/kit.stamp", stamp);
+        judged(repo, "with a stamp and no jar", true);
+        write(repo, ".agent/.build/kit.jar", "no jar");
+        judged(repo, "with a broken jar", true);
+        Files.move(build.resolve("sdlc"), away);
+        judged(repo, "with a broken jar and no classes", false);
+        Files.move(away, build.resolve("sdlc"));
+        Files.write(build.resolve("kit.jar"), jar);
+        Files.move(build.resolve("kit.jsa"), away);
+        judged(repo, "without its archive", true);
+        write(repo, ".agent/.build/kit.jsa", "no archive");
+        judged(repo, "with a broken archive", true);
+        Files.move(away, build.resolve("kit.jsa"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        Files.delete(build.resolve(".stamp"));
+        write(repo, ".agent/Sdlc.java", "public class Sdlc { public static void main(String[] a) { System.exit(3); } }\n");
+        judged(repo, "where the kit cannot be compiled", false);
+        Files.delete(repo.resolve(".agent/Sdlc.java"));
+        TestRepo.git(repo, "config", "--unset", "core.hooksPath");
+        write(repo, ".agent/sdlc.yml", OFF);
+        Proc.run(repo, "rm", "-rf", ".agent/src", ".agent/.build/src", ".githooks");
+        write(repo, ".agent/.build/.stamp", classes);
+        write(repo, ".agent/.build/kit.stamp", stamp);
+    }
+
+    // A jar that opens keeps its place before the classes, whatever is inside: nothing passes, and the refusal names the command that makes it again.
+    private static void damaged(Path repo, Path build) throws IOException {
+        Path jar = build.resolve("kit.jar");
+        for (String name : List.of("sdlc/guard/Guard.class", "sdlc/Main.class")) {
+            byte[] bytes = Files.readAllBytes(jar), called = name.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+            int at = 0;
+            while (!java.util.Arrays.equals(bytes, at, at + called.length, called, 0, called.length)) at++;
+            java.util.Arrays.fill(bytes, at + called.length, at + called.length + 200, (byte) 0);
+            Files.write(jar, bytes);
+            // Java takes the whole classes out of the archive while the jar has its size and, to the second, its time
+            Files.setLastModifiedTime(jar, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() + 10_000));
+            Proc guard = guard(repo, "git status"), commit = Proc.runWithEnv(repo, Map.of("CLAUDECODE", "1"), "", 120, "sh", ".agent/bin/sdlc", "git-hook", "pre-commit");
+            check("quick start: a jar damaged in " + name + " lets no call and no commit through, and the refusal names setup: " + guard.err() + commit.err(), guard.code() == 2 && !commit.ok()
+                    && guard.err().contains("Ask a human to run: java .agent/Sdlc.java setup") && (name.endsWith("Main.class") || commit.err().contains("Ask a human to run: java .agent/Sdlc.java setup")));
+            QuickStart.refresh(true); // as setup does
+            check("quick start: setup makes a damaged jar again: " + name, guard(repo, "git status").code() == 0 && start(repo, "{}", "hook", "pre-tool-use").contains("-cp " + jar));
+        }
+    }
+
+    // The file .githooks/pre-commit judges at once, whoever calls it and whatever git says of an editor.
+    private static void called(Path repo) throws IOException {
+        write(repo, ".husky/pre-commit", "#!/bin/sh\nsh .githooks/pre-commit\n");
+        repo.resolve(".husky/pre-commit").toFile().setExecutable(true);
+        hook(repo, "pre-merge-commit", "#!/bin/sh\nexec \"$(dirname \"$0\")/pre-commit\"\n");
+        TestRepo.git(repo, "branch", "main");
+        TestRepo.git(repo, "switch", "-q", "-c", "chore/side");
+        write(repo, "side.txt", "x");
+        TestRepo.git(repo, "add", "side.txt");
+        TestRepo.git(repo, "commit", "-q", "--no-verify", "-m", "chore: side");
+        TestRepo.git(repo, "switch", "-q", "main");
+        protectedOnly(repo, "a merge", agent(repo, "git", "merge", "--no-ff", "-m", "chore: merge", "chore/side"));
+        Proc.run(repo, "git", "merge", "--abort");
+        write(repo, "a.txt", "main");
+        TestRepo.git(repo, "add", "a.txt");
+        protectedOnly(repo, "a call by hand", byHand(repo));
+        protectedOnly(repo, "a commit", agentCommits(repo, "chore: a file"));
+        TestRepo.git(repo, "config", "core.hooksPath", ".husky");
+        protectedOnly(repo, "a hook of the team's own", agentCommits(repo, "chore: a file"));
+        TestRepo.git(repo, "config", "core.hooksPath", ".githooks");
+        TestRepo.git(repo, "reset", "-q", "--hard");
+        TestRepo.git(repo, "switch", "-q", "chore/side");
+        write(repo, "deploy/id_rsa", "x");
+        TestRepo.git(repo, "add", "-f", "deploy/id_rsa");
+        file(repo, "a call by hand", byHand(repo));
+        TestRepo.git(repo, "config", "core.hooksPath", ".husky");
+        file(repo, "a hook of the team's own", agentCommits(repo, "chore: a key"));
+        TestRepo.git(repo, "config", "core.hooksPath", ".githooks");
+        // git has read the index by then: what a later hook, or another program, takes out of it is committed all the same
+        hook(repo, "prepare-commit-msg", "#!/bin/sh\ngit rm -q --cached deploy/id_rsa\n");
+        file(repo, "a commit whose index changes after pre-commit", agentCommits(repo, "chore: a key"));
+        Files.delete(repo.resolve(".githooks/prepare-commit-msg"));
+        TestRepo.git(repo, "commit", "-q", "--no-verify", "-m", "chore: a key");
+        TestRepo.git(repo, "switch", "-q", "chore/start");
+        write(repo, "b.txt", "x");
+        TestRepo.git(repo, "add", "b.txt");
+        TestRepo.git(repo, "commit", "-q", "--no-verify", "-m", "chore: b");
+        file(repo, "a merge", agent(repo, "git", "merge", "--no-ff", "-m", "chore: merge", "chore/side"));
+        Proc.run(repo, "git", "merge", "--abort");
+        Files.delete(repo.resolve(".githooks/pre-merge-commit"));
+    }
+
+    private static void protectedOnly(Path repo, String how, Proc p) {
+        check("commit hooks: pre-commit judges at once, on a protected branch: " + how + ": " + p.err() + p.out(), !p.ok() && (p.err() + p.out()).contains("[sdlc pre-commit] BLOCKED You are on protected branch 'main'")
+                && !Proc.run(repo, "git", "cat-file", "-e", "main:side.txt").ok());
+    }
+
+    private static void file(Path repo, String how, Proc p) {
+        check("commit hooks: pre-commit judges at once, a credential file: " + how + ": " + p.err() + p.out(), !p.ok() && (p.err() + p.out()).contains("[sdlc pre-commit] BLOCKED Credential file staged: deploy/id_rsa")
+                && !Proc.run(repo, "git", "cat-file", "-e", "HEAD:deploy/id_rsa").ok());
+    }
+
+    private static Proc byHand(Path repo) {
+        return Proc.runWithEnv(repo, Map.of("CLAUDECODE", "1", "GIT_EDITOR", ":"), null, 120, "sh", ".githooks/pre-commit");
+    }
+
+    // passes: a commit with nothing wrong goes through, which shows that the refusals are the hooks' own.
+    private static void judged(Path repo, String jar, boolean passes) throws IOException {
+        TestRepo.git(repo, "reset", "-q");
+        write(repo, "a.txt", jar);
+        TestRepo.git(repo, "add", "a.txt");
+        Proc subject = agentCommits(repo, "no type");
+        write(repo, "deploy/id_rsa", "x");
+        TestRepo.git(repo, "add", "-f", "deploy/id_rsa");
+        Proc file = agentCommits(repo, "chore: a key");
+        TestRepo.git(repo, "rm", "-q", "--cached", "deploy/id_rsa");
+        check("commit hooks: " + jar + " a commit with a credential file and one with a wrong subject are refused: " + file.err() + subject.err(), !file.ok() && !subject.ok()
+                && (!passes || file.err().contains("[sdlc pre-commit] BLOCKED Credential file staged: deploy/id_rsa") && subject.err().contains("[sdlc commit-msg] BLOCKED Commit subject 'no type'")));
+        Proc good = agentCommits(repo, "chore: a file");
+        check("commit hooks: " + jar + (passes ? " a good commit passes: " : " no commit passes: ") + good.err(), good.ok() == passes);
+    }
+
+    private static Proc agentCommits(Path repo, String message) {
+        return agent(repo, "git", "commit", "-q", "-m", message);
+    }
+
+    private static Proc agent(Path repo, String... command) {
+        return Proc.runWithEnv(repo, Map.of("CLAUDECODE", "1"), null, 120, command);
     }
 
     // A copy of the project has the jar and the archive of the original, and Java gives a class out of that archive the original's path.
@@ -222,8 +456,14 @@ final class HookStartTests {
     }
 
     private static String start(Path repo, String call, String... words) {
+        return start(repo, call, Map.of(), words);
+    }
+
+    private static String start(Path repo, String call, Map<String, String> env, String... words) {
         List<String> cmd = new java.util.ArrayList<>(List.of("sh", repo.resolve(".agent/bin/sdlc").toString()));
         cmd.addAll(List.of(words));
-        return Proc.runWithEnv(repo, Map.of("PATH", repo.resolve("stub") + ":" + System.getenv("PATH")), call, 120, cmd.toArray(String[]::new)).out();
+        Map<String, String> all = new java.util.HashMap<>(env);
+        all.put("PATH", repo.resolve("stub") + ":" + System.getenv("PATH"));
+        return Proc.runWithEnv(repo, all, call, 120, cmd.toArray(String[]::new)).out();
     }
 }

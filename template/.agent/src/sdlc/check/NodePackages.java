@@ -17,8 +17,8 @@ import sdlc.core.Ctx;
 import sdlc.util.Json;
 
 /** Run tests in their owning package with the installed dependencies linked into the scratch checkout. */
-abstract sealed class NodePackages implements Runner permits Jest, Runners.Vitest {
-    private static final Pattern TEST_FILE = Pattern.compile(".*\\.(test|spec)\\.[cm]?[jt]sx?");
+abstract sealed class NodePackages implements Runner permits Jest, NodeScript, Runners.Vitest {
+    private static final Pattern TEST_FILE = Pattern.compile("(?:.*\\.|(?:.*/)?)(test|spec)\\.[cm]?[jt]sx?");
     private static final Pattern SUPPORT_DIR = Pattern.compile("(^|.*/)(__tests__|__mocks__|__fixtures__|__snapshots__|fixtures|tests?)/.*");
 
     static boolean testFile(String path) {
@@ -136,12 +136,12 @@ abstract sealed class NodePackages implements Runner permits Jest, Runners.Vites
             Path link = checkout.resolve(dir).resolve("node_modules");
             if (Files.isDirectory(real)) {
                 try {
-                    if (!Files.exists(link, java.nio.file.LinkOption.NOFOLLOW_LINKS)) Files.createSymbolicLink(link, real);
+                    if (!PackageCopy.owns(checkout) && !Files.exists(link, java.nio.file.LinkOption.NOFOLLOW_LINKS)) Files.createSymbolicLink(link, real);
                 } catch (IOException | UnsupportedOperationException e) {
                     return null;
                 }
-                Path candidate = real.resolve(executable);
-                if (entry == null && Files.isRegularFile(candidate)) entry = link.resolve(executable);
+                Path candidate = link.resolve(executable);
+                if (entry == null && Files.isRegularFile(candidate)) entry = candidate;
             }
         }
         return entry;

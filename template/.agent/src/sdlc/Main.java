@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 import sdlc.cli.Analyse;
+import sdlc.cli.Audit;
 import sdlc.cli.GitHooks;
 import sdlc.cli.HookFormat;
 import sdlc.cli.Hooks;
@@ -57,6 +58,14 @@ public final class Main {
               --isolate                         locally undo individual Java or JS edits and report which changed tests notice
             check --since 30d [--max N]          replay the check over recent commits
             check --stop-hook                    report blocking findings once to an agent at Stop
+            bugs [COMMIT...] [--max N] [--minutes N] [--build CMD]   put past bugs of this project back, one at a time in a copy: do today's tests notice?
+
+            See what agents did in the commits
+            audit [RANGE]                        the records of agent commits, as facts: what needs a look, each commit, an auditor's questions
+              (default: this branch against the main branch; a release: v1.0..v1.1)
+              --html FILE                       also write one page of it, which needs nothing from the internet
+              --json                            the same for programs
+              --no-host                         do not ask the git host (gh) who approved and which checks passed
 
             Turn a corrected mistake into a check
             lesson learn [<fix commit>] --find CODE  prove that a check finds a mistake before its fix and not after; without a commit: your open edits, else the last commit
@@ -169,7 +178,7 @@ public final class Main {
             String what = e instanceof Config.Invalid ? e.getMessage() : e.toString();
             if (guard(args)) return Hooks.emit(Decision.deny(SafeOut.clean("the guard failed (" + what + "). " + advice(e))), hookFormat(args));
             if (args[0].equals("hook") || args[0].equals("git-hook")) {
-                System.err.println(SafeOut.clean("[sdlc] hook error (ignored): " + what));
+                System.err.println(SafeOut.clean("[sdlc] hook error (ignored): " + what + (e instanceof LinkageError ? ". " + advice(e) : "")));
                 return args[0].equals("git-hook") ? 1 : 0;
             }
             System.err.println(SafeOut.clean("error: " + what));
@@ -177,9 +186,10 @@ public final class Main {
         }
     }
 
-    // What a human does when the guard fails: a rules file that is not valid is fixed, at the line named; anything else is a fault of the kit.
+    // What a human does when the guard fails: a rules file that is not valid is fixed, at the line named; a class
+    // that cannot be loaded is made again by setup; anything else is a fault of the kit.
     public static String advice(Throwable e) {
-        if (!(e instanceof Config.Invalid i)) return "Ask a human to run: java .agent/Sdlc.java selftest";
+        if (!(e instanceof Config.Invalid i)) return "Ask a human to run: java .agent/Sdlc.java " + (e instanceof LinkageError ? "setup" : "selftest");
         return "Ask a human to fix " + i.file + (i.line > 0 ? " at line " + i.line : "");
     }
 
@@ -249,8 +259,10 @@ public final class Main {
                 yield result;
             }
             case "lesson" -> sdlc.lesson.LessonCli.run(a, opt);
+            case "bugs" -> sdlc.check.OldBugs.run(positional(a, 1), opt, "java .agent/Sdlc.java");
             case "mandate" -> sdlc.mandate.MandateCli.run(a, opt);
             case "git-hook" -> GitHooks.run(c1, Arrays.copyOfRange(a, 2, a.length), stdin);
+            case "audit" -> Audit.run(a, opt);
             case "setup" -> a.length == 1 ? Setup.setup(Main::selfTest) : refuse("setup");
             case "upgrade" -> Upgrade.run(opt.getOrDefault("from", ""), opt.getOrDefault("version", ""), opt.containsKey("check"));
             case "selftest" -> SelfTest.run(opt.containsKey("quick"), opt.containsKey("kit-texts"));
@@ -411,7 +423,7 @@ public final class Main {
         return Gates.guard(null).files.safeInput(f);
     }
 
-    static String fingerprint(Path src) throws IOException {
+    public static String fingerprint(Path src) throws IOException {
         var md = sdlc.util.Digests.sha256();
         try (Stream<Path> files = Files.walk(src)) {
             for (Path p : files.filter(f -> f.toString().endsWith(".java")).sorted().toList()) {

@@ -8,7 +8,7 @@ first the common ones, then the preset for your `stack`. After editing:
 
 ```bash
 java .agent/Sdlc.java config check     # validates and prints the effective key settings
-java .agent/Sdlc.java config apply     # only after changing agents.*, mcp.* or workflow.enabled
+java .agent/Sdlc.java config apply     # only after changing agents.*, mcp.*, workflow.enabled or rules.askFirst
 ```
 
 **Replace or extend a list.** Setting a list replaces the default. To add to it, end the key
@@ -122,10 +122,12 @@ agent of the workflow. Switching back to `true` and running `config apply` gives
   what the kit shipped; before that it cannot tell.
 - **A prompt of yours with no `agent:` line is left out** and named, as it goes to the orchestrator.
 - **The hooks start faster** with `false`: the first session puts the tool's classes into one file with an
-  archive for Java, about 10 MB in `.agent/.build`, which git ignores. That takes 2 to 3 seconds once.
-  Each later start took 0.18 in place of 0.26 seconds here (Linux, Java 21). Not on Windows. Where Java
-  cannot use the archive, the hooks start as before. So do they in a copied or moved project folder,
-  until its next session has made them for that folder.
+  archive for Java, and keeps a copy of the tool's sources to see at each start whether one changed: about
+  16 MB in `.agent/.build`, which git ignores. That takes 2 to 3 seconds once.
+  Each later start took 0.12 in place of 0.26 seconds here (Linux, Java 21). Not on Windows. Where Java
+  cannot use the archive, or the file is gone or cannot be opened, the hooks start as before. So do they in a copied or moved project folder,
+  until its next session has made them for that folder. A file that opens but is damaged inside does not mend by itself: the calls and
+  commits that need the damaged part, often all, are refused until a person runs `java .agent/Sdlc.java setup`, which makes it again.
 - **Copilot reads its agents and prompts from `.github` itself**, the source of all the others. They
   stay there, so Copilot still lists the commands of the workflow.
 
@@ -135,6 +137,40 @@ a person may have edited, or an older kit made. To clear that list:
 - A file with somebody's edits: move them where they belong, then delete the file.
 - Nobody's edits in any of them: set `workflow.enabled: true`, run `config apply`, set it to `false`,
   run `config apply`. This writes over the files, then removes them.
+
+## Ask first
+
+`rules.askFirst` (`true` or `false`; off unless you set it). With `true`, the short rules in `AGENTS.md` get one
+paragraph more, which Claude Code (through `CLAUDE.md`), Codex and Copilot read:
+
+> Before you change code, compare the ticket with itself, the team's docs and the code that it touches. If no change to
+> the code can satisfy all of them, change nothing yet: show the two statements that clash, one example where they give
+> different results, and one question with A or B, then end your turn and wait for the answer. Otherwise build, and do
+> not mention this check.
+
+After you change it, run `java .agent/Sdlc.java config apply` and commit what it changed. `false` takes the paragraph
+out again, and your own lines stay. `config apply` does not add the paragraph, and says so, where `AGENTS.md` is
+missing, where it does not hold the kit's short text word for word, or where words stand behind the last line of that
+text (blanks are fine).
+
+A paragraph that somebody edited is theirs: `false` leaves it, and `true` adds the kit's own again. Take the old one
+out by hand.
+
+**It is for a project without the workflow** (`workflow.enabled: false`). With the workflow on, no file gets the
+paragraph, and `config check` and `config apply` say so: the full rules have their own way to ask, and these sentences
+were not tried with them.
+
+What was measured, with Claude Haiku on 12 practice tickets that contradicted themselves, a rule or the code, 2 runs
+each. The paragraph stood alone in the rules file, without the rest of the kit:
+
+| In 24 runs | With the paragraph | Without it |
+| --- | --- | --- |
+| Asked before it built | 24 | 0 |
+| Named the contradiction after it had built | - | 22 |
+
+The price is about 10 seconds more on a small clear ticket, and sometimes a question you did not need: in the second
+round, 2 of 12 runs on clear tickets asked one, both on tickets that were unclear themselves. This shows when the agent
+speaks up. It does not show that its work gets better.
 
 ## The record of an agent's commit
 
@@ -187,6 +223,83 @@ date or `[1m]`) are written; any other name, such as a company's own or a cloud 
 `other model`. **Codex, Copilot and other agents** get the program's name, `not known` for version, model and
 commands, and the refusals only where the session can be told (Codex). Read the lines with
 `git log --format='%h %(trailers:key=Audit-Verify,valueonly)'`.
+
+### Read the records: `audit`
+
+```bash
+java .agent/Sdlc.java audit                       # this branch against the main branch
+java .agent/Sdlc.java audit v1.4.0..v1.5.0        # a release
+java .agent/Sdlc.java audit --html audit.html     # one page to send, print or read on a phone
+```
+
+It reads the commits of the range and changes nothing. It gives one sentence of facts, what needs a
+look (worst first), each commit, and twelve questions an auditor asks, each with where the answer
+comes from, or `not known`. It says nothing about the quality of the code. The start of a report:
+
+```
+Audit of feature/payouts since develop (payments-service 088dd7fb0..85d81208b, 2026-12-28)
+
+13 commits (2 merges): 8 by an AI agent, 2 of them tested on exactly their files, 1 with failed
+tests, 5 with no test result for their files; 4 with no sign of an agent. 1 commit has a record that
+is not valid. No approval found on GitHub.
+
+Needs a look, worst first
+  1. !! Tests failed on these files
+        The last verify of exactly these files failed.
+         744abf0e2  feat(PAY-302): retry a failed payout
+  2. !! Record lines that are not a valid record
+        Typed, doubled, cut or changed lines. Nothing they say is used here.
+         ed4b133a8  feat: fees <script>alert('x')</script> <U+202E> gnp.exe
+```
+
+A comfort needs proof: what the report cannot see reads `not known`.
+
+- **A record counts** only when it is all seven lines, once each, among the message's trailers, in the
+  forms above. Where its tree is not the commit's, it is shown as written for other files, and what it
+  says about tests and checks is not used.
+- **A commit with neither a record nor an agent's mark** reads `no sign of an agent`, which is no
+  fault. It does not show that a person wrote it.
+- **A merge that holds lines of its own** (`git show --cc` shows them) is listed under what needs a
+  look and is something to approve. A merge that keeps one side of a change and drops the other holds
+  no line of its own, and is not flagged.
+- **The counts** of switched-off tests, waived secret checks and guardrail files are the record's own,
+  of what was staged when it was written. A fixup or a squash can leave one record on the changes of
+  several commits, so they can be short; `audit` does not count them again from the commit.
+- **A squash** that puts whole records into one message is told from a typed record by its shape, and
+  reads `joined from N commits`. None of those records says anything about the files of the squash.
+- **Documents alone** (`paths.doc`, and no guardrail file) after a passing verify ask for no look.
+- **The git host** is read only through your own `gh`: one list and at most two GraphQL queries, and
+  nothing is written. A pull request counts when it holds a commit of the range (never by the name of
+  a branch). An approval counts where the latest review of a reviewer approves the pull request's
+  latest commit, and the reviewer is an owner, member or collaborator, is not a bot (GitHub's account
+  type, `[bot]` or `gates.botAccounts`), did not open it and wrote none of its commits. A second
+  account of the same person cannot be told. The branch the pull request goes into is named with the
+  approver. An author for whom GitHub names no account, commits that are not on the host, or an answer
+  that cannot be read leave approval `not known`, as do `--no-host` and a missing `gh`; everything
+  else works offline.
+- **What an approval covers** is the pull request's own commits, and its merge commit only where that
+  merge holds no line of its own. Else the verdict reads `Approval not known: the merge of #12 changes
+  files itself`.
+- **Changes asked for** by an owner, member or collaborator who is not a bot cancel the approvals of
+  their pull request, open or merged; while it is open they also cancel any other approval of the same
+  commits. Those asked for by a bot or somebody without a role are named beside the approval and stop
+  nothing. A pull request closed without a merge approves nothing.
+- **Checks** of a pull request's latest commit, open or merged, are told in GitHub's own word, every
+  run of them: a failed run is named even where a later one passed (`build: failed, passed`), as the
+  report does not ask which run stands for which. Anything but passed, neutral and skipped is listed
+  under what needs a look.
+- **What may be missing is said first:** a shallow checkout, grafts, more than 100 commits (only the
+  newest 100 are looked up on GitHub) or more than 20 pull requests (the newest 20 are read).
+- **A squash or rebase merge** makes new commits. Their pull request is found through GitHub, but
+  their records are joined or written for other files. For the records, audit the branch before it is
+  merged, or merge with a merge commit.
+- `--html FILE` writes one page with no scripts and nothing from elsewhere. It writes only a new
+  `.html` file, or a page it wrote before, and puts it in place whole, so a full disk leaves the old
+  page. When a coding agent runs it, the page must also lie inside the project (links followed), off
+  the guardrail paths (`paths.protected`) and out of `.git`; a person writes it where they like.
+  `--json` gives the whole report to a tool.
+
+The report cannot prove what happened: see [what the record proves](06-guardrails-reference.md#the-record-of-an-agents-commit-what-it-proves).
 
 ## Jira
 

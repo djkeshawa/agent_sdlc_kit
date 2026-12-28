@@ -295,7 +295,31 @@
 # AloneTextTests 1), and two came for the way that is allowed instead: 10444 less 4.
 # A pass of verify counts as a run of the tests at the end of a session (AloneTests), and what an agent reads of a build
 # (BuildLogTests): 10467 less 4.
+# Sources compared by the launcher, refused commits in every state of the jar, the file pre-commit called by a merge, by a hook of
+# the team's own and by hand, and exported functions (HookStartTests): 10463 and 42.
+# A jar damaged inside, and the commit hooks under bash by its own name (HookStartTests 7, SettingsTests 1): 10505 and 8.
 # A failed build shown as it is, a file for each run and a failure that takes the pass back: 10477 less 4.
 # The limit on the screen and on the disk, the file of a run still going and line numbers as the file counts them: 10489 less 4.
 # The first lines of a cut log: 10491 less 4.
-10487
+# `sdlc audit`: each kind of commit, forged records, merges, ranges, what GitHub shows and does not, and where an agent may write the page
+# (AuditTests 162): 10653 less 4.
+# The merge commit an approval covers, every run of a check, who can veto, merges counted as git counts them in histories made
+# at random, and the limit of a record's counts (AuditTests 185): 10676 less 4.
+# A merge with lines of its own that another pull request lists, and a squash of a pull request that cannot be judged
+# (AuditTests 193): 10684 less 4.
+# The two together, merged: 10540 less 4.
+# `sdlc audit` on the merged faster commits: 10734 less 4.
+# Old bugs put back into small Node projects, with node:test and a stand-in for Mocha, beside a copy of the packages (OldBugsTests):
+# 10487 and 82.
+# A clean copy before every run, tests that are skipped here, a build that the time cut off, and packages that a build took away
+# (OldBugsTests): 10569 and 23.
+# Known holes of the guard: private files, writes over links, letter case, a script written and run by one line, build files (GuardHoleTests), a path that goes up behind a link judged both ways: 344.
+# A name that the line removes and makes again judged by the folder it lies in (GuardHoleTests 58, MustPassTests 1): 59.
+# Joined with the lines above on main: 10890.
+# rules.askFirst: off changes no byte, on adds one paragraph to the short rules (AloneTextTests): 10520 less 4.
+# rules.askFirst goes only below a short text that ends its line, and two planted faults have their tests (AloneTextTests):
+# 10558 less 4.
+# No command of the name [ in the scripts that start the hooks: 10544 less 4.
+# The five changes joined: 11313 less 4.
+# The guard reads the text of --build, and the audit page reads protected patterns in both cases: 11345 less 4.
+11341

@@ -14,6 +14,20 @@ import sdlc.util.ShellWords;
 final class HiddenCommands {
     private HiddenCommands() {}
 
+    // The kit's own tool as a word, whatever runs it: the script, the command on the PATH, the jar of the small start at any path.
+    private static final Pattern KIT = Pattern.compile("(?i)(.*/)?(sdlc(\\.java|\\.exe|\\.bat|\\.cmd)?|sdlc[^/]*\\.jar)|sdlc\\.(main|cli\\.start)");
+
+    // bugs --build TEXT: the kit hands TEXT to sh -c, or cmd /c on Windows. The small start may leave the word bugs out.
+    static List<String> builds(String program, List<String> args) {
+        List<String> out = new ArrayList<>();
+        boolean kit = KIT.matcher(program).matches();
+        for (int i = 0; i < args.size(); i++) {
+            if (kit && args.get(i).equals("--build") && i + 1 < args.size()) out.add(args.get(i + 1));
+            kit |= KIT.matcher(args.get(i).replace('\\', '/')).matches();
+        }
+        return out;
+    }
+
     static List<String> of(String program, List<String> args) {
         List<String> out = new ArrayList<>();
         switch (program) {
