@@ -13,6 +13,7 @@ layer-1 and layer-2 rules (part of the kit's self tests, about 4,500 checks in a
 | Rule | 1 | 2 | 3 | 4 |
 | --- | --- | --- | --- | --- |
 | No reading or writing secrets (`.agent/local.env`, `.env`, `~/.m2/settings.xml`, keystores, ssh keys, ...) by tools or shell words | deny | credential files can't be committed | - | - |
+| No password or token written into a file: a key of a known form (GitHub, AWS, Slack, ...), `password=...`, `token = "..."`, `"password": "..."`, `setPassword("...")`, `<password>...</password>`, `token := "..."` | - | a line that is added is refused, in settings files and in code | - | the same check on the whole change |
 | No reading secrets through globs (`cat .agent/*`, `.agent/local.en?`) or whole-folder readers (`grep -r`, `rg -uu`, `tar`, `zip`, `cp -r`, `find -exec`) over a folder that holds one; use `git grep` or name the code folder | deny | - | - | - |
 | No NUL character in a command or in the name of a file to read: a program cuts the text there or drops the character, so `.agent/local.env` with one behind it could still open the file. In the text of a file that is written it is free | deny | - | - | - |
 | The tool itself refuses credential files as `--file` input, and `docs publish` attaches only image files inside the draft's folder | tool | - | - | - |
@@ -204,6 +205,16 @@ without the step and report it as an open point.
 - **Data flow is only followed inside one command line.** A path hidden in a file, or in a variable
   exported by an earlier command in a terminal that stays open, is not seen; command output used
   as an argument asks for approval instead.
+- **The check for a written password reads one line, and a miss is chosen over noise.** `"password": "Password"` is a
+  label and `"token": "color-blue-500"` is a design token. So behind a quoted name, in a setter, in XML and behind `:=` a
+  value counts only when it has at least 8 characters, letters and digits, and does not read as words, a version, an
+  address, a date, a variable or a made-up value such as `changeme123`. `${DB_PASSWORD:-local1}` and the ARN of an AWS
+  secret pass in every form when they are the whole value. A default is judged by the same rule, so
+  `${DB_PASSWORD:-Kingston42}` is refused. The check does not see: a password of letters or digits only, also as a
+  default (`${DB_PASSWORD:-TopSecretWord}`), or with a blank in it, one word with a number as a token
+  (`"token": "Kingston42"`; as a password it is seen), a value on another line than its name,
+  `setPassword(user, "...")`, `<property name="password" value="..."/>`, and these forms in test files and in texts such
+  as Markdown.
 - **The task-scope check needs local state.** In CI there is no `.sdlc/`, so `check-pr` there
   checks branch, commits, tests and secrets but not scopes or scenario links. Human review of
   the PR is the backstop.

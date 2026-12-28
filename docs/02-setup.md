@@ -96,6 +96,28 @@ runs all of them, in some minutes: they add the tests of `sdlc check`). The agen
 writes them again from your values. Run setup again any time; it only adds what is missing.
 **Every developer runs it once after cloning** (git hooks are not cloned).
 
+Git runs the hooks of one folder only. If the project had hooks in `.git/hooks`, or another `core.hooksPath` (Husky, for
+example), they stop, and setup names them. It moves nothing. To keep one, call it in the kit's file of the same name,
+above the last line:
+
+```sh
+"$(git rev-parse --git-common-dir)/hooks/pre-commit" "$@" || exit 1   # or ".husky/_/pre-commit"
+```
+
+A `pre-push` hook reads what is pushed from its input, and the kit's check needs the same text. Give it to both, in place
+of the last line of `.githooks/pre-push`:
+
+```sh
+refs=$(cat)
+printf '%s\n' "$refs" | "$(git rev-parse --git-common-dir)/hooks/pre-push" "$@" || exit 1
+printf '%s\n' "$refs" | sh "$root/.agent/bin/sdlc" git-hook pre-push "$1"
+```
+
+For a hook that the kit has no file for, such as `post-checkout`, add an executable file with that name to `.githooks`.
+Commit the change: `upgrade` writes the kit's own three files again, and you put your lines back from Git.
+Husky's own `prepare` script can set `core.hooksPath` back at `npm install`, and then the kit's hooks stop: look with
+`git config core.hooksPath`, which must say `.githooks`.
+
 ## Step 3. Fill in `.agent/sdlc.yml`
 
 Open `.agent/sdlc.yml`. The comments explain each block; [docs/03](03-configuration.md) lists

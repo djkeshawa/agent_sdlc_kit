@@ -257,7 +257,19 @@ final class IntegrityTests {
         reset(repo);
 
         write(repo, "src/main/resources/application.properties", "db.password=hunter2hunter2\n");
-        check("integrity: a possible secret is a problem", only(scan(repo), Level.PROBLEM, "possible secret", "src/main/resources/application.properties", "(masked)"));
+        check("integrity: a possible secret is a problem", only(scan(repo), Level.PROBLEM, "possible secret", "src/main/resources/application.properties", "db.password: (masked)"));
+        reset(repo);
+
+        // A line that is wrong in two ways is named for both, and shown for none.
+        String token = "gh" + "p_" + "q8Zk2LmP0wXr9".repeat(3), value = "q8Zk2" + "LmP0wXr9";
+        write(repo, "src/test/java/demo/CalcTest.java", CALC_TEST.replace("    @Test\n    void subtracts", "    @Disabled(\"" + token + "\")\n    @Test\n    void subtracts"));
+        write(repo, "web/sum.test.ts", SUM_TEST.replace("it('adds'", "it.only('adds " + token + "'"));
+        write(repo, "ci/build.sh", "mvn test -DskipTests -Ddb.password=" + value + "\nmvn test -Dtoken=" + value + " || true\n");
+        write(repo, "package.json", PACKAGE.replace("{ \"vitest\"", "{ \"own\": \"git+https://" + token + "@example.com/own.git\", \"vitest\""));
+        List<Finding> twice = scan(repo);
+        check("integrity: a switched-off test, a build that skips tests and a dependency are named without the secret in their line " + twice.stream().map(Finding::kind).distinct().toList(),
+                java.util.Set.of("test switched off", "test focused", "tests skipped by the build", "test failures ignored by the build", "dependency added").stream().allMatch(k -> count(twice, k) >= 1)
+                        && twice.stream().noneMatch(f -> f.detail().contains("q8Zk2")));
         reset(repo);
 
         Files.delete(repo.resolve("web/sum.test.ts"));

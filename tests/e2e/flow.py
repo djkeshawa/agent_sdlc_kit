@@ -187,7 +187,12 @@ code, out = sdlc("selftest", "--bogus")
 check("selftest --bogus runs no self test: one line that names its options, exit 3", code == 3 and "SELFTEST" not in out
       and out.strip().splitlines()[-1:] == ["--bogus is not an option of `selftest`, so nothing ran. Its options: --quick, --kit-texts."], out)
 # setup runs the self tests, which take more than ten minutes on a slow runner
+own_hook = PROJ / ".git/hooks/post-checkout"
+own_hook.parent.mkdir(exist_ok=True)
+own_hook.write_text("#!/bin/sh\n")
+own_hook.chmod(0o755)
 code, out = run("java", ".agent/Sdlc.java", "setup", timeout=1800)
+check("setup names the project's own git hooks that stop", "Git no longer runs the hooks in .git/hooks: post-checkout." in out and own_hook.exists(), out[:1500])
 SELFTEST_OUT = out  # setup runs the quick suite, including the Vitest reporter
 check("setup (hooks path, ignores, local.env, self test)", code == 0 and "SELFTEST PASSED" in out, out)
 check("setup describes the kit merge, separate profile and first story in order",
