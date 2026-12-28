@@ -15,44 +15,43 @@ import sdlc.util.Json;
 import sdlc.util.Proc;
 import sdlc.workflow.Ci;
 
-/**
- * What GitHub shows of the pull requests of a range, read with the person's own gh: it only reads. A comfort needs proof: whatever GitHub
- * does not show, or an answer of an unknown shape, is "not known", never an approval and never the lack of one.
- */
+/** What GitHub shows of the pull requests of a range, read only: whatever it does not show is "not known", never an approval or the lack of one. */
 final class AuditHost {
     private AuditHost() {}
 
     // unknown: why the host says nothing, or null; cut: why some commits may have a pull request that was not read, or null.
     record Found(String unknown, String cut, List<Pull> pulls) {}
 
-    // commits: every commit GitHub shows in it; approvers: "@ann (member)", not an author, whose latest review approves the head; reasons:
-    // why it has no approval; unsure: what GitHub does not show, so an approval cannot be judged; changes: who asks for changes.
-    record Pull(int number, boolean open, boolean closed, String head, Set<String> commits, List<String> approvers, List<String> reasons,
-            List<String> unsure, List<String> changes, List<Check> checks) {}
+    // commits: as GitHub lists them; brought: the merge commit and what GitHub links; unsure: why an approval cannot be judged.
+    record Pull(int number, boolean open, boolean closed, String head, Set<String> commits, Set<String> brought, List<String> approvers,
+            List<String> reasons, List<String> unsure, List<String> changes, List<Check> checks) {
+        Set<String> all() {
+            Set<String> out = new HashSet<>(commits);
+            out.addAll(brought);
+            return out;
+        }
+    }
 
-    // word: the check's own result: passed, neutral, skipped, cancelled, failed, not finished, ...
     record Check(String name, String word) {
         boolean fine() {
             return word.equals("passed") || word.equals("neutral") || word.equals("skipped");
         }
     }
 
-    // says: the sentence of the verdict; why: what stands against it; approved: what was approved, by whom; none: commits GitHub shows no
-    // approval of; unsure: commits of which it shows neither an approval nor that there is none.
+    // says: the verdict's sentence; why: what stands against it; none: commits with no approval; unsure: commits of which that is not known.
     record Approval(String says, List<String> why, List<String> approved, List<String> none, List<String> unsure) {}
 
     // the most pull requests listed and read, and commits looked up; each also the most GitHub gives in one answer
     private static final int LISTED = 200, MOST = 20, LOOKED_UP = 100;
-    // the reason that belongs only to commits of which nothing is known
     static final String NOWHERE = "no pull request was found for ";
     private static final Pattern SHA = Pattern.compile("[0-9a-f]{40}|[0-9a-f]{64}");
     private static final Set<String> ROLES = Set.of("OWNER", "MEMBER", "COLLABORATOR");
     private static final String ODD = "gh gave an answer this command cannot read";
-    private static final String FIELDS = "{number state headRefOid mergeCommit{oid} author{login} "
-            + "commits(first:100){totalCount nodes{commit{oid authors(first:10){nodes{email user{login}}}}}} "
+    private static final String FIELDS = "{number state headRefOid baseRefName mergeCommit{oid} author{login} "
+            + "commits(first:100){totalCount nodes{commit{oid authors(first:10){totalCount nodes{email user{login}}}}}} "
             + "reviews(last:100){totalCount nodes{state authorAssociation author{__typename login} commit{oid}}} "
-            + "tip:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){totalCount nodes{...on CheckRun{name status conclusion startedAt "
-            + "checkSuite{workflowRun{workflow{name}}}} ...on StatusContext{context state createdAt}}}}}}}}";
+            + "tip:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){totalCount nodes{...on CheckRun{name status conclusion} "
+            + "...on StatusContext{context state}}}}}}}}";
 
     static Found unknown(String why) {
         return new Found(why, null, List.of());
@@ -75,7 +74,7 @@ final class AuditHost {
             List<Integer> newest = numbers.stream().limit(MOST).toList();
             List<Pull> pulls = newest.isEmpty() ? List.of() : pulls(gh, newest, holding, bots);
             Set<String> shown = new HashSet<>();
-            pulls.forEach(p -> shown.addAll(p.commits()));
+            pulls.forEach(p -> shown.addAll(p.all()));
             String cut = numbers.size() > MOST ? "only the newest " + MOST + " of " + numbers.size() + " pull requests were read" : null;
             // within the commits looked up, the length of the list does not matter
             if (cut == null && range.size() > LOOKED_UP && !shown.containsAll(range)) cut = "only the newest " + LOOKED_UP + " commits were looked up on GitHub";
@@ -142,7 +141,7 @@ final class AuditHost {
         for (int n : numbers) {
             Pull pull = pull(Json.at(repository, "p" + n), bots);
             holding.forEach((commit, in) -> {
-                if (in.contains(n)) pull.commits().add(commit);
+                if (in.contains(n)) pull.brought().add(commit);
             });
             out.add(pull);
         }
@@ -152,13 +151,15 @@ final class AuditHost {
     private static Pull pull(Object pr, List<String> bots) {
         String head = Json.str(pr, "headRefOid"), state = Json.str(pr, "state"), opener = Json.str(pr, "author.login");
         List<Object> nodes = Json.list(Json.at(pr, "commits.nodes"));
-        if (!SHA.matcher(head).matches() || nodes.isEmpty() || !(Json.at(pr, "reviews.nodes") instanceof List<?>)) throw new IllegalStateException(ODD);
-        Set<String> commits = new LinkedHashSet<>(List.of(head, Json.str(pr, "mergeCommit.oid"))), authors = new HashSet<>(List.of(opener.toLowerCase(Locale.ROOT)));
+        if (!SHA.matcher(head).matches() || !List.of("OPEN", "CLOSED", "MERGED").contains(state) || nodes.isEmpty() || !(Json.at(pr, "reviews.nodes") instanceof List<?>)) throw new IllegalStateException(ODD);
+        Set<String> commits = new LinkedHashSet<>(List.of(head)), brought = new LinkedHashSet<>(List.of(Json.str(pr, "mergeCommit.oid"))), authors = new HashSet<>(List.of(opener.toLowerCase(Locale.ROOT)));
+        String into = Json.str(pr, "baseRefName").isEmpty() ? "" : ", into " + Json.str(pr, "baseRefName");
         int nameless = 0;
         for (Object c : nodes) {
             commits.add(Json.str(c, "commit.oid"));
-            boolean unnamed = false;
-            for (Object a : Json.list(Json.at(c, "commit.authors.nodes"))) {
+            List<Object> by = Json.list(Json.at(c, "commit.authors.nodes"));
+            boolean unnamed = !Json.str(c, "commit.authors.totalCount").equals("" + by.size());
+            for (Object a : by) {
                 String login = Json.str(a, "user.login");
                 if (!login.isEmpty()) authors.add(login.toLowerCase(Locale.ROOT));
                 else if (!Audit.AGENT_ADDRESS.matcher(Json.str(a, "email")).find()) unnamed = true;
@@ -175,9 +176,13 @@ final class AuditHost {
             Object review = e.getValue();
             String login = e.getKey(), who = "@" + login, kind = Json.str(review, "author.__typename"), at = Json.str(review, "commit.oid");
             String role = Json.str(review, "authorAssociation");
-            if (Json.str(review, "state").equals("CHANGES_REQUESTED")) changes.add(who);
+            boolean bot = kind.equals("Bot") || login.endsWith("[bot]") || bots.stream().anyMatch(b -> b.equalsIgnoreCase(login) || b.equalsIgnoreCase(login + "[bot]"));
+            if (Json.str(review, "state").equals("CHANGES_REQUESTED")) {
+                if (!bot && ROLES.contains(role)) changes.add(who);
+                else reasons.add(who + " asked for changes, which does not stop an approval: " + (bot ? "a bot" : "no role in this project"));
+            }
             if (!Json.str(review, "state").equals("APPROVED")) continue;
-            if (kind.equals("Bot") || login.endsWith("[bot]") || bots.stream().anyMatch(b -> b.equalsIgnoreCase(login) || b.equalsIgnoreCase(login + "[bot]"))) {
+            if (bot) {
                 reasons.add(who + " is a bot: its approval does not count");
             } else if (authors.contains(login.toLowerCase(Locale.ROOT))) reasons.add(who + " approved their own work");
             else if (!ROLES.contains(role)) reasons.add(who + " approved, but GitHub shows no role of theirs in this project");
@@ -186,7 +191,7 @@ final class AuditHost {
             else if (opener.isEmpty() || nameless > 0) {
                 unsure.add("not known whether " + who + " is an author: GitHub names no account for " + (opener.isEmpty() ? "who opened it"
                         : "an author of " + Audit.count(nameless, "commit", "commits")));
-            } else approvers.add(who + " (" + role.toLowerCase(Locale.ROOT) + ")");
+            } else approvers.add(who + " (" + role.toLowerCase(Locale.ROOT) + into + ")");
         }
         for (String part : new String[] {"commits", "reviews"}) {
             if (Json.str(pr, part + ".totalCount").equals("" + Json.list(Json.at(pr, part + ".nodes")).size())) continue;
@@ -200,51 +205,49 @@ final class AuditHost {
             approvers.clear();
             unsure.clear();
         } else if (approvers.isEmpty() && reasons.isEmpty() && unsure.isEmpty()) reasons.add("nobody has approved it");
-        return new Pull(Integer.parseInt(Json.str(pr, "number")), state.equals("OPEN"), closed, head, commits, approvers, reasons, unsure, changes, checks(pr));
+        return new Pull(Integer.parseInt(Json.str(pr, "number")), state.equals("OPEN"), closed, head, commits, brought, approvers,
+                reasons, unsure, changes, checks(pr));
     }
 
-    // Of the head commit; of the runs of one name in one workflow, the newest.
+    // Every run on the head commit in its own word. None replaces another: which run stands for which is not asked, so a failed one is told.
     private static List<Check> checks(Object pr) {
         List<Object> tip = Json.list(Json.at(pr, "tip.nodes"));
         Object contexts = tip.isEmpty() ? null : Json.at(tip.get(0), "commit.statusCheckRollup.contexts");
-        Map<String, Check> newest = new LinkedHashMap<>();
-        Map<String, String> started = new LinkedHashMap<>();
-        List<Object> nodes = Json.list(Json.at(contexts, "nodes"));
-        for (Object c : nodes) {
+        List<Check> out = new ArrayList<>();
+        for (Object c : Json.list(Json.at(contexts, "nodes"))) {
             String name = Json.str(c, "name").isEmpty() ? Json.str(c, "context") : Json.str(c, "name"), status = Json.str(c, "status");
-            String key = Json.str(c, "checkSuite.workflowRun.workflow.name") + "\n" + name;
-            String at = Json.str(c, "startedAt") + Json.str(c, "createdAt"), when = at.isEmpty() ? "~" : at; // a run not yet started is the newest
             String result = (Json.str(c, "conclusion").isEmpty() ? Json.str(c, "state") : Json.str(c, "conclusion")).toUpperCase(Locale.ROOT);
-            String word = !status.isEmpty() && !status.equals("COMPLETED") || List.of("", "PENDING", "EXPECTED").contains(result) ? "not finished"
-                    : result.equals("SUCCESS") ? "passed" : result.equals("FAILURE") || result.equals("ERROR") ? "failed" : result.toLowerCase(Locale.ROOT).replace('_', ' ');
-            if (when.compareTo(started.getOrDefault(key, "")) >= 0) {
-                newest.put(key, new Check(name, word));
-                started.put(key, when);
-            }
+            out.add(new Check(name, !status.isEmpty() && !status.equals("COMPLETED") || List.of("", "PENDING", "EXPECTED").contains(result) ? "not finished"
+                    : result.equals("SUCCESS") ? "passed" : result.equals("FAILURE") || result.equals("ERROR") ? "failed" : result.toLowerCase(Locale.ROOT).replace('_', ' ')));
         }
-        List<Check> out = new ArrayList<>(newest.values());
-        if (contexts != null && !Json.str(contexts, "totalCount").equals("" + nodes.size())) out.add(new Check("further checks", "not read"));
+        if (contexts != null && !Json.str(contexts, "totalCount").equals("" + out.size())) out.add(new Check("further checks", "not read"));
         return out;
     }
 
-    // commits: those there is something to approve in; head: the last commit of the range.
-    static Approval approval(Found found, List<String> commits, String head) {
+    // byHand: merges with lines of their own, which nobody reviewed unless a pull request lists them as its commits.
+    static Approval approval(Found found, List<String> commits, Set<String> byHand, String head) {
         if (found.unknown() != null) return new Approval("Approval not known: the git host was not read.", List.of(), List.of(), List.of(), List.of());
         if (commits.isEmpty()) return new Approval("Merge commits only: there is no change to approve.", List.of(), List.of(), List.of(), List.of());
-        Set<String> approved = new HashSet<>(), vetoed = new HashSet<>(), shown = new HashSet<>();
+        Set<String> approved = new HashSet<>(), vetoed = new HashSet<>(), shown = new HashSet<>(), own = new HashSet<>();
         List<Pull> approving = found.pulls().stream().filter(p -> !p.approvers().isEmpty()).toList();
         for (Pull p : found.pulls()) {
-            shown.addAll(p.commits());
-            if (!p.approvers().isEmpty()) approved.addAll(p.commits());
-            if (p.open() && !p.changes().isEmpty()) vetoed.addAll(p.commits());
+            own.addAll(p.commits());
+            shown.addAll(p.all());
+            if (p.open() && !p.changes().isEmpty()) vetoed.addAll(p.all());
+            if (!p.approvers().isEmpty()) approved.addAll(p.all());
         }
+        Set<String> unread = new HashSet<>(byHand);
+        unread.retainAll(shown);
+        unread.removeAll(own);
         approved.removeAll(vetoed);
+        approved.removeAll(unread);
         List<String> none = new ArrayList<>(), unsure = new ArrayList<>();
         int nowhere = 0;
         for (String c : commits) {
             if (approved.contains(c)) continue;
             if (!shown.contains(c)) nowhere++;
-            boolean cannotTell = found.cut() != null || !shown.contains(c) || found.pulls().stream().anyMatch(p -> p.commits().contains(c) && !p.unsure().isEmpty());
+            boolean cannotTell = found.cut() != null || !shown.contains(c) || unread.contains(c)
+                    || found.pulls().stream().anyMatch(p -> p.commits().contains(c) && !p.unsure().isEmpty());
             (cannotTell && !vetoed.contains(c) ? unsure : none).add(c);
         }
         // an approval says nothing of what came after it, where GitHub does not have that
@@ -252,14 +255,21 @@ final class AuditHost {
 
         List<String> why = new ArrayList<>();
         if (found.cut() != null) why.add(found.cut());
-        if (nowhere > 0) why.add(NOWHERE + Audit.count(nowhere, "commit", "commits"));
+        else if (nowhere > 0) why.add(NOWHERE + Audit.count(nowhere, "commit", "commits"));
+        List<String> merged = new ArrayList<>();
         for (Pull p : found.pulls()) {
+            if (p.brought().stream().anyMatch(unread::contains)) {
+                merged.add("#" + p.number());
+                why.add("#" + p.number() + ": the merge changes files itself");
+            }
             if (p.approvers().isEmpty()) why.add("#" + p.number() + ": " + String.join("; ", java.util.stream.Stream.concat(p.reasons().stream(), p.unsure().stream()).toList()));
         }
-        List<String> approvals = approving.stream().map(p -> "#" + p.number() + " approved on GitHub by " + String.join(", ", p.approvers())).toList();
+        List<String> approvals = approving.stream().map(p -> "#" + p.number() + " approved on GitHub by " + String.join(", ", p.approvers())
+                + p.reasons().stream().map(r -> "; " + r).collect(java.util.stream.Collectors.joining())).toList();
         int covered = (int) commits.stream().filter(approved::contains).count();
         String says;
         if (!shown.contains(head)) says = "Approval not known: the last commits are on no pull request that GitHub shows.";
+        else if (none.isEmpty() && !merged.isEmpty()) says = "Approval not known: the merge of " + String.join(", ", merged) + " changes files itself.";
         else if (none.isEmpty() && unsure.isEmpty()) {
             says = approving.size() > 1 ? "Approved on GitHub, each pull request by an account that is not its author."
                     : "Approved on GitHub by " + String.join(", ", approving.get(0).approvers())

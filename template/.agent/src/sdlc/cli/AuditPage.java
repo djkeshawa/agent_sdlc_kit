@@ -61,7 +61,6 @@ public final class AuditPage {
         return r.looks().stream().allMatch(l -> l.sign().equals("i"));
     }
 
-    // what a row says after the test result
     private static List<String> facts(Audit.Commit c) {
         List<String> out = new ArrayList<>();
         out.add(shown(c.committer()) + (c.committer().equals(c.author()) ? "" : " (written by " + shown(c.author()) + ")"));

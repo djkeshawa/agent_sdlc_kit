@@ -226,6 +226,9 @@ A comfort needs proof: what the report cannot see reads `not known`.
 - **A merge that holds lines of its own** (`git show --cc` shows them) is listed under what needs a
   look and is something to approve. A merge that keeps one side of a change and drops the other holds
   no line of its own, and is not flagged.
+- **The counts** of switched-off tests, waived secret checks and guardrail files are the record's own,
+  of what was staged when it was written. A fixup or a squash can leave one record on the changes of
+  several commits, so they can be short; `audit` does not count them again from the commit.
 - **A squash** that puts whole records into one message is told from a typed record by its shape, and
   reads `joined from N commits`. None of those records says anything about the files of the squash.
 - **Documents alone** (`paths.doc`, and no guardrail file) after a passing verify ask for no look.
@@ -234,12 +237,21 @@ A comfort needs proof: what the report cannot see reads `not known`.
   a branch). An approval counts where the latest review of a reviewer approves the pull request's
   latest commit, and the reviewer is an owner, member or collaborator, is not a bot (GitHub's account
   type, `[bot]` or `gates.botAccounts`), did not open it and wrote none of its commits. A second
-  account of the same person cannot be told. Changes asked for on an open pull request beat an
-  approval, and a pull request closed without a merge approves nothing. An author for whom GitHub
-  names no account, commits that are not on the host, or an answer that cannot be read leave approval
-  `not known`, as do `--no-host` and a missing `gh`; everything else works offline.
-- **Checks** are told in GitHub's own word, of the newest run of each name in a workflow. Any but
-  passed, neutral and skipped is listed under what needs a look.
+  account of the same person cannot be told. The branch the pull request goes into is named with the
+  approver. An author for whom GitHub names no account, commits that are not on the host, or an answer
+  that cannot be read leave approval `not known`, as do `--no-host` and a missing `gh`; everything
+  else works offline.
+- **What an approval covers** is the pull request's own commits, and its merge commit only where that
+  merge holds no line of its own. Else the verdict reads `Approval not known: the merge of #12 changes
+  files itself`.
+- **Changes asked for** by an owner, member or collaborator who is not a bot cancel the approvals of
+  their pull request, open or merged; while it is open they also cancel any other approval of the same
+  commits. Those asked for by a bot or somebody without a role are named beside the approval and stop
+  nothing. A pull request closed without a merge approves nothing.
+- **Checks** of a pull request's latest commit, open or merged, are told in GitHub's own word, every
+  run of them: a failed run is named even where a later one passed (`build: failed, passed`), as the
+  report does not ask which run stands for which. Anything but passed, neutral and skipped is listed
+  under what needs a look.
 - **What may be missing is said first:** a shallow checkout, grafts, more than 100 commits (only the
   newest 100 are looked up on GitHub) or more than 20 pull requests (the newest 20 are read).
 - **A squash or rebase merge** makes new commits. Their pull request is found through GitHub, but

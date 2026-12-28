@@ -220,6 +220,9 @@ refused, whether `verify` passed on these files. It is a record, not a proof.
   guard refuses the first two to an agent. A reverted commit gets no lines. A picked or rebased one,
   and one a person amends, keeps the old ones: `Audit-Tree` shows it where the files differ. So a
   commit with no lines says nothing: not that a person made it, and not that an agent did not.
+- **`Audit-Checks` counts what was staged when the lines were written.** A fixup or a squash can leave
+  one record on the changes of several commits: switched-off tests, waived secret checks and changed
+  guardrail files of the others are then not counted, and `audit` does not count them again.
 - **An agent is known by its terminal's variables.** The guard refuses a command that takes them
   away, or asks a person (`env -i`). A person who commits in an agent's terminal (Claude Code's
   `!`) gets the lines of that session. A person who commits work of an agent in their own terminal
