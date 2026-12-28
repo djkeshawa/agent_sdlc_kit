@@ -173,16 +173,38 @@ final class ManifestTests {
         expect(repo, "trick/pom.xml", head.replace("2.3", "2.4").replace("<project>", "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n<project>") + "</project>\n", true, "the version of a pom that declares ISO-8859-1");
         write(repo, "trick/pom.xml", head + "</project>\n");
         expect(repo, "trick/pom.xml", head.replace("2.3", "2.4") + "</project>\n", true, "the version of a pom of two lines"); // the tricks can pass
+        // A dependency or the parent set to the project's own version: what stands there after the edit is what the project's version says
+        String others = "<project>\n  <parent><version>1.0</version></parent>\n  <version>2.3</version>\n  <dependencies><dependency><version>1.1</version></dependency></dependencies>\n</project>\n";
+        write(repo, "trick/pom.xml", others);
+        expect(repo, "trick/pom.xml", others.replace("1.0", "2.3"), false, "the parent set to the project's own version");
+        expect(repo, "trick/pom.xml", others.replace("1.1", "2.3"), false, "a dependency set to the project's own version");
+        for (String old : new String[] {"${revision}", "2.3 beta", ""}) {
+            write(repo, "trick/pom.xml", head.replace("2.3", old) + "</project>\n");
+            expect(repo, "trick/pom.xml", head.replace("2.3", "2.4") + "</project>\n", false, "a version that was no plain word: " + old);
+        }
         write(repo, "pom.xml", "\ufeff" + POM.replace("\n", "\r\n"));
         check("manifest: the pom's version with a byte order mark and Windows line ends", edit(repo, "Edit", "pom.xml", "toolshed</artifactId>\r\n  <version>2.3", "toolshed</artifactId>\r\n  <version>2.4").kind() == Decision.Kind.ALLOW);
         write(repo, "pom.xml", POM);
         check("manifest: the pom's version asks for two edits of MultiEdit that change more, and for none", asks(multi(repo, OWN, OWN.replace("2.3", "2.4"), "<lib.version>2.3", "<lib.version>2.4"))
                 && asks(multi(repo)) && asks(multi(repo, "2.3", "2.4")));
+        check("manifest: each edit of MultiEdit is made in the text the one before it left", multi(repo, OWN, OWN.replace("2.3", "2.4-SNAPSHOT"), "2.4-SNAPSHOT", "2.4").kind() == Decision.Kind.ALLOW
+                && asks(multi(repo, "<lib.version>2.3", "<lib.version>2.4", OWN, OWN.replace("2.3", "2.4"))));
+        Map<String, Object> one = Map.of("old_string", OWN, "new_string", OWN.replace("2.3", "2.4"));
+        check("manifest: a MultiEdit with an argument more asks", asks(Hooks.decide("MultiEdit", Map.of("file_path", repo + "/pom.xml", "edits", List.of(one), "mode", "x"), repo)));
+        for (String key : List.of("file_path", "filePath", "path")) {
+            Map<String, Object> named = new java.util.HashMap<>(one);
+            named.put(key, repo + "/pom.xml");
+            check("manifest: a MultiEdit with a " + key + " inside one edit asks", asks(Hooks.decide("MultiEdit", Map.of("file_path", repo + "/pom.xml", "edits", List.of(named)), repo)));
+        }
         for (String c : List.of("sed -i 's/2.3/2.4/' pom.xml", "echo '<version>2.4</version>' >> pom.xml")) check("manifest: a shell command on the pom asks: " + c, asks(Hooks.decide("Bash", Map.of("command", c), repo)));
-        check("manifest: the question about a pom names the way without one", edit(repo, "Edit", "pom.xml", "<lib.version>2.3", "<lib.version>2.4").reason().endsWith("An edit of only the project's own version needs no question."));
-        write(repo, ".agent/sdlc.yml", "stack: java-maven\nworkflow:\n  enabled: false\npaths:\n  ask+: [pom.xml]\n");
-        Ctx.init(repo);
-        expect(repo, "pom.xml", next, false, "the pom's version, by a line of the team's own");
+        check("manifest: the question about a pom names the way without one", edit(repo, "Edit", "pom.xml", "<lib.version>2.3", "<lib.version>2.4").reason().endsWith("An edit by the edit tool of only the project's own version needs no question."));
+        for (String own : List.of("  ask+: [pom.xml]\n", "  ask+: [\"**/pom.xml\"]\n", "  ask: [pom.xml, package.json]\n")) {
+            write(repo, ".agent/sdlc.yml", "stack: java-maven\nworkflow:\n  enabled: false\npaths:\n" + own);
+            Ctx.init(repo);
+            expect(repo, "pom.xml", next, false, "the pom's version, by a line of the team's own: " + own.strip());
+            String said = edit(repo, "Edit", "pom.xml", OWN, OWN.replace("2.3", "2.4")).reason();
+            check("manifest: where the team's own line names the file, the question offers no way without one: " + said, said.endsWith("Approve only if the task needs it."));
+        }
         write(repo, ".agent/sdlc.yml", "stack: java-maven\nworkflow:\n  enabled: false\n");
         git(repo, "switch", "-q", "develop");
         Ctx.init(repo);
@@ -329,7 +351,7 @@ final class ManifestTests {
 
     private static void around(Path repo) throws IOException {
         String file = repo + "/package.json", next = PACKAGE.replace("0.9.1", "0.9.2");
-        check("manifest: the question names the way without one", edit(repo, "Edit", "package.json", "node --test", "node x.js").reason().endsWith("An edit of only its version or of a text such as its description needs no question."));
+        check("manifest: the question names the way without one", edit(repo, "Edit", "package.json", "node --test", "node x.js").reason().endsWith("An edit by the edit tool of only its version or of a text such as its description needs no question."));
         git(repo, "switch", "-q", "develop");
         Ctx.init(repo);
         check("manifest: on a protected branch the version is refused as any edit", Hooks.decide("Write", Map.of("file_path", file, "content", next), repo).denied());
@@ -348,6 +370,8 @@ final class ManifestTests {
             Ctx.init(repo);
             expect(repo, "package.json", next, false, "the version, by a line of the team's own: " + own.replace("\n", " "));
             expect(repo, "package-lock.json", lock, false, "the lock file's version, by a line of the team's own: " + own.replace("\n", " "));
+            String said = edit(repo, "Edit", "package.json", "node --test", "node x.js").reason();
+            check("manifest: and the question offers no way without one: " + said, said.endsWith("Approve only if the task needs it."));
         }
         write(repo, ".agent/sdlc.yml", "stack: node\npaths:\n  ask+: [ledger.txt]\n" + off);
         write(repo, ".agent/org.yml", "paths:\n  ask+: [package.json]\n");

@@ -698,9 +698,11 @@ public final class FileRules {
         }
         // The approved design can give this very file to the task by name.
         if (ask && (task == null || !task.scope().contains(rel)) && !harmless.getAsBoolean()) {
-            return Decision.ask("`" + rel + "` changes the build, dependencies, lint/test configuration or the database. Approve only if the task needs it."
-                    + (rel.equals("package.json") ? " An edit of only its version or of a text such as its description needs no question." : "")
-                    + (Fs.fileName(rel).equals("pom.xml") ? " An edit of only the project's own version needs no question." : ""));
+            // where the team's own line names the file there is no way without a question
+            String free = Glob.any(g.cfg.ownAsk(), rel) ? ""
+                    : rel.equals("package.json") ? " An edit by the edit tool of only its version or of a text such as its description needs no question."
+                    : Fs.fileName(rel).equals("pom.xml") ? " An edit by the edit tool of only the project's own version needs no question." : "";
+            return Decision.ask("`" + rel + "` changes the build, dependencies, lint/test configuration or the database. Approve only if the task needs it." + free);
         }
         return Decision.allow();
     }
