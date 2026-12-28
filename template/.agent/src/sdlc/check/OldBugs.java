@@ -15,6 +15,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
@@ -44,7 +46,7 @@ public final class OldBugs {
     // Fixes of something a test of the program does not see
     private static final Pattern OTHER = Pattern.compile("\\b(?:typos?|spelling|grammar|docs?|documentation|javadocs?|jsdocs?|readme|changelog|comments?|lint(?:er|ing)?|eslint|checkstyle|spotbugs|pmd"
             + "|format(?:ting)?|prettier|whitespace|indentation|imports?|warnings?|ci|build|builds|pom|deps?|dependenc(?:y|ies)|bump|upgrade|release|types?|typings?|typescript|tsc|inference"
-            + "|flaky|benchmarks?|examples?|website|links?|sonar(?:qube)?|deprecat\\w*|refactor\\w*|perf|performance|revert\\w*)\\b", Pattern.CASE_INSENSITIVE);
+            + "|flaky|enhanc\\w*|polish\\w*|tid(?:y|ies|ied|ying)|clean(?:s|ed|ing)?[ -]?up|undeprecat\\w*|benchmarks?|examples?|website|links?|sonar(?:qube)?|deprecat\\w*|refactor\\w*|perf|performance|revert\\w*)\\b", Pattern.CASE_INSENSITIVE);
     // fix(parser): ... says its kind itself. A subject in that form with another kind is no fix.
     private static final Pattern KIND = Pattern.compile("(?i)([a-z]+)(?:\\([^)]*\\))?!?:.*");
     private static final Pattern FIXES_A_TEST = Pattern.compile("(?i).*\\bfix(?:e[sd])?\\s+(?:[\\w-]+\\s+){0,3}tests?\\b.*|.*\\b(?:automated|automatic|auto)\\b.*");
@@ -116,7 +118,9 @@ public final class OldBugs {
             for (int i = 1; i < lines.length; i++) {
                 String[] f = lines[i].split("\t", 3);
                 if (f.length < 3) continue;
-                if (testSide(f[2])) tests.add(f[2]);
+                if (testSide(f[2])) {
+                    if (!f[0].equals("0")) tests.add(f[2]); // lines that only went from a test are no test that came with it
+                }
                 else if (SOURCE.matcher(f[2]).matches() && ofProgram(f[2]) && !BUILT.matcher(inSources(f[2])).matches() && !f[0].equals("-")) {
                     main.add(f[2]);
                     size += Integer.parseInt(f[0]) + Integer.parseInt(f[1]);
@@ -213,10 +217,19 @@ public final class OldBugs {
         return s == null || s.length() > MAX_BYTES || s.indexOf('\uFFFD') >= 0 || s.indexOf(0) >= 0 ? null : s;
     }
 
-    // Whether two texts differ in nothing but blank lines and lines that hold a comment alone.
+    // Whether two texts differ in nothing but blank lines and comments.
     public static boolean sameProgram(String a, String b) {
-        Function<String, List<String>> code = s -> s.lines().map(String::strip).filter(l -> !COMMENT.matcher(l).matches()).toList();
+        Function<String, List<String>> code = s -> s.lines().map(OldBugs::withoutNote).filter(l -> !COMMENT.matcher(l).matches()).toList();
         return code.apply(a).equals(code.apply(b));
+    }
+
+    // A line without the comment behind its code. A // within quotes stays.
+    private static String withoutNote(String line) {
+        for (int at = line.indexOf(" //"); at >= 0; at = line.indexOf(" //", at + 1)) {
+            String code = line.substring(0, at);
+            if ("\"'`".chars().allMatch(q -> code.chars().filter(c -> c == q).count() % 2 == 0)) return code.strip();
+        }
+        return line.strip();
     }
 
     // Node 22.13 and newer can take the types out of a TypeScript file. Without it, a change of types alone is not told apart.
@@ -261,19 +274,36 @@ public final class OldBugs {
         final long deadline;
         final String build;
         private final Thread hook;
+        private final CountDownLatch closed = new CountDownLatch(1);
+        private volatile Path made;
+        private volatile boolean stopping;
 
         Bench(String tree, List<Runner> runners, int minutes, String build) {
             this.tree = tree;
             this.minutes = minutes;
             this.build = build;
             deadline = System.nanoTime() + minutes * 60_000_000_000L;
-            copy = Scratch.of(tree, "old-bugs");
-            // Ctrl-C ends this program and not what it started, and leaves its copy
+            // Ctrl-C ends this program and not what it started. The program goes on until it has put its copies away: nobody writes to them any more then.
             hook = new Thread(() -> {
-                ProcessHandle.current().descendants().forEach(ProcessHandle::destroyForcibly);
-                Fs.removeTree(copy.dir);
+                stopping = true;
+                try {
+                    for (int i = 0; i < 50; i++) {
+                        ProcessHandle.current().descendants().forEach(ProcessHandle::destroyForcibly);
+                        if (closed.await(100, TimeUnit.MILLISECONDS)) return;
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                if (made != null) Fs.removeTree(made);
             });
             Runtime.getRuntime().addShutdownHook(hook);
+            try {
+                copy = Scratch.of(tree, "old-bugs");
+            } catch (RuntimeException e) {
+                over();
+                throw e;
+            }
+            made = copy.dir;
             owner = Runners.owner(runners, copy.dir);
             List<String> all = Git.namesOrFail("ls-tree", "-r", "--name-only", "-z", tree);
             for (String f : all) if (SOURCE.matcher(f).matches() && testSide(f) && owner.apply(f) != null) tests.add(f);
@@ -281,6 +311,11 @@ public final class OldBugs {
             Set<String> folders = new LinkedHashSet<>();
             for (String f : all) if (NodePackages.isManifest(f)) folders.addAll(NodePackages.folders(BuildTrees.folder(f)));
             NodePackages.linkEach(copy.dir, folders);
+        }
+
+        // What a run says that somebody stopped is no answer
+        void goOn() {
+            if (stopping) throw new UsageException("Stopped.");
         }
 
         String text(String path) {
@@ -319,6 +354,7 @@ public final class OldBugs {
         Map<String, FileRun> run(Collection<String> files) {
             Map<Runner, List<String>> groups = Runners.group(files, owner::apply, f -> {});
             Map<String, FileRun> out = new LinkedHashMap<>();
+            goOn();
             String problem = files.isEmpty() ? null : build();
             groups.forEach((runner, group) -> {
                 if (problem != null) {
@@ -329,6 +365,7 @@ public final class OldBugs {
                 Map<String, FileRun> all = runner.run(copy.dir, group, bound());
                 int[] runs = {24};
                 out.putAll(runner instanceof NodeScript.Mocha ? apart(runner, group, all, runs) : all);
+                goOn();
             });
             return out;
         }
@@ -388,7 +425,16 @@ public final class OldBugs {
 
         @Override public void close() {
             copy.close();
-            Runtime.getRuntime().removeShutdownHook(hook);
+            over();
+        }
+
+        private void over() {
+            closed.countDown();
+            try {
+                Runtime.getRuntime().removeShutdownHook(hook);
+            } catch (IllegalStateException e) {
+                // the program ends already, and the hook knows
+            }
         }
     }
 
@@ -446,6 +492,7 @@ public final class OldBugs {
     }
 
     static Report study(List<String> named, int max, int minutes, String build, List<Runner> runners, PrintStream out) {
+        if (named.isEmpty() && Git.commitId("HEAD").isEmpty()) throw new UsageException("This repository has no commit yet. The question is about its past bug fixes.");
         int[] read = {0};
         List<Fix> fixes = fixes(named, read);
         String tree = Change.of("HEAD").head;
@@ -460,6 +507,7 @@ public final class OldBugs {
             Map<String, Integer> left = new TreeMap<>();
             for (Fix fix : fixes) {
                 if (undo.size() >= max || results.size() >= MAX_TRIED && named.isEmpty()) break;
+                bench.goOn();
                 String[] why = {null, null};
                 Map<String, String> back = undone(tree, fix, why);
                 if (why[1] != null) stays.put(fix, why[1]);
@@ -478,7 +526,7 @@ public final class OldBugs {
                 List<String> own = e.getValue().stream().filter(e.getKey().tests::contains).toList();
                 return (own.isEmpty() ? e.getValue() : own).stream();
             }).distinct().toList();
-            out.println((undo.size() == 1 ? "Putting it back" : "Putting " + undo.size() + " back one at a time") + ", in a copy. " + count(bench.tests.size(), "test file is", "test files are") + " there to notice.");
+            out.println((undo.size() == 1 ? "Taking one out again" : "Taking " + undo.size() + " out again, one at a time") + ", in a copy of your last commit. " + count(bench.tests.size(), "test file is", "test files are") + " there to notice.");
             left.forEach((reason, n) -> out.println("  " + n + " left out: " + reason));
             out.println();
             // A build of Java costs more than its tests, so one build tells what they all say today. Elsewhere the first answer comes sooner without.
@@ -598,7 +646,8 @@ public final class OldBugs {
                     : unasked != null ? unasked : stays != null ? "only a part of it could be taken out: " + stays + " stays as it is today" : null;
             String passed = (ran == 1 ? "The 1 test still passes" : "All " + String.format(Locale.ROOT, "%,d", ran) + " tests still pass") + " without it";
             if (doubt != null) return new Result(fix, Answer.UNCLEAR, passed + ", but " + doubt + ".", ran);
-            return new Result(fix, Answer.UNNOTICED, passed + (dead == 0 ? "" : " (" + count(dead, "test file does", "test files do") + " not run here)") + ". It is in " + where(fix, back) + ".", ran);
+            return new Result(fix, Answer.UNNOTICED, passed + (dead == 0 ? "" : " (" + count(dead, "test file does", "test files do") + " not run here)") + ". It is in " + where(fix, back) + "."
+                    + (FIX.matcher(fix.subject).find() ? "" : " Its message does not call it a fix."), ran);
         } finally {
             restore(bench, back);
         }
@@ -630,13 +679,13 @@ public final class OldBugs {
         List<String> now = String.valueOf(Trusted.read(fix.id, file)).lines().toList(), then = String.valueOf(Trusted.read(fix.parent, file)).lines().toList();
         Set<String> before = new java.util.HashSet<>(then.stream().map(String::strip).toList());
         String line = now.stream().map(String::strip).filter(l -> l.length() > 3 && !before.contains(l) && !COMMENT.matcher(l).matches()).findFirst().orElse("");
-        return file + (back.size() > 1 ? " and " + (back.size() - 1) + " more" : "") + (line.isEmpty() ? "" : ", near `" + Check.brief(line, 80) + "`");
+        return file + (back.size() > 1 ? " and " + (back.size() - 1) + " more" : "") + (line.isEmpty() ? "" : ", near `" + Check.brief(Integrity.shown(file, line), 80) + "`");
     }
 
     private static void said(PrintStream out, int commits, List<Fix> fixes) {
         long bare = fixes.stream().filter(f -> f.tests.isEmpty()).count();
-        out.println("Read " + String.format(Locale.ROOT, "%,d", commits) + " commits. " + (fixes.isEmpty() ? "None looks like a small bug fix in Java, JavaScript or TypeScript."
-                : fixes.size() + (fixes.size() == 1 ? " looks" : " look") + " like a small bug fix, and " + (bare == 0 ? "each one" : bare == fixes.size() ? "none" : (fixes.size() - bare) + " of them")
+        out.println("Read " + String.format(Locale.ROOT, "%,d", commits) + (commits == 1 ? " commit. " : " commits. ") + (fixes.isEmpty() ? "None looks like a small bug fix in Java, JavaScript or TypeScript."
+                : fixes.size() + (fixes.size() == 1 ? " looks" : " look") + " like a small bug fix, and " + (bare == 0 ? fixes.size() == 1 ? "it" : "each one" : bare == fixes.size() ? "none" : (fixes.size() - bare) + " of them")
                 + " came with a test."));
     }
 
@@ -679,19 +728,21 @@ public final class OldBugs {
         out.println();
         if (r.stopped() != null) out.println(SafeOut.oneLine(r.stopped()));
         if (judged == 0) {
-            if (r.stopped() == null) out.println("No answer: none of these bugs could be put back and tested here.");
+            if (r.stopped() == null) out.println(r.fixes().isEmpty() ? "No answer: there is no past bug fix to ask about. For the change in front of you: " + command + " check"
+                    : "No answer: none of these fixes could be taken out and tested here.");
             return 2;
         }
         if (r.stopped() != null) out.println();
-        out.println(unnoticed == 0 ? "RESULT  Your tests catch " + (judged == 1 ? "this old bug: they pass today and fail with it back." : "all " + judged + " old bugs.")
-                : "RESULT  Your tests catch " + caught + " of " + judged + " old bug" + (judged == 1 ? "" : "s") + ". " + (unnoticed == 1 ? "1 could come back and no test would tell you."
-                : unnoticed + " could come back and no test would tell you."));
+        out.println("RESULT  Your tests " + (caught == 0 ? "do not notice " + (judged == 1 ? "this past fix. Look at it." : "any of these " + judged + " past fixes. Look at them.")
+                : "notice " + (judged == 1 ? "this past fix: they pass today and fail without it." : unnoticed == 0 ? "all " + judged + " past fixes: they fail when one is taken out."
+                : caught + " of " + judged + " past fixes. Look at the other " + (unnoticed == 1 ? "one." : unnoticed + "."))));
         r.results().stream().filter(x -> x.answer() == Answer.UNNOTICED).findFirst().ifPresent(x -> {
             out.println();
-            out.println("Look at an UNNOTICED one before you act. Some commits are called a fix and change nothing a test could see.");
-            out.println("To close the gap, give this to your coding agent:");
-            out.println("  Read `git show " + x.fix().shortId() + "`. Write one test that fails when that fix is taken out and passes today.");
-            out.println("  Change no other file. Prove it with `" + command + " bugs " + x.fix().shortId() + "`: it must say CAUGHT.");
+            out.println("UNNOTICED is a question, not a verdict: was it a bug at all? Some commits are called a fix and only tidy the code.");
+            out.println("If it was one, it could come back and no test would tell you. Your coding agent can look into it:");
+            out.println("  Read `git show " + x.fix().shortId() + "`. If it fixed nothing that a user or caller could notice, say so and change nothing.");
+            out.println("  Otherwise write one test that fails when that fix is taken out and passes today. Change no other file.");
+            out.println("  Prove it with `" + command + " bugs " + x.fix().shortId() + "`: it must say CAUGHT.");
         });
         return named && unnoticed > 0 ? 1 : 0;
     }

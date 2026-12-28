@@ -22,10 +22,12 @@ final class OldBugsTests {
             check("old bugs: a fix: " + s, OldBugs.readsAsFix(s));
         }
         for (String s : List.of("Fix typo in README", "docs: fix the example", "chore: apply automated fixes", "Fix flaky test", "fix(types): narrow the return type", "Fix slow test in the calendar",
-                "Add a parser", "refactor: avoid a copy", "Bump fixtures to 2.0", "Fix build on Windows")) {
+                "Add a parser", "refactor: avoid a copy", "Bump fixtures to 2.0", "Fix build on Windows", "fix: enhance req.acceptsCharsets", "Fix: tidy up the names")) {
             check("old bugs: no fix of the program: " + s, !OldBugs.readsAsFix(s));
         }
         check("old bugs: a comment and a blank line change no program", OldBugs.sameProgram("a = 1;\n// one\n", "a = 1;\n\n/* two */\n"));
+        check("old bugs: nor does a comment behind the code", OldBugs.sameProgram("export { a }; // Deprecated\n", "export { a };\n"));
+        check("old bugs: what stands within quotes is no comment", !OldBugs.sameProgram("a = 'see //one';\n", "a = 'see //two';\n") && !OldBugs.sameProgram("a = 'x //one', b = 1; // n\n", "a = 'x //two', b = 1;\n"));
         check("old bugs: a value changes the program", !OldBugs.sameProgram("a = 1;\n", "a = 2;\n"));
         TestRepo.run(repos -> history(repos.temp("sdlc-oldbugs")));
         TestRepo.run(repos -> scripts(repos.temp("sdlc-nodescripts")));
@@ -92,7 +94,7 @@ final class OldBugsTests {
         check(by + "a test that fails with the bug back catches it, and it is named", said.contains("by limit.test.js > at the limit"));
         check(by + "a hook that throws with the bug back catches it", said.contains("by open.test.js > open"));
         check(by + "a bug that no test sees is unnoticed", said.contains("UNNOTICED") && said.contains("tests still pass without it. It is in src/shop.js, near `exports.fee"));
-        check(by + "the last lines count them, with the agent's task, and the exit code of a report", said.contains("RESULT  Your tests catch 2 of 3 old bugs. 1 could come back")
+        check(by + "the last lines count them, with the agent's task, and the exit code of a report", said.contains("RESULT  Your tests notice 2 of 3 past fixes. Look at the other one.") && said.contains("a question, not a verdict") && said.contains("say so and change nothing")
                 && said.contains("1 left out: it changed only comments or types") && said.contains("it must say CAUGHT") && said.endsWith("exit 0" + System.lineSeparator()));
         check(by + "a commit asked by name: exit 1 where nobody notices", OldBugs.report(List.of("HEAD~2"), null).endsWith("exit 1" + System.lineSeparator()));
         check(by + "a commit whose change is no program: no answer", OldBugs.report(List.of("HEAD"), null).contains("cannot be taken out: it changed only comments"));
@@ -129,7 +131,7 @@ final class OldBugsTests {
         write(repo, "test/limit.test.js", test + "test('at the limit', () => assert.equal(require('../src/tools/shop').free(50), true));\n");
         commit(repo, "Fix the limit");
         Ctx.init(repo);
-        check("old bugs: the settings a fix changed come out with it", OldBugs.report(List.of(), null).contains("Your tests catch this old bug"));
+        check("old bugs: the settings a fix changed come out with it", OldBugs.report(List.of(), null).contains("Your tests notice this past fix"));
         write(repo, "package.json", "{\"version\":\"2\",\"scripts\":{\"test\":\"node --test\"}}\n");
         write(repo, "src/tools/shop.js", "exports.free = (a) => Number(a) >= require('../limits.json');\n" + rest.replace("5", "6"));
         commit(repo, "Fix the shop");
@@ -153,6 +155,17 @@ final class OldBugsTests {
         write(repo, "test/limit.test.js", test + "if (!require('../src/tools/shop').free(50)) process.exit(3);\ntest('far', () => {});\n");
         commit(repo, "Test by an exit");
         check("old bugs: a file that ends early with the bug back catches it", OldBugs.report(List.of("HEAD~4"), null).contains("by limit.test.js, which no longer runs"));
+        write(repo, "src/tools/shop.js", "exports.free = (a) => +a >= require('../limits.json');\n" + rest.replace("5", "6"));
+        write(repo, "test/limit.test.js", test + "test('close to the limit', () => {});\n");
+        commit(repo, "Read a number with a plus");
+        check("old bugs: what no test notices and no message calls a fix is not made one", OldBugs.report(List.of("HEAD"), null).contains("Its message does not call it a fix."));
+        String value = "q8Zk2" + "LmP0wXr9";
+        write(repo, "src/account.js", "exports.name = 'a';\n");
+        commit(repo, "Add the account");
+        write(repo, "src/account.js", "const own = { password: \"" + value + "\" };\nexports.name = 'a';\n");
+        commit(repo, "Fix the account");
+        String said = OldBugs.report(List.of("HEAD"), null);
+        check("old bugs: the line that is named shows no password", said.contains("Your tests do not notice this past fix. Look at it.") && said.contains("src/account.js, near `") && !said.contains("does not call it a fix") && said.contains("(masked)") && !said.contains(value.substring(0, 5)));
     }
 
     private static void history(Path repo) throws IOException {
@@ -168,13 +181,17 @@ final class OldBugsTests {
         commit(repo, "Fix the limit for good");
         write(repo, "docs/a.js", "1\n");
         commit(repo, "Fix the sample");
+        // a small change that takes lines out of a test: nothing says that it was a bug
+        write(repo, "src/total.js", "exports.total = (a) => a >= 60;\n\n\n\n\n\nexports.name = null;\n");
+        write(repo, "test/total.test.js", "");
+        commit(repo, "Delete the name of the shop");
         Ctx.init(repo);
         check("old bugs: the fixes of the program, newest first", OldBugs.found().equals(List.of("Fix the limit for good", "Fix the limit")));
         check("old bugs: a fix comes out of today's code and what came later stays",
-                OldBugs.without("HEAD~1", "HEAD~1", "src/total.js").equals("exports.total = (a) => a >= 50;\n\n\n\n\n\nexports.name = 'shop';\n"));
-        check("old bugs: a later edit of another place does not hold a fix", OldBugs.without("HEAD~2", "HEAD~3", "src/total.js").contains("a > 50") && OldBugs.without("HEAD~2", "HEAD~3", "src/total.js").contains("shop"));
-        check("old bugs: a fix that was written over stays in, with the reason", OldBugs.without("HEAD", "HEAD~3", "src/total.js").equals("the code around it has changed since"));
-        check("old bugs: a commit without a program file", OldBugs.without("HEAD", "HEAD", "docs/a.js").equals("no program file in it"));
+                OldBugs.without("HEAD~2", "HEAD~2", "src/total.js").equals("exports.total = (a) => a >= 50;\n\n\n\n\n\nexports.name = 'shop';\n"));
+        check("old bugs: a later edit of another place does not hold a fix", OldBugs.without("HEAD~3", "HEAD~4", "src/total.js").contains("a > 50") && OldBugs.without("HEAD~3", "HEAD~4", "src/total.js").contains("shop"));
+        check("old bugs: a fix that was written over stays in, with the reason", OldBugs.without("HEAD", "HEAD~4", "src/total.js").equals("the code around it has changed since"));
+        check("old bugs: a commit without a program file", OldBugs.without("HEAD", "HEAD~1", "docs/a.js").equals("no program file in it"));
     }
 
     private static void scripts(Path repo) throws IOException {

@@ -115,7 +115,7 @@ public final class Start {
         }
         int code = OldBugs.run(List.of(), opt, command());
         List<Features.Feature> small = Features.byName(Features.SMALL);
-        if (Features.installed(small)) return code;
+        if (code == 2 || Features.installed(small)) return code; // without an answer there is nothing to keep
         List<String> files = Features.files(small);
         System.out.println();
         System.out.println("Want your coding agent to prove each new fix this way? That takes " + files.size() + " small files: " + String.join(", ", files));

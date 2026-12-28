@@ -6,9 +6,11 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -77,7 +79,7 @@ def old_bugs(b):
     out = b.sdlc(r)
     b.check("the first command puts old bugs back and says which one no test notices",
             "3 look like a small bug fix, and 1 of them came with a test" in out and "CAUGHT" in out and "by limit.test.js > at the limit" in out
-            and f"UNNOTICED  {bare}" in out and "Your tests catch 1 of 2 old bugs. 1 could come back" in out
+            and f"UNNOTICED  {bare}" in out and "Your tests notice 1 of 2 past fixes. Look at the other one." in out and "a question, not a verdict" in out
             and "1 left out: it changed only comments or types" in out, out)
     b.check("it names the files it would add, adds none without a yes, and leaves the project as it was",
             "5 small files" in out and "Nothing was added" in out and tree(r) == before, out)
@@ -95,8 +97,35 @@ def old_bugs(b):
 
     e = b.repo("empty")
     out = b.sdlc(e, "bugs", code=2)
-    b.check("a project with no fix says so", "None looks like a small bug fix" in out, out)
+    b.check("a project with no fix says so", "Read 1 commit. None looks like a small bug fix" in out and "no past bug fix to ask about" in out, out)
+    b.check("without an answer it offers no files", "small files" not in b.sdlc(e, code=2))
+    new = b.work / "no commit"
+    b.run(b.work, "git", "init", "-q", "--template=", str(new))
+    b.check("a repository without a commit gets a sentence, not git's error", "has no commit yet" in b.sdlc(new, code=3))
     b.check("outside a repository it says what to do", "not a Git repository" in b.sdlc(b.work, code=3))
+
+
+def stopped(b):
+    """Stopped in the middle of a run: no copy is left, no process, and no answer from a test that was only stopped."""
+    if not UNIX:
+        return
+    slow = NODE + "test('slow', async () => { await new Promise((r) => setTimeout(r, 60000)); assert.equal(shop.free(99), true); });\n"
+    r = b.repo("stopped", {"package.json": '{"scripts":{"test":"node --test"}}\n', "src/shop.js": SHOP.format(">", 0), "test/shop.test.js": slow})
+    b.commit(r, "Fix the limit", {"src/shop.js": SHOP.format(">=", 0)})
+    before, temp = tree(r), b.work / "temp"
+    temp.mkdir()
+    p = subprocess.Popen(["java", f"-Djava.io.tmpdir={temp}", "-jar", str(b.jar)], cwd=r, env=b.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    running = []
+    for _ in range(600):
+        running = list(temp.glob("sdlc-node*"))
+        if running or p.poll() is not None:
+            break
+        time.sleep(0.1)
+    time.sleep(1)
+    os.killpg(p.pid, signal.SIGTERM)  # as Ctrl-C does, but a shell may have switched that signal off for what it runs in the background
+    out = p.communicate(timeout=60)[0].decode()
+    b.check("a stop while the tests run leaves no copy and the project as it was", running and not list(temp.glob("sdlc-*")) and tree(r) == before, str(list(temp.iterdir())))
+    b.check("and says nothing of a test that was only stopped", "CAUGHT" not in out and "UNNOTICED" not in out, out)
 
 
 def answers(b):
@@ -202,7 +231,7 @@ def workspace(b):
     except OSError:
         return
     out = b.sdlc(r, "bugs")
-    b.check("a test of a workspace sees the old bug in the package beside it", "Your tests catch this old bug" in out, out)
+    b.check("a test of a workspace sees the old bug in the package beside it", "Your tests notice this past fix" in out, out)
     b.commit(r, "Add a test to lib", {"lib/test/index.test.js": "require('node:test')('far', () => require('node:assert').equal(require('../index').free(99), true));\n"})
     out = b.sdlc(r, "bugs")
     b.check("the tests of the other packages are asked too", "app.test.js > at" in out, out)
@@ -321,7 +350,7 @@ def main():
     work = Path(tempfile.mkdtemp(prefix="sdlc start ")).resolve()
     try:
         b = Bench(jar, work, modules)
-        for part in (folders, files, own_text, launcher, old_bugs, answers, workspace, mocha):
+        for part in (folders, files, own_text, launcher, old_bugs, stopped, answers, workspace, mocha):
             part(b)
         print(f"{b.passed} passed" + ("" if modules else ". Mocha was not run: name a folder with node_modules/mocha"))
     finally:
