@@ -691,6 +691,10 @@ final class AuditTests {
                 .contains("of #5: 1 passed (build); 1 cancelled (build); 1 neutral (scan); 1 skipped (e2e); 1 not finished (unit); 1 failed (lint)."));
         check("audit: skipped and neutral ask for no look: " + r.looks(), looks(r).equals(List.of("host-checks"))
                 && r.looks().get(0).why().equals("#5: build (cancelled), unit (not finished), lint (failed)"));
+        r = Audit.report("", gh(pull(5, "OPEN", head, List.of(node(head, "bob")), List.of())));
+        check("audit: some not approved and some not known, each said once: " + r.verdict() + r.looks(), r.verdict().endsWith(" Approval on GitHub: none found for 1, not known for 1.")
+                && looks(r).equals(List.of("approval", "approval-unknown")) && !r.looks().get(0).why().contains("no pull request")
+                && r.looks().get(1).why().contains("no pull request was found for 1 commit"));
         commit(repo, "feat: not pushed", record(PASSED, QUIET, CLEAN));
         r = Audit.report("", gh(pull(5, "OPEN", head, commits, List.of(ann))));
         check("audit: an approval says nothing of commits made after it here: " + r.verdict(), r.verdict().endsWith(" Approval not known: the last commits are on no pull request that GitHub shows.")

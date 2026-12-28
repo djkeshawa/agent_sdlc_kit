@@ -43,6 +43,8 @@ final class AuditHost {
 
     // the most pull requests listed and read, and commits looked up; each also the most GitHub gives in one answer
     private static final int LISTED = 200, MOST = 20, LOOKED_UP = 100;
+    // the reason that belongs only to commits of which nothing is known
+    static final String NOWHERE = "no pull request was found for ";
     private static final Pattern SHA = Pattern.compile("[0-9a-f]{40}|[0-9a-f]{64}");
     private static final Set<String> ROLES = Set.of("OWNER", "MEMBER", "COLLABORATOR");
     private static final String ODD = "gh gave an answer this command cannot read";
@@ -250,7 +252,7 @@ final class AuditHost {
 
         List<String> why = new ArrayList<>();
         if (found.cut() != null) why.add(found.cut());
-        if (nowhere > 0) why.add("no pull request was found for " + Audit.count(nowhere, "commit", "commits"));
+        if (nowhere > 0) why.add(NOWHERE + Audit.count(nowhere, "commit", "commits"));
         for (Pull p : found.pulls()) {
             if (p.approvers().isEmpty()) why.add("#" + p.number() + ": " + String.join("; ", java.util.stream.Stream.concat(p.reasons().stream(), p.unsure().stream()).toList()));
         }
@@ -265,8 +267,11 @@ final class AuditHost {
         } else if (covered == 0 && unsure.isEmpty()) says = "No approval found on GitHub.";
         else if (covered == 0 && none.isEmpty()) says = "Approval not known.";
         else {
-            says = "Approval on GitHub: " + (covered > 0 ? covered + " of " + commits.size() + " commits approved" : "none found")
-                    + (none.isEmpty() ? "" : ", none found for " + none.size()) + (unsure.isEmpty() ? "" : ", not known for " + unsure.size()) + ".";
+            List<String> parts = new ArrayList<>();
+            if (covered > 0) parts.add(covered + " of " + commits.size() + " commits approved");
+            if (!none.isEmpty()) parts.add("none found for " + none.size());
+            if (!unsure.isEmpty()) parts.add("not known for " + unsure.size());
+            says = "Approval on GitHub: " + String.join(", ", parts) + ".";
         }
         return new Approval(says, why, approvals, none, unsure);
     }

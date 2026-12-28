@@ -465,7 +465,10 @@ public final class Audit {
         if (!commits.isEmpty() && found.unknown() != null) {
             out.add(new Look("approval-unknown", "?", "Approval not known", "The git host was not read: " + found.unknown(), List.of()));
         }
-        if (!approval.none().isEmpty()) out.add(new Look("approval", "!", "No approval found on GitHub", why, approval.none()));
+        if (!approval.none().isEmpty()) {
+            out.add(new Look("approval", "!", "No approval found on GitHub",
+                    approval.why().stream().filter(w -> !w.startsWith(AuditHost.NOWHERE)).collect(Collectors.joining("; ")), approval.none()));
+        }
         if (!approval.unsure().isEmpty()) out.add(new Look("approval-unknown", "?", "Approval not known", why, approval.unsure()));
         refusals(out, commits);
         return out;
