@@ -71,7 +71,8 @@ final class Standalone implements Runner {
         Map<String, FileRun> results = new LinkedHashMap<>();
         for (String file : files) {
             // A previous run can change this checkout. Recheck the layout for every file before running it.
-            if (!runs(checkout, file)) results.put(file, FileRun.failed("missing test source or unsupported standalone layout"));
+            if (!Scratch.own(checkout)) results.put(file, FileRun.failed(Scratch.GONE));
+            else if (!runs(checkout, file)) results.put(file, FileRun.failed("missing test source or unsupported standalone layout"));
             else if (JAVA.matcher(file).matches()) results.put(file, javaFile(checkout, file, timeoutSeconds));
             else results.put(file, result(file, timeoutSeconds, Proc.runBuild(checkout, CLEAN, timeoutSeconds, null, null,
                     "node", "--", checkout.resolve(file).toString())));

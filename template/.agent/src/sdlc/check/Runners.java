@@ -1966,9 +1966,9 @@ public final class Runners {
             var byProject = group(files, projects(checkout), f -> out.put(f, FileRun.failed("no package.json with vitest above it")));
             for (Map.Entry<String, List<String>> e : byProject.entrySet()) {
                 Path project = checkout.resolve(e.getKey());
-                Path entry = dependencies(checkout, e.getKey());
+                Path entry = Scratch.own(checkout) ? dependencies(checkout, e.getKey()) : null;
                 if (entry == null) {
-                    for (String f : e.getValue()) out.put(f, FileRun.failed("vitest is not installed in the repository (run npm install there first)"));
+                    for (String f : e.getValue()) out.put(f, FileRun.failed(Scratch.own(checkout) ? "vitest is not installed in the repository (run npm install there first)" : Scratch.GONE));
                     continue;
                 }
                 try (var temps = new Scratch.Temps()) {

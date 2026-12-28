@@ -125,8 +125,10 @@ final class Scratch implements AutoCloseable {
         }
     }
 
+    static final String GONE = "the copy's folder is no longer a folder of its own (a test may have put a link in its place)";
+
     private void own() throws IOException {
-        if (!own(dir)) throw new IOException("the copy's folder is no longer a folder of its own (a test may have put a link in its place): " + dir);
+        if (!own(dir)) throw new IOException(GONE + ": " + dir);
     }
 
     private void prepare(String path, boolean remove) throws IOException {

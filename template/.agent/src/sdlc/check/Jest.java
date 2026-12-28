@@ -69,9 +69,9 @@ final class Jest extends NodePackages {
             } else projects.computeIfAbsent(dir, k -> new ArrayList<>()).add(file);
         }
         projects.forEach((dir, group) -> {
-            Path entry = NodePackages.dependencies(checkout, dir, "jest/bin/jest.js");
+            Path entry = Scratch.own(checkout) ? NodePackages.dependencies(checkout, dir, "jest/bin/jest.js") : null;
             if (entry == null) {
-                group.forEach(f -> out.put(f, FileRun.failed("Cannot link local Jest. Check installed node_modules and symlink permissions.")));
+                group.forEach(f -> out.put(f, FileRun.failed(Scratch.own(checkout) ? "Cannot link local Jest. Check installed node_modules and symlink permissions." : Scratch.GONE)));
                 return;
             }
             try (var temps = new Scratch.Temps()) {

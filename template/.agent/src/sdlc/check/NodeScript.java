@@ -80,6 +80,7 @@ abstract sealed class NodeScript extends NodePackages permits NodeScript.Mocha, 
             try (var temps = new Scratch.Temps()) {
                 Path tmp = temps.dir("node").toRealPath(), results = tmp.resolve("results.jsonl"), own = tmp.resolve(file);
                 Files.writeString(own, reporter);
+                if (!Scratch.own(checkout)) throw new IOException(Scratch.GONE); // nothing is linked or started in what a link leads to
                 Script script = script(checkout.resolve(project));
                 List<String> rel = group.stream().map(f -> project.isEmpty() ? f : f.substring(project.length() + 1)).toList();
                 if (rel.stream().anyMatch(r -> r.startsWith("-"))) throw new IOException("a test file's name starts with a dash");
