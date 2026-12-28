@@ -673,7 +673,7 @@ final class JavaGuardTests {
         expect("a loop over a pattern that writes each name into a folder outside the repository", shell("for f in /tmp/x/*; do cp \"$f\" \"$HOME/.claude/$(basename \"$f\")\"; done"), Decision.Kind.DENY);
         String home = System.getenv("HOME");
         if (home != null && (home.equals("/tmp") || home.startsWith("/tmp/") || Path.of(home).startsWith(Path.of(System.getProperty("java.io.tmpdir"))))) {
-            System.out.println("(a write below the home folder is a write in the temp folder here: HOME is " + home + ")");
+            if (Asserts.kitTexts) System.out.println("(a write below the home folder is a write in the temp folder here: HOME is " + home + ")");
         } else {
             expect("a loop over a pattern that writes below the home folder under each path", shell("for f in docs/*.md; do echo x > \"$HOME/$f\"; done"), Decision.Kind.DENY);
         }
@@ -1119,7 +1119,7 @@ final class JavaGuardTests {
     // Windows has no /tmp: there it is a folder outside the project like any other, and the refusal is right (as in MustPassTests)
     private static void expectInTemp(String name, Decision d, Decision.Kind kind) {
         if (java.io.File.separatorChar == '\\') {
-            System.out.println("(\"" + name + "\" is not asked on Windows, which has no /tmp)");
+            if (Asserts.kitTexts) System.out.println("(\"" + name + "\" is not asked on Windows, which has no /tmp)");
             return;
         }
         expect(name, d, kind);

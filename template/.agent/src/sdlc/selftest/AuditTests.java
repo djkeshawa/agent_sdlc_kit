@@ -286,19 +286,31 @@ final class AuditTests {
         check("audit: the branch stood on names no ticket of a range that ends elsewhere", Audit.report("main..HEAD~1", null).answers().get(0).answer().startsWith("PAY-7, named in 1 of 1 commit subject."));
     }
 
-    // A count of commands may be missing for one session and there for another: the number is then not all of them.
+    // A count may be missing for some commits and there for others: the numbers are then not all of them. A commit whose session
+    // is not known (Copilot) is a commit here, never a session.
     private static void unknownCounts(Path repo) throws IOException {
         fresh(repo, "feature/unknown-counts");
-        String none = "commands not known; guard refused 0, asked a person 0";
-        commit(repo, "feat: a", record(PASSED, "2 commands; guard refused 0, asked a person 0", CLEAN));
-        commit(repo, "feat: b", record("TREE", "session abcd1234", PASSED, none, CLEAN));
-        commit(repo, "feat: c", record(PASSED, none, CLEAN));
+        String none = "commands not known; guard refusals and questions not known";
+        commit(repo, "feat: a", record(PASSED, "2 commands; guard refused 1, asked a person 0", CLEAN));
         String said = "2 shell commands in 1 session, counted up to the last commit here. ", rest = "The commands themselves are not in the commits.";
-        String ran = report().answers().get(5).answer();
-        check("audit: a session whose count of commands is not known is said beside the count: " + ran, ran.equals(said + "For 1 more session the number is not known. " + rest));
-        commit(repo, "feat: d", record("TREE", "session cdef5678", PASSED, none, CLEAN));
-        ran = report().answers().get(5).answer();
-        check("audit: two of them: " + ran, ran.equals(said + "For 2 more sessions the number is not known. " + rest));
+        String refused = "The guard refused 1 call and asked a person 0 times in these sessions. ", after = "What it refused or asked, and the answers, are not in the commits.";
+        Audit.Report r = report();
+        check("audit: with every count known, none is said to be missing: " + r.answers().get(5).answer() + r.answers().get(6).answer(),
+                r.answers().get(5).answer().equals(said + rest) && r.answers().get(6).answer().equals(refused + after));
+        commit(repo, "feat: b", record(PASSED, none, CLEAN));
+        r = report();
+        check("audit: a later commit of a counted session whose count is not known is said: " + r.answers().get(5).answer(),
+                r.answers().get(5).answer().equals(said + "For 1 of the commits here the number is not known. " + rest));
+        check("audit: and so are its refusals and questions: " + r.answers().get(6).answer(),
+                r.answers().get(6).answer().equals(refused + "For 1 of the commits here the numbers are not known. " + after));
+        for (String subject : new String[] {"feat: c", "feat: d"}) {
+            commit(repo, subject, record("TREE", "session not known", PASSED, none, CLEAN).replace("claude-code 2.1.4", "copilot, version not known"));
+        }
+        r = report();
+        check("audit: commits with no session known are counted as commits, not as sessions: " + r.answers().get(5).answer(),
+                r.answers().get(5).answer().equals(said + "For 3 of the commits here the number is not known. " + rest));
+        check("audit: and for refusals and questions: " + r.answers().get(6).answer(),
+                r.answers().get(6).answer().equals(refused + "For 3 of the commits here the numbers are not known. " + after));
     }
 
     // A project from before the setting has none: the report says why new commits show no record.

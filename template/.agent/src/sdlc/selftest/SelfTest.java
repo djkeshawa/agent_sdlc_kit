@@ -36,6 +36,7 @@ public final class SelfTest {
     public static int run(boolean quick, boolean kitTexts) throws IOException {
         Asserts.passed = 0;
         Asserts.failed = 0;
+        Asserts.kitTexts = kitTexts;
         // the tests run the tool's commands for a person in-process; an agent that runs selftest does not turn them away
         java.util.Map<String, String> savedEnv = sdlc.core.AgentRun.useEnv(java.util.Map.of());
         Path savedRoot = Ctx.root;

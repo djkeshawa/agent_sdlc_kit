@@ -180,8 +180,11 @@ final class UpgradeTests {
                     + "then commit on a branch; CODEOWNERS review the guardrail changes.\n" + unset + said));
             Config kept = Ctx.cfg;
             for (String set : new String[] {"on", "off"}) {
-                Ctx.cfg = Config.parse("stack: java-maven\naudit:\n  commitRecord: " + set + "\n");
-                check("upgrade: a project that set audit.commitRecord " + set + " is told nothing of it", !upgrade(r3, "r3", false).printed().contains("commitRecord"));
+                // the reviewer's model stays as it is: the upgrade would else replace a text that is not committed, and print nothing
+                Ctx.cfg = Config.parse("stack: java-maven\nagents:\n  reviewer:\n    model: 'Claude Sonnet (copilot)'\naudit:\n  commitRecord: " + set + "\n");
+                Result r = upgrade(r3, "r3", false);
+                check("upgrade: a project that set audit.commitRecord " + set + " is told nothing of it: " + r.code() + " " + r.refusal(),
+                        r.code() == 0 && r.printed().contains("kit file(s) updated to r3") && !r.printed().contains("commitRecord"));
             }
             Ctx.cfg = kept;
             Proc.run(repo, "git", "restore", "--source=HEAD", "--", RULES);

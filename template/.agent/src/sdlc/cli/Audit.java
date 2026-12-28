@@ -544,14 +544,16 @@ public final class Audit {
             if (c.record().refused() >= 0) refused.merge(session(c), c.record().refused(), Math::max);
             if (c.record().asked() >= 0) asked.merge(session(c), c.record().asked(), Math::max);
         }
-        long uncounted = recorded.stream().map(Audit::session).distinct().filter(s -> !commands.containsKey(s)).count();
+        // commits, not sessions: a record need not tell its session (Copilot), and one session may count some commits and not others
+        int uncounted = where(recorded, c -> c.record().commands() < 0).size(), unguarded = where(recorded, c -> c.record().refused() < 0).size();
         out.add(new Answer("What did the agent run?", commands.isEmpty() ? "Not known."
                 : count(sum(commands), "shell command", "shell commands") + " in " + count(commands.size(), "session", "sessions") + ", counted up to the last commit here. "
-                        + (uncounted > 0 ? "For " + count(uncounted, "more session", "more sessions") + " the number is not known. " : "")
+                        + (uncounted > 0 ? "For " + uncounted + " of the commits here the number is not known. " : "")
                         + "The commands themselves are not in the commits.", commands.isEmpty() ? "not recorded" : "record in the commit (a count)", commands.isEmpty() ? "no" : "part"));
         out.add(new Answer("What was refused or needed a person's yes, and what was the answer?", refused.isEmpty() ? "Not known."
                 : "The guard refused " + count(sum(refused), "call", "calls") + " and asked a person " + count(sum(asked), "time", "times")
-                        + " in these sessions. What it refused or asked, and the answers, are not in the commits.",
+                        + " in these sessions. " + (unguarded > 0 ? "For " + unguarded + " of the commits here the numbers are not known. " : "")
+                        + "What it refused or asked, and the answers, are not in the commits.",
                 refused.isEmpty() ? "not recorded" : "record in the commit (counts)", refused.isEmpty() ? "no" : "part"));
 
         int passed = where(commits, c -> agent(c) && c.tests() == Tests.PASSED).size();

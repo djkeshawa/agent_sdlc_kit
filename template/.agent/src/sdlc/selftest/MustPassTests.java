@@ -66,7 +66,7 @@ final class MustPassTests {
                 // Windows has no /tmp, and a POSIX shell there names the scratch folder in its own way: there the path is one outside
                 // the project like any other, and the refusal is right
                 if (java.io.File.separatorChar == '\\' && e.known() == null && e.tool().equals("Bash") && (e.text().matches("(?s).*(^|[\\s\"'=])/tmp/.*") || listed.text().contains("{scratch}"))) {
-                    System.out.println("(must-pass: \"" + e.name() + "\" is not asked on Windows, which has no /tmp)");
+                    if (kitTexts) System.out.println("(must-pass: \"" + e.name() + "\" is not asked on Windows, which has no /tmp)");
                     continue;
                 }
                 String fault;
