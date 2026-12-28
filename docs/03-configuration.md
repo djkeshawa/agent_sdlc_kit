@@ -8,7 +8,7 @@ first the common ones, then the preset for your `stack`. After editing:
 
 ```bash
 java .agent/Sdlc.java config check     # validates and prints the effective key settings
-java .agent/Sdlc.java config apply     # only after changing agents.*, mcp.* or workflow.enabled
+java .agent/Sdlc.java config apply     # only after changing agents.*, mcp.*, workflow.enabled or rules.askFirst
 ```
 
 **Replace or extend a list.** Setting a list replaces the default. To add to it, end the key
@@ -135,6 +135,36 @@ a person may have edited, or an older kit made. To clear that list:
 - A file with somebody's edits: move them where they belong, then delete the file.
 - Nobody's edits in any of them: set `workflow.enabled: true`, run `config apply`, set it to `false`,
   run `config apply`. This writes over the files, then removes them.
+
+## Ask first
+
+`rules.askFirst` (`true` or `false`; off unless you set it). With `true`, the short rules in `AGENTS.md` get one
+paragraph more, which Claude Code (through `CLAUDE.md`), Codex and Copilot read:
+
+> Before you change code, compare the ticket with itself, the team's docs and the code that it touches. If no change to
+> the code can satisfy all of them, change nothing yet: show the two statements that clash, one example where they give
+> different results, and one question with A or B, then end your turn and wait for the answer. Otherwise build, and do
+> not mention this check.
+
+After you change it, run `java .agent/Sdlc.java config apply` and commit what it changed. `false` takes the paragraph
+out again, and your own lines stay. Where `AGENTS.md` does not hold the kit's short text word for word, `config apply`
+does not add the paragraph and says so.
+
+**It is for a project without the workflow** (`workflow.enabled: false`). With the workflow on, no file gets the
+paragraph, and `config check` and `config apply` say so: the full rules have their own way to ask, and these sentences
+were not tried with them.
+
+What was measured, with Claude Haiku on 12 practice tickets that contradicted themselves, a rule or the code, 2 runs
+each:
+
+| In 24 runs | With the paragraph | Without it |
+| --- | --- | --- |
+| Asked before it built | 24 | 0 |
+| Named the contradiction after it had built | - | 22 |
+
+The price is about 10 seconds more on a small clear ticket, and sometimes a question you did not need: in the second
+round, 2 of 12 runs on clear tickets asked one, both on tickets that were unclear themselves. This shows when the agent
+speaks up. It does not show that its work gets better.
 
 ## The record of an agent's commit
 

@@ -15,6 +15,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import sdlc.core.Config;
 import sdlc.core.Ctx;
 
 // AGENTS.md and Copilot's instructions hold one of two texts of the kit: the full one, or the short one of a project without the
@@ -22,6 +23,8 @@ import sdlc.core.Ctx;
 // it stands word for word, and leaves every other line. A file without it stays as it is.
 record RulesText(String flow, String alone) {
     static final List<String> FILES = List.of("AGENTS.md", ".github/copilot-instructions.md");
+    // rules.askFirst: one paragraph of the kit below its short text in AGENTS.md, which Claude Code (CLAUDE.md), Codex and Copilot read.
+    private static final String ASK = ".agent/templates/alone/ask-first.md";
     private static final Map<String, String> NAMES = Map.of("AGENTS.md", "rules.md", ".github/copilot-instructions.md", "copilot.md");
 
     static Path template(Path root, String rel, boolean workflow) {
@@ -68,6 +71,15 @@ record RulesText(String flow, String alone) {
         return m.find() ? m.replaceAll(part -> Matcher.quoteReplacement(parts.get(part.group()))) : null;
     }
 
+    // Off, the paragraph goes wherever it stands as a line of its own. On, one that is there stays where it is; null when the short
+    // text to put it below is not found.
+    private static String askFirst(String text, String paragraph, String alone, boolean on) {
+        if (paragraph.isEmpty()) return on ? null : text;
+        Matcher m = Pattern.compile("(?:\\r?\\n){0,2}^" + Pattern.quote(paragraph) + "$", Pattern.MULTILINE).matcher(text);
+        if (!on) return m.replaceAll("");
+        return m.find() ? text : exchange(text, List.of(alone), alone + "\n\n" + paragraph);
+    }
+
     // An edited short text, not a file of the team's that shares a line or two with it.
     private boolean mostlyShort(String text) {
         Set<String> lines = new HashSet<>(alone.lines().filter(l -> !l.isBlank()).toList());
@@ -88,7 +100,8 @@ record RulesText(String flow, String alone) {
 
     // With the workflow a file is touched only when it holds the short text, and named only when it holds most of it.
     static void plan(AgentTools.Plan plan) throws IOException {
-        boolean workflow = Ctx.cfg.workflow();
+        boolean workflow = Ctx.cfg.workflow(), ask = Ctx.cfg.askFirst() && !workflow;
+        if (workflow && Ctx.cfg.askFirst()) plan.lines().add("- " + Config.ASK_FIRST_ALONE);
         for (String rel : FILES) {
             Path file = Ctx.root.resolve(rel);
             if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) continue;
@@ -100,6 +113,15 @@ record RulesText(String flow, String alone) {
                 for (boolean form : new boolean[] {true, false}) Links.none(template(Ctx.root, rel, form));
                 plan.text(file, now);
                 plan.lines().add("- " + rel + ": " + (workflow ? "the full rules (workflow on)" : "the short rules (workflow.enabled: false)") + "; lines of your own are kept");
+            }
+            if (!rel.equals("AGENTS.md")) continue;
+            String base = now == null ? text : now, with = base == null ? null : askFirst(base, kit(Ctx.root.resolve(ASK)), kit.alone(), ask);
+            if (with == null) {
+                if (ask) plan.lines().add("- " + rel + ": rules.askFirst is on, but its paragraph was not added: the kit's short text was not found in it word for word. To take over by hand: " + ASK);
+            } else if (!with.equals(base)) {
+                Links.none(Ctx.root.resolve(ASK));
+                plan.text(file, with);
+                plan.lines().add("- " + rel + ": the paragraph of rules.askFirst " + (ask ? "added" : "taken out"));
             }
         }
     }

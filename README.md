@@ -96,6 +96,9 @@ the ticket's words after the command. Add "only report" if nothing should be edi
 change it, run `java .agent/Sdlc.java config apply` and commit what changed. With `false` you do not need the Jira and
 Confluence settings ([docs/03](docs/03-configuration.md#workflow-on-or-off)).
 
+**Ask first.** With `rules.askFirst: true` (off by default, only without the workflow) the agent is told to ask you
+before it builds where the ticket, your docs and the code clash ([docs/03](docs/03-configuration.md#ask-first)).
+
 ## The optional workflow for teams
 
 With `workflow.enabled: true` the kit leads a Jira story to a pull request:

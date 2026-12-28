@@ -26,6 +26,13 @@ workflow:
   enabled: true
 
 # ---------------------------------------------------------------------------------------
+# true = the short rules in AGENTS.md also tell the agent to ask before it builds where the ticket, the team's docs and the
+# code clash. Only with workflow.enabled: false. After changing it run config apply (docs/03).
+# ---------------------------------------------------------------------------------------
+rules:
+  askFirst: false
+
+# ---------------------------------------------------------------------------------------
 # on = the message of a commit that a coding agent makes gets Audit- lines, written by the kit's commit hook: agent and model,
 # counts of commands and guard refusals, whether verify passed on these files, the rules in force. No prompts, commands or
 # file contents. A person's own commit gets none. What it proves and what not: docs/06.
