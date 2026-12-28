@@ -185,10 +185,6 @@ final class InstallPlan {
         if (!Proc.run(root, "git", "config", "--local", "core.hooksPath", ".githooks").ok()
                 || !Proc.run(root, "git", "config", "--get", "core.hooksPath").out().strip().equals(".githooks"))
             throw new UsageException("Could not activate .githooks. Check Git configuration and run again.");
-        for (String rel : EXECUTABLE) {
-            if (Proc.run(root, "git", "check-ignore", "--quiet", "--", rel).ok())
-                System.out.println("Your .gitignore hides " + rel + ". Without it every hook of your team refuses. Stage it with: git add -f " + rel);
-        }
         if (settings != null) Files.delete(target(PENDING));
     }
 }

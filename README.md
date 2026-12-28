@@ -30,9 +30,9 @@ tax numbers were refused.
 code, so read the commit first. It runs Maven, Gradle, Jest, Vitest, Mocha and `node:test`, with your own permissions, so
 use it on code you trust.
 
-`sdlc.jar` is not in a release yet: build it with `python3 -I packaging/start.py` (Python 3.10+, JDK 21+), which writes
-`dist/sdlc.jar`. How to read each answer, and how to keep the check for your agents with five small files:
-[docs/14](docs/14-small-start.md).
+`sdlc.jar` comes with the kit's [releases](https://github.com/djkeshawa/agent_sdlc_kit/releases) from the next release on.
+Until then build it in a checkout of the kit: `python3 -I packaging/start.py` (Python 3.10+, JDK 21+) writes
+`dist/sdlc.jar`. How to read each answer: [docs/14](docs/14-small-start.md).
 
 ## The three small tools
 

@@ -500,7 +500,7 @@ public final class OldBugs {
         List<Result> results = new ArrayList<>();
         if (fixes.isEmpty()) return new Report(read[0], fixes, results, null);
         try (Bench bench = new Bench(tree, runners, minutes, build)) {
-            if (bench.tests.isEmpty()) return new Report(read[0], fixes, results, "No test that I can run. I can run Maven, Gradle, Jest, Vitest, Mocha and node:test.");
+            if (bench.tests.isEmpty()) return new Report(read[0], fixes, results, "I found no test file that I can run. I run Maven, Gradle, Jest, Vitest, Mocha and node:test, and a test file too broken to tell which of them it is for does not count.");
             // Take the fixes that can still be taken out, newest first, then learn what their tests say today in one go
             Map<Fix, Map<String, String>> undo = new LinkedHashMap<>();
             Map<Fix, String> stays = new java.util.HashMap<>();
@@ -728,7 +728,7 @@ public final class OldBugs {
         out.println();
         if (r.stopped() != null) out.println(SafeOut.oneLine(r.stopped()));
         if (judged == 0) {
-            if (r.stopped() == null) out.println(r.fixes().isEmpty() ? "No answer: there is no past bug fix to ask about. For the change in front of you: " + command + " check"
+            if (r.stopped() == null) out.println(r.fixes().isEmpty() ? "No answer: there is no fix of Java, JavaScript or TypeScript code to ask about. Other languages, such as Python, I cannot judge."
                     : "No answer: none of these fixes could be taken out and tested here.");
             return 2;
         }

@@ -47,6 +47,21 @@ jobs:
         run: |
           python3 -I packaging/installer.py
           python3 -I tests/e2e/installer.py dist/sdlc-init.jar
+      - name: Build the small start and try it as a person does
+        if: matrix.image
+        run: |
+          python3 -I packaging/start.py
+          npm install --prefix "$RUNNER_TEMP/mocha" --ignore-scripts --no-save --no-audit --no-fund mocha@11.7.5
+          python3 -I tests/e2e/start.py dist/sdlc.jar "$RUNNER_TEMP/mocha"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: matrix.image
+        with:
+          name: sdlc-start
+          path: |
+            dist/sdlc.jar
+            dist/sdlc.jar.sha256
+          if-no-files-found: error
+          retention-days: 14
       - name: Compare the standalone pilot and the packaged CLI with real Vitest
         if: matrix.image
         run: |

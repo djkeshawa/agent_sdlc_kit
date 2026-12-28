@@ -17,7 +17,7 @@ import sdlc.util.Proc;
 final class OldBugsTests {
     private OldBugsTests() {}
 
-    static void run() throws IOException {
+    static void run(boolean quick) throws IOException {
         for (String s : List.of("Fix NPE in the parser", "fix(http): close the socket", "[CSV-12] Prevent a crash on empty input", "Resolved wrong total for refunds")) {
             check("old bugs: a fix: " + s, OldBugs.readsAsFix(s));
         }
@@ -31,6 +31,7 @@ final class OldBugsTests {
         check("old bugs: a value changes the program", !OldBugs.sameProgram("a = 1;\n", "a = 2;\n"));
         TestRepo.run(repos -> history(repos.temp("sdlc-oldbugs")));
         TestRepo.run(repos -> scripts(repos.temp("sdlc-nodescripts")));
+        if (quick) return;
         if (Proc.run(Path.of("").toAbsolutePath(), "node", "--version").code() == 127) {
             System.out.println("  (old bugs: node is not on the PATH, so no old bug is put back)");
             return;

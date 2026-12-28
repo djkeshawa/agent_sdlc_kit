@@ -1,2 +1,0 @@
-Proof that a test catches the bug it was written for
-Your agent runs it after each bug fix. You can run it too: sh .agent/bin/sdlc check

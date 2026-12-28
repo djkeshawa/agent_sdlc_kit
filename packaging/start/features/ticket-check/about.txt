@@ -1,2 +1,0 @@
-A fresh agent compares the finished change with its ticket
-Type /ticket-check and the ticket's words. For tickets with many rules, or work that cannot be taken back.

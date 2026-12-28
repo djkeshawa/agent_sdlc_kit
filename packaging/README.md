@@ -10,12 +10,10 @@ The optional platform pilot ZIP includes its own runtime with the same pilot com
 
 ## The small start
 
-No release holds `sdlc.jar` yet, so build it. It takes your own past bug fixes out of a copy and shows which ones your tests notice.
-
-`python3 -I packaging/start.py` builds `dist/sdlc.jar` with its SHA-256 file: the whole tool in one file, for
-[the small start](../docs/14-small-start.md). It needs Python 3.10+ and JDK 21+, and downloads nothing. With
-`--url https://…/sdlc.jar`, the address of the release it is made for, the launcher in a project can fetch the
-program by itself. Test it with `python3 -I tests/e2e/start.py dist/sdlc.jar`.
+`python3 -I packaging/start.py` builds `dist/sdlc.jar` with its SHA-256 file. It is one command that takes past bug fixes of a
+project out again in a copy and shows which ones the tests notice ([docs/14](../docs/14-small-start.md)). The build needs
+Python 3.10+ and JDK 21+, and downloads nothing. Test it with `python3 -I tests/e2e/start.py dist/sdlc.jar`. The workflow
+`package` does both on each pull request and on main, and keeps the two files as `sdlc-start` for the next release.
 
 ## Local trial
 

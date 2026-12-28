@@ -92,7 +92,7 @@ public final class SelfTest {
             ReviewModeTests.run();
             if (!quick) PlanningTests.run(tmp);
             ChangeHunkTests.run();
-            OldBugsTests.run();
+            OldBugsTests.run(quick);
             if (!quick) LandedTests.run();
             if (!quick) VitestStartTests.run();
             SettingsTests.run();

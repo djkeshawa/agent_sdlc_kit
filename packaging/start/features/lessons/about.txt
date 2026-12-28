@@ -1,2 +1,0 @@
-A rule you say once is kept for the next session and for your team
-Your agent writes it to docs/agent/lessons.md, one line each. Nothing is created before the first one.

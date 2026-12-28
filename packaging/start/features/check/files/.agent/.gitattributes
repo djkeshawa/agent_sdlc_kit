@@ -1,3 +1,0 @@
-# Git on Windows changes line ends. Each launcher needs its own.
-bin/sdlc text eol=lf
-bin/sdlc.cmd text eol=crlf

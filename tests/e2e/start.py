@@ -1,9 +1,8 @@
-"""The small start as a person meets it: the report on old bugs, and files that go in and come out again. Needs a JDK, git and node.
+"""The small start as a person meets it: one command, an answer, and a project that is as it was. Needs a JDK, git and node.
 
   python3 -I packaging/start.py && python3 -I tests/e2e/start.py dist/sdlc.jar [folder with node_modules/mocha]
 """
 import hashlib
-import json
 import os
 import shutil
 import signal
@@ -14,16 +13,15 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-MARKERS = ("SDLC_AGENT", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_THREAD_ID", "CODEX_SANDBOX", "CODEX_CLI", "AI_AGENT", "COPILOT_AGENT", "COPILOT_CLI",
-           "GITHUB_COPILOT_CLI_MODE", "GEMINI_CLI", "CURSOR_AGENT", "AGENT_CLI")
 UNIX = os.name != "nt"
 
 
 class Bench:
     def __init__(self, jar, work, modules):
         self.jar, self.work, self.modules, self.passed = jar, work, modules, 0
-        self.env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_") and k not in (*MARKERS, "CI", "GITHUB_ACTIONS")}
-        self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, SDLC_HOME=str(work / "home"))
+        # As on a person's own computer: without what a CI server sets (GITHUB_BASE_REF, CHANGE_TARGET and the like)
+        self.env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("GIT", "SDLC_", "CHANGE_", "BITBUCKET_", "CI"))}
+        self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
 
     def run(self, repo, *command, code=0, stdin="", **env):
         p = subprocess.run(command, cwd=repo, input=stdin, text=True, encoding="utf-8", env={**self.env, **env}, capture_output=True, timeout=180)
@@ -81,10 +79,11 @@ def old_bugs(b):
             "3 look like a small bug fix, and 1 of them came with a test" in out and "CAUGHT" in out and "by limit.test.js > at the limit" in out
             and f"UNNOTICED  {bare}" in out and "Your tests notice 1 of 2 past fixes. Look at the other one." in out and "a question, not a verdict" in out
             and "1 left out: it changed only comments or types" in out, out)
-    b.check("it names the files it would add, adds none without a yes, and leaves the project as it was",
-            "5 small files" in out and "Nothing was added" in out and tree(r) == before, out)
+    b.check("it asks nothing, ends with where to get more, and leaves the project as it was",
+            out.rstrip().endswith("agent_sdlc_kit#install-and-try-it") and "(yes/no)" not in out and tree(r) == before, out)
     b.check("it names the program by the path it was started with", f'java -jar "{b.jar}" bugs {bare}' in out or f"java -jar {b.jar} bugs {bare}" in out, out)
-    b.check("--help behind a command shows the help", "One command, in the root" in b.sdlc(r, "bugs", "--help"))
+    b.check("--help behind a command shows the help", "One command, in the root" in b.sdlc(r, "bugs", "--help") and tree(r) == before)
+    b.check("a word it does not know is refused, a command of the kit too", all("is not read here" in b.sdlc(r, w, code=3) for w in ("add", "setup", "--fix")))
     b.check("one commit asked by name: exit 1 while no test notices", f"UNNOTICED  {bare}" in b.sdlc(r, "bugs", bare, code=1))
     (r / "test/fee.test.js").write_text(NODE + "test('express', () => assert.equal(shop.fee(true), 9));\n")
     out = b.sdlc(r, "bugs", bare)
@@ -97,11 +96,20 @@ def old_bugs(b):
 
     e = b.repo("empty")
     out = b.sdlc(e, "bugs", code=2)
-    b.check("a project with no fix says so", "Read 1 commit. None looks like a small bug fix" in out and "no past bug fix to ask about" in out, out)
-    b.check("without an answer it offers no files", "small files" not in b.sdlc(e, code=2))
+    b.check("a project with no fix says so", "Read 1 commit. None looks like a small bug fix" in out and "such as Python, I cannot judge" in out, out)
+    b.check("without an answer it offers nothing", "install" not in b.sdlc(e, code=2))
+    py = b.repo("python", {"shop.py": "free = 50\n", "test_shop.py": "import shop\n"})
+    b.commit(py, "Fix the limit", {"shop.py": "free = 49\n"})
+    out = b.sdlc(py, code=2)
+    b.check("a Python project is told that it cannot be judged, and is sent nowhere", "such as Python, I cannot judge" in out and "check" not in out, out)
+    odd = b.repo("broken test", {"package.json": '{"scripts":{"test":"node --test"}}\n', "src/shop.js": SHOP.format(">", 0), "test/shop.test.js": "const { tes\n"})
+    b.commit(odd, "Fix the limit", {"src/shop.js": SHOP.format(">=", 0)})
+    out = b.sdlc(odd, code=2)
+    b.check("a test file too broken to know is named as the possible reason", "too broken to tell" in out, out)
     new = b.work / "no commit"
     b.run(b.work, "git", "init", "-q", "--template=", str(new))
     b.check("a repository without a commit gets a sentence, not git's error", "has no commit yet" in b.sdlc(new, code=3))
+    b.check("in the CI of a pull request it says where to run it", "in a checkout of your own" in b.sdlc(e, code=3, GITHUB_BASE_REF="main"))
     b.check("outside a repository it says what to do", "not a Git repository" in b.sdlc(b.work, code=3))
 
 
@@ -176,48 +184,6 @@ def packages(b):
     return "CAUGHT" in out and mine.is_file()
 
 
-def own_text(b):
-    """What a team had before is back afterwards, byte for byte, also where it is not in this program's form."""
-    names = [p.name for p in (ROOT / "packaging/start/features").iterdir()]
-    r = b.repo("own", {"AGENTS.md": "", ".gitignore": "x", ".claude/settings.json": '{ "hooks": {},\n    "permissions": {"allow": ["Bash(ls)"]}, "x": 1.0 }'})
-    before = tree(r)
-    b.sdlc(r, "add", *names)
-    b.commit(r, "add the kit", {})
-    b.sdlc(r, "remove")
-    b.check("an empty file and settings in a team's own form come back as they were", tree(r) == before, b.run(r, "git", "status", "--short"))
-
-    r = b.repo("moved", {"README.md": "x\n"})
-    b.sdlc(r, "add", "check")
-    text = (r / "AGENTS.md").read_text()
-    (r / "AGENTS.md").write_text("Line A\n" + text + "Line B\n")
-    b.sdlc(r, "remove")
-    b.check("a part moved between two lines leaves both", (r / "AGENTS.md").read_text() == "Line A\nLine B\n")
-
-    r = b.repo("edited", {"README.md": "x\n"})
-    b.sdlc(r, "add", "guard")
-    with (r / ".agent/sdlc.yml").open("a") as f:
-        f.write("# ours\n")
-    b.check("the launcher stays while the guard's hooks need it", "guard needs check" in b.sdlc(r, "remove", "check", code=3) and (r / ".agent/bin/sdlc").is_file())
-    b.check("changed settings stay, and adding again is no conflict", "here already" in b.sdlc(r, "add", "guard"))
-
-    if UNIX:
-        r = b.repo("two names", {"AGENTS.md": "Ours\n"})
-        (r / "CLAUDE.md").symlink_to("AGENTS.md")
-        b.sdlc(r, "add")
-        b.check("CLAUDE.md that is AGENTS.md by another name gets no second part", "@AGENTS.md" not in (r / "AGENTS.md").read_text())
-        b.sdlc(r, "remove")
-        b.check("and both are as they were", (r / "AGENTS.md").read_text() == "Ours\n" and (r / "CLAUDE.md").is_symlink())
-
-        r = b.repo("windows", {"README.md": "x\n"})
-        b.sdlc(r, "add", "guard")
-        b.commit(r, "add the kit", {})
-        clone = b.work / "windows clone"
-        b.run(b.work, "git", "clone", "-q", "-c", "core.autocrlf=true", str(r), str(clone))
-        b.check("a clone with Windows line ends runs the launcher", "features" in b.run(clone, "sh", ".agent/bin/sdlc", "help") and "here already" in b.sdlc(clone, "add", "guard"))
-        b.sdlc(clone, "remove")
-        b.check("and gives the project back", b.run(clone, "git", "ls-files", "--deleted").count("\n") == 9 and [p.name for p in clone.iterdir() if p.name != ".git"] == ["README.md"])
-
-
 def workspace(b):
     """A package of the repository itself, reached through node_modules, is the copy's and not the checkout's."""
     text = "exports.free = (total) => total {} 50;\n"
@@ -250,96 +216,12 @@ def mocha(b):
     out = b.sdlc(r, "bugs")
     b.check("Mocha, with the file its own script loads first", "by limit.js > limit is free" in out, out)
     b.run(r, "git", "switch", "-qc", "work")
-    out = b.sdlc(r, "check", "--base", "HEAD~1")
+    out = b.run(r, "java", "-cp", str(b.jar), "sdlc.Main", "check", "--base", "HEAD~1")
     b.check("check reads Mocha's results too", "1 fails before the change and passes after it" in out and "[Mocha]" in out, out)
     b.commit(r, "More tests", {"test/broken.js": "require('../dist/none');\ndescribe('none', () => { it('x', () => {}); });\n", "test/limit.js": None,
              "test/api.js": "const assert = require('assert');\nconst api = require('../src/sh' + 'op');\ndescribe('api', () => { it('is free', () => assert.equal(api.free(LIMIT), true)); });\n"})
     out = b.sdlc(r, "bugs")
     b.check("a Mocha file that does not load hides no other", "by api.js > api is free" in out, out)
-
-
-def files(b):
-    names = [p.name for p in (ROOT / "packaging/start/features").iterdir()]
-    r = b.repo("plain")
-    before = tree(r)
-    out = b.sdlc(r, "add")
-    b.check("add brings 5 files of the small start", sorted(tree(r).keys() - before.keys()) == [".agent/.gitattributes", ".agent/bin/sdlc", ".agent/bin/sdlc.cmd", "AGENTS.md", "CLAUDE.md"]
-            and sum(len(v[0]) for k, v in tree(r).items() if k not in before) < 8192, out)
-    small = tree(r)
-    b.check("add again changes nothing", "All of it is here already" in b.sdlc(r, "add") and tree(r) == small)
-    b.sdlc(r, "add", *names)
-    b.check("remove gives the project back as it was", b.sdlc(r, "remove") and tree(r) == before)
-    b.check("remove again finds nothing", "Nothing of it" in b.sdlc(r, "remove"))
-
-    own = '{\n  "permissions": {\n    "allow": [\n      "Bash(npm test)"\n    ]\n  },\n  "hooks": {\n    "Stop": [\n      {\n        "hooks": [\n          {\n            "type": "command",\n            "command": "true"\n          }\n        ]\n      }\n    ]\n  }\n}\n'
-    for label, agents, claude in (("lines that end", "# Ours\n", "Read this.\n"), ("a last line without an end", "# Ours", "Read this."),
-                                  ("Windows line ends", "# Ours\r\n\r\nText\r\n", "a\r\nb"), ("an empty line at the end", "# Ours\n\n", "@AGENTS.md\n")):
-        r = b.repo("own " + label, {"AGENTS.md": agents, "CLAUDE.md": claude, ".gitignore": "dist", ".claude/settings.json": own, "package.json": "{}"})
-        before = tree(r)
-        b.sdlc(r, "add", *names)
-        there = tree(r)
-        kept = there["AGENTS.md"][0].startswith(agents.encode()) and json.loads(there[".claude/settings.json"][0])["hooks"]["Stop"][0] == json.loads(own)["hooks"]["Stop"][0]
-        b.sdlc(r, "remove", "lessons")
-        b.check(f"a team's own files, {label}: kept, and the same bytes after remove", kept and "lessons.md" not in (r / "AGENTS.md").read_text() and b.sdlc(r, "remove")
-                and tree(r) == before)
-
-    r = b.repo("changed")
-    b.sdlc(r, "add")
-    (r / "AGENTS.md").write_text((r / "AGENTS.md").read_text().replace("Never delete", "Do not delete"))
-    out = b.sdlc(r, "remove", code=1)
-    b.check("what somebody changed stays, and is named", "kept" in out and "sdlc:check" in out and "Do not delete" in (r / "AGENTS.md").read_text(), out)
-
-    r = b.repo("in the way", {".agent/bin/sdlc": "#!/bin/sh\n", "package.json": "{}"})
-    before = tree(r)
-    out = b.sdlc(r, "add", code=3)
-    b.check("a file in the way: nothing is written", ".agent/bin/sdlc" in out and "Nothing was added" in out and tree(r) == before, out)
-    out = b.sdlc(b.repo("ignored", {".gitignore": "bin/\n"}), "add")
-    b.check("a launcher that .gitignore hides is named, with the command that stages it", "git add -f .agent/bin/sdlc" in out, out)
-    b.check("a wrong name lists the right ones", "check, lessons" in b.sdlc(r, "add", "nothing", code=3))
-    for command in (["remove"], ["add", "guard"], ["add", "workflow"]):
-        b.check(f"an agent is refused: {' '.join(command)}", "for a person" in b.sdlc(r, *command, code=3, SDLC_AGENT="1"))
-
-    r = b.repo("workflow", {"package.json": "{}"})
-    b.sdlc(r, "add", *names)
-    before = tree(r)
-    b.check("the full workflow asks for a branch of its own first", "installation branch" in b.sdlc(r, "add", "workflow", stdin="2\n", code=3) and tree(r) == before)
-    b.run(r, "git", "switch", "-q", "-c", "chore/PAY-1-kit")
-    out = b.sdlc(r, "add", "workflow", stdin="2\n:quit\n", code=2)
-    b.check("the full workflow starts from the same file, and a cancel puts the small start back", "Cancelled" in out and tree(r) == before, out)
-
-
-def launcher(b):
-    if not UNIX:
-        return
-    r = b.repo("team")
-    b.sdlc(r, "add", "guard")
-    sh = ["sh", ".agent/bin/sdlc"]
-    call = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git push --force origin HEAD"}})
-    b.check("the launcher runs the tool, and the guard refuses a force push", "features" in b.run(r, *sh, "help")
-            and "force push" in b.run(r, *sh, "hook", "pre-tool-use", "--for", "claude", stdin=call, code=2))
-    calm = json.dumps({"tool_name": "Bash", "tool_input": {"command": "sh .agent/bin/sdlc check"}})
-    b.run(r, *sh, "hook", "pre-tool-use", "--for", "claude", stdin=calm)
-    empty = str(b.work / "another computer")
-    b.check("on a computer without the program it says where to get it, and the guard refuses",
-            "Get sdlc.jar from the person" in b.run(r, *sh, "check", code=3, SDLC_HOME=empty)
-            and b.run(r, *sh, "hook", "pre-tool-use", stdin=calm, code=2, SDLC_HOME=empty) and b.run(r, *sh, "hook", "stop", SDLC_HOME=empty) is not None)
-    file = r / ".agent/bin/sdlc"
-    text = file.read_text()
-    file.write_text(text.replace("\nurl=\n", f"\nurl={b.jar.as_uri()}\n"))
-    b.check("with an address it downloads the program once", "features" in b.run(r, *sh, "help", SDLC_HOME=empty) and len(list(Path(empty).iterdir())) == 1)
-    other = b.work / "other.jar"
-    other.write_bytes(b"not it")
-    file.write_text(text.replace("\nurl=\n", f"\nurl={other.as_uri()}\n"))
-    third = str(b.work / "third computer")
-    b.check("a download with another checksum is not used", "is not the file this repository expects" in b.run(r, *sh, "check", code=3, SDLC_HOME=third)
-            and not list(Path(third).iterdir()))
-
-
-def folders(b):
-    for f in sorted((ROOT / "packaging/start/features").iterdir()):
-        about = (f / "about.txt").read_text().splitlines()
-        inside = {p.relative_to(f).parts[0] for p in f.rglob("*") if p.is_file()}
-        b.check(f"feature {f.name}: about.txt and known folders only", 1 <= len(about) <= 3 and inside <= {"about.txt", "files", "blocks", "merge"}, str(inside))
 
 
 def main():
@@ -350,7 +232,7 @@ def main():
     work = Path(tempfile.mkdtemp(prefix="sdlc start ")).resolve()
     try:
         b = Bench(jar, work, modules)
-        for part in (folders, files, own_text, launcher, old_bugs, stopped, answers, workspace, mocha):
+        for part in (old_bugs, stopped, answers, workspace, mocha):
             part(b)
         print(f"{b.passed} passed" + ("" if modules else ". Mocha was not run: name a folder with node_modules/mocha"))
     finally:

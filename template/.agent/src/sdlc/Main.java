@@ -243,7 +243,7 @@ public final class Main {
                 yield result;
             }
             case "lesson" -> sdlc.lesson.LessonCli.run(a, opt);
-            case "bugs" -> sdlc.check.OldBugs.run(positional(a, 1), opt, System.getProperty("sdlc.command", "java .agent/Sdlc.java"));
+            case "bugs" -> sdlc.check.OldBugs.run(positional(a, 1), opt, "java .agent/Sdlc.java");
             case "mandate" -> sdlc.mandate.MandateCli.run(a, opt);
             case "git-hook" -> GitHooks.run(c1, Arrays.copyOfRange(a, 2, a.length), stdin);
             case "setup" -> a.length == 1 ? Setup.setup(Main::selfTest) : refuse("setup");
