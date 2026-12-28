@@ -331,4 +331,5 @@
 # A test that left a link where its copy was, in a check of a Node project: 11416 less 4.
 # Of a pom.xml only the project's own version needs no question, and a refusal for a protected branch names the list: 11501 less 4.
 # The pom rule's planted faults, and no way without a question offered where the team's own line names the file: 11521 less 4.
-11517
+# An argument `command: view` makes no call of a tool that writes a read: 11534 less 4.
+11530

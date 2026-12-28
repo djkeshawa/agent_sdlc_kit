@@ -160,13 +160,15 @@ public final class Hooks {
             if (cmd.contains("*** ")) d = d.strictest(guard.files.checkEdit(FileRules.paths(Map.of("input", cmd))));
             // str_replace_editor {"command": "insert", "path": ...}: the word says what the editor does with the file it names
             List<String> named = SHELL_TOOL.matcher(tool).find() ? List.of() : FileRules.paths(args);
-            return named.isEmpty() ? d : d.strictest(cmd.equals("view") || isReadTool(tool) ? guard.files.checkRead(named) : guard.files.checkEdit(named, tool, args));
+            return named.isEmpty() ? d : d.strictest(cmd.equals("view") && VIEWERS.contains(tool) || isReadTool(tool) ? guard.files.checkRead(named) : guard.files.checkEdit(named, tool, args));
         }
         List<String> paths = FileRules.paths(args);
         if (!paths.isEmpty()) return isReadTool(tool) ? guard.files.checkRead(paths) : guard.files.checkEdit(paths, tool, args);
         return Decision.allow();
     }
 
+    // the editors whose argument `command` can be `view`; with any other tool the word makes no call a read
+    private static final java.util.Set<String> VIEWERS = java.util.Set.of("str_replace_editor", "str_replace_based_edit_tool");
     private static final java.util.regex.Pattern SHELL_TOOL = java.util.regex.Pattern.compile("(?i)bash|shell|terminal|exec");
 
     private static boolean isReadTool(String tool) {
