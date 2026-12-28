@@ -713,7 +713,10 @@ public final class ShellRules {
         write.runs(command);
         question = question.strictest(write.unknownTarget(command)).strictest(code.check(command)).strictest(inside(command)).strictest(feed.check(command));
         for (String hidden : HiddenCommands.of(command.name(), command.args())) question = question.strictest(alone(hidden));
-        for (String text : HiddenCommands.builds(command.name(), command.args())) question = question.strictest(alone(text, scriptShell && !sdlc.util.Proc.WINDOWS)); // cmd /c there
+        for (String text : HiddenCommands.builds(command.name(), command.args())) {
+            question = question.strictest(alone(text));
+            if (sdlc.util.Proc.WINDOWS) question = question.strictest(alone(text, false)); // the line's own shell fills in "$X", and cmd /c runs what comes out
+        }
         question = question.strictest(HiddenCommands.onFiles(command.name(), command.args()));
         Decision first = firstRule(command);
         return first == null ? question : first.strictest(question);
