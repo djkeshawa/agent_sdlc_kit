@@ -1514,7 +1514,7 @@ public final class Integrity {
         return configured ? Ctx.cfg : EVERY_LANGUAGE;
     }
 
-    private static String shown(String path, String line) {
+    static String shown(String path, String line) {
         return DiffRules.shown(secretRules(), path, line);
     }
 

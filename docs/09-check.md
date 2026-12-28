@@ -20,6 +20,8 @@ From a repository that has the kit installed, the same command is
 `java .agent/Sdlc.java check`. Where the team keeps [proven lessons](13-lessons.md), the check
 also names a place that repeats a corrected mistake. That never changes its result.
 
+The same question about bugs your project fixed long ago is `sdlc bugs`: see [the small start](14-small-start.md).
+
 ## Which edits can disappear?
 
 Use `--isolate` on a trusted local change that fixes more than one behavior. The ordinary
@@ -785,6 +787,10 @@ also when an obligation is violated or a commit is not covered, and 3 on a usage
 | Java with Gradle | The task `test` of the test's project, through `./gradlew` when the repository has it, else `gradle` (below) | A JDK and Gradle, as for your normal build |
 | Local JavaScript and TypeScript with Jest | The installed Jest CLI with `--ci --runInBand --runTestsByPath` and its JSON report | Node, declared and installed Jest, and the project's own transforms |
 | JavaScript and TypeScript with Vitest | `vitest run` with its JUnit reporter, and a reporter of the check's own beside it (below) | Node.js, and `npm install` already done in the repository |
+| Local JavaScript and TypeScript with Mocha | The installed Mocha with a reporter of the check's own, and the setup options of your test script (`--require`, `--import`, `--ui`, `--file` and the like) | Node.js, declared and installed Mocha |
+| Local JavaScript and TypeScript with `node:test` | `node --test` with a reporter of the check's own, and the setup options of your test script, `tsx` included | A Node.js whose test runner takes a reporter: 20 or newer |
+
+Mocha and `node:test` run for the local check and for `sdlc bugs`, not for mandates, hooks or the report on a pull request.
 
 For local checks including mandates, declare Jest in the nearest package manifest and
 install dependencies before checking. Use `.test` or `.spec` files, or tests in `__tests__`.

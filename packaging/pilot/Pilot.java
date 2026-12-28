@@ -98,7 +98,7 @@ public final class Pilot {
                 + " | " + change.files.size() + (change.files.size() == 1 ? " changed file" : " changed files"));
         boolean precheck = plan != null || standalone || strict;
         if (!strict && precheck) suite = Acceptance.load(directory, plan, false);
-        List<Runner> runners = standalone ? Standalone.appendTo(Runners.withJest()) : Runners.withJest();
+        List<Runner> runners = standalone ? Standalone.appendTo(Runners.local()) : Runners.local();
         if (suite != null) suite.preflight(change, runners);
         if (change.isEmpty()) {
             if (suite != null && !suite.check(change, runners, 900, System.out)) return 1;

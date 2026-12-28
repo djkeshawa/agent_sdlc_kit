@@ -193,16 +193,19 @@ assert.equal(require('./value.cjs'), 2);
 import java.nio.file.*;
 class Owners {
     public static void main(String[] args) throws Exception {
-        var defaults = Runners.withJest();
+        var defaults = Runners.local();
         var extended = Standalone.appendTo(defaults);
-        if (defaults.size() != 4 || !extended.subList(0, 4).equals(defaults)) throw new AssertionError();
+        if (defaults.size() != 6 || !extended.subList(0, 6).equals(defaults)) throw new AssertionError();
         for (String[] row : new String[][] {
             {"pom.xml", "", "src/test/java/ValueTest.java", "Maven Surefire"},
             {"build.gradle", "", "src/test/java/ValueTest.java", "Gradle test"},
             {"package.json", "jest", "value.test.cjs", "Jest"},
-            {"package.json", "vitest", "value.test.cjs", "Vitest"}}) {
+            {"package.json", "vitest", "value.test.cjs", "Vitest"},
+            {"package.json", "mocha", "value.test.cjs", "Mocha"}}) {
             Path root = Files.createDirectory(Path.of(args[0], row[3]));
             Files.writeString(root.resolve(row[0]), "{\"dependencies\":{\"" + row[1] + "\":\"1\"}}");
+            Files.createDirectories(root.resolve(row[2]).getParent());
+            Files.writeString(root.resolve(row[2]), "describe('value', () => {});");
             var owner = extended.stream().filter(r -> r.runs(root, row[2])).findFirst().orElseThrow();
             if (!owner.name().equals(row[3])) throw new AssertionError(row[3]);
         }

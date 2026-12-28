@@ -58,6 +58,7 @@ public final class Main {
               --isolate                         locally undo individual Java or JS edits and report which changed tests notice
             check --since 30d [--max N]          replay the check over recent commits
             check --stop-hook                    report blocking findings once to an agent at Stop
+            bugs [COMMIT...] [--max N] [--minutes N] [--build CMD]   put past bugs of this project back, one at a time in a copy: do today's tests notice?
 
             See what agents did in the commits
             audit [RANGE]                        the records of agent commits, as facts: what needs a look, each commit, an auditor's questions
@@ -258,6 +259,7 @@ public final class Main {
                 yield result;
             }
             case "lesson" -> sdlc.lesson.LessonCli.run(a, opt);
+            case "bugs" -> sdlc.check.OldBugs.run(positional(a, 1), opt, "java .agent/Sdlc.java");
             case "mandate" -> sdlc.mandate.MandateCli.run(a, opt);
             case "git-hook" -> GitHooks.run(c1, Arrays.copyOfRange(a, 2, a.length), stdin);
             case "audit" -> Audit.run(a, opt);

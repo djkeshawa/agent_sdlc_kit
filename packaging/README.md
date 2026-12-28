@@ -8,6 +8,13 @@
 The optional platform pilot ZIP includes its own runtime with the same pilot commands.
 [Full platform bundles](#full-tool-without-a-jdk) include the full CLI and its runtime.
 
+## The small start
+
+`python3 -I packaging/start.py` builds `dist/sdlc.jar` with its SHA-256 file. It is one command that takes past bug fixes of a
+project out again in a copy and shows which ones the tests notice ([docs/14](../docs/14-small-start.md)). The build needs
+Python 3.10+ and JDK 21+, and downloads nothing. Test it with `python3 -I tests/e2e/start.py dist/sdlc.jar`. The workflow
+`package` does both on each pull request and on main, and keeps the two files as `sdlc-start` for the next release.
+
 ## Local trial
 
 For a first evaluation, build the [standalone pilot](pilot/START.md) with

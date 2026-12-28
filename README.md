@@ -4,6 +4,36 @@ For teams that let coding agents such as Claude Code, GitHub Copilot or Codex wo
 three small tools around the agent: a guard, a short rules file and a check of the finished change against its ticket.
 Teams that work with Jira and Confluence can also switch on a full workflow with approvals.
 
+## Try it first: would your tests notice an old bug?
+
+Your project has fixed bugs before. One command takes those fixes back out of today's code, one at a time in a
+temporary copy, and says which ones your tests notice. It installs nothing and leaves your project as it is.
+
+```sh
+java -jar sdlc.jar        # in the root of your project; Java 17+ and Git
+```
+
+```text
+UNNOTICED  3576b412da65  2026-07-31  fix(isTaxID): correct dk-DK century digit 5-8 year threshold (#2819)
+           All 323 tests still pass without it. It is in src/lib/isTaxID.js, near `if (year < 58) {`.
+CAUGHT     ae1323ba55df  2026-07-29  fix(isTaxID): reduce pl-PL and lv-LV check digit modulo 10 (#2827)
+           by validators.test.js > Validators should validate taxID
+
+RESULT  5 past fixes: 4 noticed, 1 not noticed. Look at the one that is not noticed.
+```
+
+These lines are from [validator.js](https://github.com/validatorjs/validator.js), started with
+`--build "npm run build"` because its tests run on built files. The unnoticed one was a real bug: some correct Danish
+tax numbers were refused.
+
+**`UNNOTICED` is a question, not a verdict:** some commits are called a fix and only tidy the
+code, so read the commit first. It runs Maven, Gradle, Jest, Vitest, Mocha and `node:test`, with your own permissions, so
+use it on code you trust.
+
+`sdlc.jar` comes with the kit's [releases](https://github.com/djkeshawa/agent_sdlc_kit/releases) from the next release on.
+Until then build it in a checkout of the kit: `python3 -I packaging/start.py` (Python 3.10+, JDK 21+) writes
+`dist/sdlc.jar`. How to read each answer: [docs/14](docs/14-small-start.md).
+
 ## The three small tools
 
 **1. The guard.** It reads each command and edit before the agent runs it. It refuses harmful ones, asks you about
@@ -160,14 +190,15 @@ All numbers and limits: [RESULTS.md](docs/experiments/final-comparison/RESULTS.m
 ## Also in the kit: do the tests notice the fix?
 
 `java .agent/Sdlc.java check` runs the changed tests on the code before and after the change, and shows tests that
-would not catch a missing fix ([docs/09](docs/09-check.md)). To try it without installing the kit, use
+would not catch a missing fix ([docs/09](docs/09-check.md)). The command [at the top](#try-it-first-would-your-tests-notice-an-old-bug)
+asks the same about bugs you fixed long ago. To try it without installing the kit, use
 [sdlc-pilot.zip](https://github.com/djkeshawa/agent_sdlc_kit/releases/latest/download/sdlc-pilot.zip) (Java 21+):
 extract it outside your project and run `java -jar sdlc-pilot.jar demo` in that folder. See [its guide](packaging/pilot/START.md) and [how to run a team
 pilot](docs/12-team-pilot.md).
 
 ## The guides
 
-- Start: [how it works](docs/00-how-it-works.md), [prerequisites](docs/01-prerequisites.md),
+- Start: [the small start](docs/14-small-start.md), [how it works](docs/00-how-it-works.md), [prerequisites](docs/01-prerequisites.md),
   [setup](docs/02-setup.md), [configuration](docs/03-configuration.md)
 - Work: [daily workflow](docs/04-daily-workflow.md), [CI](docs/05-ci-jenkins-sonar.md), [guardrails and
   limits](docs/06-guardrails-reference.md), [troubleshooting](docs/07-troubleshooting.md)

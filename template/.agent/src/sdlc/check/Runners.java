@@ -203,8 +203,9 @@ public final class Runners {
 
     static final Vitest VITEST = new Vitest();
 
-    static List<Runner> withJest() {
-        return List.of(new Maven(), new Gradle(), new Jest(), VITEST);
+    // For a person's own checkout. Jest and Vitest come before the runners that tell a test file by its text.
+    static List<Runner> local() {
+        return List.of(new Maven(), new Gradle(), new Jest(), VITEST, new NodeScript.Mocha(), new NodeScript.NodeTest());
     }
 
     static List<Runner> all() {
