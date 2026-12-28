@@ -265,7 +265,11 @@ final class GuardHoleTests {
             Decision d = bash(repo, c);
             check("over a link: refused: " + c + " " + d.reason(), d.denied() && d.reason().contains(c.startsWith("rm ") ? "outside the project" : "outside the repository"));
         }
-        for (String c : List.of("cat E/../shadow", "cd E && cat ../shadow", "cat E/../shad*", "cat E*/../shadow", "cat " + repo + "/E/../shadow")) {
+        // a pattern finds only what the disk holds, and a Mac has no /etc/shadow: the two patterns read a private file made here
+        TestRepo.write(temp, "vault/etc/shadow", "made up\n");
+        Files.createDirectories(temp.resolve("vault/etc/ssl"));
+        TestRepo.link(repo, "EV", temp.resolve("vault/etc/ssl").toString());
+        for (String c : List.of("cat E/../shadow", "cd E && cat ../shadow", "cat EV/../shad*", "cat EV*/../shadow", "cat " + repo + "/E/../shadow")) {
             check("over a link: the read is refused: " + c, bash(repo, c).denied());
         }
         for (String name : List.of("Read", "Grep")) {
@@ -294,7 +298,7 @@ final class GuardHoleTests {
             check("over a link: free: " + c + " " + d.reason(), d.kind() == Decision.Kind.ALLOW);
         }
         check("over a link: and for the write tool", tool(repo, "Write", repo + "/e2e/pagoda/in/../render/a.ts").kind() == Decision.Kind.ALLOW && tool(repo, "Write", repo + "/around/../docs/a.md").kind() == Decision.Kind.ALLOW);
-        for (String f : List.of("E", "e2e/pagoda/in", "H", "dangling", "around", "about", "T", "UL", "IN", "SW")) Files.delete(repo.resolve(f));
+        for (String f : List.of("E", "EV", "e2e/pagoda/in", "H", "dangling", "around", "about", "T", "UL", "IN", "SW")) Files.delete(repo.resolve(f));
     }
 
     // A disk that ignores letter case answers for .AGENT as for .agent: a link stands for such a disk where the disk keeps the two apart.
