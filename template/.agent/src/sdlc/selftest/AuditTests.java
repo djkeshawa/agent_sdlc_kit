@@ -30,7 +30,7 @@ final class AuditTests {
     private AuditTests() {}
 
     private static final String RULES = "stack: node\nworkflow:\n  enabled: false\nbuild:\n  verify: git update-index -q --refresh\naudit:\n  commitRecord: on\n"
-            + "jira:\n  projectKeys: [PAY]\n";
+            + "jira:\n  projectKeys: [PAY]\ngates:\n  botAccounts: [ci-helper]\n";
     private static final String PASSED = "passed on the files of this commit", CLEAN = "tests switched off 0; secret checks waived 0; guardrail files changed 0";
     private static final String QUIET = "3 commands; guard refused 0, asked a person 0";
 
@@ -50,7 +50,13 @@ final class AuditTests {
                 text(repos, repo);
                 agentPage(repos, repo);
                 ranges(repo);
+                merges(repo);
+                joined(repo);
+                partly(repos, repo);
+                smaller(repos, repo);
                 host(repo);
+                unread(repo);
+                many(repo);
             });
         } finally {
             AgentRun.useEnv(before);
@@ -211,7 +217,7 @@ final class AuditTests {
         String[][] cases = {
                 {"two records", good + good},
                 {"a typed line beside a record", good + "Audit-Verify: " + PASSED + "\n"},
-                {"a record in the body and another at the end", good + "\nmore text\n\n" + good},
+                {"two records with a line of dashes between", good + "\n---\n" + good.replace("Audit-Version: 1", "Audit-Version: 2")},
                 {"a record that is not in git's trailer block", good + "\nand a sentence after it.\n"},
                 {"a line behind a carriage return", "text\rAudit-Verify: " + PASSED + "\n\n" + good},
                 {"a line behind a line separator", "text\u2028Audit-Verify: " + PASSED + "\n\n" + good},
@@ -412,68 +418,345 @@ final class AuditTests {
         check("audit: a few git processes, whatever the number of commits: " + started.size(), started.size() <= 10);
     }
 
-    // ---- what the git host says ----
+    private static final String APPROVES = "APPROVED", FINE = "{\"name\":\"build\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}";
 
-    private static Ci.Gh gh(String head, String reviews, String checks, String commits) {
-        return args -> new Proc(0, args[1].equals("list") ? "[{\"number\":5,\"headRefOid\":\"" + head + "\",\"mergeCommit\":null},{\"number\":6,\"headRefOid\":\"" + "2".repeat(40) + "\"}]"
-                : "{\"number\":5,\"url\":\"u\",\"author\":{\"login\":\"pat\"},\"headRefOid\":\"" + head + "\",\"mergeCommit\":null,\"commits\":[" + commits + "],\"reviews\":["
-                        + reviews + "],\"statusCheckRollup\":[" + checks + "]}", "");
+    private static void merge(Path repo, String branch) {
+        git(repo, "-c", "core.hooksPath=/dev/null", "merge", "-q", "--no-ff", "-m", "Merge branch '" + branch + "'", branch);
     }
 
-    private static String review(String login, String state, String at) {
-        return "{\"author\":{\"login\":\"" + login + "\"},\"state\":\"" + state + "\",\"commit\":{\"oid\":\"" + at + "\"}}";
+    private static void file(Path repo, String path, String text, String message) throws IOException {
+        write(repo, path, text);
+        git(repo, "add", "-A");
+        git(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", message);
     }
 
-    private static String listed(String id, String login) {
-        return "{\"oid\":\"" + id + "\",\"authors\":[{\"login\":\"" + login + "\"}]}";
+    // A merge is a change to approve, and to read, where it holds lines that neither side has.
+    private static void merges(Path repo) throws IOException {
+        String lines = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n";
+        fresh(repo, "feature/merges");
+        file(repo, "both.txt", lines, "chore: both");
+        git(repo, "switch", "-q", "-C", "feature/other");
+        file(repo, "both.txt", lines.replace("12\n", "twelve\n"), "feat: the other side");
+        git(repo, "switch", "-q", "feature/merges");
+        file(repo, "both.txt", lines.replace("1\n2\n", "one\n2\n"), "feat: this side");
+        merge(repo, "feature/other");
+        Audit.Report r = report();
+        check("audit: a merge of both sides of one file changes nothing itself: " + looks(r), last(r).merge() && !last(r).changes() && !looks(r).contains("merge"));
+        String side = out(repo, "rev-parse", "HEAD^1"), clean = last(r).id();
+        r = Audit.report("", gh(pull(1, "OPEN", side, List.of(node(side, "pat"), node(out(repo, "rev-parse", "HEAD^2"), "pat"), node(out(repo, "rev-parse", "HEAD~2"), "pat")),
+                List.of(review("ann", APPROVES, side)))));
+        check("audit: nor does it cover a last commit that changes nothing itself: " + r.looks(), r.verdict().contains("Approval not known: the last commits")
+                && r.looks().stream().anyMatch(l -> l.kind().equals("approval-unknown") && l.ids().equals(List.of(clean))));
+        git(repo, "reset", "-q", "--hard", "HEAD~1");
+        git(repo, "merge", "-q", "--no-ff", "--no-commit", "feature/other");
+        file(repo, "src/slipped.js", "slipped in\n", "Merge branch 'feature/other'");
+        r = report();
+        check("audit: a merge with changes of its own needs a look and is something to approve: " + looks(r), last(r).changes() && looks(r).get(0).equals("merge")
+                && r.looks().get(0).ids().equals(List.of(last(r).id())));
+        String merge = last(r).id(), before = out(repo, "rev-parse", "HEAD~1");
+        r = Audit.report("HEAD~1..HEAD", gh(pull(1, "OPEN", before, List.of(node(before, "pat")), List.of(review("ann", APPROVES, before)))));
+        check("audit: an approval of the commit before such a merge does not cover it: " + r.verdict(), r.verdict().contains("Approval not known: the last commits")
+                && r.looks().stream().anyMatch(l -> l.kind().equals("approval-unknown") && l.ids().contains(merge)));
+        // a range of one merge: there is something to approve only where the merge brings lines of its own
+        String one = out(repo, "rev-parse", "HEAD~1"), main = out(repo, "rev-parse", "main");
+        for (String[] c : new String[][] {{one + "^{tree}", "Merge commits only"}, {"HEAD^{tree}", "Approval not known"}}) {
+            String made = out(repo, "commit-tree", c[0], "-p", one, "-p", main, "-m", "Merge branch 'main'");
+            r = Audit.report(one + ".." + made, gh(pull(1, "OPEN", one, List.of(node(one, "pat")), List.of(review("ann", APPROVES, one)))));
+            check("audit: a range of one merge, " + c[1] + ": " + r.verdict(), r.commits().size() == 1 && r.verdict().contains(c[1]));
+        }
+    }
+
+    // A squash copies whole records into the body: they are of other commits, and no forgery.
+    private static void joined(Path repo) throws IOException {
+        String good = record(PASSED, QUIET, CLEAN);
+        String[][] cases = {
+                {"2 commits", "* feat: a\n\n" + good + "\n* feat: b\n\n" + good},
+                {"2 commits", good + "\nmore text\n\n" + good},
+                {"1 commit", good + "\nCo-authored-by: Bob <bob@example.com>\n"}};
+        for (String[] c : cases) {
+            fresh(repo, "feature/joined");
+            commit(repo, "feat: squashed (#1)", c[1]);
+            Audit.Report r = report();
+            check("audit: a squash is told from a forged record, " + c[0] + ": " + last(r), last(r).by().name().equals("JOINED") && last(r).record() == null
+                    && looks(r).get(0).equals("joined") && r.looks().get(0).sign().equals("!") && !looks(r).contains("invalid")
+                    && last(r).notes().get(0).equals("joined from " + c[0] + "; their records say nothing about these files")
+                    && r.verdict().contains("1 by an AI agent, with no test result for its files.") && r.answers().get(3).answer().contains("several commits joined: 1."));
+        }
+    }
+
+    // What keeps the report from the whole range is said first; nothing this repository holds turns a record into another.
+    private static void partly(TestRepo repos, Path repo) throws IOException {
+        fresh(repo, "feature/partly");
+        String one = commit(repo, "feat: one", record("failed on the files of this commit", QUIET, CLEAN)), two = commit(repo, "feat: two", "");
+        String other = out(repo, "commit-tree", one + "^{tree}", "-p", one + "^", "-m", "feat: nothing to see");
+        git(repo, "replace", one, other);
+        check("audit: a replaced commit is read as it is: " + report().verdict(), report().verdict().contains("with failed tests"));
+        git(repo, "replace", "-d", one);
+        Path grafts = repo.resolve(".git/info/grafts");
+        Files.writeString(grafts, two + " " + out(repo, "rev-parse", "main") + "\n");
+        check("audit: grafts are said first: " + report().verdict(), report().verdict().startsWith("Not all of the range may be seen: grafts change"));
+        Files.delete(grafts);
+        Path shallow = repo.resolve(".git/shallow");
+        Files.writeString(shallow, one + "\n");
+        check("audit: a shallow checkout is said first: " + report().verdict(), report().verdict().startsWith("Not all of the range may be seen: this checkout is shallow"));
+        Files.delete(shallow);
+        check("audit: a whole checkout warns of nothing: " + report().verdict(), report().verdict().startsWith("2 commits: "));
+        check("audit: a range written backwards is called so: " + Audit.report("HEAD..main", null).verdict(),
+                Audit.report("HEAD..main", null).verdict().equals("No commits in this range: main is already part of HEAD. Was the range written backwards?"));
+    }
+
+    private static void smaller(TestRepo repos, Path repo) throws IOException {
+        fresh(repo, "feature/smaller");
+        commit(repo, "feat: unknown checks", record(PASSED, QUIET, "not known"));
+        Audit.Report r = report();
+        check("audit: what was switched off not being known needs a look, and gets no tick: " + looks(r), looks(r).get(0).equals("checks-not-known")
+                && AuditPage.text(r).contains("\n  !  "));
+        fresh(repo, "feature/smaller");
+        commit(repo, "feat: tested", record(PASSED, QUIET, CLEAN));
+        file(repo, "docs/how.md", "how\n", "docs: how\n\n" + record(out(repo, "rev-parse", "HEAD^{tree}"), "session 1234abcd", "passed on other files", QUIET, CLEAN));
+        git(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "--amend", "-m", "docs: how\n\n" + record(out(repo, "rev-parse", "HEAD^{tree}"), "session 1234abcd", "passed on other files", QUIET, CLEAN));
+        r = report();
+        check("audit: documents alone after a passing verify ask for no look: " + last(r).tests() + looks(r), last(r).tests().name().equals("DOCS_ONLY")
+                && looks(r).equals(List.of("approval-unknown")));
+        for (String path : new String[] {"src/more.js", "docs/test-locks/PAY-1.md"}) {
+            write(repo, path, "x\n");
+            git(repo, "add", "-A");
+            git(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "docs: more\n\n" + record(out(repo, "write-tree"), "session 1234abcd", "passed on other files", QUIET, CLEAN));
+            check("audit: code or a guardrail file is not documents alone: " + path, last(report()).tests() == Audit.Tests.OTHER_FILES && looks(report()).contains("other-files"));
+        }
+        fresh(repo, "feature/refused");
+        String base = out(repo, "rev-parse", "HEAD");
+        commit(repo, "feat: later", record(PASSED, "9 commands; guard refused 5, asked a person 0", CLEAN));
+        git(repo, "switch", "-q", "-C", "feature/earlier", base);
+        commit(repo, "feat: earlier", record(PASSED, "3 commands; guard refused 2, asked a person 0", CLEAN));
+        git(repo, "switch", "-q", "feature/refused");
+        merge(repo, "feature/earlier");
+        r = report();
+        check("audit: one count of refusals everywhere: " + r.looks() + r.answers().get(6).answer(), r.looks().stream().anyMatch(l -> l.title().endsWith("refused 5 calls"))
+                && r.answers().get(6).answer().startsWith("The guard refused 5 calls"));
+        fresh(repo, "feature/who");
+        for (String who : new String[] {"claude[bot] <209825114+claude[bot]@users.noreply.github.com>", "Copilot <198982749+Copilot@users.noreply.github.com>"}) {
+            commit(repo, "feat: x", "", who);
+            check("audit: an agent as the author: " + who, last(report()).by().name().equals("UNRECORDED"));
+        }
+        commit(repo, "feat: x", "Co-authored-by: gemini-cli <218195315+gemini-cli@users.noreply.github.com>\n");
+        check("audit: Gemini as a co-author", last(report()).by().name().equals("UNRECORDED"));
+        write(repo, "src/empty.js", "x\n");
+        git(repo, "add", "-A");
+        git(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty-message", "-m", "");
+        check("audit: a commit with no subject says so", last(report()).subject().equals("(no subject)"));
+        check("audit: the page says what verify, guardrail files and a hook are", AuditPage.text(report()).contains("Guardrail files are the rules"));
+        Path dir = repos.temp("sdlc-audit-write"), page = dir.resolve("a.html");
+        Files.writeString(page, "<!-- notes --><meta name=\"generator\" content=\"sdlc audit\">mine");
+        check("audit: a file that only names the command is not its page: " + said, run(repo, "audit", "--no-host", "--html", page.toString()) == 3
+                && Files.readString(page).endsWith("mine"));
+        Files.delete(page);
+        check("audit: written, and nothing left beside it: " + said, run(repo, "audit", "--no-host", "--html", page.toString()) == 0 && dir.toFile().list().length == 1);
+        String first = Files.readString(page);
+        if (page.toFile().setWritable(false) && !Files.isWritable(page)) {
+            check("audit: a page made read-only is left: " + said, run(repo, "audit", "main..HEAD~1", "--no-host", "--html", page.toString()) == 3
+                    && Files.readString(page).equals(first));
+            page.toFile().setWritable(true);
+        }
+        if (dir.toFile().setWritable(false) && !Files.isWritable(dir)) {
+            check("audit: where the new page cannot be written, the old one stays: " + said, run(repo, "audit", "main..HEAD~1", "--no-host", "--html", page.toString()) == 3
+                    && said.contains("what was there is unchanged") && Files.readString(page).equals(first));
+        }
+        dir.toFile().setWritable(true);
+    }
+
+    // ---- what GitHub says ----
+
+    private static Map<String, Object> map(String json) {
+        return Json.obj(Json.parseStrict(json));
+    }
+
+    private static Map<String, Object> node(String id, String login) {
+        return map("{\"commit\":{\"oid\":\"" + id + "\",\"authors\":{\"nodes\":[{\"email\":\"a@example.com\",\"user\":" + (login.isEmpty() ? "null" : "{\"login\":\"" + login + "\"}") + "}]}}}");
+    }
+
+    private static Map<String, Object> review(String login, String state, String at) {
+        return review(login, state, at, "MEMBER", "User");
+    }
+
+    private static Map<String, Object> review(String login, String state, String at, String role, String kind) {
+        return map("{\"state\":\"" + state + "\",\"authorAssociation\":\"" + role + "\",\"author\":{\"__typename\":\"" + kind + "\",\"login\":\"" + login + "\"},\"commit\":{\"oid\":\"" + at + "\"}}");
+    }
+
+    private static Map<String, Object> pull(int number, String state, String head, List<Map<String, Object>> commits, List<Map<String, Object>> reviews, String... checks) {
+        return map("{\"number\":" + number + ",\"state\":\"" + state + "\",\"headRefOid\":\"" + head + "\",\"mergeCommit\":null,\"author\":{\"login\":\"pat\"},\"commits\":{\"totalCount\":"
+                + commits.size() + ",\"nodes\":" + Json.write(commits) + "},\"reviews\":{\"totalCount\":" + reviews.size() + ",\"nodes\":" + Json.write(reviews)
+                + "},\"tip\":{\"nodes\":[{\"commit\":{\"statusCheckRollup\":{\"contexts\":{\"totalCount\":" + checks.length + ",\"nodes\":[" + String.join(",", checks) + "]}}}}]}}");
+    }
+
+    private static Proc said(Object repository) {
+        return new Proc(0, Json.write(Map.of("data", Map.of("repository", repository))), "");
+    }
+
+    /** gh as it answers: the list, then GraphQL by commit and by number. A commit is linked to the pull requests that hold it. */
+    private static Ci.Gh gh(Map<?, ?>... pulls) {
+        return args -> {
+            if (args[1].equals("list")) {
+                return new Proc(0, Json.write(java.util.Arrays.stream(pulls).map(p -> Map.of("number", p.get("number"), "headRefOid", p.get("headRefOid"))).toList()), "");
+            }
+            Map<String, Object> repository = new java.util.LinkedHashMap<>(Map.of("nameWithOwner", "o/r"));
+            for (String arg : args) {
+                if (!arg.matches("c[0-9]+=[0-9a-f]+")) continue;
+                String[] c = arg.split("=");
+                List<Object> in = new ArrayList<>();
+                for (Map<?, ?> p : pulls) {
+                    if (Json.write(p.get("commits")).contains(c[1]) || c[1].equals(p.get("headRefOid"))) {
+                        in.add(Map.of("number", p.get("number"), "baseRepository", Map.of("nameWithOwner", p.containsKey("repo") ? p.get("repo") : "o/r")));
+                    }
+                }
+                repository.put(c[0], Map.of("associatedPullRequests", Map.of("nodes", in)));
+            }
+            for (Map<?, ?> p : pulls) repository.put("p" + Json.str(p, "number"), p);
+            return said(repository);
+        };
     }
 
     private static void host(Path repo) throws IOException {
         fresh(repo, "feature/host");
         String first = commit(repo, "feat: one", record(PASSED, QUIET, CLEAN)), head = commit(repo, "feat: two", record(PASSED, QUIET, CLEAN));
-        String commits = listed(first, "pat") + "," + listed(head, "bob"), ann = review("ann", "APPROVED", head);
-        Audit.Report r = Audit.report("", gh(head, ann + "," + review("ann", "COMMENTED", head), "{\"name\":\"build\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}", commits));
-        check("audit: approved by another person: " + r.verdict() + looks(r), r.verdict().endsWith(" Approved by another person.") && r.looks().isEmpty()
-                && r.answers().get(2).answer().equals("Approved by another person. #5 by @ann (opened by @pat).")
-                && r.answers().get(7).answer().contains("of #5: 1 passed (build)."));
-        String[][] none = {
-                {"nobody", "", "nobody has approved it"},
-                {"the one who opened it", review("pat", "APPROVED", head), "@pat approved their own work"},
-                {"an author of a commit", review("bob", "APPROVED", head), "@bob approved their own work"},
-                {"an earlier commit", review("ann", "APPROVED", first), "@ann approved an earlier commit"},
-                {"a bot", review("dependabot[bot]", "APPROVED", head), "a bot's approval does not count"},
-                {"changes asked for", ann + "," + review("cy", "CHANGES_REQUESTED", head), "@cy asked for changes"},
-                {"an approval taken back", ann + "," + review("ann", "DISMISSED", head), "nobody has approved it"}};
-        for (String[] c : none) {
-            r = Audit.report("", gh(head, c[1], "", commits));
-            check("audit: no approval by another person, " + c[0] + ": " + r.verdict(), r.verdict().endsWith(" No approval by another person found.")
-                    && looks(r).equals(List.of("approval")) && r.looks().get(0).why().contains(c[2]) && r.looks().get(0).ids().size() == 2);
+        List<Map<String, Object>> commits = List.of(node(first, "pat"), node(head, "bob"));
+        Map<String, Object> ann = review("ann", APPROVES, head);
+        Audit.Report r = Audit.report("", gh(pull(5, "OPEN", head, commits, List.of(ann, review("ann", "COMMENTED", head)), FINE)));
+        check("audit: approved, said as GitHub shows it: " + r.verdict() + looks(r), r.verdict().endsWith(" Approved on GitHub by @ann (member), who is not the author.")
+                && r.looks().isEmpty() && r.answers().get(2).answer().equals("Approved on GitHub by @ann (member), who is not the author. #5 approved on GitHub by @ann (member).")
+                && r.answers().get(2).known().equals("yes") && r.answers().get(7).answer().contains("of #5: 1 passed (build)."));
+        Object[][] none = {
+                {"nobody", List.of(), "nobody has approved it"},
+                {"the one who opened it", List.of(review("pat", APPROVES, head)), "@pat approved their own work"},
+                {"an author of a commit", List.of(review("Bob", APPROVES, head)), "approved their own work"},
+                {"an earlier commit", List.of(review("ann", APPROVES, first)), "@ann approved " + first.substring(0, 9) + ", not the last commit"},
+                {"a bot by its name", List.of(review("dependabot[bot]", APPROVES, head)), "is a bot"},
+                {"a bot by GitHub's word", List.of(review("github-actions", APPROVES, head, "NONE", "Bot")), "@github-actions is a bot"},
+                {"a bot of gates.botAccounts", List.of(review("CI-Helper", APPROVES, head)), "@CI-Helper is a bot"},
+                {"a stranger", List.of(review("eve", APPROVES, head, "NONE", "User")), "GitHub shows no role of theirs"},
+                {"a past contributor", List.of(review("eve", APPROVES, head, "CONTRIBUTOR", "User")), "GitHub shows no role of theirs"},
+                {"changes asked for", List.of(ann, review("cy", "CHANGES_REQUESTED", head)), "@cy asked for changes"},
+                {"an approval taken back", List.of(ann, review("ann", "DISMISSED", head)), "nobody has approved it"}};
+        for (Object[] c : none) {
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> reviews = (List<Map<String, Object>>) c[1];
+            r = Audit.report("", gh(pull(5, "OPEN", head, commits, reviews)));
+            check("audit: no approval found, " + c[0] + ": " + r.verdict() + r.looks(), r.verdict().endsWith(" No approval found on GitHub.")
+                    && looks(r).equals(List.of("approval")) && r.looks().get(0).why().contains((String) c[2]) && r.looks().get(0).ids().size() == 2);
         }
-        r = Audit.report("", gh(head, ann, "{\"name\":\"build\",\"status\":\"COMPLETED\",\"conclusion\":\"FAILURE\"},{\"context\":\"lint\",\"state\":\"PENDING\"},"
-                + "{\"name\":\"docs\",\"status\":\"COMPLETED\",\"conclusion\":\"SKIPPED\"}", commits));
-        check("audit: checks that did not pass: " + r.looks(), looks(r).equals(List.of("host-checks")) && r.looks().get(0).why().equals("#5: build (failed), lint (not finished)"));
+        r = Audit.report("", gh(pull(5, "CLOSED", head, commits, List.of(ann))));
+        check("audit: a pull request closed without a merge approves nothing: " + r.looks(), r.verdict().endsWith(" No approval found on GitHub.")
+                && r.looks().get(0).why().contains("closed without a merge"));
+        r = Audit.report("", gh(pull(5, "MERGED", head, commits, List.of(ann)), pull(6, "OPEN", head, commits, List.of(review("cy", "CHANGES_REQUESTED", head)))));
+        check("audit: changes asked for on another open pull request beat an approval: " + r.verdict(), r.verdict().endsWith(" No approval found on GitHub.")
+                && r.looks().get(0).why().contains("#6: @cy asked for changes"));
+        r = Audit.report("", gh(pull(5, "MERGED", head, commits, List.of(ann)), pull(6, "CLOSED", head, commits, List.of(review("cy", "CHANGES_REQUESTED", head)),
+                run("build", "ci", "2026-01-01T10:00:00Z", "FAILURE"))));
+        check("audit: a pull request closed without a merge neither blocks an approval nor shows its checks: " + r.verdict() + r.looks(),
+                r.verdict().contains("Approved on GitHub by @ann") && r.looks().isEmpty());
+        Object[][] unsure = {
+                {"an author GitHub names no account for", pull(5, "OPEN", head, List.of(node(first, ""), node(head, "bob")), List.of(ann)), "whether @ann is an author"},
+                {"a reviewer of no known kind", pull(5, "OPEN", head, commits, List.of(review("ann", APPROVES, head, "MEMBER", "Mannequin"))), "what kind of account @ann is"},
+                {"more commits than were given", more(pull(5, "OPEN", head, commits, List.of(ann)), "commits"), "only some of its commits"},
+                {"more reviews than were given", more(pull(5, "OPEN", head, commits, List.of(ann)), "reviews"), "only some of its reviews"}};
+        for (Object[] c : unsure) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> one = (Map<String, Object>) c[1];
+            r = Audit.report("", gh(one));
+            check("audit: approval not known, " + c[0] + ": " + r.verdict() + r.looks(), r.verdict().endsWith(" Approval not known.") && looks(r).equals(List.of("approval-unknown"))
+                    && r.looks().get(0).sign().equals("?") && r.looks().get(0).why().contains((String) c[2]) && r.answers().get(2).known().equals("no"));
+        }
+        Map<String, Object> agent = map("{\"commit\":{\"oid\":\"" + first + "\",\"authors\":{\"nodes\":[{\"email\":\"noreply@anthropic.com\",\"user\":null}]}}}");
+        r = Audit.report("", gh(pull(5, "OPEN", head, List.of(agent, node(head, "bob")), List.of(ann))));
+        check("audit: an agent's own address as an author leaves nobody unknown: " + r.verdict(), r.verdict().contains("Approved on GitHub by @ann"));
+        Map<String, Object> linked = pull(9, "MERGED", "5".repeat(40), List.of(node("6".repeat(40), "bob")), List.of(review("ann", APPROVES, "5".repeat(40))));
+        Ci.Gh rebased = args -> {
+            Proc p = gh(linked).run(args);
+            if (args[1].equals("list") || !Json.write(List.of((Object[]) args)).contains("associatedPullRequests")) return p;
+            Object in = Map.of("associatedPullRequests", Map.of("nodes", List.of(Map.of("number", 9, "baseRepository", Map.of("nameWithOwner", "o/r")))));
+            return said(Map.of("nameWithOwner", "o/r", "c0", in, "c1", in));
+        };
+        r = Audit.report("", rebased);
+        check("audit: new commits of a rebase find their pull request by commit: " + r.verdict() + r.looks(), r.verdict().contains("Approved on GitHub by @ann"));
+        Map<String, Object> elsewhere = pull(5, "OPEN", "7".repeat(40), commits, List.of(review("ann", APPROVES, "7".repeat(40))));
+        elsewhere.put("repo", "stranger/r");
+        r = Audit.report("", gh(elsewhere));
+        check("audit: a pull request of another repository does not count: " + r.verdict(), r.verdict().contains("Approval not known"));
+
+        r = Audit.report("", gh(pull(5, "OPEN", head, commits, List.of(ann),
+                run("build", "ci", "2026-01-01T11:00:00Z", "SUCCESS"), run("build", "ci", "2026-01-01T10:00:00Z", "FAILURE"), run("build", "nightly", "2026-01-01T09:00:00Z", "CANCELLED"),
+                run("scan", "ci", "2026-01-01T10:00:00Z", "NEUTRAL"), run("e2e", "ci", "2026-01-01T10:00:00Z", "SKIPPED"), run("unit", "ci", "2026-01-01T10:00:00Z", "SUCCESS"),
+                "{\"name\":\"unit\",\"status\":\"QUEUED\",\"checkSuite\":{\"workflowRun\":{\"workflow\":{\"name\":\"ci\"}}}}", "{\"context\":\"lint\",\"state\":\"ERROR\"}")));
+        check("audit: each check in its own word, the newest run of a name: " + r.answers().get(7).answer(), r.answers().get(7).answer()
+                .contains("of #5: 1 passed (build); 1 cancelled (build); 1 neutral (scan); 1 skipped (e2e); 1 not finished (unit); 1 failed (lint)."));
+        check("audit: skipped and neutral ask for no look: " + r.looks(), looks(r).equals(List.of("host-checks"))
+                && r.looks().get(0).why().equals("#5: build (cancelled), unit (not finished), lint (failed)"));
         commit(repo, "feat: not pushed", record(PASSED, QUIET, CLEAN));
-        r = Audit.report("", gh(head, ann, "", commits));
-        check("audit: an approval covers the pull request's commits only: " + r.verdict(), r.verdict().endsWith(" Approval by another person found for 2 of 3 commits.")
-                && r.looks().get(0).ids().equals(List.of(last(r).id())));
-        List<Object> many = new ArrayList<>();
-        for (int i = 0; i < 200; i++) many.add(Map.of("number", 1000 + i, "headRefOid", "3".repeat(40)));
-        r = Audit.report("", args -> new Proc(0, Json.write(many), ""));
-        check("audit: where the host's list is cut, no approval is not claimed: " + r.verdict(), r.verdict().endsWith(" Approval of 3 commits not known.")
-                && r.looks().get(0).sign().equals("?") && r.looks().get(0).why().contains("newest 200"));
-        r = Audit.report("", args -> args[1].equals("list") ? new Proc(0, "[{\"number\":5,\"state\":\"OPEN\",\"headRefName\":\"feature/host\",\"headRefOid\":\"" + "4".repeat(40) + "\"}]", "")
-                : gh("4".repeat(40), review("ann", "APPROVED", "4".repeat(40)), "", commits).run(args));
-        check("audit: the branch's open pull request counts where the host is ahead: " + r.verdict(), r.verdict().endsWith(" Approval by another person found for 2 of 3 commits."));
-        for (Ci.Gh broken : new Ci.Gh[] {args -> new Proc(127, "", "no such program"), args -> new Proc(1, "", "To get started, run: gh auth login\u001b"),
-                args -> new Proc(0, "not JSON", ""), args -> new Proc(0, args[1].equals("list") ? "[{\"number\":5,\"headRefOid\":\"" + head + "\"}]" : "{}", "")}) {
-            r = Audit.report("", broken);
-            check("audit: a host that cannot be read leaves approval not known: " + r.looks(), r.verdict().endsWith(" Approval not known: the git host was not read.")
-                    && looks(r).equals(List.of("approval-unknown")) && r.answers().get(2).known().equals("no") && !r.looks().get(0).why().contains("\u001b"));
-        }
+        r = Audit.report("", gh(pull(5, "OPEN", head, commits, List.of(ann))));
+        check("audit: an approval says nothing of commits made after it here: " + r.verdict(), r.verdict().endsWith(" Approval not known: the last commits are on no pull request that GitHub shows.")
+                && looks(r).equals(List.of("approval-unknown")) && r.looks().get(0).ids().equals(List.of(last(r).id()))
+                && r.looks().get(0).why().equals("no pull request was found for 1 commit") && r.answers().get(2).known().equals("part"));
         fresh(repo, "feature/host");
         String only = commit(repo, "feat: one", record(PASSED, "3 commands; guard refused 1, asked a person 0", CLEAN));
-        r = Audit.report("", gh(only, review("ann", "APPROVED", only), "", listed(only, "pat")));
+        r = Audit.report("", gh(pull(5, "OPEN", only, List.of(node(only, "pat")), List.of(review("ann", APPROVES, only)))));
         check("audit: where a refusal is all there is, nothing asks for a look: " + looks(r), looks(r).equals(List.of("refused"))
                 && AuditPage.text(r).contains("Nothing in the records asks for a look.") && AuditPage.text(r).contains("For information: the guard refused 1 call"));
+    }
+
+    private static Map<String, Object> more(Map<String, Object> pull, String part) {
+        Json.obj(pull.get(part)).put("totalCount", 101);
+        return pull;
+    }
+
+    private static String run(String name, String workflow, String started, String conclusion) {
+        return "{\"name\":\"" + name + "\",\"status\":\"COMPLETED\",\"conclusion\":\"" + conclusion + "\",\"startedAt\":\"" + started
+                + "\",\"checkSuite\":{\"workflowRun\":{\"workflow\":{\"name\":\"" + workflow + "\"}}}}";
+    }
+
+    // Whatever gh answers, the report is made, approval reads not known, and gh's own words are not passed on.
+    private static void unread(Path repo) throws IOException {
+        fresh(repo, "feature/unread");
+        String head = commit(repo, "feat: one", record(PASSED, QUIET, CLEAN));
+        Map<String, Object> pull = pull(5, "OPEN", head, List.of(node(head, "pat")), List.of());
+        Ci.Gh good = gh(pull);
+        Ci.Gh[] broken = {args -> new Proc(127, "", "no such program"), args -> new Proc(124, "", "timeout after 30 s"),
+                args -> new Proc(1, "", "To get started, run: gh auth login token ghp_secret\u001b"), args -> new Proc(1, "", "HTTP 500 ghp_secret"),
+                args -> new Proc(0, "not JSON", ""), args -> new Proc(0, "", ""), args -> new Proc(0, "null", ""), args -> new Proc(0, "{}", ""),
+                args -> new Proc(0, "[{\"number\":5,\"headRefOid\":\"" + head + "\"", ""),
+                args -> args[1].equals("list") ? good.run(args) : new Proc(0, "{\"data\":null}", ""),
+                args -> args[1].equals("list") ? good.run(args) : new Proc(0, "{\"errors\":[{\"message\":\"ghp_secret\"}],\"data\":{\"repository\":{\"nameWithOwner\":\"o/r\"}}}", ""),
+                args -> args[1].equals("list") ? good.run(args) : new Proc(0, good.run(args).out().replace("\"reviews\"", "\"others\""), ""),
+                args -> args[1].equals("list") ? good.run(args) : new Proc(0, good.run(args).out().substring(0, 40), ""),
+                // no pull request is listed, so only the answer to the query can tell that nothing was read
+                args -> new Proc(0, args[1].equals("list") ? "[]" : "{\"data\":null}", ""),
+                args -> new Proc(0, args[1].equals("list") ? "[]" : "{\"errors\":[{}],\"data\":{\"repository\":{\"nameWithOwner\":\"o/r\"}}}", "")};
+        for (int i = 0; i < broken.length; i++) {
+            Audit.Report r = Audit.report("", broken[i]);
+            check("audit: an answer of gh that cannot be read leaves approval not known, " + i + ": " + r.looks(), r.verdict().endsWith(" Approval not known: the git host was not read.")
+                    && looks(r).equals(List.of("approval-unknown")) && r.answers().get(2).known().equals("no") && !r.looks().get(0).why().contains("ghp_"));
+        }
+        check("audit: what failed is told by its kind", Audit.report("", broken[2]).looks().get(0).why().endsWith("gh is not signed in"));
+    }
+
+    private static void many(Path repo) throws IOException {
+        fresh(repo, "feature/many-pulls");
+        Map<?, ?>[] pulls = new Map<?, ?>[21];
+        for (int i = 0; i < 21; i++) {
+            String id = commit(repo, "feat: " + i, "");
+            pulls[i] = pull(i + 1, "MERGED", id, List.of(node(id, "pat")), List.of(review("ann", APPROVES, id)));
+        }
+        Audit.Report r = Audit.report("", gh(pulls));
+        check("audit: of many pull requests the newest 20 are read, and that is said first: " + r.verdict(), r.verdict().startsWith(
+                "Not all of the range may be seen: only the newest 20 of 21 pull requests were read. ") && r.verdict().contains("20 of 21 commits approved, not known for 1."));
+        String at = out(repo, "rev-parse", "HEAD");
+        for (int i = 0; i < 80; i++) at = out(repo, "commit-tree", at + "^{tree}", "-p", at, "-m", "feat: more " + i);
+        git(repo, "reset", "-q", "--soft", at);
+        int[] asked = {0};
+        r = Audit.report("", args -> {
+            for (String arg : args) if (arg.matches("c[0-9]+=.*")) asked[0]++;
+            return gh(pulls[0]).run(args);
+        });
+        check("audit: of a long range the newest 100 commits are looked up, and that is said first: " + asked[0] + " " + r.verdict(), asked[0] == 100
+                && r.verdict().startsWith("Not all of the range may be seen: only the newest 100 commits were looked up on GitHub. 101 commits: "));
     }
 }

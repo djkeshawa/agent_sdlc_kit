@@ -201,38 +201,55 @@ look (worst first), each commit, and twelve questions an auditor asks, each with
 comes from, or `not known`. It says nothing about the quality of the code. The start of a report:
 
 ```
-Audit of feature/payouts since develop (payments-service db676a3d4..00f2e02d2, 2026-12-28)
+Audit of feature/payouts since develop (payments-service 088dd7fb0..85d81208b, 2026-12-28)
 
-10 commits (1 a merge): 7 by an AI agent, 2 of them tested on exactly their files, 1 with failed
-tests, 4 with no test result for their files; 2 with no sign of an agent. 1 commit has a record that
-is not valid. No approval by another person found.
+13 commits (2 merges): 8 by an AI agent, 2 of them tested on exactly their files, 1 with failed
+tests, 5 with no test result for their files; 4 with no sign of an agent. 1 commit has a record that
+is not valid. No approval found on GitHub.
 
 Needs a look, worst first
   1. !! Tests failed on these files
         The last verify of exactly these files failed.
-         3597c47c9  feat(PAY-302): retry a failed payout
+         744abf0e2  feat(PAY-302): retry a failed payout
   2. !! Record lines that are not a valid record
-        Typed, doubled, cut or changed lines, or records joined by a squash. Nothing they say is
-        used here.
-         f881092e3  feat: fees <script>alert('x')</script> <U+202E> gnp.exe
+        Typed, doubled, cut or changed lines. Nothing they say is used here.
+         ed4b133a8  feat: fees <script>alert('x')</script> <U+202E> gnp.exe
 ```
+
+A comfort needs proof: what the report cannot see reads `not known`.
 
 - **A record counts** only when it is all seven lines, once each, among the message's trailers, in the
   forms above. Where its tree is not the commit's, it is shown as written for other files, and what it
   says about tests and checks is not used.
 - **A commit with neither a record nor an agent's mark** reads `no sign of an agent`, which is no
   fault. It does not show that a person wrote it.
-- **The git host** is read only through your own `gh`, and nothing is written to it: who approved each
-  pull request of the range, and its checks. An approval counts where it is on the pull request's
-  latest commit, by somebody who neither opened it nor wrote one of its commits, and is not a bot.
-  Without `gh`, or with `--no-host`, approval reads `not known`; everything else works offline. The
-  newest 200 pull requests are looked through, and at most 20 of the range are read.
-- **A squash or rebase merge** makes new commits, whose lines are gone, joined or written for other
-  files. Audit the branch before it is merged, or merge with a merge commit.
+- **A merge that holds lines of its own** (`git show --cc` shows them) is listed under what needs a
+  look and is something to approve. A merge that keeps one side of a change and drops the other holds
+  no line of its own, and is not flagged.
+- **A squash** that puts whole records into one message is told from a typed record by its shape, and
+  reads `joined from N commits`. None of those records says anything about the files of the squash.
+- **Documents alone** (`paths.doc`, and no guardrail file) after a passing verify ask for no look.
+- **The git host** is read only through your own `gh`: one list and at most two GraphQL queries, and
+  nothing is written. A pull request counts when it holds a commit of the range (never by the name of
+  a branch). An approval counts where the latest review of a reviewer approves the pull request's
+  latest commit, and the reviewer is an owner, member or collaborator, is not a bot (GitHub's account
+  type, `[bot]` or `gates.botAccounts`), did not open it and wrote none of its commits. A second
+  account of the same person cannot be told. Changes asked for on an open pull request beat an
+  approval, and a pull request closed without a merge approves nothing. An author for whom GitHub
+  names no account, commits that are not on the host, or an answer that cannot be read leave approval
+  `not known`, as do `--no-host` and a missing `gh`; everything else works offline.
+- **Checks** are told in GitHub's own word, of the newest run of each name in a workflow. Any but
+  passed, neutral and skipped is listed under what needs a look.
+- **What may be missing is said first:** a shallow checkout, grafts, more than 100 commits (only the
+  newest 100 are looked up on GitHub) or more than 20 pull requests (the newest 20 are read).
+- **A squash or rebase merge** makes new commits. Their pull request is found through GitHub, but
+  their records are joined or written for other files. For the records, audit the branch before it is
+  merged, or merge with a merge commit.
 - `--html FILE` writes one page with no scripts and nothing from elsewhere. It writes only a new
-  `.html` file, or a page it wrote before. When a coding agent runs it, the page must also lie inside
-  the project (links followed), off the guardrail paths (`paths.protected`) and out of `.git`; a
-  person writes it where they like. `--json` gives the whole report to a tool.
+  `.html` file, or a page it wrote before, and puts it in place whole, so a full disk leaves the old
+  page. When a coding agent runs it, the page must also lie inside the project (links followed), off
+  the guardrail paths (`paths.protected`) and out of `.git`; a person writes it where they like.
+  `--json` gives the whole report to a tool.
 
 The report cannot prove what happened: see [what the record proves](06-guardrails-reference.md#the-record-of-an-agents-commit-what-it-proves).
 

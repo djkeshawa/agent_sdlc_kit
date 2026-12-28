@@ -14,7 +14,8 @@ import sdlc.util.SafeOut;
 public final class AuditPage {
     private AuditPage() {}
 
-    static final String MADE_BY = "<meta name=\"generator\" content=\"sdlc audit\">";
+    // how every page of this command begins: only such a file is written over
+    static final String START = "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"generator\" content=\"sdlc audit\">";
     private static final int WIDTH = 100, ROWS = 40, NAMED = 6, LINKED = 12;
     // a look that does not mark a commit: it is about the range or the host, or only tells
     private static final Set<String> NO_MARK = Set.of("approval", "approval-unknown", "host-checks", "refused");
@@ -206,8 +207,7 @@ public final class AuditPage {
     }
 
     static String html(Audit.Report r) {
-        StringBuilder out = new StringBuilder("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">" + MADE_BY
-                + "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">"
+        StringBuilder out = new StringBuilder(START + "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Audit of " + escape(shown(r.range())) + "</title>\n<style>\n" + STYLE + "</style></head><body><main>\n");
         out.append("<header><p class=\"kind\">Audit report</p><h1>").append(escape(shown(r.repo()))).append("</h1><p class=\"meta\">").append(escape(shown(r.range())))
                 .append(" &middot; ").append(r.from()).append("..").append(r.to()).append(" &middot; made ").append(r.made()).append(" with sdlc audit</p></header>\n");
