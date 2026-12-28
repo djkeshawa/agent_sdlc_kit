@@ -329,6 +329,40 @@ public record Proc(int code, String out, String err) {
         return inherit(dir, WINDOWS ? List.of("cmd", "/c", line) : List.of("sh", "-c", line));
     }
 
+    // As shell, with all the program prints copied to `to` as it comes, both streams in one, in place of the screen. The program writes to a pipe,
+    // as it does under an agent's tool: a script that opens /dev/stderr by its name must not empty a file of ours.
+    public static int shell(Path dir, String line, OutputStream to) {
+        List<String> cmd = WINDOWS ? List.of("cmd", "/c", line) : List.of("sh", "-c", line);
+        started.accept(java.util.Collections.unmodifiableList(new java.util.ArrayList<>(cmd)));
+        try {
+            Process p = new ProcessBuilder(cmd).directory(dir.toFile()).redirectInput(ProcessBuilder.Redirect.INHERIT).redirectErrorStream(true).start();
+            Thread copy = background(() -> pass(p.getInputStream(), to));
+            int code = p.waitFor();
+            copy.join(5000); // a process the build left behind may hold the pipe open
+            return code;
+        } catch (IOException e) {
+            System.err.println("cannot run " + cmd + ": " + e.getMessage());
+            return 127;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return 130;
+        }
+    }
+
+    // Reads on where a piece cannot be written (a full disk): a child must never block on a full pipe.
+    private static void pass(InputStream in, OutputStream to) {
+        byte[] buf = new byte[8192];
+        try {
+            for (int n; (n = in.read(buf)) >= 0;) {
+                try {
+                    to.write(buf, 0, n);
+                } catch (IOException ignored) {
+                }
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
     static int inherit(Path dir, List<String> cmd) {
         started.accept(java.util.Collections.unmodifiableList(new java.util.ArrayList<>(cmd)));
         try {
