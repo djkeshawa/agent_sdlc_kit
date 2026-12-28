@@ -1,8 +1,10 @@
 package sdlc.guard;
 
-import java.io.IOException;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -11,21 +13,27 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+import org.xml.sax.helpers.DefaultHandler;
+
+import sdlc.check.SafeXml;
 import sdlc.util.Fs;
 import sdlc.util.Glob;
 import sdlc.util.Json;
 
-// An edit of package.json or package-lock.json by an edit tool, judged by what it changes. The file as it is and the file as the
-// tool will leave it are read as JSON. Only a change of a field that no tool runs, installs or loads anything by needs no question.
-// Whatever is not known for certain (a tool or an argument not listed here, text that is not in the file exactly once, a file that is
-// no strict JSON) stays a question.
+// An edit of package.json, package-lock.json or pom.xml by an edit tool, judged by what it changes. Only a change of a field that no
+// tool runs, installs or loads anything by needs no question: of a pom.xml that is the project's own version. Whatever is not known
+// for certain (a tool or an argument not listed here, text that is not in the file exactly once, a file that is no strict JSON or XML)
+// stays a question.
 final class Manifest {
-    private static final String PACKAGE = "package.json", LOCK = "package-lock.json";
+    private static final String PACKAGE = "package.json", LOCK = "package-lock.json", POM = "pom.xml";
     // An allow list: a field that is not here asks. homepage (the address some builds load their scripts from) and repository (where some
     // release tools push to) are left out on purpose.
     private static final Set<String> TEXTS = Set.of("description", "keywords", "author", "contributors", "maintainers", "license", "bugs", "funding");
     // npm hands the version to scripts as a variable: only a plain version, no words of a shell
     private static final Pattern VERSION = Pattern.compile("[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}(-[0-9A-Za-z.-]{1,60})?(\\+[0-9A-Za-z.-]{1,60})?");
+    private static final Pattern POM_VERSION = Pattern.compile("[A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9])?");
     private static final int LARGEST = 8 * 1024 * 1024;
 
     private static final Set<String> WHOLE = Set.of("Write", "create_file", "create"), PART = Set.of("Edit", "replace_string_in_file", "edit");
@@ -39,7 +47,7 @@ final class Manifest {
 
     static boolean harmless(Guard g, String path, String rel, String tool, Map<String, Object> args) {
         String name = Fs.fileName(rel);
-        if (!name.equals(PACKAGE) && !name.equals(LOCK) || !Fs.fileName(path.replace('\\', '/')).equals(name)) return false;
+        if (!name.equals(PACKAGE) && !name.equals(LOCK) && !name.equals(POM) || !Fs.fileName(path.replace('\\', '/')).equals(name)) return false;
         if (Glob.any(g.cfg.ownAsk(), rel)) return false; // a line of the team's own keeps its question
         try {
             // a name that is not a full path is read from the folder the shell is in; the tool may start elsewhere
@@ -49,12 +57,43 @@ final class Manifest {
             before = before.replace("\r\n", "\n");
             String after = after(path, before, tool, args);
             if (after == null || after.length() > LARGEST) return false;
+            if (name.equals(POM)) return versionOfPom(before, after);
             if (!blanksOfJson(before) || !blanksOfJson(after)) return false;
             Map<String, Object> was = Json.obj(Json.parseStrict(before)), is = Json.obj(Json.parseStrict(after));
             return name.equals(LOCK) ? versionOnly(was, is) : textsOnly(was, is, rel.equals(PACKAGE));
-        } catch (IOException | RuntimeException e) {
+        } catch (Exception e) {
             return false;
         }
+    }
+
+    // The two texts are compared as they are written, so a change beside the version counts whatever XML makes of it: they differ only
+    // between one <version> and its end tag. Then both are read as XML, and what stands there must be the project's own version.
+    private static boolean versionOfPom(String before, String after) throws Exception {
+        String open = "<version>", close = "</version>";
+        int same = 0;
+        while (same < before.length() && same < after.length() && before.charAt(same) == after.charAt(same)) same++;
+        int from = before.lastIndexOf(open, same - open.length()) + open.length();
+        if (from < open.length()) return false;
+        int end = before.indexOf('<', from), newEnd = after.indexOf('<', from);
+        if (end < 0 || newEnd < 0 || !before.startsWith(close, end) || !after.substring(newEnd).equals(before.substring(end))) return false;
+        String was = before.substring(from, end), is = after.substring(from, newEnd);
+        return !was.equals(is) && POM_VERSION.matcher(was).matches() && POM_VERSION.matcher(is).matches()
+                && was.equals(projectVersion(before)) && is.equals(projectVersion(after));
+    }
+
+    // The text of /project/version, or null where the file does not say it in one way only. A DOCTYPE is refused, so no entity is read.
+    private static String projectVersion(String pom) throws Exception {
+        var builder = SafeXml.builder();
+        builder.setErrorHandler(new DefaultHandler()); // it prints nothing
+        Element project = builder.parse(new ByteArrayInputStream(pom.getBytes(StandardCharsets.UTF_8))).getDocumentElement(), found = null;
+        if (!project.getTagName().equals("project")) return null;
+        for (Node n = project.getFirstChild(); n != null; n = n.getNextSibling()) {
+            // a prefix does not make it another element for every reader
+            if (!(n instanceof Element e) || !e.getTagName().substring(e.getTagName().indexOf(':') + 1).equals("version")) continue;
+            if (found != null) return null;
+            found = e;
+        }
+        return found != null && found.getTagName().equals("version") ? found.getTextContent() : null;
     }
 
     // Json takes every blank of Unicode between two values, and npm only the four of JSON: a file with another one breaks every npm command.
@@ -109,6 +148,8 @@ final class Manifest {
     // The file's text after the call, or null where it is not certain.
     private static String after(String path, String before, String tool, Map<String, Object> args) {
         if (tool.equals("apply_patch")) return args.keySet().equals(Set.of("command")) && args.get("command") instanceof String patch ? patched(path, before, patch) : null;
+        if (tool.equals("MultiEdit")) return args.keySet().equals(Set.of("file_path", "edits")) && path.equals(args.get("file_path")) && args.get("edits") instanceof List<?> edits
+                ? eachOf(path, before, edits) : null;
         String file = null, text = null, old = null, now = null;
         boolean all = false;
         for (Map.Entry<String, Object> e : args.entrySet()) {
@@ -128,6 +169,18 @@ final class Manifest {
         int at = before.indexOf(old);
         if (at < 0 || !all && before.indexOf(old, at + 1) >= 0) return null;
         return all ? before.replace(old, now) : before.substring(0, at) + now + before.substring(at + old.length());
+    }
+
+    // MultiEdit makes its edits one after the other, each in the text the one before it left.
+    private static String eachOf(String path, String before, List<?> edits) {
+        String text = edits.isEmpty() ? null : before;
+        for (Object edit : edits) {
+            if (text == null || !(edit instanceof Map<?, ?> one) || one.containsKey("file_path")) return null;
+            Map<String, Object> args = new HashMap<>(Json.obj(one));
+            args.put("file_path", path);
+            text = after(path, text, "Edit", args);
+        }
+        return text;
     }
 
     // A patch of Codex. Where it does not find a block as it is written, Codex takes one that is only like it, and it searches from the last

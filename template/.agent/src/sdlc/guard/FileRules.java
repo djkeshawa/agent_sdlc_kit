@@ -14,6 +14,7 @@ import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import sdlc.core.Config;
 import sdlc.core.Locks;
 import sdlc.core.UsageException;
 import sdlc.core.Work;
@@ -670,7 +671,7 @@ public final class FileRules {
             if (isProtected(rel, locks)) return Decision.deny("`" + rel + "` is a guardrail or state file. Only a human changes it (CODEOWNERS review), or the sdlc tool itself.");
             if (Glob.any(g.cfg.list("paths.agentWritable"), rel)) continue;
             if (g.cfg.isProtectedBranch(branch)) {
-                return Decision.deny("you are on protected branch `" + branch + "`. Create a feature branch first: " + g.cfg.ownBranch(" origin/" + g.cfg.baseBranch()));
+                return Decision.deny("you are on protected branch `" + branch + "`" + Config.PROTECTED_BY + ". Create a feature branch first: " + g.cfg.ownBranch(" origin/" + g.cfg.baseBranch()));
             }
             result = result.strictest(scope(rel, () -> Manifest.harmless(g, path, rel, tool, args)));
             if (result.denied()) return result;
@@ -698,7 +699,8 @@ public final class FileRules {
         // The approved design can give this very file to the task by name.
         if (ask && (task == null || !task.scope().contains(rel)) && !harmless.getAsBoolean()) {
             return Decision.ask("`" + rel + "` changes the build, dependencies, lint/test configuration or the database. Approve only if the task needs it."
-                    + (rel.equals("package.json") ? " An edit of only its version or of a text such as its description needs no question." : ""));
+                    + (rel.equals("package.json") ? " An edit of only its version or of a text such as its description needs no question." : "")
+                    + (Fs.fileName(rel).equals("pom.xml") ? " An edit of only the project's own version needs no question." : ""));
         }
         return Decision.allow();
     }

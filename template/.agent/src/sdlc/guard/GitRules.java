@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
+import sdlc.core.Config;
 import sdlc.util.ShellWords;
 
 record GitRules(Guard g) {
@@ -51,8 +52,8 @@ record GitRules(Guard g) {
             case "fetch", "pull" -> remoteCopy(rest);
             case "symbolic-ref" -> symbolicRef(rest);
             case "commit" -> rest.stream().anyMatch(a -> ShellCommand.shortFlag(a, "n")) ? Decision.deny("`-n` skips the git hooks.")
-                    : onProtected ? Decision.deny("commits go on a feature branch, never on `" + branch + "`." + hint) : Decision.allow();
-            case "merge", "rebase", "cherry-pick", "revert", "am" -> onProtected ? Decision.deny("changes protected branch `" + branch + "`. Work on a feature branch." + hint)
+                    : onProtected ? Decision.deny("commits go on a feature branch, never on `" + branch + "`" + Config.PROTECTED_BY + "." + hint) : Decision.allow();
+            case "merge", "rebase", "cherry-pick", "revert", "am" -> onProtected ? Decision.deny("changes protected branch `" + branch + "`" + Config.PROTECTED_BY + ". Work on a feature branch." + hint)
                     : sub.equals("rebase") ? carried(words.values('x', "sXCS", "--exec", 4), "`git rebase --exec` runs a command at every commit, which the guard cannot check.")
                             : Decision.allow();
             case "remote" -> switch (first) {
@@ -439,7 +440,7 @@ record GitRules(Guard g) {
             if (!remote.equals("origin")) where = Decision.ask("pushes to the remote `" + sdlc.util.SafeOut.oneLine(remote) + "`, not `origin`. Approve only if that is where this work belongs.");
         }
         List<String> refspecs = positional.size() > 1 ? positional.subList(1, positional.size()) : List.of();
-        if (refspecs.isEmpty() && g.cfg.isProtectedBranch(branch)) return Decision.deny("pushes to protected branch `" + sdlc.util.SafeOut.oneLine(branch) + "`. Open a pull request instead.");
+        if (refspecs.isEmpty() && g.cfg.isProtectedBranch(branch)) return Decision.deny("pushes to protected branch `" + sdlc.util.SafeOut.oneLine(branch) + "`" + Config.PROTECTED_BY + ". Open a pull request instead.");
         for (String spec : refspecs) {
             if (spec.startsWith("+")) return Decision.deny("force pushes rewrite shared history.");
             if (spec.startsWith(":")) return Decision.deny("deletes a remote branch.");
@@ -454,7 +455,7 @@ record GitRules(Guard g) {
             }
             target = target.replaceFirst("^refs/heads/", "");
             if (target.equals("HEAD")) target = branch;
-            if (g.cfg.isProtectedBranch(target)) return Decision.deny("pushes to protected branch `" + sdlc.util.SafeOut.oneLine(target) + "`. Open a pull request instead.");
+            if (g.cfg.isProtectedBranch(target)) return Decision.deny("pushes to protected branch `" + sdlc.util.SafeOut.oneLine(target) + "`" + Config.PROTECTED_BY + ". Open a pull request instead.");
         }
         return g.gate.push().strictest(where);
     }
