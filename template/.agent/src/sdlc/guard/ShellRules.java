@@ -713,7 +713,7 @@ public final class ShellRules {
         write.runs(command);
         question = question.strictest(write.unknownTarget(command)).strictest(code.check(command)).strictest(inside(command)).strictest(feed.check(command));
         for (String hidden : HiddenCommands.of(command.name(), command.args())) question = question.strictest(alone(hidden));
-        for (String text : HiddenCommands.builds(command.name(), command.args())) {
+        for (String text : HiddenCommands.builds(command, write.inputFiles())) {
             question = question.strictest(alone(text));
             if (sdlc.util.Proc.WINDOWS) question = question.strictest(alone(text, false)); // the line's own shell fills in "$X", and cmd /c runs what comes out
         }
@@ -1085,7 +1085,7 @@ public final class ShellRules {
         return null;
     }
 
-    private static final Set<String> INTERPRETERS = Set.of("java", "sh", "bash", "dash", "zsh", "ksh", "cmd");
+    static final Set<String> INTERPRETERS = Set.of("java", "sh", "bash", "dash", "zsh", "ksh", "cmd");
 
     private static boolean isRunBy(List<String> words, int i) {
         String interpreter = baseName(words.get(0));

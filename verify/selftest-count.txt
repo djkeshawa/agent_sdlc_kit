@@ -322,5 +322,6 @@
 # No command of the name [ in the scripts that start the hooks: 10544 less 4.
 # The five changes joined: 11313 less 4.
 # The guard reads the text of --build, and the audit page reads protected patterns in both cases: 11345 less 4.
-# A folder of the copy that a test closed (OldBugsTests 2): 11347 less 4.
-11343
+# A folder of the copy that a test closed (OldBugsTests 2): 11348 less 4.
+# More spellings of the old bugs check for the guard, fewer needless questions, a broken link in a scratch folder: 11400 less 4.
+11396
