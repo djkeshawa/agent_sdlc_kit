@@ -219,7 +219,7 @@ final class GuardHoleTests {
             Decision d = bash(repo, c);
             check("name replaced: free: " + c + " " + d.reason(), d.kind() == Decision.Kind.ALLOW);
         }
-        String own = repo.getFileName().toString();
+        String own = String.valueOf(repo.getFileName());
         for (String c : List.of(
                 // the name itself only: a path below it is still read over the old link
                 "false && rm vendor-sib; echo x > vendor-sib/f", "rm vendor-sib && echo x > vendor-sib/f", "false && rm LAST; ln -s /etc/hosts q && echo x > q",
