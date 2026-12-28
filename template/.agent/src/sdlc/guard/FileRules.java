@@ -37,8 +37,15 @@ public final class FileRules {
 
     FileRules(Guard g) {
         this.g = g;
-        credential = Glob.matching(g.cfg.list("paths.secret"));
-        secret = credential.or(Glob.matching(g.cfg.list("paths.hidden")));
+        credential = anyCase(g.cfg.list("paths.secret"));
+        secret = credential.or(anyCase(g.cfg.list("paths.hidden")));
+    }
+
+    // Where the disk ignores letter case (macOS, Windows), .ENV is .env and agents.md is AGENTS.md: a list of names is read in small
+    // letters too.
+    Predicate<String> anyCase(List<String> globs) {
+        Predicate<String> typed = Glob.matching(globs), small = Glob.matching(globs.stream().map(s -> s.toLowerCase(Locale.ROOT)).toList());
+        return path -> typed.test(path) || ignoresCase() && small.test(path.toLowerCase(Locale.ROOT));
     }
 
     List<String> otherReadings(String path) {
@@ -276,8 +283,17 @@ public final class FileRules {
             return hits == null || hits.stream().anyMatch(h -> !Files.isDirectory(h) && isSecret(h.toString()));
         }
         boolean link = isLink(path);
-        if (!(v.contains("/") || v.contains("\\") || v.contains(".") || link)) return false;
+        if (!(v.contains("/") || v.contains("\\") || v.contains(".") || link || isFileHere(path))) return false;
         return isSecret(path) || writeTargets(path).stream().anyMatch(this::isSecret);
+    }
+
+    // cat id_rsa, or cd /etc && cat shadow: a bare word that is a file where the line stands names that file.
+    private boolean isFileHere(String word) {
+        try {
+            return Files.isRegularFile(g.folders.standIn(word));
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     // A link that is on the disk, or one the line makes.
@@ -446,10 +462,8 @@ public final class FileRules {
         return locks.isLocked(rel) || named("paths.protected", rel) && !named("paths.agentWritable", rel);
     }
 
-    // Where the disk ignores letter case (macOS, Windows), agents.md is AGENTS.md: the list is read in small letters too.
     private boolean named(String list, String rel) {
-        List<String> globs = g.cfg.list(list);
-        return Glob.any(globs, rel) || ignoresCase() && Glob.any(globs.stream().map(s -> s.toLowerCase(Locale.ROOT)).toList(), rel.toLowerCase(Locale.ROOT));
+        return anyCase(g.cfg.list(list)).test(rel);
     }
 
     private Boolean ignoresCase;

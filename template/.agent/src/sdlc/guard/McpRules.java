@@ -11,7 +11,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-import sdlc.util.Glob;
 import sdlc.util.Json;
 
 public final class McpRules {
@@ -119,7 +118,7 @@ public final class McpRules {
         Path top = parts[0].isEmpty() && !parts[1].isEmpty() ? FileRules.place(g.root, "/" + parts[1]) : null; // /home/me/x, but not the /api/v1/x of a web address
         if (top != null && Files.exists(top)) return true;
         String last = parts[parts.length - 1];
-        if (Glob.any(g.cfg.list("paths.secret").stream().filter(p -> !p.endsWith("/**")).toList(), last)) return true; // keys/id_rsa, but not area/secrets
+        if (g.files.anyCase(g.cfg.list("paths.secret").stream().filter(p -> !p.endsWith("/**")).toList()).test(last)) return true; // keys/id_rsa, but not area/secrets
         return last.matches(".*\\.[A-Za-z][A-Za-z0-9]*") && !HOST.matcher(v).find();
     }
 

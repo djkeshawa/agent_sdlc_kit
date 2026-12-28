@@ -1,7 +1,10 @@
 package sdlc.selftest;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -9,6 +12,7 @@ import java.util.Map;
 
 import static sdlc.selftest.Asserts.check;
 
+import sdlc.cli.GitHooks;
 import sdlc.cli.Hooks;
 import sdlc.core.Ctx;
 import sdlc.guard.Decision;
@@ -23,10 +27,14 @@ final class GuardHoleTests {
             Path repo = repos.temp("sdlc-selftest-holes"), home = repos.temp("sdlc-selftest-home"), temp = repos.temp("sdlc-selftest-away");
             MustPassTests.project(repo);
             privateFiles(repo, home);
+            narrowNames(repo, home);
+            bareNames(repo, home);
+            shellSettings(repo);
             if (File.separatorChar == '\\' || !TestRepo.linksMade(repo, "writes and reads over links")) return;
             linkedReads(repo, home);
             linkedWrites(repo, temp);
             otherCase(repo);
+            privateCase(repo, home);
             writtenThenRun(repo);
             buildFiles(repo);
         });
@@ -50,6 +58,54 @@ final class GuardHoleTests {
                 "grep -n history README.md", "git commit -m \"docs: how the shell history is kept\"")) {
             Decision d = bash(repo, c);
             check("private file: an ordinary read stays free: " + c + " " + d.reason(), d.kind() == Decision.Kind.ALLOW);
+        }
+    }
+
+    // The commit hook reads the same list: a name of a project's own must stay a name of its own.
+    private static void narrowNames(Path repo, Path home) throws IOException {
+        String at = home.toString().replace('\\', '/');
+        for (String f : List.of(".claude.json.backup.1700000000000", ".claude.json.corrupted.1700000000000", ".claude.json.tmp.12.ab12",
+                ".claude.json.bak-2026-01-01", ".claude/backups/.claude.json.backup.1700000000000")) {
+            TestRepo.write(home, f, "made up\n");
+            check("private file: ~/" + f + " is refused", bash(repo, "cat ~/" + f).denied() && tool(repo, "Read", at + "/" + f).denied());
+        }
+        for (String f : List.of(".claude.json.example", "src/sim/fish_history", "docs/claude.json")) {
+            TestRepo.write(repo, f, "made up\n");
+            check("private file: a project's " + f + " is read freely", bash(repo, "cat " + f).kind() == Decision.Kind.ALLOW && tool(repo, "Read", repo + "/" + f).kind() == Decision.Kind.ALLOW);
+            String said = commitSays(repo, f);
+            check("private file: and committed: " + f + " " + said, !said.contains("Credential file staged"));
+        }
+        check("private file: a copy of ~/.claude.json is not committed", commitSays(repo, ".claude.json").contains("Credential file staged: .claude.json"));
+    }
+
+    // A shell takes its options from these, the one that runs a git hook too.
+    private static void shellSettings(Path repo) throws IOException {
+        for (String c : List.of("SHELLOPTS=xtrace git commit -m x", "env SHELLOPTS=xtrace git commit -m x", "export SHELLOPTS=xtrace",
+                "export SHELLOPTS", "declare -x SHELLOPTS", "typeset -x BASHOPTS", "export BASHOPTS && git commit -m x", "BASHOPTS=extglob git push")) {
+            check("shell setting: refused: " + c, bash(repo, c).denied());
+        }
+        for (String c : List.of("echo \"$SHELLOPTS\"", "set -o pipefail; ls", "shopt -s globstar; ls", "greet() { echo hi; }; export -f greet; ls", "git grep SHELLOPTS")) {
+            Decision d = bash(repo, c);
+            check("shell setting: free: " + c + " " + d.reason(), d.kind() == Decision.Kind.ALLOW);
+        }
+    }
+
+    // cd folder && cat name: a bare word that is a file in the folder the line went to names that file
+    private static void bareNames(Path repo, Path home) throws IOException {
+        for (String f : List.of("vault/id_rsa", "vault/notes", "image/etc/shadow")) TestRepo.write(home, f, "made up\n");
+        String at = "'" + home.toString().replace('\\', '/');
+        for (String c : List.of("cd " + at + "/vault' && cat id_rsa", "cd " + at + "/image/etc' && cat shadow", "(cd " + at + "/image/etc'; head shadow)")) {
+            check("bare name: refused: " + c, bash(repo, c).denied());
+        }
+        // the shell may stand there from an earlier line, or the file may be in the project
+        check("bare name: refused where the shell already stands", Hooks.decide("Bash", Map.of("command", "cat shadow"), home.resolve("image/etc")).denied());
+        TestRepo.write(repo, "id_rsa", "made up\n");
+        check("bare name: refused in the project's folder", bash(repo, "cat id_rsa").denied() && bash(repo, "cp id_rsa copy").denied());
+        Files.delete(repo.resolve("id_rsa"));
+        for (String c : List.of("cd " + at + "/vault' && cat notes", "cd " + at + "/vault' && ls", "cd " + at + "/image' && echo id_rsa shadow", "cd src/sim && cat id_rsa",
+                "echo id_rsa && ls", "git log --grep shadow")) {
+            Decision d = bash(repo, c);
+            check("bare name: free: " + c + " " + d.reason(), d.kind() == Decision.Kind.ALLOW);
         }
     }
 
@@ -114,6 +170,53 @@ final class GuardHoleTests {
         }
         check("other letter case: drafts stay writable and other files stay as they are", bash(repo, "echo x > .SDLC/PAY-200/drafts/lld.md && echo x > docs/Agents-guide.md").kind() == Decision.Kind.ALLOW);
         if (!ignores) Files.delete(repo.resolve(".AGENT"));
+    }
+
+    // Where the disk ignores letter case, a private name is private in any case, for the shell, the tools and the commit.
+    private static void privateCase(Path repo, Path home) throws IOException {
+        List<String> names = List.of(".ENV", "keys/ID_RSA", ".Netrc", ".NPMRC", "Config/Secrets/db.txt");
+        String claude = home.toString().replace('\\', '/') + "/.CLAUDE.json";
+        boolean ignores = Files.exists(repo.resolve(".AGENT"));
+        if (!ignores) {
+            for (String f : names) {
+                check("private case: a disk that keeps case apart has " + f + " as another name", bash(repo, "cat " + f).kind() == Decision.Kind.ALLOW
+                        && tool(repo, "Read", repo + "/" + f).kind() == Decision.Kind.ALLOW);
+            }
+            check("private case: and ~/.CLAUDE.json", bash(repo, "cat ~/.CLAUDE.json").kind() == Decision.Kind.ALLOW && tool(repo, "Read", claude).kind() == Decision.Kind.ALLOW);
+            check("private case: and in a commit", !commitSays(repo, ".ENV").contains("Credential file staged"));
+            TestRepo.link(repo, ".AGENT", ".agent");
+        }
+        for (String f : names) {
+            check("private case: ignoring case, the shell is refused " + f, bash(repo, "cat " + f).denied());
+            check("private case: and the read and write tools " + f, tool(repo, "Read", repo + "/" + f).denied() && tool(repo, "Write", repo + "/" + f).denied());
+            String said = commitSays(repo, f);
+            check("private case: and the commit " + f + " " + said, said.contains("Credential file staged: " + f));
+        }
+        check("private case: and ~/.CLAUDE.json", bash(repo, "cat ~/.CLAUDE.json").denied() && tool(repo, "Read", claude).denied());
+        check("private case: and a connector that is given keys/ID_RSA", Hooks.decide("mcp__files__read_file", Map.of("path", "keys/ID_RSA"), repo).denied());
+        check("private case: an ordinary name stays free", bash(repo, "cat README.md && cat docs/Environment.md").kind() == Decision.Kind.ALLOW);
+        if (!ignores) Files.delete(repo.resolve(".AGENT"));
+    }
+
+    // what the commit hook says with the file staged; the file is taken away again
+    private static String commitSays(Path repo, String file) throws IOException {
+        boolean there = Files.exists(repo.resolve(file));
+        if (!there) TestRepo.write(repo, file, "made up\n");
+        TestRepo.git(repo, "add", "-f", "--", file);
+        PrintStream out = System.out, err = System.err;
+        ByteArrayOutputStream said = new ByteArrayOutputStream();
+        try (PrintStream both = new PrintStream(said, true, StandardCharsets.UTF_8)) {
+            System.setOut(both);
+            System.setErr(both);
+            Ctx.init(repo);
+            GitHooks.run("pre-commit", new String[0], "");
+        } finally {
+            System.setOut(out);
+            System.setErr(err);
+            TestRepo.git(repo, "reset", "-q", "--", file);
+            if (!there) Files.delete(repo.resolve(file));
+        }
+        return said.toString(StandardCharsets.UTF_8);
     }
 
     private static void writtenThenRun(Path repo) throws IOException {
