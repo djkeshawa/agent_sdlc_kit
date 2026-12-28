@@ -37,17 +37,24 @@ final class AuditTests {
     private static String said = "", html = "";
 
     static void run() throws IOException {
-        TestRepo.run(repos -> {
-            Path repo = repo(repos);
-            hook(repo);
-            kinds(repo);
-            forged(repo);
-            counts(repo);
-            noKeys(repo);
-            text(repos, repo);
-            ranges(repo);
-            host(repo);
-        });
+        // as a person, whatever runs the self tests; the tests of an agent's runs set its mark themselves
+        Map<String, String> before = AgentRun.useEnv(Map.of());
+        try {
+            TestRepo.run(repos -> {
+                Path repo = repo(repos);
+                hook(repo);
+                kinds(repo);
+                forged(repo);
+                counts(repo);
+                noKeys(repo);
+                text(repos, repo);
+                agentPage(repos, repo);
+                ranges(repo);
+                host(repo);
+            });
+        } finally {
+            AgentRun.useEnv(before);
+        }
     }
 
     private static Path repo(TestRepo repos) throws IOException {
@@ -121,7 +128,7 @@ final class AuditTests {
     // The record that the hook writes today is read as one: the two cannot drift apart unseen.
     private static void hook(Path repo) throws IOException {
         fresh(repo, "feature/hook");
-        Map<String, String> before = AgentRun.useEnv(Map.of("CLAUDECODE", "1", "CLAUDE_CODE_SESSION_ID", "s", "GIT_EDITOR", ":"));
+        Map<String, String> person = AgentRun.useEnv(Map.of("CLAUDECODE", "1", "CLAUDE_CODE_SESSION_ID", "s", "GIT_EDITOR", ":"));
         PrintStream out = System.out;
         try (PrintStream quiet = new PrintStream(java.io.OutputStream.nullOutputStream(), false, StandardCharsets.UTF_8)) {
             System.setOut(quiet);
@@ -138,7 +145,7 @@ final class AuditTests {
             }
         } finally {
             System.setOut(out);
-            AgentRun.useEnv(before);
+            AgentRun.useEnv(person);
         }
     }
 
@@ -334,6 +341,52 @@ final class AuditTests {
         check("audit: a row says the test result first", said.matches("(?s).*\n                not tested: verify not run \\| [^|\n]+ \\| claude-code 2\\.1\\.4.*")
                 && Files.readString(page).contains("<p class=\"facts\"><span class=\"result\">not tested: verify not run</span><span><code>")
                 && Files.readString(page).contains(".facts .result{color:var(--ink)}"));
+    }
+
+    // Under an agent's mark the page stays where the guard would let the agent write: our own command is no way round it.
+    private static void agentPage(TestRepo repos, Path repo) throws IOException {
+        fresh(repo, "feature/agent-page");
+        commit(repo, "feat: one", record(PASSED, QUIET, CLEAN));
+        Path outside = repos.temp("sdlc-audit-outside");
+        Files.createDirectories(outside.resolve("sub"));
+        Map<String, Path> refused = new java.util.LinkedHashMap<>();
+        refused.put("an absolute path outside", outside.resolve("a.html"));
+        refused.put("a way up and out", repo.resolve("..").resolve(outside.getFileName()).resolve("b.html"));
+        refused.put("a guardrail folder", repo.resolve(".agent/c.html"));
+        refused.put("a guardrail folder in other letters", repo.resolve(".Claude/d.html"));
+        refused.put("the git folder", repo.resolve(".git/e.html"));
+        refused.put("another git folder below", repo.resolve("vendor/.GIT/f.html"));
+        if (TestRepo.linksMade(repo, "the agent's audit page through links")) {
+            TestRepo.link(repo, "out.html", outside.resolve("g.html").toString());
+            TestRepo.link(repo, "docs-out", outside.toString());
+            TestRepo.link(repo, "docs-guard", repo.resolve(".agent").toString());
+            TestRepo.link(repo, "deep", outside.resolve("sub").toString());
+            TestRepo.link(repo, "gone", outside.resolve("not-there").toString());
+            refused.put("a link that leads out", repo.resolve("out.html"));
+            refused.put("a link in a parent folder", repo.resolve("docs-out/h.html"));
+            refused.put("a link to a guardrail folder", repo.resolve("docs-guard/i.html"));
+            refused.put("a way up behind a link", repo.resolve("deep").resolve("..").resolve("j.html"));
+            refused.put("a link to nowhere", repo.resolve("gone/k.html"));
+        }
+        Map<String, String> person = AgentRun.useEnv(Map.of("CLAUDECODE", "1"));
+        try {
+            for (Map.Entry<String, Path> no : refused.entrySet()) {
+                int code = run(repo, "audit", "main..HEAD", "--no-host", "--html", no.getValue().toString());
+                check("audit: an agent's page is refused in one sentence, " + no.getKey() + ": " + code + " " + said,
+                        code == 3 && !Files.exists(no.getValue()) && said.strip().lines().count() == 1);
+            }
+            check("audit: nothing was written outside", outside.toFile().list().length == 1 && outside.resolve("sub").toFile().list().length == 0);
+            for (String yes : new String[] {"report.html", "reports/new/audit.html", "vendor/../report2.html"}) {
+                check("audit: an agent's page inside the project is written, " + yes + ": " + said,
+                        run(repo, "audit", "main..HEAD", "--no-host", "--html", repo.resolve(yes).toString()) == 0 && Files.exists(repo.resolve(yes).normalize()));
+            }
+        } finally {
+            AgentRun.useEnv(person);
+        }
+        for (String name : new String[] {"a.html", "c.html"}) {
+            Path where = name.equals("a.html") ? outside.resolve(name) : repo.resolve(".agent").resolve(name);
+            check("audit: a person writes where they like: " + where, run(repo, "audit", "main..HEAD", "--no-host", "--html", where.toString()) == 0 && Files.exists(where));
+        }
     }
 
     private static void ranges(Path repo) throws IOException {

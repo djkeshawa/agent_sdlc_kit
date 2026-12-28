@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
@@ -21,10 +22,12 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import sdlc.check.Change;
+import sdlc.core.AgentRun;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.core.UsageException;
 import sdlc.util.Fs;
+import sdlc.util.Glob;
 import sdlc.util.Proc;
 import sdlc.util.SafeOut;
 import sdlc.workflow.Ci;
@@ -133,13 +136,45 @@ public final class Audit {
 
     // The page may only be a new .html file or an earlier page of this command: an agent may run this, and it must not write over another file.
     private static Path page(String name) throws IOException {
-        Path file = Path.of(name);
+        Path given = Path.of(name);
         if (!name.matches("(?is).+\\.html?")) throw new UsageException("--html takes a file whose name ends in .html");
-        if (Files.isSymbolicLink(file) || Files.exists(file) && !(Files.isRegularFile(file) && head(file).contains(AuditPage.MADE_BY))) {
+        Path file = AgentRun.marker() == null ? given : agentsPage(name, given);
+        if (Files.isSymbolicLink(given) || Files.exists(file) && !(Files.isRegularFile(file) && head(file).contains(AuditPage.MADE_BY))) {
             throw new UsageException("--html " + SafeOut.oneLine(name) + " is there already and is not a page of this command: name another file");
         }
         Fs.makeParent(file);
         return file;
+    }
+
+    // The guard sees only the command here, not what it writes: under an agent's mark the page stays where the agent may write.
+    // The answer is the path with every link followed, so what was checked is what gets written.
+    private static Path agentsPage(String name, Path given) throws IOException {
+        Path root = Ctx.root.toRealPath(), file = followed(given.toAbsolutePath(), 0);
+        if (file != null && file.startsWith(root)) {
+            String rel = Fs.relative(root, file).toLowerCase(Locale.ROOT); // .Claude is .claude on macOS and Windows
+            boolean git = List.of(rel.split("/")).stream().anyMatch(part -> part.equals(".git") || part.equals("git~1"));
+            if (!git && !(Glob.any(Ctx.cfg.list("paths.protected"), rel) && !Glob.any(Ctx.cfg.list("paths.agentWritable"), rel))) return file;
+        }
+        throw new UsageException("--html " + SafeOut.oneLine(name) + " is refused: under a coding agent (" + AgentRun.marker()
+                + " is set) the page must lie inside the project, off the guardrail paths and out of .git.");
+    }
+
+    // The file the system would open: name by name, so that .. behind a link goes up from where the link led. Null for links in a circle.
+    private static Path followed(Path path, int links) throws IOException {
+        Path at = path.getRoot();
+        for (Path part : path) {
+            if (part.toString().equals(".")) continue;
+            if (part.toString().equals("..")) {
+                at = at.getParent() == null ? at : at.getParent();
+                continue;
+            }
+            Path next = at.resolve(part);
+            if (Files.isSymbolicLink(next)) {
+                at = links < 40 ? followed(at.resolve(Files.readSymbolicLink(next)), links + 1) : null;
+                if (at == null) return null;
+            } else at = Files.exists(next) ? next.toRealPath() : next; // the name as the disk has it
+        }
+        return at;
     }
 
     private static String head(Path file) throws IOException {

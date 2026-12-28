@@ -230,7 +230,9 @@ Needs a look, worst first
 - **A squash or rebase merge** makes new commits, whose lines are gone, joined or written for other
   files. Audit the branch before it is merged, or merge with a merge commit.
 - `--html FILE` writes one page with no scripts and nothing from elsewhere. It writes only a new
-  `.html` file, or a page it wrote before. `--json` gives the whole report to a tool.
+  `.html` file, or a page it wrote before. When a coding agent runs it, the page must also lie inside
+  the project (links followed), off the guardrail paths (`paths.protected`) and out of `.git`; a
+  person writes it where they like. `--json` gives the whole report to a tool.
 
 The report cannot prove what happened: see [what the record proves](06-guardrails-reference.md#the-record-of-an-agents-commit-what-it-proves).
 

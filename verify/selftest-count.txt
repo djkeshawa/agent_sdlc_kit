@@ -297,4 +297,6 @@
 # (BuildLogTests): 10467 less 4.
 # `sdlc audit`: each kind of commit, forged records, another's text, ranges, tickets and what the git host says (AuditTests 89):
 # 10556 less 4.
-10552
+# The page of an agent's `audit --html` stays inside the project, off the guardrail paths and out of .git (AuditTests 106):
+# 10573 less 4.
+10569
