@@ -661,7 +661,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
     // The programs whose words and redirects show every file and folder they make; of git, the subcommands that do.
     private static final Set<String> SHOWN = Set.of("rm", "rmdir", "unlink", "del", "rd", "ri", "remove-item", "mv", "move", "move-item", "mi", "rename-item", "ren", "rename",
             "cp", "copy", "copy-item", "cpi", "ln", "install", "mkdir", "touch", "tee", "truncate", "chmod", "chown", "echo", "printf", "true", "false", ":", "cd", "pushd",
-            "popd", "pwd", "ls", "cat", "head", "tail", "grep", "wc", "test", "[", "[[", "sleep", "date", "for", "fi", "done", "esac", "{", "}");
+            "popd", "pwd", "ls", "cat", "head", "tail", "grep", "wc", "test", "[", "[[", "sleep", "date", "for", "fi", "done", "esac", "{", "}", "exit", "set", "export", "stat");
     private static final Set<String> SHOWN_GIT = Set.of("rm", "mv", "add", "status", "log", "diff", "show");
 
     void runs(ShellCommand c) {

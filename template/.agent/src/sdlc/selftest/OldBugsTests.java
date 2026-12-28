@@ -16,6 +16,7 @@ import java.util.TreeMap;
 import sdlc.check.OldBugs;
 import sdlc.check.PackageCopy;
 import sdlc.core.Ctx;
+import sdlc.util.Fs;
 import sdlc.util.Proc;
 
 // sdlc bugs: which commits it takes for a fix, how it takes one out of today's code, and who runs a Node test. tests/e2e/start.py runs the report itself.
@@ -56,6 +57,7 @@ final class OldBugsTests {
         TestRepo.run(repos -> hidden(repos.temp("sdlc-oldbugs-hidden")));
         TestRepo.run(repos -> skipped(repos.temp("sdlc-oldbugs-skipped")));
         TestRepo.run(repos -> cleanRuns(repos.temp("sdlc-oldbugs-clean")));
+        TestRepo.run(repos -> closed(repos.temp("sdlc-oldbugs-closed")));
         TestRepo.run(repos -> slowBuild(repos.temp("sdlc-oldbugs-slow")));
     }
 
@@ -419,6 +421,45 @@ final class OldBugsTests {
         write(repo, "web/web.test.js", TEST + "test('at the limit', () => assert.equal(require('../src/shop').free(require('limits')), true));\n");
         commit(repo, "Test the limit in a package");
         check("old bugs: a link between two folders of packages stands in every clean copy", OldBugs.report(List.of("HEAD~4"), null).contains("by web.test.js > at the limit"));
+    }
+
+    // A test may take away the right to write in a folder of the copy, or put a link in its place.
+    private static void closed(Path repo) throws IOException {
+        project(repo, "src/shop.js", free(">"), "src/deep/x.js", "\n");
+        write(repo, "src/shop.js", free(">="));
+        write(repo, "test/limit.test.js", TEST + "test('at the limit', () => { fs.chmodSync('src/deep', 0o555); fs.chmodSync('src', 0o555); assert.equal(require('../src/shop').free(50), true); });\n");
+        commit(repo, "Fix the limit");
+        String said = OldBugs.report(List.of(), null);
+        check("old bugs: a test that closes a folder of the copy stops nothing", said.contains("by limit.test.js > at the limit"));
+        if (Proc.WINDOWS || !TestRepo.linksMade(repo, null)) return;
+        Files.createDirectories(repo.resolve(".git/other"));
+        write(repo, "test/limit.test.js", TEST + "test('at the limit', () => { const free = require('../src/shop').free; fs.rmSync('src', { recursive: true }); fs.symlinkSync("
+                + sdlc.util.Json.quote(repo.resolve(".git/other").toString()) + ", 'src', 'junction'); fs.chmodSync('.', 0o555); assert.equal(free(50), true); });\n");
+        commit(repo, "Put a link there");
+        Files.setPosixFilePermissions(repo.resolve(".git/other"), java.nio.file.attribute.PosixFilePermissions.fromString("r-xr-xr-x"));
+        said = OldBugs.report(List.of("HEAD~1"), null);
+        check("old bugs: nor one that puts a link in its place, and nothing goes through the link", said.contains("by limit.test.js > at the limit")
+                && Files.getPosixFilePermissions(repo.resolve(".git/other")).size() == 6 && Fs.children(repo.resolve(".git/other")).isEmpty());
+        // The copy's own folder renamed, and a link to a folder outside put where it was
+        Path outside = repo.resolve(".git/other");
+        Files.setPosixFilePermissions(outside, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
+        write(outside, "keep.txt", "kept\n");
+        write(outside, "src/keep.txt", "kept\n");
+        Files.setPosixFilePermissions(outside.resolve("src"), java.nio.file.attribute.PosixFilePermissions.fromString("r-xr-xr-x"));
+        write(repo, "test/limit.test.js", TEST + "test('at the limit', () => { const free = require('../src/shop').free, here = process.cwd(); fs.renameSync(here, "
+                + sdlc.util.Json.quote(repo.resolve(".git/moved").toString()) + "); fs.symlinkSync(" + sdlc.util.Json.quote(outside.toString())
+                + ", here, 'junction'); assert.equal(free(50), true); });\n");
+        commit(repo, "Put a link where the copy is");
+        String thrown = "";
+        try {
+            OldBugs.report(List.of("HEAD~2"), null);
+        } catch (RuntimeException e) {
+            thrown = String.valueOf(e.getMessage());
+        }
+        check("old bugs: a link where the copy's own folder was stops the check, and nothing is listed, deleted or opened through it",
+                thrown.contains("no longer a folder") && Files.exists(outside.resolve("keep.txt")) && Files.exists(outside.resolve("src/keep.txt"))
+                        && Files.getPosixFilePermissions(outside.resolve("src")).size() == 6);
+        Files.setPosixFilePermissions(outside.resolve("src"), java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
     }
 
     private static void slowBuild(Path repo) throws IOException {

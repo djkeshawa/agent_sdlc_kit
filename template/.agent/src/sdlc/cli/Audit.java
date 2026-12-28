@@ -243,6 +243,8 @@ public final class Audit {
         if (commits.isEmpty() && !base.equals(head) && git("merge-base", "--is-ancestor", head, base).ok()) {
             verdict = "No commits in this range: " + (to.isEmpty() ? "HEAD" : to) + " is already part of " + from + ". Was the range written backwards?";
         }
+        // a project from before the setting shows no record, and nothing else tells why
+        if (!CommitRecord.on()) verdict += " New commits get no record here: to turn it on, put commitRecord: on under audit: in .agent/sdlc.yml.";
         Path name = Ctx.root.getFileName();
         return new Report(name == null ? "" : name.toString(), label, base.substring(0, 9), head.substring(0, 9), LocalDate.now().toString(),
                 verdict, looks(commits, found, approval), commits, answers(commits, found, approval, here), List.of(CANNOT_PROVE, WORDS));
@@ -542,12 +544,16 @@ public final class Audit {
             if (c.record().refused() >= 0) refused.merge(session(c), c.record().refused(), Math::max);
             if (c.record().asked() >= 0) asked.merge(session(c), c.record().asked(), Math::max);
         }
+        // commits, not sessions: a record need not tell its session (Copilot), and one session may count some commits and not others
+        int uncounted = where(recorded, c -> c.record().commands() < 0).size(), unguarded = where(recorded, c -> c.record().refused() < 0).size();
         out.add(new Answer("What did the agent run?", commands.isEmpty() ? "Not known."
                 : count(sum(commands), "shell command", "shell commands") + " in " + count(commands.size(), "session", "sessions") + ", counted up to the last commit here. "
+                        + (uncounted > 0 ? "For " + uncounted + " of the commits here the number is not known. " : "")
                         + "The commands themselves are not in the commits.", commands.isEmpty() ? "not recorded" : "record in the commit (a count)", commands.isEmpty() ? "no" : "part"));
         out.add(new Answer("What was refused or needed a person's yes, and what was the answer?", refused.isEmpty() ? "Not known."
                 : "The guard refused " + count(sum(refused), "call", "calls") + " and asked a person " + count(sum(asked), "time", "times")
-                        + " in these sessions. What it refused or asked, and the answers, are not in the commits.",
+                        + " in these sessions. " + (unguarded > 0 ? "For " + unguarded + " of the commits here the numbers are not known. " : "")
+                        + "What it refused or asked, and the answers, are not in the commits.",
                 refused.isEmpty() ? "not recorded" : "record in the commit (counts)", refused.isEmpty() ? "no" : "part"));
 
         int passed = where(commits, c -> agent(c) && c.tests() == Tests.PASSED).size();

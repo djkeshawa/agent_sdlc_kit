@@ -322,4 +322,11 @@
 # No command of the name [ in the scripts that start the hooks: 10544 less 4.
 # The five changes joined: 11313 less 4.
 # The guard reads the text of --build, and the audit page reads protected patterns in both cases: 11345 less 4.
-11341
+# A folder of the copy that a test closed (OldBugsTests 2): 11348 less 4.
+# More spellings of the old bugs check for the guard, fewer needless questions, a broken link in a scratch folder: 11400 less 4.
+# A link where the copy's own folder was, a word full of ${ and the reason for "$@": 11403 less 4.
+# Self tests keep their stderr to themselves, audit says when a count or the record is missing, upgrade names the setting:
+# 11323 less 4.
+# Main and both first-look commits joined with the guard's small repairs: 11416 less 4.
+# A test that left a link where its copy was, in a check of a Node project: 11416 less 4.
+11412

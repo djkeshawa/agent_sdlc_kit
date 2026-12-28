@@ -37,7 +37,7 @@ final class MustPassTests {
 
     record Parsed(List<Entry> entries, List<String> problems) {}
 
-    static void run(Path kit) throws IOException {
+    static void run(Path kit, boolean kitTexts) throws IOException {
         judging();
         Path list = kit.resolve(LIST);
         if (!Files.isRegularFile(list)) {
@@ -66,7 +66,7 @@ final class MustPassTests {
                 // Windows has no /tmp, and a POSIX shell there names the scratch folder in its own way: there the path is one outside
                 // the project like any other, and the refusal is right
                 if (java.io.File.separatorChar == '\\' && e.known() == null && e.tool().equals("Bash") && (e.text().matches("(?s).*(^|[\\s\"'=])/tmp/.*") || listed.text().contains("{scratch}"))) {
-                    System.out.println("(must-pass: \"" + e.name() + "\" is not asked on Windows, which has no /tmp)");
+                    if (kitTexts) System.out.println("(must-pass: \"" + e.name() + "\" is not asked on Windows, which has no /tmp)");
                     continue;
                 }
                 String fault;
@@ -87,8 +87,9 @@ final class MustPassTests {
                 if (e.known() != null && e.known().startsWith("deny: ")) deny++;
             }
             long refused = parsed.entries().stream().filter(e -> "refused".equals(e.known())).count();
-            System.out.println("must-pass list: " + (parsed.entries().size() - refused) + " ordinary commands, " + refused + " that must not pass, " + (ask + deny) + " known false alarms (" + ask + " ask, " + deny + " deny)");
-            if (!threw.isEmpty()) System.out.println("must-pass list: on this platform the guard throws on " + threw.size() + " of them: " + threw);
+            // counts for the kit's own runs: a person who runs setup reads "false alarms" as something gone wrong
+            if (kitTexts) System.out.println("must-pass list: " + (parsed.entries().size() - refused) + " ordinary commands, " + refused + " that must not pass, " + (ask + deny) + " known false alarms (" + ask + " ask, " + deny + " deny)");
+            if (kitTexts && !threw.isEmpty()) System.out.println("must-pass list: on this platform the guard throws on " + threw.size() + " of them: " + threw);
             scratchRecord(repo, pad, linked);
             patches(repo);
             scratchNamed(repo);

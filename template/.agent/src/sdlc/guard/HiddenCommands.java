@@ -1,6 +1,7 @@
 package sdlc.guard;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -14,18 +15,42 @@ import sdlc.util.ShellWords;
 final class HiddenCommands {
     private HiddenCommands() {}
 
-    // The kit's own tool as a word, whatever runs it: the script, the command on the PATH, the jar of the small start at any path.
-    private static final Pattern KIT = Pattern.compile("(?i)(.*/)?(sdlc(\\.java|\\.exe|\\.bat|\\.cmd)?|sdlc[^/]*\\.jar)|sdlc\\.(main|cli\\.start)");
+    // The kit's own tool as a word, whatever runs it: the script, the command on the PATH, the jar of the small start at any path, a class of it.
+    private static final Pattern KIT = Pattern.compile("(?i)(.*/)?(sdlc(\\.java|\\.exe|\\.bat|\\.cmd)?|sdlc[^/]*\\.jar)|sdlc[./](main|cli[./]start)");
 
-    // bugs --build TEXT: the kit hands TEXT to sh -c, or cmd /c on Windows. The small start may leave the word bugs out.
-    static List<String> builds(String program, List<String> args) {
-        List<String> out = new ArrayList<>();
-        boolean kit = KIT.matcher(program).matches();
-        for (int i = 0; i < args.size(); i++) {
-            if (kit && args.get(i).equals("--build") && i + 1 < args.size()) out.add(args.get(i + 1));
-            kit |= KIT.matcher(args.get(i).replace('\\', '/')).matches();
+    // bugs --build TEXT: the kit hands TEXT to sh -c, or cmd /c on Windows. The small start may leave the word bugs out. holdout --build is a
+    // number, and echo only prints its words. Braces are read both ways, and what the shell may turn into --build or its text is judged too.
+    // The file of a redirect stands among the words and is neither: sdlc <holdout bugs runs bugs.
+    static Set<String> builds(ShellCommand c, Set<String> inputFiles) {
+        String program = c.name();
+        Set<String> out = new LinkedHashSet<>();
+        if ((program.equals("echo") || program.equals("printf")) && !inputFiles.contains(c.words().get(0))) return out;
+        boolean runs = ShellRules.INTERPRETERS.contains(program) || KIT.matcher(program).matches(); // ls sdlc "$@" runs no tool
+        for (List<String> words : List.of(c.args(), c.args().stream().flatMap(a -> ShellWords.braces(a).stream()).toList())) {
+            boolean kit = false;
+            for (int i = -1; i < words.size(); i++) {
+                String a = i < 0 ? program : words.get(i), next = i + 1 < words.size() ? words.get(i + 1) : null;
+                if (kit && a.equals("--build") && next != null) out.add(next);
+                if (kit && runs && (every(a) || a.startsWith("$") && a.contains("--build"))) out.add(a); // "$@", ${O:---build}
+                if (kit && runs && next != null && next.indexOf(' ') >= 0 && (a.indexOf('$') >= 0 || a.indexOf('`') >= 0)) out.add(next); // $F 'a b'
+                kit |= KIT.matcher(a.replace('\\', '/')).matches() && !("holdout".equals(next) && !inputFiles.contains(next));
+            }
         }
         return out;
+    }
+
+    // "$@", ${O:---build}: one word that may stand for the option and its command, and names no program
+    static boolean holdsMore(String word) {
+        return word.startsWith("$") && word.indexOf(' ') < 0 && (every(word) || word.contains("--build"));
+    }
+
+    // $@, $*, ${a[@]}. Part by part: one pattern over the whole word takes half a minute on a word full of ${.
+    private static boolean every(String word) {
+        for (String part : word.split("}")) {
+            int open = part.indexOf("${");
+            if (part.contains("$@") || part.contains("$*") || open >= 0 && (part.indexOf('@', open) >= 0 || part.indexOf('*', open) >= 0)) return true;
+        }
+        return false;
     }
 
     static List<String> of(String program, List<String> args) {

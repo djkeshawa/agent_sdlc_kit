@@ -57,7 +57,7 @@ The exit code is 0 only when every fix it asked about is noticed. It is 1 when o
 | Option | What it does |
 | --- | --- |
 | `--max N` | How many fixes to put back. 5 without it |
-| `--minutes N` | When to stop. 5 without it |
+| `--minutes N` | When to stop. 5 without it. With 1 or 2, a bug that makes a test hang gets no answer: a hang takes at least a minute to show, and has to show twice |
 | `--build "npm run build"` | A command to run in the copy before each run of the tests, where they test built files. No install: the copy uses the packages you have |
 
 ### What it cannot see
@@ -72,8 +72,8 @@ watcher (`core.fsmonitor`) of yours runs too. A test that writes to a fixed plac
 or your home folder, still writes there. Two ways lead even into your project itself: a link in Git that names a place
 in it by its full path, and a configuration file that does. Use it on code you trust.
 
-A test that fails now and then can still count as `CAUGHT`. One that failed in half of its runs did so in 2 of 8 tries:
-it passed and failed at just the right moments. So look at the test that the answer names.
+A test that fails now and then can still count as `CAUGHT`. One that failed in half of its runs did so in 2 of 8 tries in one
+round and in 4 of 40 in another: it passed and failed at just the right moments. So look at the test that the answer names.
 
 A line of your project that seems to hold a password or a token is shown as `(masked)`.
 

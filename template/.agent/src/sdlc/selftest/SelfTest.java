@@ -2,7 +2,10 @@ package sdlc.selftest;
 
 import static sdlc.selftest.TestRepo.delete;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -33,6 +36,7 @@ public final class SelfTest {
     public static int run(boolean quick, boolean kitTexts) throws IOException {
         Asserts.passed = 0;
         Asserts.failed = 0;
+        Asserts.kitTexts = kitTexts;
         // the tests run the tool's commands for a person in-process; an agent that runs selftest does not turn them away
         java.util.Map<String, String> savedEnv = sdlc.core.AgentRun.useEnv(java.util.Map.of());
         Path savedRoot = Ctx.root;
@@ -40,6 +44,16 @@ public final class SelfTest {
         java.util.Map<String, String> quiet = noMaintenance(System.getenv("GIT_CONFIG_COUNT"));
         Proc.ENV.putAll(quiet);
         Path tmp = Files.createTempDirectory("sdlc-selftest").toRealPath();
+        // a test keeps to itself what it makes the tool say: `setup` would show it to a person as if setup had failed
+        PrintStream err = System.err;
+        ByteArrayOutputStream stray = new ByteArrayOutputStream();
+        if (kitTexts) System.setErr(new PrintStream(new OutputStream() {
+            @Override
+            public void write(int b) {
+                stray.write(b);
+                err.write(b);
+            }
+        }, true, java.nio.charset.Charset.defaultCharset()));
         try {
             Files.createDirectories(tmp.resolve(".agent"));
             Files.writeString(tmp.resolve(".agent/sdlc.yml"), "stack: java-maven\njira:\n  projectKeys: [PROJ]\nci:\n  jenkins:\n    url: https://ci.x.com\n");
@@ -64,7 +78,7 @@ public final class SelfTest {
             SecretFormTests.run();
             HooksPathTests.run();
             MaskedLinesTests.run();
-            MustPassTests.run(savedRoot);
+            MustPassTests.run(savedRoot, kitTexts);
             TextTests.run();
             WorkflowTests.run(tmp);
             HintCommentTests.run(kitTexts ? savedRoot : null);
@@ -127,7 +141,10 @@ public final class SelfTest {
             if (kitTexts) PromptTests.run(savedRoot);
             if (kitTexts) AloneTextTests.texts(savedRoot);
             PrWorkflowTests.run(savedRoot);
+            // on Windows a folder that a test made read-only cannot be removed, and the tool rightly says so
+            if (kitTexts && !Proc.WINDOWS) Asserts.check("the self tests print nothing on stderr", stray.size() == 0);
         } finally {
+            System.setErr(err);
             Ctx.root = savedRoot;
             Ctx.cfg = savedCfg;
             sdlc.core.AgentRun.useEnv(savedEnv);

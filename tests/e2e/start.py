@@ -130,8 +130,19 @@ def stopped(b):
             break
         time.sleep(0.1)
     time.sleep(1)
-    os.killpg(p.pid, signal.SIGTERM)  # as Ctrl-C does, but a shell may have switched that signal off for what it runs in the background
+    os.kill(p.pid, signal.SIGTERM)  # and not its group, as Ctrl-C would: the program has to end what it started
     out = p.communicate(timeout=60)[0].decode()
+    left = True
+    for _ in range(50):
+        try:
+            os.killpg(p.pid, 0)
+        except (ProcessLookupError, PermissionError):  # the second on a Mac, where only ended ones are left
+            left = False
+            break
+        time.sleep(0.1)
+    if left:
+        os.killpg(p.pid, signal.SIGKILL)
+    b.check("a stop ends the tests that it started", running and not left)
     b.check("a stop while the tests run leaves no copy and the project as it was", running and not list(temp.glob("sdlc-*")) and tree(r) == before, str(list(temp.iterdir())))
     b.check("and says nothing of a test that was only stopped", "CAUGHT" not in out and "UNNOTICED" not in out, out)
 

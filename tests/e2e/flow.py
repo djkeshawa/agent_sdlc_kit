@@ -194,7 +194,7 @@ own_hook.chmod(0o755)
 code, out = run("java", ".agent/Sdlc.java", "setup", timeout=1800)
 check("setup names the project's own git hooks that stop", "Git no longer runs the hooks in .git/hooks: post-checkout." in out and own_hook.exists(), out[:1500])
 SELFTEST_OUT = out  # setup runs the quick suite, including the Vitest reporter
-check("setup (hooks path, ignores, local.env, self test)", code == 0 and "SELFTEST PASSED" in out, out)
+check("setup (hooks path, ignores, local.env, self test)", code == 0 and "SELFTEST PASSED" in out, "\n".join(ln for ln in out.splitlines() if "FAIL" in ln) or out)
 check("setup describes the kit merge, separate profile and first story in order",
       0 <= out.find("merge the kit") < out.find("separate branch and run /analyse") < out.find("merge the profile before starting /feature"), out)
 check("setup set core.hooksPath", git("config", "core.hooksPath")[1].strip() == ".githooks")

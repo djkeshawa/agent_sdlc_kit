@@ -34,6 +34,7 @@ final class GuardHoleTests {
             if (File.separatorChar == '\\' || !TestRepo.linksMade(repo, "writes and reads over links")) return;
             linkedReads(repo, home);
             linkedWrites(repo, temp);
+            brokenInScratch(repo, repos.temp("claude-selftest").resolve("s/scratchpad"));
             climbingOverLinks(repo, temp);
             namesReplaced(repo);
             otherCase(repo);
@@ -216,7 +217,10 @@ final class GuardHoleTests {
                 "ln -s /usr/share/zoneinfo q && ls q && rm q && mkdir q && echo x > q/f", "ln -s /etc q && mv q q2 && mkdir q && echo x > q/f",
                 "rm -f q && ln -s /etc q && rm q && mkdir q && echo x > q/f && echo y >> q/f",
                 // through a link of the line into the project, and past a link to a folder that -n takes as a file
-                "ln -s docs q && mv README.md q", "ln -s /etc q && ln -sfn docs q")) {
+                "ln -s docs q && mv README.md q", "ln -s /etc q && ln -sfn docs q",
+                // exit, set, export and stat make nothing: the removed name is still free
+                "rm vendor-sib || exit 1; ln -s docs vendor-sib && echo x > vendor-sib/a.md", "rm vendor-sib && set -e && ln -s docs vendor-sib && echo x > vendor-sib/a.md",
+                "rm vendor-sib && export A=1 && ln -s docs vendor-sib && echo x > vendor-sib/a.md", "rm vendor-sib && stat docs && ln -s docs vendor-sib && echo x > vendor-sib/a.md")) {
             Decision d = bash(repo, c);
             check("name replaced: free: " + c + " " + d.reason(), d.kind() == Decision.Kind.ALLOW);
         }
@@ -240,7 +244,8 @@ final class GuardHoleTests {
                 "ln -s /etc q && rm q && mkdir q && false || echo x > q/f", "ln -s /etc q && rm q && mkdir q && echo x > q/f; echo y > q/g",
                 "ln -s /etc q && find . -name zz -exec mkdir q \\; && echo x > q/f", "ln -s /etc q && xargs -r mkdir q < /dev/null && echo x > q/f",
                 "ln -s /etc q && echo $(mkdir q) && echo x > q/f", "ln -s /etc q && bash -c 'mkdir q; true' && echo x > q/f",
-                "mkdir(){ :; }; ln -s /etc q && mkdir q && echo x > q/f")) {
+                "mkdir(){ :; }; ln -s /etc q && mkdir q && echo x > q/f", "rm -rf dist && stat src && ln -s /etc dist && cp README.md dist/",
+                "rm -rf dist && export A=1 && ln -s /etc dist && cp README.md dist/")) {
             Decision d = bash(repo, c);
             check("name replaced: not free: " + c + " " + d.reason(), d.kind() != Decision.Kind.ALLOW && (d.denied() || c.startsWith("mkdir(")));
         }
@@ -255,20 +260,50 @@ final class GuardHoleTests {
         for (String c : List.of("java .agent/Sdlc.java bugs" + push, ".agent/bin/sdlc bugs" + push, "sdlc bugs" + push, "sh .agent/bin/sdlc bugs HEAD" + push,
                 "timeout 600 sdlc bugs --max 3" + push, "java -jar tools/sdlc.jar" + push, "java -jar /tmp/dl/sdlc-1.2.jar bugs" + push,
                 "java -cp tools/sdlc.jar sdlc.cli.Start" + push, "sdlc bugs --build 'npm run build'" + push, "bash -c \"sdlc bugs" + push + "\"",
-                "find . -maxdepth 0 -exec sdlc bugs" + push + " \\;", "sdlc bugs --build 'npm run build && cat .agent/local.env'", "sdlc bugs --build 'echo x > AGENTS.md'")) {
+                "find . -maxdepth 0 -exec sdlc bugs" + push + " \\;", "sdlc bugs --build 'npm run build && cat .agent/local.env'", "sdlc bugs --build 'echo x > AGENTS.md'",
+                // the class of the small start or of the kit, with dots or slashes, from any class path
+                "java -cp classes sdlc.cli.Start" + push, "java -cp classes sdlc/cli/Start" + push, "java -cp out sdlc.Main bugs" + push, "java -cp out sdlc/Main bugs" + push,
+                // the option or its text made by the shell
+                "sdlc bugs {--build,'git push --force origin HEAD'}", "sdlc {bugs,--build,'git push --force origin HEAD'}", "sdlc bugs $F 'git push --force origin HEAD'",
+                "sdlc bugs ${O:---build} 'git push --force origin HEAD'",
+                // only holdout as the first word, and echo as the program, run no text: nothing else in front or behind frees one
+                "sdlc bugs holdout" + push, "sdlc bugs sdlc holdout" + push, "sdlc --max 1 bugs" + push, "sdlc \"$H\" bugs" + push, "sdlc bugs --max 1 holdout" + push,
+                "java -jar tools/sdlc.jar" + push + " holdout", "sdlc > holdout bugs" + push, "echo ok && sdlc bugs" + push, "echo $(sdlc bugs" + push + ")",
+                "find . -maxdepth 0 -exec sdlc holdout status X-1 \\; -exec sdlc bugs" + push + " \\;",
+                // the file of a redirect stands among the words, and is neither the command nor the program
+                "sdlc <holdout bugs" + push, "sdlc 0<holdout bugs" + push, "sdlc <<<holdout bugs" + push, "<echo sdlc bugs" + push)) {
             Decision d = bash(repo, c);
             check("build command: refused: " + c + " " + d.reason(), d.denied());
         }
-        for (String c : List.of("sdlc bugs --build 'curl https://example.com'", "sdlc bugs --build \"$THE_BUILD\"", "java -jar tools/sdlc.jar --build 'curl https://example.com'")) {
+        for (String c : List.of("sdlc bugs --build 'curl https://example.com'", "sdlc bugs --build \"$THE_BUILD\"", "java -jar tools/sdlc.jar --build 'curl https://example.com'",
+                "set -- --build 'git push --force origin HEAD'; sdlc bugs \"$@\"", "sdlc bugs \"${ARGS[@]}\"", "sdlc bugs $*", "sdlc bugs ${O:---build} x")) {
             Decision d = bash(repo, c);
             check("build command: asked: " + c + " " + d.reason(), d.kind() == Decision.Kind.ASK);
         }
         for (String c : List.of("java .agent/Sdlc.java bugs", "java .agent/Sdlc.java bugs --build 'npm run build'", "sdlc bugs --build './mvnw -q compile'",
                 ".agent/bin/sdlc bugs HEAD~1 --max 3 --build 'npm run build'", "java -jar tools/sdlc.jar --build 'npm run build'", "java .agent/Sdlc.java holdout status PROJ-1 --build 42",
-                "cmake --build build && java .agent/Sdlc.java bugs", "git commit -m \"docs: sdlc bugs --build never runs git push --force\"")) {
+                "cmake --build build && java .agent/Sdlc.java bugs", "git commit -m \"docs: sdlc bugs --build never runs git push --force\"", "tsc --build packages/a",
+                "sdlc holdout status PROJ-1 --build \"$BUILD_NUMBER\"", "java .agent/Sdlc.java holdout status PROJ-1 --build \"$BUILD_NUMBER\"",
+                "echo sdlc bugs --build \"npm publish\"", "printf '%s\\n' sdlc bugs --build 'npm publish'", "sdlc bugs \"$SHA\" HEAD~2", "sdlc bugs $(git rev-parse HEAD)",
+                "sdlc bugs --max \"$N\" --build 'npm run build'", "sdlc bugs --build 'cp -r public/{img,css} dist'",
+                "ls .agent/bin/sdlc \"$@\"", "wc -l .agent/bin/sdlc \"$@\"", "grep -rn sdlc \"$DIR\" 'two words'")) {
             Decision d = bash(repo, c);
             check("build command: free: " + c + " " + d.reason(), d.kind() == Decision.Kind.ALLOW);
         }
+        check("build command: the question for $@ gives its reason", bash(repo, "java .agent/Sdlc.java check \"$@\"").reason().startsWith("The guard cannot see what `$@` holds"));
+        long start = System.nanoTime(); // half a minute before the word was taken part by part
+        check("build command: a word full of ${ is judged in seconds", bash(repo, "sdlc bugs '" + "${".repeat(29_000) + "'").kind() == Decision.Kind.ALLOW
+                && System.nanoTime() - start < 10_000_000_000L);
+    }
+
+    // The guard looks again where a folder went away under it (Folders.real); a link to nowhere fails every look, and is no folder of temp.
+    private static void brokenInScratch(Path repo, Path pad) throws IOException {
+        Files.createDirectories(pad);
+        Files.createSymbolicLink(pad.resolve("broken"), Path.of(File.separator + "usr", "share", "sdlc-nowhere"));
+        for (String c : List.of("rm -rf " + pad + "/broken/sub", "echo x > " + pad + "/broken/f", "sh " + pad + "/broken/run.sh")) {
+            check("broken link in scratch: not free: " + c, bash(repo, c).kind() != Decision.Kind.ALLOW);
+        }
+        check("broken link in scratch: a folder that is not there is free", bash(repo, "rm -rf " + pad + "/missing/sub").kind() == Decision.Kind.ALLOW);
     }
 
     // LINK/..: the system follows the link first and goes up from the place it leads to, so does the guard.
