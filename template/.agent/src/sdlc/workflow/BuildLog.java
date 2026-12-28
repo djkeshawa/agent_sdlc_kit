@@ -1,15 +1,18 @@
 package sdlc.workflow;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.Reader;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -19,42 +22,32 @@ import java.util.Map;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import sdlc.core.Ctx;
 import sdlc.util.Proc;
 
 /**
- * What an agent sees of a build. All the build prints goes to a file as it comes, so it is there also when the run is broken
- * off. The screen gets the tool's count of the tests, or after a failure the lines to repair it from.
+ * What an agent sees of a build. All the build prints goes to a file of the run's own as it comes, so it is there also when
+ * the run is broken off. A pass shows the tool's count of the tests. A failure shows the log as it is, or its end: nothing
+ * here reads which test failed or why.
  */
-final class BuildLog {
-    static final String NAME = ".sdlc/logs/verify.log";
+final class BuildLog implements AutoCloseable {
+    // lines: a log of this size is shown whole; else its start, its end, and at the most this many of the rest that mention an error
+    private static final int WHOLE = 200, START = 20, END = 150, MENTIONS = 20, KEPT = 5;
+    private static final int START_OF_LINE = 350, END_OF_LINE = 150, READ = 4000; // characters shown of a longer line, and read of one
+    // Claude Code shows about 10,000 characters of what a failing command prints and cuts the rest out of the middle
+    private static final int MOST_SHOWN = 9000, KEPT_BYTES = 20 << 20;
 
-    // lines: a log of this size is shown whole (SHORT where it names its failures); of named failures; of one of them; of errors; of the
-    // end; of the end after named failures
-    private static final int WHOLE = 80, SHORT = 40, NAMED = 80, EACH = 14, ERRORS = 15, TAIL = 60, END = 8;
-    private static final int WIDTH = 300, READ = 2000, MOST_NAMED = 500;
-
-    private static final Pattern ANSI = Pattern.compile("\u001B(\\[[0-?]*[ -/]*[@-~]|\\][^\u0007\u001B]*(\u0007|\u001B\\\\)?|[@-_])");
+    private static final Pattern NAMED = Pattern.compile("verify-\\d{8}-\\d{6}-\\d{3}-(\\d{1,18})\\.log");
+    private static final Pattern COLOUR = Pattern.compile("\u001B(\\[[0-?]*[ -/]*[@-~]|\\][^\u0007\u001B]*(\u0007|\u001B\\\\)?|[@-_])");
+    // the first letter is looked at before the words: a build of a million lines passes through here
+    private static final Pattern MENTION = Pattern.compile("(?i)(?=[cdefnptu])(?:(error|exception)s?\\b|(?<!\\w)(fail(s|ed|ure|ures)?|fatal|panic|traceback|not found|cannot|can't|could not|denied|unresolved)\\b)");
     private static final Pattern NODE = Pattern.compile("^(?:#|ℹ) (tests|pass|fail|cancelled|skipped|todo) (\\d{1,9})$");
-    // Jest, Vitest, Maven's line for a module, pytest, Gradle
+    // the line of counts of Jest, Vitest, Maven (one for each module) and pytest
     private static final Pattern TOTAL = Pattern.compile("^Tests:\\s.*\\d total$|^\\s*Tests\\s+\\d+ (passed|failed|skipped|todo)\\b.*\\(\\d+\\)$"
             + "|^\\[(INFO|WARNING|ERROR)\\] Tests run: \\d+, Failures: \\d+, Errors: \\d+, Skipped: \\d+$"
-            + "|^(=+ )?\\d+ (passed|failed|skipped)\\b.* in [\\d.]+ ?s\\b.*$|^\\d+ tests completed, ");
-    // A line that names a failed test or a compile error: node --test, Jest, Vitest, Maven, Gradle, pytest, Go, javac, tsc, ESLint
-    private static final Pattern NAMES = Pattern.compile("^\\s*not ok \\d|^\\s*✖ (?!\\d+ problem|failing tests)|^\\s*● (?!Console)|^\\s*FAIL\\s+\\S"
-            + "|<<< (FAILURE|ERROR)!|^\\[ERROR\\]\\s+\\S|^\\S.* > .*\\bFAILED$|^FAILED \\S|^\\s*--- FAIL: |^\\* What went wrong:"
-            + "|:\\d+(:\\d+)?:? (fatal )?error: |\\berror TS\\d+|^\\s+\\d+:\\d+\\s+error\\s");
-    // Lines under such a line that belong to it, and lines that end them
-    private static final Pattern MORE = Pattern.compile("^(\\s|$|[-+>^]|E |Caused by|[\\w.$]*(Error|Exception|Failure)\\b)");
-    private static final Pattern PASSED = Pattern.compile("^\\s*(ok \\d|✔|✓)");
-    private static final Pattern END_OF_ONE = Pattern.compile("^\\s*(▶|# Subtest|ℹ |\\[(INFO|WARNING)\\])|^(Test Suites:|Tests:|\\* Try:)|^⎯");
-    private static final Pattern FRAMEWORK = Pattern.compile("node:internal|node:async_hooks|^\\s*at [\\w.$ ]+ \\((<anonymous>|index \\d+)\\)( \\{)?$"
-            + "|^\\s*at (org\\.junit\\.|org\\.opentest4j\\.|java\\.base/|jdk\\.internal|org\\.apache\\.maven|org\\.gradle\\.|.*node_modules/)");
-    private static final Pattern NOISE = Pattern.compile("^\\[ERROR\\]\\s*$|-> \\[Help \\d|^\\[ERROR\\] \\[Help \\d|To see the full stack trace|Re-run Maven using"
-            + "|For more information about the errors|^\\[ERROR\\] (See |Please refer to )|^\\[INFO\\][ -]*$");
-    private static final Pattern ERROR = Pattern.compile("(?i)(error|exception)\\b|\\b(failed|failure|fatal|panic|traceback|not found|cannot|can't|could not|denied|unresolved)\\b");
-    private static final Pattern NONE = Pattern.compile("(?i)\\b0 (errors?|failed|failures)\\b|\\b(errors|failures|fail): 0\\b");
+            + "|^(=+ )?\\d+ (passed|failed|skipped)\\b.* in [\\d.]+ ?s\\b.*$");
 
     private final Path file;
     private long from;
@@ -63,17 +56,53 @@ final class BuildLog {
         this.file = file;
     }
 
-    // null where no file can be made there: then the build prints as it does for a person.
+    // null where no file can be made there: then the build prints as it does for a person. The newest few runs keep their files.
     static BuildLog open() {
         try {
-            Files.createDirectories(Ctx.work("logs"));
-            Path file = Ctx.work("logs", "verify.log");
-            Files.deleteIfExists(file); // a new file each run: never one more run's worth, and never through a link left there
-            Files.createFile(file);
-            return new BuildLog(file);
+            Path logs = Ctx.work("logs");
+            Files.createDirectories(logs);
+            String at = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS").withZone(ZoneOffset.UTC).format(Instant.now());
+            BuildLog log = new BuildLog(Files.createFile(logs.resolve("verify-" + at + "-" + ProcessHandle.current().pid() + ".log")));
+            List<Path> runs = new ArrayList<>();
+            try (DirectoryStream<Path> all = Files.newDirectoryStream(logs)) {
+                for (Path path : all) if (NAMED.matcher(String.valueOf(path.getFileName())).matches()) runs.add(path);
+            }
+            runs.sort(null);
+            for (Path old : runs.subList(0, Math.max(0, runs.size() - KEPT))) if (!running(old)) Files.deleteIfExists(old);
+            return log;
         } catch (IOException e) {
             return null;
         }
+    }
+
+    // by the number of its process in the name: the file of a run that is still going stays
+    private static boolean running(Path log) {
+        Matcher m = NAMED.matcher(String.valueOf(log.getFileName()));
+        if (!m.matches()) return false;
+        long pid = Long.parseLong(m.group(1));
+        return pid != ProcessHandle.current().pid() && ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
+    }
+
+    // The run has ended and what is shown has been read: of a very large log only its end stays on disk.
+    @Override
+    public void close() {
+        try {
+            long size = Files.size(file);
+            if (size <= KEPT_BYTES) return;
+            byte[] end;
+            try (var in = Files.newInputStream(file)) {
+                in.skipNBytes(size - KEPT_BYTES);
+                end = in.readNBytes(KEPT_BYTES);
+            }
+            Files.writeString(file, "[sdlc] only the last 20 MB of " + size + " bytes are kept\n");
+            Files.write(file, end, StandardOpenOption.APPEND);
+        } catch (IOException e) {
+            // the log stays as it is
+        }
+    }
+
+    String name() {
+        return ".sdlc/logs/" + file.getFileName();
     }
 
     // Runs a command of the build and adds what it prints to the file.
@@ -98,11 +127,12 @@ final class BuildLog {
         Map<String, Long> node = new LinkedHashMap<>();
         String[] total = {""};
         int[] totals = {0};
-        read(line -> {
+        read(at -> {
+            String line = at.text();
             Matcher m = NODE.matcher(line);
             if (m.find()) node.merge(m.group(1), Long.parseLong(m.group(2)), Long::sum);
             else if (TOTAL.matcher(line).find()) {
-                total[0] = cut(line.strip());
+                total[0] = line.strip();
                 totals[0]++;
             }
         });
@@ -118,127 +148,111 @@ final class BuildLog {
 
     private record At(int line, String text) {}
 
-    // What to repair the last command from. A short log is all of it; else the failures it names; else its first errors and its end.
+    // What the last command printed: all of a short log, else its first lines, the lines left out that mention an error (the
+    // first and the last of them where there are many) and its end. The end gives way from its start until the whole fits.
     List<String> failure() {
-        List<String> head = new ArrayList<>();
-        Deque<At> tail = new ArrayDeque<>();
-        List<At> errors = new ArrayList<>();
-        Map<String, List<At>> named = new LinkedHashMap<>();
-        List<At> one = new ArrayList<>();
-        String[] before = {""};
-        int[] count = {0, 0, 0}; // lines; lines that look like an error; lines under the open failure
-        read(line -> {
-            int n = ++count[0];
-            if (n <= WHOLE) head.add(cut(line));
-            tail.add(new At(n, cut(line)));
-            if (tail.size() > TAIL) tail.removeFirst();
-            if (NOISE.matcher(line).find()) {
-                keep(named, one);
-            } else {
-                if (ERROR.matcher(line).find() && !NONE.matcher(line).find() && !PASSED.matcher(line).find()) {
-                    count[1]++;
-                    if (errors.size() < ERRORS) errors.add(new At(n, cut(line)));
-                }
-                if (NAMES.matcher(line).find()) {
-                    keep(named, one);
-                    if (before[0].startsWith("test at ")) one.add(new At(n - 1, cut(before[0])));
-                    one.add(new At(n, cut(line)));
-                    count[2] = 0;
-                } else if (!one.isEmpty()) {
-                    if ((count[2]++ == 0 || MORE.matcher(line).find()) && !PASSED.matcher(line).find() && !END_OF_ONE.matcher(line).find()) {
-                        if (!line.isBlank() && one.size() < EACH && !FRAMEWORK.matcher(line).find()) one.add(new At(n, cut(line)));
-                    } else {
-                        keep(named, one);
-                    }
-                }
+        List<At> start = new ArrayList<>();
+        Deque<At> end = new ArrayDeque<>();
+        List<At> first = new ArrayList<>();
+        Deque<At> last = new ArrayDeque<>();
+        int[] mentions = {0}; // lines left out that mention an error
+        Consumer<At> leaveOut = at -> {
+            if (!MENTION.matcher(at.text()).find()) return;
+            mentions[0]++;
+            if (first.size() < MENTIONS / 2) first.add(at);
+            else {
+                last.add(at);
+                if (last.size() > MENTIONS / 2) last.removeFirst();
             }
-            before[0] = line;
+        };
+        boolean[] older = {false}; // lines were dropped from the start
+        read(at -> {
+            if (start.size() < START) start.add(at);
+            else end.add(at);
+            if (end.size() > WHOLE - START) {
+                older[0] = true;
+                leaveOut.accept(end.removeFirst());
+            }
         });
-        keep(named, one);
-        int lines = count[0];
-        if (lines == 0) return List.of("[sdlc] the command printed nothing.");
-        List<String> out = new ArrayList<>();
-        if (lines <= (named.isEmpty() ? WHOLE : SHORT)) {
-            out.addAll(head);
-            return out;
+        if (start.isEmpty()) return List.of("[sdlc] the command printed nothing.");
+        List<String> whole = Stream.concat(start.stream(), end.stream()).map(At::text).toList();
+        if (!older[0] && length(whole) <= MOST_SHOWN) return whole;
+        while (end.size() > END) leaveOut.accept(end.removeFirst());
+        List<String> out = excerpt(start, end, first, last, mentions[0]);
+        while (length(out) > MOST_SHOWN && end.size() > 1) {
+            leaveOut.accept(end.removeFirst());
+            out = excerpt(start, end, first, last, mentions[0]);
         }
-        java.util.Set<Integer> shown = new java.util.HashSet<>();
-        if (!named.isEmpty()) {
-            int first = named.values().iterator().next().get(0).line(), used = 0, failures = 0;
-            List<At> above = errors.stream().filter(at -> at.line() < first).limit(5).toList();
-            out.addAll(counts());
-            if (!above.isEmpty()) show(out, "[sdlc] lines above them that look like an error:", above, shown, true);
-            out.add("[sdlc] the failures the log names:");
-            for (List<At> block : named.values()) {
-                if (used > 0 && used + block.size() > NAMED) break;
-                show(out, null, block, shown, false);
-                used += block.size();
-                failures++;
-            }
-            if (named.size() > failures) out.add("[sdlc] " + (named.size() - failures) + " more of them are in the log.");
-            List<At> end = tail.stream().filter(at -> !shown.contains(at.line()) && !at.text().isBlank() && !NOISE.matcher(at.text()).find()
-                    && !FRAMEWORK.matcher(at.text()).find()).toList();
-            show(out, "[sdlc] the end of the output:", end.subList(Math.max(0, end.size() - END), end.size()), shown, false);
-        } else {
-            int last = tail.getFirst().line();
-            List<At> above = errors.stream().filter(at -> at.line() < last).toList();
-            if (!above.isEmpty()) {
-                show(out, "[sdlc] the first lines that look like an error, with their line numbers (lines like these in the whole output: " + count[1] + "):", above, shown, true);
-            }
-            show(out, "[sdlc] the last " + tail.size() + " lines:", List.copyOf(tail), shown, false);
-        }
-        out.add("[sdlc] " + (lines - shown.size()) + " of " + lines + " lines are not shown.");
         return out;
     }
 
-    private static void show(List<String> out, String title, List<At> lines, java.util.Set<Integer> shown, boolean numbered) {
-        if (title != null) out.add(title);
-        for (At at : lines) {
-            out.add(numbered ? at.line() + ": " + at.text() : at.text());
-            shown.add(at.line());
+    private List<String> excerpt(List<At> start, Deque<At> end, List<At> first, Deque<At> last, int mentions) {
+        List<String> out = new ArrayList<>();
+        int shown = first.size() + last.size();
+        out.add("[sdlc] the first " + start.size() + " lines"
+                + (file.toFile().length() > KEPT_BYTES ? " (numbered as before the log was cut to its last " + (KEPT_BYTES >> 20) + " MB)" : "") + ":");
+        start.forEach(at -> out.add(numbered(at)));
+        if (shown > 0) {
+            out.add("[sdlc] lines in the part left out that mention an error" + (mentions > shown ? " (the first and the last " + MENTIONS / 2 + " of " + mentions + ")" : "") + ":");
+            first.forEach(at -> out.add(numbered(at)));
+            last.forEach(at -> out.add(numbered(at)));
         }
+        if (!end.isEmpty()) out.add("[sdlc] older lines are not shown. The end of the log:");
+        end.forEach(at -> out.add(at.text()));
+        return out;
     }
 
-    // One failure may be named twice (a list, then the details): the longer of the two is kept, in the place of the first.
-    private static void keep(Map<String, List<At>> named, List<At> one) {
-        if (one.isEmpty()) return;
-        String key = one.get(one.get(0).text().startsWith("test at ") ? 1 : 0).text().strip().replaceAll(" \\([\\d.]+ ?m?s\\)", "");
-        List<At> had = named.get(key);
-        if (had == null ? named.size() < MOST_NAMED : had.size() < one.size()) named.put(key, List.copyOf(one));
-        one.clear();
+    // a line before the end: its number, and at the most 200 characters of it
+    private static String numbered(At at) {
+        return at.line() + ": " + cut(at.text(), 122, 60);
     }
 
-    private static String cut(String line) {
-        return line.length() <= WIDTH ? line : line.substring(0, WIDTH) + " ...";
+    private static int length(List<String> lines) {
+        return lines.stream().mapToInt(line -> line.length() + 1).sum();
     }
 
-    // The lines of the last command, without colours. Only the start of a very long line is read; a progress line counts as its last state.
-    private void read(Consumer<String> each) {
-        try (InputStream bytes = Files.newInputStream(file)) {
-            bytes.skipNBytes(from);
+    // a long line keeps its start and its end
+    private static String cut(String line, int start, int end) {
+        return line.length() <= start + end ? line : line.substring(0, start) + " [sdlc: line cut] " + line.substring(line.length() - end);
+    }
+
+    // The lines of the last command, without colours; a carriage return alone ends a line on screen too. Each has the number
+    // of its line in the file as `grep -n` counts it, by line feeds from the start. A long line keeps its start and its end.
+    private void read(Consumer<At> each) {
+        try (var bytes = Files.newInputStream(file)) {
+            int number = 1;
+            byte[] before = new byte[8192];
+            for (long left = from; left > 0;) {
+                int n = bytes.read(before, 0, (int) Math.min(left, before.length));
+                if (n < 0) break;
+                for (int i = 0; i < n; i++) if (before[i] == '\n') number++;
+                left -= n;
+            }
             Reader in = new InputStreamReader(bytes, StandardCharsets.UTF_8);
             char[] buf = new char[8192];
             StringBuilder line = new StringBuilder();
-            boolean again = false; // a carriage return was read: what follows writes the line anew
+            boolean returned = false;
             for (int n; (n = in.read(buf)) >= 0;) {
                 for (int i = 0; i < n; i++) {
                     char c = buf[i];
-                    if (c == '\n') {
-                        each.accept(ANSI.matcher(line).replaceAll(""));
-                        line.setLength(0);
-                        again = false;
-                    } else if (c == '\r') {
-                        again = true;
-                    } else {
-                        if (again) line.setLength(0);
-                        again = false;
-                        if (line.length() < READ) line.append(c);
+                    if (c == '\r' || c == '\n' && !returned) end(number, line, each);
+                    else if (c != '\n') {
+                        if (line.length() == 2 * READ) line.delete(READ, READ + READ / 2); // no line takes more memory than that
+                        line.append(c);
                     }
+                    if (c == '\n') number++;
+                    returned = c == '\r';
                 }
             }
-            if (!line.isEmpty()) each.accept(ANSI.matcher(line).replaceAll(""));
+            if (line.length() > 0) end(number, line, each);
         } catch (IOException e) {
-            each.accept("[sdlc] the output could not be read from " + NAME + ": " + e.getMessage());
+            each.accept(new At(0, "[sdlc] the output could not be read from " + name() + ": " + e.getMessage()));
         }
+    }
+
+    private static void end(int number, StringBuilder line, Consumer<At> each) {
+        String text = line.indexOf("\u001B") < 0 ? line.toString() : COLOUR.matcher(line).replaceAll("");
+        each.accept(new At(number, cut(text, START_OF_LINE, END_OF_LINE)));
+        line.setLength(0);
     }
 }

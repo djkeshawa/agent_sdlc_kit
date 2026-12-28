@@ -426,7 +426,7 @@ final class GradleTests {
     }
 
     // Linux: a process that ended and that no parent reaped yet, as where the self test is the first process of a container.
-    private static boolean zombie(long pid) {
+    static boolean zombie(long pid) {
         try {
             String stat = Files.readString(Path.of("/proc", pid + "", "stat"));
             return stat.substring(stat.lastIndexOf(')') + 1).strip().startsWith("Z");

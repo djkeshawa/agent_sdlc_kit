@@ -28,6 +28,11 @@ final class HookStartTests {
             registered();
             Path launcher = kit.resolve(".agent/bin/sdlc");
             if (Proc.WINDOWS || !Files.isRegularFile(launcher)) return;
+            // the launcher and the stand-in for Java read with cat, a copy of a project is made with cp
+            if (!Proc.run(repo, "sh", "-c", "command -v cat && command -v cp").ok()) {
+                System.out.println("(the hook start tests were not run: cat or cp is not on the PATH)");
+                return;
+            }
             Files.createDirectories(repo.resolve(".agent/bin"));
             Files.copy(launcher, repo.resolve(".agent/bin/sdlc"));
             write(repo, ".agent/.build/.stamp", "1");
@@ -160,7 +165,9 @@ final class HookStartTests {
                 write(repo, ".agent/.build/kit.stamp", "first\n" + at);
                 check("quick start: the guard answers the same from the jar and from the classes: " + line + ": " + jar.out(), jar.code() == plain.code() && jar.out().equals(plain.out()) && jar.code() == (line.startsWith("git push") || line.startsWith("echo") ? 2 : 0));
             }
-            sources(repo, build);
+            // the launcher compares the sources with diff, which a small system may not have; Java then looks itself
+            if (Proc.run(repo, "sh", "-c", "command -v diff").ok()) sources(repo, build);
+            else System.out.println("(the tests of the sources beside the jar were not run: diff is not on the PATH)");
             commits(repo, launcher.resolveSibling("../../.githooks").normalize());
             write(repo, ".agent/.build/.stamp", "first");
             write(repo, ".agent/.build/kit.stamp", "first\n" + at);
@@ -427,7 +434,8 @@ final class HookStartTests {
     }
 
     private static Proc guard(Path repo, String line) {
-        return Proc.runWithEnv(repo, Map.of(), "{\"cwd\":" + Json.quote(repo.toString()) + ",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":" + Json.quote(line) + "}}", 120, "sh", repo.resolve(".agent/bin/sdlc").toString(), "hook", "pre-tool-use", "--for", "claude");
+        // a build server says CI=true, and nobody is asked there
+        return Proc.runWithEnv(repo, Map.of("CI", ""), "{\"cwd\":" + Json.quote(repo.toString()) + ",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":" + Json.quote(line) + "}}", 120, "sh", repo.resolve(".agent/bin/sdlc").toString(), "hook", "pre-tool-use", "--for", "claude");
     }
 
     private static String edited(String path) {

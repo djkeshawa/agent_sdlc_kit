@@ -215,12 +215,13 @@ final class MustPassTests {
                 && asked(repo, "Bash", Map.of("command", "echo x > /opt/elsewhere.js"), id).contains("scratch folder (`" + pad + "`)"));
         try {
             String wrote = asked(repo, "Write", Map.of("file_path", probe.toString(), "content", "console.log(1)"), id);
+            folders(pad);
             write(pad, "probe.js", "console.log(1)\n");
             String ran = asked(repo, "Bash", Map.of("command", "node " + probe), id);
             check("scratch folder named: a file written there and run from there needs no question: " + wrote + ran, wrote.isEmpty() && ran.isEmpty());
         } finally {
             for (Path p : List.of(probe, pad, pad.getParent())) Files.deleteIfExists(p);
-            if (made) Files.deleteIfExists(user);
+            if (made) leave(user);
         }
         for (String odd : List.of("../../etc", "a b", "`x`", "", "a\nb", "a".repeat(81))) {
             String said = asked(repo, "Bash", Map.of("command", "python3 -c 'import os'"), odd);
@@ -260,7 +261,7 @@ final class MustPassTests {
         Path user = Path.of("/tmp/claude-" + Files.getAttribute(repos.temp("sdlc-owner"), "unix:uid")), session = user.resolve(id), inside = session.resolve("scratchpad");
         boolean made = !Files.exists(user);
         try {
-            Files.createDirectories(inside);
+            folders(inside);
             Path itself = inside.toRealPath(); // on macOS /tmp is a link, and the tool's root is a real path
             for (Path root : List.of(itself, Path.of("/tmp").toRealPath())) {
                 sdlc.guard.Guard g = new sdlc.guard.Guard(root, sdlc.core.Ctx.cfg, root, new sdlc.guard.GitCli(root), () -> null, null);
@@ -271,7 +272,28 @@ final class MustPassTests {
         } finally {
             Files.deleteIfExists(inside);
             Files.deleteIfExists(session);
-            if (made) Files.deleteIfExists(user);
+            if (made) leave(user);
+        }
+    }
+
+    // Two self tests at the same time share /tmp/claude-<uid>. Folders are made again where the other run removed their parent in
+    // between, and the shared folder stays while the other run has something in it.
+    private static void folders(Path folder) throws IOException {
+        for (int left = 20; ; left--) {
+            try {
+                Files.createDirectories(folder);
+                return;
+            } catch (java.nio.file.NoSuchFileException e) {
+                if (left == 0) throw e;
+            }
+        }
+    }
+
+    private static void leave(Path shared) throws IOException {
+        try {
+            Files.deleteIfExists(shared);
+        } catch (java.nio.file.DirectoryNotEmptyException e) {
+            // the other run's
         }
     }
 
