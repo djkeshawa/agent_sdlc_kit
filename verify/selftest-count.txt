@@ -293,7 +293,8 @@
 # 10743 less 4.
 # Lower on purpose: the rule that let typed Python run without a question is dropped and its tests went (TypedCodeTests 300,
 # AloneTextTests 1), and two came for the way that is allowed instead: 10444 less 4.
+# A pass of verify counts as a run of the tests at the end of a session (AloneTests), and what an agent reads of a build
+# (BuildLogTests): 10467 less 4.
 # Sources compared by the launcher, refused commits in every state of the jar, the file pre-commit called by a merge, by a hook of
-# the team's own and by hand, and exported functions (HookStartTests): 10440 and 42.
-# A pass of verify that ends a session (AloneTests): 10482 and 5.
-10487
+# the team's own and by hand, and exported functions (HookStartTests): 10463 and 42.
+10505

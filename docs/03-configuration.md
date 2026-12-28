@@ -338,6 +338,13 @@ does not use these keys: it runs the task `test` of a test's Gradle project itse
 `.agent/src/sdlc/core/Defaults.java` for the exact lists. Test links for JS name the test by its
 string: `| TS-01 | src/refund/policy.test.ts#refuses a refund after day 30 |`.
 
+**What an agent reads of `verify`.** Under an agent, all the build prints goes to `.sdlc/logs/verify.log`, which the
+agent may read and not change, and each run writes it anew. On a pass the agent reads a few lines: the result, the count
+of the tests where the test tool prints one, and the file's path. After a failure it reads the failed tests and compile
+errors the log names (`node --test`, Jest, Vitest, Maven, Gradle, pytest, Go), and otherwise the first lines that look
+like an error and the last 60 lines, with the number of lines left out. A log of 80 lines or fewer is shown whole. In a
+person's terminal, in a person's push and in CI the build prints as it always did.
+
 ## Guard
 
 | Key | Default | Meaning |
