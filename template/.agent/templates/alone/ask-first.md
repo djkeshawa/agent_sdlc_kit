@@ -1,0 +1,1 @@
+Before you change code, compare the ticket with itself, the team's docs and the code that it touches. If no change to the code can satisfy all of them, change nothing yet: show the two statements that clash, one example where they give different results, and one question with A or B, then end your turn and wait for the answer. Otherwise build, and do not mention this check.

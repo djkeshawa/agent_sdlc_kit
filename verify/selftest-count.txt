@@ -316,4 +316,7 @@
 # Known holes of the guard: private files, writes over links, letter case, a script written and run by one line, build files (GuardHoleTests), a path that goes up behind a link judged both ways: 344.
 # A name that the line removes and makes again judged by the folder it lies in (GuardHoleTests 58, MustPassTests 1): 59.
 # Joined with the lines above on main: 10890.
-11238
+# rules.askFirst: off changes no byte, on adds one paragraph to the short rules (AloneTextTests): 10520 less 4.
+# rules.askFirst goes only below a short text that ends its line, and two planted faults have their tests (AloneTextTests):
+# 10558 less 4.
+11305
