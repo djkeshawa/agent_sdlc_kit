@@ -121,7 +121,7 @@ public final class EnvRules {
         if (ENV_DUMP.contains(name)) {
             Decision question = null;
             boolean exports = name.equals("export") || !name.equals("set") && args.stream().anyMatch(a -> ShellCommand.shortFlag(a, "x"));
-            boolean unexports = name.equals("export") && args.contains("-n");
+            boolean unexports = name.equals("export") && !args.isEmpty() && args.get(0).equals("-n"); // behind a name, -n is no option
             // export {SHELLOPTS,X} names both: braces before the = are read as the names they make
             for (String word : args) for (String a : word.indexOf('{') >= 0 && !word.substring(0, word.indexOf('{')).contains("=") ? ShellWords.braces(word) : List.of(word)) {
                 if (exports && !unexports && SHELL_VAR.matcher(a).matches()) return shellSetting(a);

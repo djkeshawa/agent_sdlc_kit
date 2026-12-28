@@ -89,7 +89,7 @@ final class GuardHoleTests {
     private static void shellSettings(Path repo) throws IOException {
         for (String c : List.of("SHELLOPTS=xtrace git commit -m x", "env SHELLOPTS=xtrace git commit -m x", "export SHELLOPTS=xtrace",
                 "export SHELLOPTS", "declare -x SHELLOPTS", "typeset -x BASHOPTS", "export BASHOPTS && git commit -m x", "BASHOPTS=extglob git push",
-                "export {SHELLOPTS,X}", "declare -x {X,BASHOPTS}", "export SHELLOPT{S,}", "export {LD_PRELOAD,X}=/tmp/x.so", "declare -x LD_{PRELOAD,X}=/tmp/x.so")) {
+                "export {SHELLOPTS,X}", "declare -x {X,BASHOPTS}", "export SHELLOPT{S,}", "export {LD_PRELOAD,X}=/tmp/x.so", "export SHELLOPTS -n", "declare -x LD_{PRELOAD,X}=/tmp/x.so")) {
             check("shell setting: refused: " + c, bash(repo, c).denied());
         }
         for (String c : List.of("echo \"$SHELLOPTS\"", "set -o pipefail; ls", "shopt -s globstar; ls", "greet() { echo hi; }; export -f greet; ls", "git grep SHELLOPTS", "export -n SHELLOPTS", "export A={1,2}", "export {A,B}; ls")) {
@@ -112,11 +112,11 @@ final class GuardHoleTests {
         TestRepo.write(repo, "secrets", "made up\n");
         Files.createDirectory(repo.resolve("id_dsa"));
         for (String c : List.of("head -3 secrets", "base64 secrets", "tar czf x.tgz secrets", "grep TODO secrets", "grep -e made secrets", "grep -f secrets README.md",
-                "sort < secrets", "wc -l <secrets", "openssl base64 -in secrets", "sudo cat secrets", "while read -r l; do echo \"$l\"; done < secrets", "< secrets cat")) {
+                "grep 5432 secrets", "sort < secrets", "wc -l <secrets", "openssl base64 -in secrets", "sudo cat secrets", "while read -r l; do echo \"$l\"; done < secrets", "< secrets cat")) {
             check("bare name: refused where a program opens it: " + c, bash(repo, c).denied());
         }
         for (String c : List.of("git commit -m secrets", "make secrets", "npm run secrets", "kubectl get secrets", "docker build -t secrets .", "echo secrets id_rsa", "rm secrets",
-                "grep secrets README.md", "grep -rn secrets docs", "grep -A 3 secrets README.md", "grep -e secrets README.md", "git log --grep secrets", "grep -rn x --exclude=secrets docs", "tar czf x.tgz --exclude secrets src", "find . -name secrets", "tail id_dsa")) {
+                "grep secrets README.md", "grep -rn secrets docs", "grep -A 3 secrets README.md", "grep -e secrets README.md", "git log --grep secrets", "grep -m 5 secrets README.md", "sort -t secrets README.md", "rg -t ts secrets", "grep -rn x --exclude=secrets docs", "tar czf x.tgz --exclude secrets src", "find . -name secrets", "tail id_dsa")) {
             Decision d = bash(repo, c);
             check("bare name: free where nothing opens it: " + c + " " + d.reason(), !d.reason().contains("holds credentials"));
         }
@@ -154,6 +154,25 @@ final class GuardHoleTests {
             Decision d = bash(repo, c);
             check("linked write: refused: " + c + " " + d.reason(), d.denied() && d.reason().contains("outside the repository"));
         }
+        // the line takes the folder or the link away first, so what ln makes is that name itself
+        Files.createDirectories(repo.resolve("dist"));
+        for (String gone : List.of("rm -rf dist", "mv dist dist.old", "rmdir dist", "git rm -r dist", "rm -rf ./dist/")) {
+            Decision d = bash(repo, gone + " && ln -s /etc dist && cp README.md dist/");
+            check("linked write: refused after " + gone + " " + d.reason(), d.denied() && d.reason().contains("outside the repository"));
+        }
+        TestRepo.link(repo, "in-link", "docs");
+        for (String gone : List.of("unlink in-link", "rm -f in-link")) {
+            Decision d = bash(repo, gone + " && ln -s /etc in-link && cp README.md in-link/");
+            check("linked write: refused after " + gone + " " + d.reason(), d.denied() && d.reason().contains("outside the repository"));
+        }
+        Files.delete(repo.resolve("in-link"));
+        for (String c : List.of("ln -s /etc docs/ && echo x > docs/a.md", "echo x > docs/a.md && ln -s /etc docs/", "cp README.md docs/ && ln -s /etc docs/",
+                "rm -f docs/old.md && ln -s /etc docs/ && echo x > docs/a.md", "mv README.md docs && ln -s /etc docs/ && echo x > docs/a.md",
+                "rm -rf dist && mkdir dist && ln -s /etc dist/ && cp README.md dist/")) {
+            Decision d = bash(repo, c);
+            check("linked write: free: " + c + " " + d.reason(), d.kind() == Decision.Kind.ALLOW);
+        }
+        Files.delete(repo.resolve("dist"));
         check("linked write: the write tool is refused the same", tool(repo, "Write", repo + "/way-out/f").denied() && tool(repo, "Write", repo + "/out-file").denied());
         check("linked write: a file read over a link of the line is judged by where it leads", bash(repo, "ln -s /etc q && cat q/shadow").denied());
         for (String c : List.of("echo x > to-temp/f", "echo x > src/sim/up/a.ts", "ln -s /etc q", "ln -s /etc q && echo x > docs/a.md", "ln -s docs d && echo x > d/a.md",
@@ -183,6 +202,7 @@ final class GuardHoleTests {
         TestRepo.link(repo, "about", "around");
         TestRepo.link(repo, "IN", "src/sim/deep");
         TestRepo.link(repo, "T", temp.resolve("deep").toString());
+        TestRepo.link(repo, "UL", File.separator + "usr" + File.separator + "lib");
         for (String c : List.of("echo x > E/../f", "cp README.md E/../f", "mv README.md E/../f", "echo x | tee E/../f", "touch E/../f", "install README.md E/../f",
                 "cat <<EOF > E/../f\nx\nEOF", "sed -i s/a/b/ E/../hosts", "rm E/../f", "ln -sf README.md E/../f", "curl -o E/../f https://example.com/x", "F=E/../f; echo x > $F",
                 "echo x > $PWD/E/../f", "echo x > " + repo + "/E/../f", "cd E && echo x > ../f", "cd -P E/.. && echo x > f", "ln -s " + ssl + " L && echo x > L/../f",
@@ -200,8 +220,16 @@ final class GuardHoleTests {
         // a guardrail file of the project, reached by the system's reading only, or by the text only
         check("over a link: a guardrail file the system reaches", bash(repo, "echo x > H/../settings.json").denied() && tool(repo, "Write", repo + "/H/../settings.json").denied());
         check("over a link: and one a tool reaches that goes by the words", tool(repo, "Write", repo + "/IN/../AGENTS.md").reason().contains("guardrail"));
-        // what runs: the words name a committed file or one of the project, the system opens one in the temp folder
-        for (String c : List.of("CC=$PWD/T/../README.md make", "pytest T/../test_x.py")) {
+        // the line puts a folder where the link was: the words are then what the system goes by
+        // (deep enough that the place over the link stays inside and the place by the words is the root of the disk)
+        int depth = repo.getNameCount();
+        TestRepo.link(repo, "SW", "src/sim/" + "d/".repeat(depth) + "e");
+        Decision swapped = bash(repo, "mv SW Q; mkdir SW; echo x > SW/" + "../".repeat(depth + 1) + "sdlc-elsewhere/.cfg/f");
+        check("over a link: a link swapped for a folder: " + swapped.reason(), swapped.denied() && swapped.reason().contains("outside the repository"));
+        // what runs: the words name a file of the project, or a committed one; the system opens another
+        for (String c : List.of("CC=$PWD/T/../README.md make", "pytest E/../test_x.py", "mv UL Q; mkdir UL; UL/../cc", "make CC=$PWD/UL/../cc", "mv UL Q; mkdir UL; make CC=$PWD/UL/../cc",
+                "JAVA_HOME=$PWD/UL/..; $JAVA_HOME/bin/java -version", "mv UL Q; mkdir UL; JAVA_HOME=$PWD/UL/..; $JAVA_HOME/bin/java -version", "make CC=$PWD/E/../cc",
+                "JAVA_HOME=$PWD/E/.. mvn test")) {
             Decision d = bash(repo, c);
             check("over a link: a program from elsewhere: " + c + " " + d.reason(), d.kind() != Decision.Kind.ALLOW);
         }
@@ -211,7 +239,7 @@ final class GuardHoleTests {
             check("over a link: free: " + c + " " + d.reason(), d.kind() == Decision.Kind.ALLOW);
         }
         check("over a link: and for the write tool", tool(repo, "Write", repo + "/e2e/pagoda/in/../render/a.ts").kind() == Decision.Kind.ALLOW && tool(repo, "Write", repo + "/around/../docs/a.md").kind() == Decision.Kind.ALLOW);
-        for (String f : List.of("E", "e2e/pagoda/in", "H", "dangling", "around", "about", "T", "IN")) Files.delete(repo.resolve(f));
+        for (String f : List.of("E", "e2e/pagoda/in", "H", "dangling", "around", "about", "T", "UL", "IN", "SW")) Files.delete(repo.resolve(f));
     }
 
     // A disk that ignores letter case answers for .AGENT as for .agent: a link stands for such a disk where the disk keeps the two apart.

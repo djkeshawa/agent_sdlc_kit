@@ -21,6 +21,8 @@ public final class Folders {
     // looks. The command that is being read waits in the second set of each until it has been judged.
     private final Set<String> written = new LinkedHashSet<>(), writing = new LinkedHashSet<>();
     private final Map<Path, Path> links = new LinkedHashMap<>(), linking = new LinkedHashMap<>();
+    private final Set<Path> removed = new LinkedHashSet<>(); // names the line has taken away
+    private boolean byWords, leftWords;
 
     Folders(Path root, Path start) {
         this.root = root;
@@ -43,13 +45,29 @@ public final class Folders {
     // The system follows a link before it goes up by a ".." behind it, so LINK/../x lies beside the place the link leads to, not
     // beside LINK. Where that is another place than the words name, it is the one judged.
     Path physical(Path path) {
-        if (path.getRoot() == null || !path.toString().contains("..")) return path;
+        if (byWords || path.getRoot() == null || !path.toString().contains("..")) return path;
         try {
             Path led = walk(path.getRoot(), path, new int[] {40});
-            return led.equals(walk(path.getRoot(), path.normalize(), new int[] {40})) ? path : led;
+            if (led.equals(walk(path.getRoot(), path.normalize(), new int[] {40}))) return path;
+            leftWords = true;
+            return led;
         } catch (IOException e) {
             return path;
         }
+    }
+
+    // True where a path was judged by a place that its words do not name.
+    public boolean leftTheWords() {
+        return leftWords;
+    }
+
+    // For the other judgement: every path goes by its words, as for a program that joins them as text.
+    public void goByWords() {
+        byWords = true;
+    }
+
+    Set<Path> removed() {
+        return removed;
     }
 
     // Name by name, as the system does it: a link, one the line makes too, is followed where it is met, and only then ".." goes up.
@@ -157,6 +175,7 @@ public final class Folders {
         writing.clear();
         links.clear();
         linking.clear();
+        removed.clear();
     }
 
     void forgetLine() {

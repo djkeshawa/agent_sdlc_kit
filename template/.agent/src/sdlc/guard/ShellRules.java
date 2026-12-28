@@ -1013,9 +1013,11 @@ public final class ShellRules {
         boolean pattern = grep && words.stream().noneMatch(w -> ShellCommand.shortFlag(w, "ef"));
         for (int i = 0; i < words.size(); i++) {
             String w = words.get(i);
-            // no option, and not the text -e looks for or a name that --exclude leaves out
-            boolean operand = opens && i > 0 && !w.startsWith("-") && !(grep && words.get(i - 1).equals("-e")) && !words.get(i - 1).startsWith("--exclude");
-            if (operand && pattern && !w.matches("\\d+")) operand = pattern = false;
+            // no option, and not the text -e looks for, a name --exclude leaves out, or the value of -t of sort and rg
+            boolean operand = opens && i > 0 && !w.startsWith("-") && !(grep && words.get(i - 1).equals("-e")) && !words.get(i - 1).startsWith("--exclude")
+                    && !(words.get(i - 1).equals("-t") && (program.equals("sort") || program.equals("rg")));
+            // the number of grep -A 3 is not what it looks for; the 5432 of grep 5432 is
+            if (operand && pattern && !(w.matches("\\d+") && words.get(i - 1).matches("-[a-zA-Z]*[ABCm]|--.*(context|count)"))) operand = pattern = false;
             if (w.toUpperCase(Locale.ROOT).contains(Markers.APPROVAL_WORD)) return Decision.deny("approvals are posted by a human in Jira, never by an agent.");
             if (g.files.isSecretWord(w, operand || inputFile(w))) return Decision.deny("`" + sdlc.util.SafeOut.oneLine(w) + "` holds credentials or hidden test data. Agents never read it.");
             if (w.replace('\\', '/').contains(".agent/.build") || !w.startsWith("-") && (g.files.relative(w).startsWith(".agent/.build")

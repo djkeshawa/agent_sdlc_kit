@@ -148,22 +148,14 @@ public final class FileRules {
         String rel = relative(path);
         List<String> out = new ArrayList<>(List.of(rel));
         try {
-            Path abs = g.folders.resolve(path).normalize(), written = g.folders.asWritten(path).normalize();
+            Path abs = g.folders.resolve(path).normalize();
+            Path real = realish(abs, 0);
             Path realRoot = g.root.toRealPath();
-            // Write and Edit may go by the words alone, over no link: that place is judged as well. The one reached stays last.
-            if (!written.equals(abs)) {
-                out.add(Fs.relative(g.root, written));
-                out.add(fromRoot(realish(written, 0), realRoot));
-            }
-            String real = fromRoot(realish(abs, 0), realRoot);
-            if (out.size() > 1 || !real.equals(rel)) out.add(real);
+            String realRel = Fs.relative(real.startsWith(realRoot) ? realRoot : g.root, real);
+            if (!realRel.equals(rel)) out.add(realRel);
         } catch (IOException | RuntimeException e) {
         }
         return out;
-    }
-
-    private String fromRoot(Path real, Path realRoot) {
-        return Fs.relative(real.startsWith(realRoot) ? realRoot : g.root, real);
     }
 
     private static final Pattern DIFF_PAIR = Pattern.compile("^--- ([^\\t\\n]+)[^\\n]*\\n\\+\\+\\+ ([^\\t\\n]+)", Pattern.MULTILINE);

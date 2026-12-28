@@ -275,5 +275,5 @@
 # Every message that prints a line of the change, with a token in the line (MaskedLinesTests): 9924 and 22.
 # Messages hide the forms in a test file and a login in an address, and six more ordinary values pass (MaskedLinesTests 8, SecretFormTests 6): 9946 and 14.
 # A setter and := in a file that is settings and code, such as a Jenkinsfile (SecretFormTests 26, LessonTests 3): 9960 and 29.
-# Known holes of the guard: private files, writes over links, letter case, a script written and run by one line, build files (GuardHoleTests), a path that goes up behind a link included: 10307 and 318.
-10307
+# Known holes of the guard: private files, writes over links, letter case, a script written and run by one line, build files (GuardHoleTests), a path that goes up behind a link judged both ways: 10333 and 344.
+10333

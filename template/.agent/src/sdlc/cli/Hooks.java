@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Supplier;
 
 import sdlc.core.AgentRun;
 import sdlc.core.BranchRule;
@@ -67,9 +68,13 @@ public final class Hooks {
     static int preToolUse(Map<String, Object> input, HookFormat format) {
         String tool = toolName(input);
         Map<String, Object> args = toolArgs(input);
-        Guard guard = guard(args, shellFolder(input));
-        guard.session(input);
-        Decision d = decide(guard, tool, args);
+        Supplier<Guard> fresh = () -> {
+            Guard made = guard(args, shellFolder(input));
+            made.session(input);
+            return made;
+        };
+        Guard guard = fresh.get();
+        Decision d = decide(guard, fresh, tool, args);
         // a script of the agent's scratch folder that may run (or that a person may approve): its text is kept, so what ran can be
         // read. A script whose copy cannot be kept does not run unasked.
         List<Map<String, String>> kept = d.denied() ? List.of() : guard.keepScratchRuns(Ctx.work("logs", "scratch"));
@@ -108,13 +113,23 @@ public final class Hooks {
     }
 
     public static Decision decide(String tool, Map<String, Object> args, Path shellFolder) {
-        return decide(guard(args, shellFolder), tool, args);
+        return decide(guard(args, shellFolder), () -> guard(args, shellFolder), tool, args);
     }
 
     private static Guard guard(Map<String, Object> args, Path shellFolder) {
         Path base = shellFolder == null ? Ctx.root : shellFolder;
         Path workdir = Guard.folder(Ctx.root, base, args.containsKey("workdir") ? args.get("workdir") : args.get("cwd"));
         return Gates.guard(workdir != null ? workdir : shellFolder);
+    }
+
+    // A ".." behind a link: the words of a path name one place and the system reaches another, and a program may go by either. Where
+    // that happens the call is judged both ways and the stricter answer counts.
+    private static Decision decide(Guard guard, Supplier<Guard> again, String tool, Map<String, Object> args) {
+        Decision d = decide(guard, tool, args);
+        if (d.denied() || !guard.folders.leftTheWords()) return d;
+        Guard words = again.get();
+        words.folders.goByWords();
+        return d.strictest(decide(words, tool, args));
     }
 
     private static Decision decide(Guard guard, String tool, Map<String, Object> args) {

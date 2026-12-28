@@ -353,6 +353,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
             String to = ShellRules.expandHome(t);
             if (!to.isBlank() && !to.contains("$") && !to.contains("`") && !FileRules.isGlob(to)) g.folders.willWrite(g.files.writeTargets(to));
         }
+        takes(c);
         boolean copy = ShellRules.COPIERS.contains(c.name()) && c.args().stream().anyMatch(a -> ShellCommand.shortFlag(a, "ls") || a.equals("--link") || a.equals("--symbolic-link"));
         if (!c.name().equals("ln") && !copy) return;
         boolean symbolic = c.args().stream().anyMatch(a -> ShellCommand.shortFlag(a, "s") || a.equals("--symbolic") || a.equals("--symbolic-link"));
@@ -365,9 +366,13 @@ record WriteRules(Guard g, Set<String> inputFiles) {
             if (from.equals(into) || source.contains("$") || source.contains("`") || FileRules.isGlob(source)) continue;
             String name = folder ? into + "/" + Fs.fileName(Fs.stripTrailingSlashes(source.replace('\\', '/'))) : into;
             try {
-                Path at = g.folders.standIn(ShellRules.expandHome(name)).normalize();
-                // a symbolic link is read from the folder it is in, a hard link from the folder of the command
-                g.folders.willLink(at, symbolic ? at.resolveSibling(source) : g.folders.standIn(source).normalize()); // a ".." of a symbolic link is read when it is followed
+                // where the line took the name away before, ln may make that name itself or an entry of the folder: both are kept
+                boolean gone = folder && g.folders.removed().contains(g.folders.standIn(ShellRules.expandHome(into)).normalize());
+                for (String made : gone ? List.of(name, into) : List.of(name)) {
+                    Path at = g.folders.standIn(ShellRules.expandHome(made)).normalize();
+                    // a symbolic link is read from the folder it is in, a hard link from the folder of the command
+                    g.folders.willLink(at, symbolic ? at.resolveSibling(source) : g.folders.standIn(source).normalize()); // a ".." of a symbolic link is read when it is followed
+                }
             } catch (RuntimeException e) {
                 // no name of this system: the command makes no link
             }
@@ -624,6 +629,20 @@ record WriteRules(Guard g, Set<String> inputFiles) {
             return Files.isDirectory(g.folders.resolve(ShellRules.expandHome(word)));
         } catch (RuntimeException e) {
             return false;
+        }
+    }
+
+    // rm, rmdir, unlink and mv (git's too) take names away; mkdir puts a folder there again.
+    private void takes(ShellCommand c) {
+        String name = c.name().equals("git") ? c.args().stream().filter(a -> a.equals("rm") || a.equals("mv")).findFirst().orElse("") : c.name();
+        boolean gone = REMOVERS.contains(name) || MOVERS.contains(name) || name.equals("unlink");
+        if (!gone && !name.equals("mkdir")) return;
+        List<String> args = c.args().stream().map(this::fixed).toList(), names = operands(args);
+        if (MOVERS.contains(name)) names.removeAll(destinations(args, names));
+        for (String n : names) {
+            Path at = g.folders.standIn(ShellRules.expandHome(n)).normalize();
+            if (gone) g.folders.removed().add(at);
+            else g.folders.removed().remove(at);
         }
     }
 
