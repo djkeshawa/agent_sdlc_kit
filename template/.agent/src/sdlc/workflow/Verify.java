@@ -70,6 +70,13 @@ public final class Verify {
         BuildLog log = AgentRun.marker() == null || ci != null && !ci.isEmpty() && !ci.equalsIgnoreCase("false") ? null : BuildLog.open();
         System.out.println("[sdlc] running: " + cmd + (log == null ? "" : " (all it prints: " + log.name() + ")"));
         System.out.flush();
+        try (log) { // a very large file is cut down once the run is over
+            return judge(log, cmd, before, saw, tested);
+        }
+    }
+
+    // Runs the build and says whether it passed.
+    private static int judge(BuildLog log, String cmd, String before, String saw, String tested) {
         int code = build(log, cmd);
         if (code == 0) {
             if (!fingerprint().equals(before)) return Console.TERMINAL.fail(CHANGED);

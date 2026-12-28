@@ -31,12 +31,14 @@ import sdlc.util.Proc;
  * the run is broken off. A pass shows the tool's count of the tests. A failure shows the log as it is, or its end: nothing
  * here reads which test failed or why.
  */
-final class BuildLog {
+final class BuildLog implements AutoCloseable {
     // lines: a log of this size is shown whole; else its end, and at the most this many of the rest that mention an error
     private static final int WHOLE = 200, END = 150, MENTIONS = 20, KEPT = 5;
     private static final int START_OF_LINE = 350, END_OF_LINE = 150, READ = 4000; // characters shown of a longer line, and read of one
+    // Claude Code shows about 10,000 characters of what a failing command prints and cuts the rest out of the middle
+    private static final int MOST_SHOWN = 9000, KEPT_BYTES = 20 << 20;
 
-    private static final Pattern NAMED = Pattern.compile("verify-\\d{8}-\\d{6}-\\d{3}-\\d+\\.log");
+    private static final Pattern NAMED = Pattern.compile("verify-\\d{8}-\\d{6}-\\d{3}-(\\d{1,18})\\.log");
     private static final Pattern COLOUR = Pattern.compile("\u001B(\\[[0-?]*[ -/]*[@-~]|\\][^\u0007\u001B]*(\u0007|\u001B\\\\)?|[@-_])");
     // the first letter is looked at before the words: a build of a million lines passes through here
     private static final Pattern MENTION = Pattern.compile("(?i)(?=[cdefnptu])(?:(error|exception)s?\\b|(?<!\\w)(fail(s|ed|ure|ures)?|fatal|panic|traceback|not found|cannot|can't|could not|denied|unresolved)\\b)");
@@ -65,10 +67,36 @@ final class BuildLog {
                 for (Path path : all) if (NAMED.matcher(String.valueOf(path.getFileName())).matches()) runs.add(path);
             }
             runs.sort(null);
-            for (Path old : runs.subList(0, Math.max(0, runs.size() - KEPT))) Files.deleteIfExists(old);
+            for (Path old : runs.subList(0, Math.max(0, runs.size() - KEPT))) if (!running(old)) Files.deleteIfExists(old);
             return log;
         } catch (IOException e) {
             return null;
+        }
+    }
+
+    // by the number of its process in the name: the file of a run that is still going stays
+    private static boolean running(Path log) {
+        Matcher m = NAMED.matcher(String.valueOf(log.getFileName()));
+        if (!m.matches()) return false;
+        long pid = Long.parseLong(m.group(1));
+        return pid != ProcessHandle.current().pid() && ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
+    }
+
+    // The run has ended and what is shown has been read: of a very large log only its end stays on disk.
+    @Override
+    public void close() {
+        try {
+            long size = Files.size(file);
+            if (size <= KEPT_BYTES) return;
+            byte[] end;
+            try (var in = Files.newInputStream(file)) {
+                in.skipNBytes(size - KEPT_BYTES);
+                end = in.readNBytes(KEPT_BYTES);
+            }
+            Files.writeString(file, "[sdlc] only the last 20 MB of " + size + " bytes are kept\n");
+            Files.write(file, end, StandardOpenOption.APPEND);
+        } catch (IOException e) {
+            // the log stays as it is
         }
     }
 
@@ -98,7 +126,8 @@ final class BuildLog {
         Map<String, Long> node = new LinkedHashMap<>();
         String[] total = {""};
         int[] totals = {0};
-        read(line -> {
+        read(at -> {
+            String line = at.text();
             Matcher m = NODE.matcher(line);
             if (m.find()) node.merge(m.group(1), Long.parseLong(m.group(2)), Long::sum);
             else if (TOTAL.matcher(line).find()) {
@@ -119,46 +148,76 @@ final class BuildLog {
     private record At(int line, String text) {}
 
     // What the last command printed: all of a short log, else its end, and before that the lines left out that mention an error,
-    // the first and the last of them where there are many.
+    // the first and the last of them where there are many. The end gives way from its start until the whole fits.
     List<String> failure() {
         Deque<At> end = new ArrayDeque<>();
         List<At> first = new ArrayList<>();
         Deque<At> last = new ArrayDeque<>();
-        int[] count = {0, 0}; // lines; lines left out that mention an error
+        int[] mentions = {0}; // lines left out that mention an error
         Consumer<At> leaveOut = at -> {
             if (!MENTION.matcher(at.text()).find()) return;
-            count[1]++;
+            mentions[0]++;
             if (first.size() < MENTIONS / 2) first.add(at);
             else {
                 last.add(at);
                 if (last.size() > MENTIONS / 2) last.removeFirst();
             }
         };
-        read(line -> {
-            end.add(new At(++count[0], line));
-            if (end.size() > WHOLE) leaveOut.accept(end.removeFirst());
+        boolean[] older = {false}; // lines were dropped from the start
+        read(at -> {
+            end.add(at);
+            if (end.size() > WHOLE) {
+                older[0] = true;
+                leaveOut.accept(end.removeFirst());
+            }
         });
-        int lines = count[0];
-        if (lines == 0) return List.of("[sdlc] the command printed nothing.");
-        if (lines <= WHOLE) return end.stream().map(At::text).toList();
+        if (end.isEmpty()) return List.of("[sdlc] the command printed nothing.");
+        List<String> whole = end.stream().map(At::text).toList();
+        if (!older[0] && length(whole) <= MOST_SHOWN) return whole;
         while (end.size() > END) leaveOut.accept(end.removeFirst());
-        List<String> out = new ArrayList<>();
-        if (count[1] > 0) {
-            int shown = first.size() + last.size();
-            out.add("[sdlc] lines in the part left out that mention an error" + (count[1] > shown ? " (the first and the last " + MENTIONS / 2 + " of " + count[1] + ")" : "") + ":");
-            first.forEach(at -> out.add(at.line() + ": " + at.text()));
-            last.forEach(at -> out.add(at.line() + ": " + at.text()));
+        List<String> out = excerpt(end, first, last, mentions[0]);
+        while (length(out) > MOST_SHOWN && end.size() > 1) {
+            leaveOut.accept(end.removeFirst());
+            out = excerpt(end, first, last, mentions[0]);
         }
-        out.add("[sdlc] the last " + END + " lines:");
-        end.forEach(at -> out.add(at.text()));
-        out.add("[sdlc] " + (lines - END - first.size() - last.size()) + " of " + lines + " lines are not shown.");
         return out;
     }
 
-    // The lines of the last command, without colours; a carriage return alone ends a line too. A long line keeps its start and end.
-    private void read(Consumer<String> each) {
+    private List<String> excerpt(Deque<At> end, List<At> first, Deque<At> last, int mentions) {
+        List<String> out = new ArrayList<>();
+        int shown = first.size() + last.size();
+        if (shown > 0) {
+            out.add("[sdlc] lines in the part left out that mention an error" + (mentions > shown ? " (the first and the last " + MENTIONS / 2 + " of " + mentions + ")" : "")
+                    + (file.toFile().length() > KEPT_BYTES ? " (numbered as before the log was cut to its last " + (KEPT_BYTES >> 20) + " MB)" : "") + ":");
+            first.forEach(at -> out.add(at.line() + ": " + cut(at.text(), 140, 60)));
+            last.forEach(at -> out.add(at.line() + ": " + cut(at.text(), 140, 60)));
+        }
+        out.add("[sdlc] older lines are not shown. The end of the log:");
+        end.forEach(at -> out.add(at.text()));
+        return out;
+    }
+
+    private static int length(List<String> lines) {
+        return lines.stream().mapToInt(line -> line.length() + 1).sum();
+    }
+
+    // a long line keeps its start and its end
+    private static String cut(String line, int start, int end) {
+        return line.length() <= start + end ? line : line.substring(0, start) + " [sdlc: line cut] " + line.substring(line.length() - end);
+    }
+
+    // The lines of the last command, without colours; a carriage return alone ends a line on screen too. Each has the number
+    // of its line in the file as `grep -n` counts it, by line feeds from the start. A long line keeps its start and its end.
+    private void read(Consumer<At> each) {
         try (var bytes = Files.newInputStream(file)) {
-            bytes.skipNBytes(from);
+            int number = 1;
+            byte[] before = new byte[8192];
+            for (long left = from; left > 0;) {
+                int n = bytes.read(before, 0, (int) Math.min(left, before.length));
+                if (n < 0) break;
+                for (int i = 0; i < n; i++) if (before[i] == '\n') number++;
+                left -= n;
+            }
             Reader in = new InputStreamReader(bytes, StandardCharsets.UTF_8);
             char[] buf = new char[8192];
             StringBuilder line = new StringBuilder();
@@ -166,24 +225,24 @@ final class BuildLog {
             for (int n; (n = in.read(buf)) >= 0;) {
                 for (int i = 0; i < n; i++) {
                     char c = buf[i];
-                    if (c == '\r' || c == '\n' && !returned) end(line, each);
+                    if (c == '\r' || c == '\n' && !returned) end(number, line, each);
                     else if (c != '\n') {
                         if (line.length() == 2 * READ) line.delete(READ, READ + READ / 2); // no line takes more memory than that
                         line.append(c);
                     }
+                    if (c == '\n') number++;
                     returned = c == '\r';
                 }
             }
-            if (line.length() > 0) end(line, each);
+            if (line.length() > 0) end(number, line, each);
         } catch (IOException e) {
-            each.accept("[sdlc] the output could not be read from " + name() + ": " + e.getMessage());
+            each.accept(new At(0, "[sdlc] the output could not be read from " + name() + ": " + e.getMessage()));
         }
     }
 
-    private static void end(StringBuilder line, Consumer<String> each) {
+    private static void end(int number, StringBuilder line, Consumer<At> each) {
         String text = line.indexOf("\u001B") < 0 ? line.toString() : COLOUR.matcher(line).replaceAll("");
-        each.accept(text.length() <= START_OF_LINE + END_OF_LINE ? text
-                : text.substring(0, START_OF_LINE) + " [sdlc: line cut] " + text.substring(text.length() - END_OF_LINE));
+        each.accept(new At(number, cut(text, START_OF_LINE, END_OF_LINE)));
         line.setLength(0);
     }
 }
