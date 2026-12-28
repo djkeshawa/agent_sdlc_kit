@@ -1,5 +1,8 @@
 #!/bin/sh
-dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+# Where sh is bash, a function that the caller exported would take the place of a command here.
+unset -f '[' cat cd command diff echo env java locale printf pwd read
+case $0 in */*) dir=${0%/*}/.. ;; *) dir=.. ;; esac
+dir=$(CDPATH='' cd -- "$dir" && pwd)
 # In the C locale, and where a category such as LC_TIME names a locale this computer lacks, Java on Linux can name no file beyond
 # ASCII, so the guard could not tell where a path with an umlaut leads. locale charmap names an ASCII charmap then, or complains.
 if [ -d /proc/self ]; then
@@ -13,17 +16,25 @@ if [ -d /proc/self ]; then
   esac
 fi
 run() {
+  fix=selftest
   classes=
   quick=
-  if [ "$1" = hook ] && [ -f "$dir/.build/kit.stamp" ] && [ -f "$dir/.build/.stamp" ]; then
+  checked=
+  case "$1 $2" in 'hook '* | 'git-hook pre-commit' | 'git-hook commit-msg') hook=1 ;; *) hook= ;; esac
+  if [ -n "$hook" ] && [ -f "$dir/.build/kit.stamp" ] && [ -f "$dir/.build/.stamp" ]; then
     read -r classes < "$dir/.build/.stamp"
     # The classes the jar was made of, and the folder it was made in: a jar and archive that came along with a copy are not used.
     { read -r quick; IFS= read -r made; } < "$dir/.build/kit.stamp"
     [ "$made" = "$(CDPATH='' cd -- "$dir/.build" && pwd -P)" ] || quick=
   fi
   if [ -n "$quick" ] && [ "$quick" = "$classes" ]; then
-    # The same classes from one jar (QuickStart). An archive that this Java cannot use is left aside without a word.
-    java -XX:SharedArchiveFile="$dir/.build/kit.jsa" -Xshare:auto -Xlog:disable -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -cp "$dir/.build/kit.jar" sdlc.Main "$@"
+    fix=setup # makes the jar again, the self test does not
+    # The same classes from one jar (QuickStart). An archive that this Java cannot use is left aside without a word, and a jar that it
+    # cannot open too: the classes it was made of come next.
+    # Whether the sources changed since then: diff compares them with the copy that QuickStart keeps, in a tenth of the time Java needs for it.
+    # Where it finds a difference, or no copy, Java looks itself, as it does without the jar. BusyBox ends with 0 over a file that it cannot read, but says so.
+    if said=$(diff -rq "$dir/src" "$dir/.build/src" 2>&1) && [ -z "$said" ]; then checked=-Dsdlc.bootstrapped=true; fi
+    java -XX:SharedArchiveFile="$dir/.build/kit.jsa" -Xshare:auto -Xlog:disable -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:-UsePerfData ${checked:+"$checked"} -cp "$dir/.build/kit.jar:$dir/.build" sdlc.Main "$@"
   elif [ -f "$dir/.build/sdlc/Main.class" ] && [ -f "$dir/.build/.stamp" ]; then
     java -cp "$dir/.build" sdlc.Main "$@"
   else
@@ -35,7 +46,7 @@ if [ "$1" = hook ] && [ "$2" = pre-tool-use ]; then
   run "$@"
   rc=$?
   if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
-    echo "Refused by project guardrail: the guard itself failed (exit $rc). Ask a human to run: java .agent/Sdlc.java selftest" >&2
+    echo "Refused by project guardrail: the guard itself failed (exit $rc). Ask a human to run: java .agent/Sdlc.java $fix" >&2
     exit 2
   fi
   exit "$rc"

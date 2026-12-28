@@ -37,9 +37,11 @@ final class CommitRecordTests {
 
     // a build that prints nothing, for what a build prints goes past the streams this test keeps to itself, and that writes
     // nothing: git update-index --refresh fails when the index is locked and any file in it is due to be read again
-    private static final String ON = "stack: node\nworkflow:\n  enabled: false\nbuild:\n  verify: git check-ref-format a/b\naudit:\n  commitRecord: on\n";
+    private static final String ON = "stack: node\nworkflow:\n  enabled: false\nbuild:\n  verify: git check-ref-format a/b\n  verifyWindows: git check-ref-format a/b\naudit:\n  commitRecord: on\n";
     private static final String SESSION = "11111111-2222-3333-4444-555555555555", ID = Digests.sha256(SESSION).substring(0, 8);
     private static final Map<String, String> AGENT = Map.of("CLAUDECODE", "1", "CLAUDE_CODE_SESSION_ID", SESSION, "GIT_EDITOR", ":");
+    private static boolean pipes, stops, submodules;
+    private static final String NOTHING = "sh -c :"; // an editor that writes nothing, also where no `true` is on the PATH
 
     static void run(boolean quick, Path kit) throws IOException {
         check("commit record: a setting that is not on or off is named", Config.parse("stack: node\naudit:\n  commitRecord: yse\n").problems().stream().anyMatch(p -> p.startsWith("audit.commitRecord")));
@@ -51,6 +53,12 @@ final class CommitRecordTests {
         try (PrintStream quiet = new PrintStream(java.io.OutputStream.nullOutputStream(), false, StandardCharsets.UTF_8)) {
             TestRepo.run(repos -> {
                 Path repo = repo(repos);
+                // said before the streams are kept from the screen
+                pipes = !Proc.WINDOWS && programs(repo, "mkfifo", "cat");
+                stops = !quick && !Proc.WINDOWS && programs(repo, "sleep", "cat");
+                // git-submodule is a shell script; Git for Windows brings what it needs
+                submodules = Proc.WINDOWS || programs(repo, "basename", "sed", "uname");
+                if (!quick && Proc.WINDOWS) System.out.println("(an untouched template given with -t is not tried on Windows, which does not tell git's words)");
                 // setup runs these tests: the refusals they provoke would read as something wrong with the new installation
                 System.setOut(quiet);
                 System.setErr(quiet);
@@ -399,7 +407,7 @@ final class CommitRecordTests {
             check("commit record: a note that is a link is not read: " + line(repo, "Run"), line(repo, "Run").equals("commands not known; guard refusals and questions not known"));
             Files.delete(repo.resolve(".git/sdlc/audit/" + ID));
         }
-        if (!Proc.WINDOWS) {
+        if (pipes) {
             Path pipe = dir.resolve("pipe.jsonl");
             write(dir, "said", said("claude-x", "1.2", "t1", "Bash"));
             check("commit record: a named pipe is made", Proc.run(dir, "mkfifo", pipe.toString()).ok());
@@ -567,6 +575,10 @@ final class CommitRecordTests {
             verified(repo, "a link", "passed", "add", "-A");
         }
 
+        if (submodules) submodule(repos, repo);
+    }
+
+    private static void submodule(TestRepo repos, Path repo) throws IOException {
         Path sub = repos.temp("sdlc-record-sub");
         git(sub, "init", "-q", "-b", "main");
         identity(sub);
@@ -602,7 +614,6 @@ final class CommitRecordTests {
         git(repo, "submodule", "deinit", "-q", "-f", "lib");
         write(repo, "src/a.js", "c\n");
         verified(repo, "a submodule that is not checked out", "not known", "add", "src/a.js");
-
     }
 
     // What verify makes to learn the tree of the work tree: nothing of it stays, and where it cannot be made the record says so.
@@ -666,7 +677,7 @@ final class CommitRecordTests {
             verify.destroy();
             check("commit record: a stopped verify ends", verify.waitFor(30, TimeUnit.SECONDS));
             for (ProcessHandle p : started) p.onExit().completeOnTimeout(null, 10, TimeUnit.SECONDS).join();
-            check("commit record: and ends the git it started", started.stream().noneMatch(ProcessHandle::isAlive));
+            check("commit record: and ends the git it started", started.stream().noneMatch(p -> p.isAlive() && !GradleTests.zombie(p.pid())));
             check("commit record: and takes its folder along: " + files(temporary), files(temporary).isEmpty());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -696,16 +707,22 @@ final class CommitRecordTests {
             throw new IOException(e);
         }
         // the classes stand in the repository's own .agent/.build, as in an installed kit: the hook takes its project from there
-        Path build = repo.resolve(".agent/.build");
-        try (java.util.stream.Stream<Path> all = Files.walk(classes.resolve("sdlc"))) {
-            for (Path from : all.filter(Files::isRegularFile).toList()) {
-                Path to = build.resolve(classes.relativize(from).toString());
-                sdlc.util.Fs.makeParent(to);
-                Files.copy(from, to);
+        Path build = repo.resolve(".agent/.build"), path = build;
+        if (Files.isRegularFile(classes)) { // a bundle: the kit is one jar, kept under the name of the hooks' jar
+            path = build.resolve("kit.jar");
+            sdlc.util.Fs.makeParent(path);
+            Files.copy(classes, path);
+        } else {
+            try (java.util.stream.Stream<Path> all = Files.walk(classes.resolve("sdlc"))) {
+                for (Path from : all.filter(Files::isRegularFile).toList()) {
+                    Path to = build.resolve(classes.relativize(from).toString());
+                    sdlc.util.Fs.makeParent(to);
+                    Files.copy(from, to);
+                }
             }
         }
         write(repo, ".gitignore", ".sdlc/\n.agent/local.env\n.agent/.build/\n");
-        write(repo, ".hooks/commit-msg", "#!/bin/sh\nexec '" + Ctx.javaBinary().replace('\\', '/') + "' -cp '" + build.toString().replace('\\', '/') + "' sdlc.Main git-hook commit-msg \"$1\"\n");
+        write(repo, ".hooks/commit-msg", "#!/bin/sh\nexec '" + Ctx.javaBinary().replace('\\', '/') + "' -cp '" + path.toString().replace('\\', '/') + "' sdlc.Main git-hook commit-msg \"$1\"\n");
         repo.resolve(".hooks/commit-msg").toFile().setExecutable(true);
         git(repo, "config", "core.hooksPath", ".hooks");
         git(repo, "add", "-A");
@@ -746,7 +763,7 @@ final class CommitRecordTests {
         Files.delete(repo.resolve("src/other.js"));
         Files.delete(repo.resolve("message.txt"));
 
-        write(repo, "editor.sh", "#!/bin/sh\n{ echo 'feat: edited'; cat \"$1\"; } > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"\n");
+        write(repo, "editor.sh", "#!/bin/sh\nhad=$(git cat-file blob $(git hash-object -w --no-filters \"$1\")) && printf 'feat: edited\\n%s\\n' \"$had\" > \"$1\"\n");
         repo.resolve("editor.sh").toFile().setExecutable(true);
         write(repo, ".git/info/exclude", "editor.sh\ntemplate.txt\n");
         write(repo, "src/a.js", "three\n");
@@ -758,13 +775,16 @@ final class CommitRecordTests {
         git(repo, "add", "-A");
         no(repo, AGENT, "an empty message", "commit", "-q", "-m", "");
         no(repo, AGENT, "an empty message that git would allow", "commit", "-q", "--allow-empty-message", "-m", "");
-        no(repo, with("GIT_EDITOR", "true"), "an editor that wrote nothing", "commit", "-q");
+        no(repo, with("GIT_EDITOR", NOTHING), "an editor that wrote nothing", "commit", "-q");
         no(repo, with("GIT_EDITOR", ":"), "no editor and no message", "commit", "-q");
         write(repo, "template.txt", "feat: fill me in\n");
-        no(repo, with("GIT_EDITOR", "true"), "an untouched template given with -t", "commit", "-q", "-t", "template.txt");
-        no(repo, with("GIT_EDITOR", "true"), "an untouched template given with --templ=", "commit", "-q", "--templ=template.txt");
+        // Windows does not tell the hook git's words, so the kit cannot know which file -t names
+        if (!Proc.WINDOWS) {
+            no(repo, with("GIT_EDITOR", NOTHING), "an untouched template given with -t", "commit", "-q", "-t", "template.txt");
+            no(repo, with("GIT_EDITOR", NOTHING), "an untouched template given with --templ=", "commit", "-q", "--templ=template.txt");
+        }
         git(repo, "config", "commit.template", "template.txt");
-        no(repo, with("GIT_EDITOR", "true"), "an untouched template of the settings", "commit", "-q");
+        no(repo, with("GIT_EDITOR", NOTHING), "an untouched template of the settings", "commit", "-q");
         git(repo, "config", "--unset", "commit.template");
         git(repo, "config", "core.commentChar", ";");
         ok(repo, AGENT, "commit", "-q", "-m", "feat: another comment sign");
@@ -786,7 +806,7 @@ final class CommitRecordTests {
 
         git(repo, "switch", "-q", "-c", "feature/squash", "HEAD~1");
         ok(repo, AGENT, "merge", "-q", "--squash", "feature/side");
-        ok(repo, with("GIT_EDITOR", "true"), "commit", "-q");
+        ok(repo, with("GIT_EDITOR", NOTHING), "commit", "-q");
         check("commit record: a squash keeps no record of the squashed commits: " + body(repo), current(repo) && body(repo).split("Audit-Version", -1).length == 2);
 
         git(repo, "switch", "-q", "-c", "feature/picked", start);
@@ -806,7 +826,18 @@ final class CommitRecordTests {
         for (String name : AgentRun.MARKERS) person.put(name, "");
         ok(repo, person, "commit", "-q", "-m", "feat: by hand");
         check("commit record: a person's commit gets none: " + body(repo), !body(repo).contains("Audit-"));
-        if (!Proc.WINDOWS) stopped(repos, repo, build);
+        if (stops) stopped(repos, repo, build);
+    }
+
+    // A test that needs a program the PATH does not hold is left out, with a line that says so.
+    private static boolean programs(Path repo, String... names) {
+        for (String name : names) {
+            if (!Proc.run(repo, "sh", "-c", "command -v " + name).ok()) {
+                System.out.println("(a commit record test was not run: " + name + " is not on the PATH)");
+                return false;
+            }
+        }
+        return true;
     }
 
     private static Map<String, String> with(String name, String value) {

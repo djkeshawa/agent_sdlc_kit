@@ -177,7 +177,7 @@ public final class Main {
             String what = e instanceof Config.Invalid ? e.getMessage() : e.toString();
             if (guard(args)) return Hooks.emit(Decision.deny(SafeOut.clean("the guard failed (" + what + "). " + advice(e))), hookFormat(args));
             if (args[0].equals("hook") || args[0].equals("git-hook")) {
-                System.err.println(SafeOut.clean("[sdlc] hook error (ignored): " + what));
+                System.err.println(SafeOut.clean("[sdlc] hook error (ignored): " + what + (e instanceof LinkageError ? ". " + advice(e) : "")));
                 return args[0].equals("git-hook") ? 1 : 0;
             }
             System.err.println(SafeOut.clean("error: " + what));
@@ -185,9 +185,10 @@ public final class Main {
         }
     }
 
-    // What a human does when the guard fails: a rules file that is not valid is fixed, at the line named; anything else is a fault of the kit.
+    // What a human does when the guard fails: a rules file that is not valid is fixed, at the line named; a class
+    // that cannot be loaded is made again by setup; anything else is a fault of the kit.
     public static String advice(Throwable e) {
-        if (!(e instanceof Config.Invalid i)) return "Ask a human to run: java .agent/Sdlc.java selftest";
+        if (!(e instanceof Config.Invalid i)) return "Ask a human to run: java .agent/Sdlc.java " + (e instanceof LinkageError ? "setup" : "selftest");
         return "Ask a human to fix " + i.file + (i.line > 0 ? " at line " + i.line : "");
     }
 
@@ -420,7 +421,7 @@ public final class Main {
         return Gates.guard(null).files.safeInput(f);
     }
 
-    static String fingerprint(Path src) throws IOException {
+    public static String fingerprint(Path src) throws IOException {
         var md = sdlc.util.Digests.sha256();
         try (Stream<Path> files = Files.walk(src)) {
             for (Path p : files.filter(f -> f.toString().endsWith(".java")).sorted().toList()) {

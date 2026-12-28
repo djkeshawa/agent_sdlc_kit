@@ -29,7 +29,7 @@ import sdlc.workflow.Verify;
 final class AuditTests {
     private AuditTests() {}
 
-    private static final String RULES = "stack: node\nworkflow:\n  enabled: false\nbuild:\n  verify: git update-index -q --refresh\naudit:\n  commitRecord: on\n"
+    private static final String RULES = "stack: node\nworkflow:\n  enabled: false\nbuild:\n  verify: git check-ref-format a/b\n  verifyWindows: git check-ref-format a/b\naudit:\n  commitRecord: on\n"
             + "jira:\n  projectKeys: [PAY]\ngates:\n  botAccounts: [ci-helper]\n";
     private static final String PASSED = "passed on the files of this commit", CLEAN = "tests switched off 0; secret checks waived 0; guardrail files changed 0";
     private static final String QUIET = "3 commands; guard refused 0, asked a person 0";

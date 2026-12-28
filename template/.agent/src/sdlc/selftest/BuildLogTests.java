@@ -158,14 +158,14 @@ final class BuildLogTests {
                 bars.shown().subList(22, 24).equals(List.of("22: error: before", "23: error: within a line")) && numbersHold(repo, bars, 22));
         write(repo, ".sdlc/build.txt", numbered("built ", 40) + "no line feed at the end");
         write(repo, ".sdlc/mutants.txt", " and more\nerror: mutant 1\n" + numbered("row ", 300));
-        Ctx.cfg = config("cat .sdlc/build.txt", "type .sdlc\\build.txt",
-                "  mutation: '" + (Proc.WINDOWS ? "type .sdlc\\mutants.txt & exit /b 2" : "cat .sdlc/mutants.txt; exit 2") + "'\n");
+        Ctx.cfg = config(printing(".sdlc/build.txt"), "type .sdlc\\build.txt",
+                "  mutation: '" + (Proc.WINDOWS ? "type .sdlc\\mutants.txt & exit /b 2" : printing(".sdlc/mutants.txt") + "; exit 2") + "'\n");
         Ran later = ran();
         check("agent, a later command of the run: its numbers count from the start of the file: " + later.screen().substring(0, Math.min(600, later.screen().length())),
                 later.has("\n42: error: mutant 1\n") && numbersHold(repo, later, 1));
 
         write(repo, ".sdlc/build.txt", NODE_PASS);
-        Ctx.cfg = config("cat .sdlc/build.txt", "type .sdlc\\build.txt", "  mutation: 'echo mutant survived in label.js&& exit 2'\n");
+        Ctx.cfg = config(printing(".sdlc/build.txt"), "type .sdlc\\build.txt", "  mutation: 'echo mutant survived in label.js&& exit 2'\n");
         Ran mutant = ran();
         check("agent, mutation tests fail: their lines, after the count of the tests: " + mutant.screen(),
                 mutant.code() == 1 && mutant.has("tests 300", "mutant survived in label.js", "mutants no test kills", "all it printed: " + log(repo)) && !mutant.has("ℹ suites"));
@@ -179,13 +179,20 @@ final class BuildLogTests {
                 && second.matches("\\.sdlc/logs/verify-\\d{8}-\\d{6}-\\d{3}-\\d+\\.log") && Files.isRegularFile(repo.resolve(first)));
         for (int i = 0; i < 6; i++) verify(repo, "run " + i + "\n", 0);
         check("agent: the files of the newest five runs stay: " + logs(repo), logs(repo).size() == 5 && !logs(repo).contains(second) && logs(repo).get(4).equals(log(repo)));
-        long alive = ProcessHandle.current().parent().orElseThrow().pid();
+        // another run that is still going: git waits for input that does not come
+        Process other = new ProcessBuilder("git", "hash-object", "--stdin").directory(repo.toFile()).start();
+        long alive = other.pid();
         String running = ".sdlc/logs/verify-20000101-000000-000-" + alive + ".log", ended = ".sdlc/logs/verify-20000101-000000-001-999999999.log";
         write(repo, running, "still running\n");
         write(repo, ended, "ended\n");
-        for (int i = 0; i < 6; i++) verify(repo, "run " + i + "\n", 0);
-        check("agent: the file of a run that is still going stays, that of an ended one goes: " + logs(repo),
-                logs(repo).size() == 6 && logs(repo).contains(running) && !logs(repo).contains(ended));
+        try {
+            for (int i = 0; i < 6; i++) verify(repo, "run " + i + "\n", 0);
+            check("agent: the file of a run that is still going stays, that of an ended one goes: " + logs(repo),
+                    logs(repo).size() == 6 && logs(repo).contains(running) && !logs(repo).contains(ended));
+        } finally {
+            other.getOutputStream().close(); // the end of its input ends it
+            other.onExit().join();
+        }
         Files.deleteIfExists(repo.resolve(running));
 
         Ran cut = verify(repo, "error: early\n" + ("z".repeat(999) + "\n").repeat(22_000), 1);
@@ -202,7 +209,8 @@ final class BuildLogTests {
                     size > 20 << 20 && size < (20 << 20) + 200 && kept.startsWith("[sdlc] only the last 20 MB of ") && kept.endsWith("\nTHE END\n"));
         }
         if (!Proc.WINDOWS) {
-            Ctx.cfg = config("echo early; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do grep -qs early .sdlc/logs/verify-*.log && exit 0; sleep 0.5; done; exit 1", "exit 0", "");
+            // no sleep here: each turn starts git, which takes a moment
+            Ctx.cfg = config("echo early; i=0; while [ $i -lt 2000 ]; do for f in .sdlc/logs/verify-*.log; do read -r line < \"$f\" && [ \"$line\" = early ] && exit 0; done; git version > /dev/null; i=$((i+1)); done; exit 1", "exit 0", "");
             for (String old : logs(repo)) Files.delete(repo.resolve(old));
             check("agent: the file is written while the build runs, so a run that is broken off leaves it", ran().code() == 0);
             Ctx.cfg = config("echo first && echo second > /dev/stderr && echo last >&2", "exit 0", "");
@@ -279,10 +287,15 @@ final class BuildLogTests {
         return Config.parse("stack: node\nworkflow:\n  enabled: false\nbuild:\n  verify: '" + command + "'\n  verifyWindows: '" + windows + "'\n" + more);
     }
 
+    // The words of a shell that print a file as it is: a PATH may hold git and no cat.
+    private static String printing(String file) {
+        return "git cat-file blob $(git hash-object -w --no-filters " + file + ")";
+    }
+
     // A verify whose build prints the text and ends with the status.
     private static Ran verify(Path repo, String printed, int status) throws IOException {
         write(repo, ".sdlc/build.txt", printed);
-        Ctx.cfg = config("cat .sdlc/build.txt; exit " + status, "type .sdlc\\build.txt & exit /b " + status, "");
+        Ctx.cfg = config(printing(".sdlc/build.txt") + "; exit " + status, "type .sdlc\\build.txt & exit /b " + status, "");
         return ran();
     }
 
