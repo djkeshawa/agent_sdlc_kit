@@ -25,6 +25,7 @@ import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import java.util.regex.Pattern;
 
 import sdlc.core.AgentRun;
@@ -95,7 +96,7 @@ public final class Verify {
                 if (!fingerprint().equals(before)) return Console.TERMINAL.fail("[sdlc] VERIFY REFUSED: files changed while the mutation command (build.mutation) ran. "
                         + "If it writes a report there, name that path in .gitignore or verify.ignore. Then run verify again.");
             }
-            Map<String, Object> record = Store.map("fingerprint", before, "tree", saw, "at", Instant.now().toString(), "commit", Git.head(), "command", cmd);
+            Map<String, Object> record = Store.map("fingerprint", before, "tree", saw, "docless", saw.isEmpty() ? "" : docless, "at", Instant.now().toString(), "commit", Git.head(), "command", cmd);
             String story = Work.currentStory();
             if (onePage(story)) {
                 record.put("proof", measure(story));
@@ -435,12 +436,30 @@ public final class Verify {
         }
     }
 
+    // Of the last workTree(): what it holds beside documents, for a pass that only documents came after.
+    private static String docless = "";
+
+    // Documents that no test can say anything of: paths.doc, without the guardrail files among them.
+    public static Predicate<String> documents() {
+        return Glob.matching(Ctx.cfg.list("paths.doc")).and(Glob.matching(Ctx.cfg.list("paths.protected")).negate());
+    }
+
+    // Every file of the tree that is no document, by name, mode and content, as one digest; "" where git does not say. Of the tree and
+    // not of the index, which lists a file that is only meant to be added and no commit holds.
+    public static String withoutDocuments(Map<String, String> env, String tree) {
+        Proc p = Proc.runWithEnv(Ctx.root, env, null, 120, "git", "ls-tree", "-r", "-z", "--full-tree", tree);
+        if (!p.ok()) return "";
+        Predicate<String> document = documents();
+        return Digests.sha256(Arrays.stream(p.out().split("\0")).filter(e -> !document.test(e.substring(e.indexOf('\t') + 1))).collect(Collectors.joining("\0")));
+    }
+
     /**
      * The git tree that a commit of everything here would have, ignored files left out: modes and submodules included, the files as
      * git would commit them. Empty where git does not say, or where a build may read what no such commit holds: a file git was told
      * not to look at (assume-unchanged, skip-worktree), a submodule with changes of its own or not checked out.
      */
     public static String workTree() {
+        docless = "";
         try {
             // H is a file git looks at; S and lower-case tags are ones it was told not to
             if (Arrays.stream(text("ls-files", "-v", "-z").split("\0")).anyMatch(e -> !e.isEmpty() && !e.startsWith("H "))) return "";
@@ -469,6 +488,7 @@ public final class Verify {
                         "GIT_ALTERNATE_OBJECT_DIRECTORIES", gitPath("objects").toString());
                 if (!Proc.runWithEnv(Ctx.root, env, null, 120, "git", "add", "-A").ok()) return "";
                 Proc tree = Proc.runWithEnv(Ctx.root, env, null, 120, "git", "write-tree");
+                docless = tree.ok() ? withoutDocuments(env, tree.out().strip()) : "";
                 return tree.ok() ? tree.out().strip() : "";
             } finally {
                 unhook(stopped);
@@ -548,7 +568,7 @@ public final class Verify {
     }
 
     private static void failed(String fingerprint, String tree, String tested, int code) {
-        Store.write(Ctx.work("verify-failed.json"), Store.map("fingerprint", fingerprint, "tree", tree, "at", Instant.now().toString(), "exit", code));
+        Store.write(Ctx.work("verify-failed.json"), Store.map("fingerprint", fingerprint, "tree", tree, "docless", tree.isEmpty() ? "" : docless, "at", Instant.now().toString(), "exit", code));
         // an earlier pass of these files no longer stands: a push must not go through on it, nor a session end on a run of the tests
         if (fingerprint.equals(last().get("fingerprint"))) Store.write(Ctx.work("verify.json"), Store.map());
         if (!tested.isEmpty() && tested.equals(Store.read(Ctx.work("tests.json")).get("fingerprint"))) Store.write(Ctx.work("tests.json"), Store.map());

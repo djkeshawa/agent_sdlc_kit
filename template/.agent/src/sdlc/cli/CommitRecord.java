@@ -11,6 +11,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -18,6 +19,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import sdlc.core.AgentRun;
 import sdlc.core.Ctx;
@@ -33,8 +36,8 @@ import sdlc.workflow.Verify;
 
 /**
  * The record of a commit that a coding agent makes (audit.commitRecord): trailers of the commit message that this program writes at the
- * commit-msg hook, never the model. Only counts, names of the program and the model, and ids of files: no text of a prompt, of a command
- * or of a file, no name of a person, no path, no session id. What is not known is written as not known.
+ * commit-msg hook, never the model. Only counts, names of the program and the model, ids of files and kinds of question from a fixed
+ * list: no text of a prompt, of a command or of a file, no name of a person, no path, no session id. What is not known is written as not known.
  */
 public final class CommitRecord {
     private CommitRecord() {}
@@ -46,6 +49,7 @@ public final class CommitRecord {
     private static final Pattern BREAK = Pattern.compile("[\\n\\r\\u000B\\f\\u0085\\u2028\\u2029]");
     private static final Pattern TRAILER = Pattern.compile("[A-Za-z0-9][A-Za-z0-9-]*[ \t]*:([ \t].*)?|[ \t]+\\S.*|\\(cherry picked from commit [0-9a-f]+\\)");
     private static final Pattern SHA = Pattern.compile("[0-9a-f]{40}|[0-9a-f]{64}");
+    private static final Pattern CALL = Pattern.compile("[A-Za-z0-9_-]{1,100}");
     // the encodings that keep ASCII as it is: in another one a clone reads other lines than the hook looked at
     private static final Pattern ASCII_KEPT = Pattern.compile("(?i)utf-?8|us-ascii|iso-?8859-[0-9]{1,2}|windows-125[0-9]");
     // a release or a commit of the kit: kit.version may hold any word, or the path the kit was copied from
@@ -63,10 +67,11 @@ public final class CommitRecord {
     }
 
     /**
-     * At each call the guard judges: keeps where the session's transcript is and each call it refused or asked about, in the git folder,
+     * At each call the guard judges: keeps where the session's transcript is and each call it refused or asked about (of the latter its id
+     * and the kind of the question), in the git folder,
      * which the agent's tools cannot write. Nothing here may stop or change the guard.
      */
-    static void seen(Map<String, Object> input, String decision) {
+    static void seen(Map<String, Object> input, String decision, String reason) {
         try {
             if (!on()) return;
             String id = Objects.toString(input.getOrDefault("session_id", input.get("sessionId")), "");
@@ -76,13 +81,30 @@ public final class CommitRecord {
             if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
                 add.append(Json.write(Store.map("transcript", input.get("transcript_path") instanceof String t && t.endsWith(".jsonl") ? t : ""))).append('\n');
             }
-            if (!decision.equals("ALLOW")) add.append(Json.write(Store.map("decision", decision))).append('\n');
+            if (decision.equals("ASK")) {
+                String call = input.get("tool_use_id") instanceof String c && CALL.matcher(c).matches() ? c : "";
+                add.append(Json.write(Store.map("decision", decision, "call", call, "kind", kind(reason)))).append('\n');
+            } else if (!decision.equals("ALLOW")) add.append(Json.write(Store.map("decision", decision))).append('\n');
             if (add.length() == 0) return;
             sdlc.util.Fs.makeParent(file);
             Files.writeString(file, add, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         } catch (IOException | RuntimeException | Error e) {
             // the guard goes on; the commit then says not known
         }
+    }
+
+    // What a question of the guard was about, by words of its reason. Only these names reach a message: never a word of a command or a path.
+    private static final String[][] ASKED = {{"build file", "changes the build, dependencies"}, {"branch change", "renames or resets a branch"},
+            {"recursive delete", "recursive delete of"}, {"discard work", "discards uncommitted", "throws away", "drops stashed", "deletes untracked", "`git clean`"},
+            {"network", "talks to the network", "network traffic through"}, {"inline code", "runs inline code"}, {"unreviewed code", "nobody has reviewed", "keep a copy of"},
+            {"install", "installs Python", "downloads and runs a package"}, {"outside file", "outside the repository"},
+            {"remote", "pushes to the remote", "git remote", "sends commits", "closes a pull request", "changes gh settings"}, {"MCP action", "MCP action"},
+            {"infrastructure", "shared infrastructure"}};
+    static final List<String> KINDS = Stream.concat(Arrays.stream(ASKED).map(k -> k[0]), Stream.of("other")).toList();
+
+    private static String kind(String reason) {
+        for (String[] k : ASKED) if (Arrays.stream(k).skip(1).anyMatch(reason::contains)) return k[0];
+        return "other";
     }
 
     private static String sessionName(String id) {
@@ -150,8 +172,9 @@ public final class CommitRecord {
         String program = marked.size() == 1 ? marked.get(0) : "";
         String id = program.equals("claude-code") ? AgentRun.env("CLAUDE_CODE_SESSION_ID") : program.equals("codex") ? AgentRun.env("CODEX_THREAD_ID") : null;
         Seen seen = guardSaw(id);
-        Transcript.Facts facts = seen != null && program.equals("claude-code") && !seen.transcript().isEmpty() ? Transcript.read(seen.transcript()) : Transcript.UNKNOWN;
-        String refused = seen == null ? "guard refusals and questions not known" : "guard refused " + seen.refused() + ", asked a person " + seen.asked();
+        Transcript.Facts facts = seen != null && program.equals("claude-code") && !seen.transcript().isEmpty()
+                ? Transcript.read(seen.transcript(), seen.asked().stream().map(Ask::call).filter(c -> !c.isEmpty()).toList()) : Transcript.UNKNOWN;
+        String refused = seen == null ? "guard refusals and questions not known" : "guard refused " + seen.refused() + ", " + asked(seen.asked(), facts.ran());
         String tree = tree();
         List<String> out = new ArrayList<>();
         out.add("Audit-Version: 1");
@@ -166,7 +189,16 @@ public final class CommitRecord {
         return out;
     }
 
-    private record Seen(String transcript, int refused, int asked) {}
+    private record Seen(String transcript, int refused, List<Ask> asked) {}
+
+    private record Ask(String call, String kind) {}
+
+    // How each call that needed a yes ended is in the transcript: it ran, or it was turned down, by a person or with nobody there.
+    private static String asked(List<Ask> asked, Map<String, Boolean> ran) {
+        if (asked.isEmpty()) return "asked a person 0";
+        String allowed = asked.stream().allMatch(a -> ran.containsKey(a.call())) ? "" + asked.stream().filter(a -> ran.get(a.call())).count() : "not known";
+        return "asked " + asked.size() + " (" + asked.stream().map(Ask::kind).distinct().collect(Collectors.joining(", ")) + "), allowed " + allowed;
+    }
 
     // What the guard noted of the session; null where it saw none, or the note cannot be read.
     private static Seen guardSaw(String id) {
@@ -174,12 +206,16 @@ public final class CommitRecord {
             Path file = id == null || id.isEmpty() ? null : file(id);
             if (file == null || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > 1 << 20) return null;
             String transcript = "";
-            int refused = 0, asked = 0;
+            int refused = 0;
+            List<Ask> asked = new ArrayList<>();
             for (String line : Files.readAllLines(file)) {
                 Map<String, Object> entry = Json.obj(Json.parse(line));
                 if (entry.get("transcript") instanceof String t) transcript = t;
                 Object decision = entry.get("decision");
-                if ("ASK".equals(decision)) asked++;
+                if ("ASK".equals(decision)) {
+                    String kind = Objects.toString(entry.get("kind"), "other");
+                    asked.add(new Ask(Objects.toString(entry.get("call"), ""), KINDS.contains(kind) ? kind : "other"));
+                }
                 else if (decision != null) refused++; // DENY, and UNANSWERED: a question nobody could answer reached the agent as a refusal
             }
             return new Seen(transcript, refused, asked);
@@ -203,6 +239,9 @@ public final class CommitRecord {
         if (pass && fail) fail = !(pass = latest == passed);
         if (pass || fail) return (pass ? "passed" : "failed") + " on the files of this commit";
         if (tree.isEmpty() || !(latest.get("tree") instanceof String seen) || seen.isEmpty()) return "not known";
+        // a pass holds where only documents came after it, unless the last run failed on the same code
+        String code = Verify.withoutDocuments(Map.of(), tree);
+        if (!code.isEmpty() && code.equals(passed.get("docless")) && !(latest == failed && code.equals(failed.get("docless")))) return "passed; only documents changed since";
         return (latest == passed ? "passed" : "failed") + " on other files";
     }
 

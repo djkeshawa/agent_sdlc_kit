@@ -25,7 +25,7 @@ public final class Setup {
     private Setup() {}
 
     static final String LESSONS = "docs/agent/lessons.md";
-    private static final String LESSONS_TEXT = """
+    static final String LESSONS_TEXT = """
             # Lessons
 
             What people told agents in this repository, and bugs not to repeat. One line each: first the file
