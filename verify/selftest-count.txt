@@ -293,6 +293,8 @@
 # 10743 less 4.
 # Lower on purpose: the rule that let typed Python run without a question is dropped and its tests went (TypedCodeTests 300,
 # AloneTextTests 1), and two came for the way that is allowed instead: 10444 less 4.
-# `sdlc audit`: each kind of commit, forged records, another's text, ranges and what the git host says (AuditTests 80): 10524 less 4.
-# `audit`: no sign of an agent, the order of what needs a look, rows with the result first, tickets without keys (AuditTests 89): 10533 less 4.
-10529
+# A pass of verify counts as a run of the tests at the end of a session (AloneTests), and what an agent reads of a build
+# (BuildLogTests): 10467 less 4.
+# `sdlc audit`: each kind of commit, forged records, another's text, ranges, tickets and what the git host says (AuditTests 89):
+# 10556 less 4.
+10552

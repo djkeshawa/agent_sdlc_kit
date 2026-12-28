@@ -244,6 +244,7 @@ final class AloneTests {
         write(repo, "docs/agent/lessons.md", "- src: labels are plain\n");
         check("no workflow: a line in the lessons after the tests asks for nothing", stops(repo).isEmpty());
         check("no workflow: a pull request still needs verify after the project's own tests", shell(CREATE).denied() && Verify.last().isEmpty());
+        verifies(repo);
         Config off = Ctx.cfg;
         Ctx.cfg = Config.parse("stack: node\n" + BUILD);
         ran(repo, "npm test", "");
@@ -261,6 +262,25 @@ final class AloneTests {
         Ctx.cfg = off;
         git(repo, "checkout", "-q", "--", "src/label.js");
         Files.delete(repo.resolve("docs/agent/lessons.md"));
+    }
+
+    // A pass of verify counts as a run of the tests, for the code it read; a failure takes back what was noted of that code.
+    private static void verifies(Path repo) throws IOException {
+        write(repo, "src/label.js", "exports.label = () => 5;\n");
+        check("no workflow: verify passes", said(() -> Verify.run()).contains("VERIFY PASSED"));
+        write(repo, "docs/agent/lessons.md", "- src: labels are plain\n- src: and short\n");
+        check("no workflow: a session ends after verify and a line in the lessons: " + stops(repo), stops(repo).isEmpty());
+        write(repo, "src/label.js", "exports.label = () => 6;\n");
+        check("no workflow: code changed after verify asks again", stops(repo).contains("\"block\""));
+        Config off = Ctx.cfg;
+        ran(repo, "npm test", "");
+        Ctx.cfg = Config.parse(OFF + BUILD.replace("exit 0", "exit 1"));
+        check("no workflow: verify fails", said(() -> Verify.run()).contains("VERIFY FAILED"));
+        Ctx.cfg = off;
+        write(repo, "docs/agent/lessons.md", "- src: labels are plain\n");
+        check("no workflow: a session does not end where verify failed on the code after the tests ran: " + stops(repo), stops(repo).contains("\"block\""));
+        Files.delete(repo.resolve(".sdlc/verify.json"));
+        Files.delete(repo.resolve(".sdlc/verify-failed.json"));
     }
 
     private static void ran(Path repo, String command, String more) throws IOException {
