@@ -100,7 +100,7 @@ public final class McpRules {
 
     private Decision named(String name) {
         Decision d = g.files.checkRead(List.of(name));
-        if (d.denied() || !FileRules.isGlob(name) || !g.files.isSecretWord(name)) return d;
+        if (d.denied() || !FileRules.isGlob(name) || !g.files.isSecretWord(name, false)) return d;
         return Decision.deny("`" + sdlc.util.SafeOut.oneLine(name) + "` takes in a file that holds credentials or hidden test data. Agents never read it.");
     }
 

@@ -8,6 +8,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import sdlc.core.Config;
+import sdlc.util.ShellWords;
 
 public final class EnvRules {
     private static final Set<String> ENV_DUMP = Set.of("env", "printenv", "set", "export", "declare", "typeset", "local", "readonly", "compgen"); // typeset -x NAME=x exports as export does
@@ -120,8 +121,10 @@ public final class EnvRules {
         if (ENV_DUMP.contains(name)) {
             Decision question = null;
             boolean exports = name.equals("export") || !name.equals("set") && args.stream().anyMatch(a -> ShellCommand.shortFlag(a, "x"));
-            for (String a : args) {
-                if (exports && SHELL_VAR.matcher(a).matches()) return shellSetting(a);
+            boolean unexports = name.equals("export") && args.contains("-n");
+            // export {SHELLOPTS,X} names both: braces before the = are read as the names they make
+            for (String word : args) for (String a : word.indexOf('{') >= 0 && !word.substring(0, word.indexOf('{')).contains("=") ? ShellWords.braces(word) : List.of(word)) {
+                if (exports && !unexports && SHELL_VAR.matcher(a).matches()) return shellSetting(a);
                 if (GUARD_VAR.matcher(a).find() || IDENTITY_VAR.matcher(a).find()) return Decision.deny("the command changes a variable that controls the guardrails, git or the tools' identity.");
                 Decision env = ShellRules.ASSIGNMENT.matcher(a).matches() ? variable(a) : null;
                 if (env != null && env.denied()) return env;

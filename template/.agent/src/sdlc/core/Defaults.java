@@ -205,7 +205,7 @@ public final class Defaults {
                 - "**/.pgpass"
                 - "**/.my.cnf"
                 - "**/.vault-token"
-                - "**/.claude/.credentials.json"
+                - "**/.credentials.json"
                 - "**/.claude.json"
                 - "**/.claude.json.{backup,bak,corrupted,tmp}"
                 - "**/.claude.json.{backup,corrupted,tmp}.*"

@@ -44,7 +44,8 @@ public final class FileRules {
     // Where the disk ignores letter case (macOS, Windows), .ENV is .env and agents.md is AGENTS.md: a list of names is read in small
     // letters too.
     Predicate<String> anyCase(List<String> globs) {
-        Predicate<String> typed = Glob.matching(globs), small = Glob.matching(globs.stream().map(s -> s.toLowerCase(Locale.ROOT)).toList());
+        // a folder Secrets is often a package or a page of a project's own, so that one folder pattern keeps its case
+        Predicate<String> typed = Glob.matching(globs), small = Glob.matching(globs.stream().filter(s -> !s.equals("**/secrets/**")).map(s -> s.toLowerCase(Locale.ROOT)).toList());
         return path -> typed.test(path) || ignoresCase() && small.test(path.toLowerCase(Locale.ROOT));
     }
 
@@ -126,7 +127,7 @@ public final class FileRules {
 
     private Path realish(Path abs, int depth) {
         for (var link : g.folders.links().entrySet()) {
-            if (depth < 8 && abs.startsWith(link.getKey())) return realish(link.getValue().resolve(link.getKey().relativize(abs)).normalize(), depth + 1);
+            if (depth < 8 && abs.startsWith(link.getKey())) return realish(g.folders.physical(link.getValue().resolve(link.getKey().relativize(abs))).normalize(), depth + 1);
         }
         Path existing = Folders.existing(abs);
         if (existing == null) return abs;
@@ -135,7 +136,7 @@ public final class FileRules {
             if (Files.isSymbolicLink(existing) && !Files.exists(existing) && depth < 8) {
                 Path up = existing.getParent();
                 Path parent = up == null ? existing : up.toRealPath();
-                return realish(parent.resolve(Files.readSymbolicLink(existing)).normalize(), depth + 1).resolve(rest).normalize();
+                return realish(g.folders.physical(parent.resolve(Files.readSymbolicLink(existing))).normalize(), depth + 1).resolve(rest).normalize();
             }
             return existing.toRealPath().resolve(rest).normalize();
         } catch (IOException e) {
@@ -147,14 +148,22 @@ public final class FileRules {
         String rel = relative(path);
         List<String> out = new ArrayList<>(List.of(rel));
         try {
-            Path abs = g.folders.resolve(path).normalize();
-            Path real = realish(abs, 0);
+            Path abs = g.folders.resolve(path).normalize(), written = g.folders.asWritten(path).normalize();
             Path realRoot = g.root.toRealPath();
-            String realRel = Fs.relative(real.startsWith(realRoot) ? realRoot : g.root, real);
-            if (!realRel.equals(rel)) out.add(realRel);
+            // Write and Edit may go by the words alone, over no link: that place is judged as well. The one reached stays last.
+            if (!written.equals(abs)) {
+                out.add(Fs.relative(g.root, written));
+                out.add(fromRoot(realish(written, 0), realRoot));
+            }
+            String real = fromRoot(realish(abs, 0), realRoot);
+            if (out.size() > 1 || !real.equals(rel)) out.add(real);
         } catch (IOException | RuntimeException e) {
         }
         return out;
+    }
+
+    private String fromRoot(Path real, Path realRoot) {
+        return Fs.relative(real.startsWith(realRoot) ? realRoot : g.root, real);
     }
 
     private static final Pattern DIFF_PAIR = Pattern.compile("^--- ([^\\t\\n]+)[^\\n]*\\n\\+\\+\\+ ([^\\t\\n]+)", Pattern.MULTILINE);
@@ -271,23 +280,23 @@ public final class FileRules {
         return test.test(rel) || !clean.equals(rel) && test.test(clean) || test.test("x/" + Fs.fileName(clean));
     }
 
-    boolean isSecretWord(String word) {
+    boolean isSecretWord(String word, boolean opened) {
         if (word.startsWith("-") && !word.contains("=")) return false;
         String v = word.contains("=") ? word.substring(word.indexOf('=') + 1) : word;
         if (v.isBlank()) return false;
         List<String> variants = ShellWords.braces(v);
-        if (variants.size() > 1) return variants.stream().anyMatch(this::isSecretWord);
+        if (variants.size() > 1) return variants.stream().anyMatch(w -> isSecretWord(w, opened));
         String path = v.replace("~", System.getProperty("user.home"));
         if (isGlob(path)) {
             List<Path> hits = expandGlob(path);
             return hits == null || hits.stream().anyMatch(h -> !Files.isDirectory(h) && isSecret(h.toString()));
         }
         boolean link = isLink(path);
-        if (!(v.contains("/") || v.contains("\\") || v.contains(".") || link || isFileHere(path))) return false;
+        if (!(v.contains("/") || v.contains("\\") || v.contains(".") || link || opened && isFileHere(path))) return false;
         return isSecret(path) || writeTargets(path).stream().anyMatch(this::isSecret);
     }
 
-    // cat id_rsa, or cd /etc && cat shadow: a bare word that is a file where the line stands names that file.
+    // cat id_rsa, or cd /etc && cat shadow: a bare word that is opened and is a file where the line stands names that file.
     private boolean isFileHere(String word) {
         try {
             return Files.isRegularFile(g.folders.standIn(word));
@@ -339,7 +348,7 @@ public final class FileRules {
         try {
             boolean absolute = path.startsWith("/") || Path.of(glob ? WILDCARDS.matcher(path).replaceAll("x") : path).isAbsolute();
             if (absolute) roots = List.of(Path.of(fixed.isEmpty() ? "/" : fixed));
-            else roots = g.folders.bases().stream().map(dir -> dir.resolve(fixed).normalize()).toList();
+            else roots = g.folders.bases().stream().map(dir -> g.folders.physical(dir.resolve(fixed)).normalize()).toList();
         } catch (RuntimeException e) {
             return List.of();
         }
@@ -353,7 +362,11 @@ public final class FileRules {
             List<Path> current = List.of(base);
             for (int i = 0; i < parts.length && !current.isEmpty(); i++) {
                 String part = parts[i];
-                if (part.isEmpty()) continue;
+                if (part.isEmpty() || part.equals(".")) continue;
+                if (part.equals("..")) {
+                    current = current.stream().map(dir -> g.folders.physical(dir.resolve(part)).normalize()).toList();
+                    continue;
+                }
                 try {
                     if (matchers[i] == null) matchers[i] = base.getFileSystem().getPathMatcher("glob:" + part);
                 } catch (RuntimeException e) {

@@ -32,7 +32,43 @@ public final class Folders {
     }
 
     Path resolve(String word) {
+        return physical(asWritten(word));
+    }
+
+    // As the words read, before any link is followed: bash's cd goes this way, and a tool may.
+    Path asWritten(String word) {
         return base().resolve(word.replace('\\', '/'));
+    }
+
+    // The system follows a link before it goes up by a ".." behind it, so LINK/../x lies beside the place the link leads to, not
+    // beside LINK. Where that is another place than the words name, it is the one judged.
+    Path physical(Path path) {
+        if (path.getRoot() == null || !path.toString().contains("..")) return path;
+        try {
+            Path led = walk(path.getRoot(), path, new int[] {40});
+            return led.equals(walk(path.getRoot(), path.normalize(), new int[] {40})) ? path : led;
+        } catch (IOException e) {
+            return path;
+        }
+    }
+
+    // Name by name, as the system does it: a link, one the line makes too, is followed where it is met, and only then ".." goes up.
+    // A path into the project starts at the project's folder: a link above that one is the system's own, /var on macOS. Links that
+    // go round are followed 40 times, as far as the system goes.
+    private Path walk(Path at, Path path, int[] left) throws IOException {
+        boolean inside = path.getRoot() != null && path.startsWith(root);
+        if (path.getRoot() != null) at = inside ? root : at.resolve(path.getRoot());
+        for (int i = inside ? root.getNameCount() : 0; i < path.getNameCount(); i++) {
+            String name = path.getName(i).toString();
+            Path next = at.resolve(path.getName(i));
+            if (name.equals("..")) at = at.getParent() == null ? at : at.getParent();
+            else if (!name.equals(".")) {
+                Path to = links.get(next);
+                if (to == null && Files.isSymbolicLink(next)) to = Files.readSymbolicLink(next);
+                at = to == null || left[0]-- <= 0 ? next : walk(at, to, left);
+            }
+        }
+        return at;
     }
 
     // The path of a word that this system may have no path for: Windows takes no * < > | ? " in a name and no space at its end. No file

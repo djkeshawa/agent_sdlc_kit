@@ -367,7 +367,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
             try {
                 Path at = g.folders.standIn(ShellRules.expandHome(name)).normalize();
                 // a symbolic link is read from the folder it is in, a hard link from the folder of the command
-                g.folders.willLink(at, (symbolic ? at.resolveSibling(source) : g.folders.standIn(source)).normalize());
+                g.folders.willLink(at, symbolic ? at.resolveSibling(source) : g.folders.standIn(source).normalize()); // a ".." of a symbolic link is read when it is followed
             } catch (RuntimeException e) {
                 // no name of this system: the command makes no link
             }

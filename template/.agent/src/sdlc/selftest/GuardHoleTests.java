@@ -33,6 +33,7 @@ final class GuardHoleTests {
             if (File.separatorChar == '\\' || !TestRepo.linksMade(repo, "writes and reads over links")) return;
             linkedReads(repo, home);
             linkedWrites(repo, temp);
+            climbingOverLinks(repo, temp);
             otherCase(repo);
             privateCase(repo, home);
             writtenThenRun(repo);
@@ -46,7 +47,7 @@ final class GuardHoleTests {
     }
 
     private static void privateFiles(Path repo, Path home) throws IOException {
-        for (String f : List.of(".claude/.credentials.json", ".claude.json", ".claude.json.backup", ".codex/auth.json", ".bash_history", ".zsh_history", ".zhistory",
+        for (String f : List.of(".claude/.credentials.json", ".codex/.credentials.json", "claude-work/.credentials.json", ".claude.json", ".claude.json.backup", ".codex/auth.json", ".bash_history", ".zsh_history", ".zhistory",
                 ".sh_history", ".local/share/fish/fish_history", "AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt")) {
             TestRepo.write(home, f, "made up\n");
             String at = home.toString().replace('\\', '/') + "/" + f;
@@ -81,15 +82,17 @@ final class GuardHoleTests {
             check("private file: and committed: " + f + " " + said, !said.contains("Credential file staged"));
         }
         check("private file: a copy of ~/.claude.json is not committed", commitSays(repo, ".claude.json").contains("Credential file staged: .claude.json"));
+        check("private file: nor a login file of another folder", commitSays(repo, "keys/.credentials.json").contains("Credential file staged: keys/.credentials.json"));
     }
 
     // A shell takes its options from these, the one that runs a git hook too.
     private static void shellSettings(Path repo) throws IOException {
         for (String c : List.of("SHELLOPTS=xtrace git commit -m x", "env SHELLOPTS=xtrace git commit -m x", "export SHELLOPTS=xtrace",
-                "export SHELLOPTS", "declare -x SHELLOPTS", "typeset -x BASHOPTS", "export BASHOPTS && git commit -m x", "BASHOPTS=extglob git push")) {
+                "export SHELLOPTS", "declare -x SHELLOPTS", "typeset -x BASHOPTS", "export BASHOPTS && git commit -m x", "BASHOPTS=extglob git push",
+                "export {SHELLOPTS,X}", "declare -x {X,BASHOPTS}", "export SHELLOPT{S,}", "export {LD_PRELOAD,X}=/tmp/x.so", "declare -x LD_{PRELOAD,X}=/tmp/x.so")) {
             check("shell setting: refused: " + c, bash(repo, c).denied());
         }
-        for (String c : List.of("echo \"$SHELLOPTS\"", "set -o pipefail; ls", "shopt -s globstar; ls", "greet() { echo hi; }; export -f greet; ls", "git grep SHELLOPTS")) {
+        for (String c : List.of("echo \"$SHELLOPTS\"", "set -o pipefail; ls", "shopt -s globstar; ls", "greet() { echo hi; }; export -f greet; ls", "git grep SHELLOPTS", "export -n SHELLOPTS", "export A={1,2}", "export {A,B}; ls")) {
             Decision d = bash(repo, c);
             check("shell setting: free: " + c + " " + d.reason(), d.kind() == Decision.Kind.ALLOW);
         }
@@ -106,7 +109,18 @@ final class GuardHoleTests {
         check("bare name: refused where the shell already stands", Hooks.decide("Bash", Map.of("command", "cat shadow"), home.resolve("image/etc")).denied());
         TestRepo.write(repo, "id_rsa", "made up\n");
         check("bare name: refused in the project's folder", bash(repo, "cat id_rsa").denied() && bash(repo, "cp id_rsa copy").denied());
-        Files.delete(repo.resolve("id_rsa"));
+        TestRepo.write(repo, "secrets", "made up\n");
+        Files.createDirectory(repo.resolve("id_dsa"));
+        for (String c : List.of("head -3 secrets", "base64 secrets", "tar czf x.tgz secrets", "grep TODO secrets", "grep -e made secrets", "grep -f secrets README.md",
+                "sort < secrets", "wc -l <secrets", "openssl base64 -in secrets", "sudo cat secrets", "while read -r l; do echo \"$l\"; done < secrets", "< secrets cat")) {
+            check("bare name: refused where a program opens it: " + c, bash(repo, c).denied());
+        }
+        for (String c : List.of("git commit -m secrets", "make secrets", "npm run secrets", "kubectl get secrets", "docker build -t secrets .", "echo secrets id_rsa", "rm secrets",
+                "grep secrets README.md", "grep -rn secrets docs", "grep -A 3 secrets README.md", "grep -e secrets README.md", "git log --grep secrets", "grep -rn x --exclude=secrets docs", "tar czf x.tgz --exclude secrets src", "find . -name secrets", "tail id_dsa")) {
+            Decision d = bash(repo, c);
+            check("bare name: free where nothing opens it: " + c + " " + d.reason(), !d.reason().contains("holds credentials"));
+        }
+        for (String f : List.of("id_rsa", "secrets", "id_dsa")) Files.delete(repo.resolve(f));
         for (String c : List.of("cd " + at + "/vault' && cat notes", "cd " + at + "/vault' && ls", "cd " + at + "/image' && echo id_rsa shadow", "cd src/sim && cat id_rsa",
                 "echo id_rsa && ls", "git log --grep shadow")) {
             Decision d = bash(repo, c);
@@ -158,6 +172,48 @@ final class GuardHoleTests {
         for (String f : List.of("way-out", "out-file", "to-temp", "src/sim/up", "notes", "plain")) Files.delete(repo.resolve(f));
     }
 
+    // LINK/..: the system follows the link first and goes up from the place it leads to, so does the guard.
+    private static void climbingOverLinks(Path repo, Path temp) throws IOException {
+        String etc = File.separator + "etc", ssl = etc + File.separator + "ssl";
+        TestRepo.link(repo, "E", ssl);
+        TestRepo.link(repo, "e2e/pagoda/in", "../../src/sim");
+        TestRepo.link(repo, "H", ".claude/hooks");
+        TestRepo.link(repo, "dangling", "E/../sdlc-new");
+        TestRepo.link(repo, "around", "about");
+        TestRepo.link(repo, "about", "around");
+        TestRepo.link(repo, "IN", "src/sim/deep");
+        TestRepo.link(repo, "T", temp.resolve("deep").toString());
+        for (String c : List.of("echo x > E/../f", "cp README.md E/../f", "mv README.md E/../f", "echo x | tee E/../f", "touch E/../f", "install README.md E/../f",
+                "cat <<EOF > E/../f\nx\nEOF", "sed -i s/a/b/ E/../hosts", "rm E/../f", "ln -sf README.md E/../f", "curl -o E/../f https://example.com/x", "F=E/../f; echo x > $F",
+                "echo x > $PWD/E/../f", "echo x > " + repo + "/E/../f", "cd E && echo x > ../f", "cd -P E/.. && echo x > f", "ln -s " + ssl + " L && echo x > L/../f",
+                "ln -s E/../f L && echo x > L", "echo x > dangling", "echo x > docs/../E/../f", "cd E/../ssl && echo x > f")) {
+            Decision d = bash(repo, c);
+            check("over a link: refused: " + c + " " + d.reason(), d.denied() && d.reason().contains(c.startsWith("rm ") ? "outside the project" : "outside the repository"));
+        }
+        for (String c : List.of("cat E/../shadow", "cd E && cat ../shadow", "cat E/../shad*", "cat E*/../shadow", "cat " + repo + "/E/../shadow")) {
+            check("over a link: the read is refused: " + c, bash(repo, c).denied());
+        }
+        for (String name : List.of("Read", "Grep")) {
+            check("over a link: and by the " + name + " tool", Hooks.decide(name, name.equals("Read") ? Map.of("file_path", repo + "/E/../shadow") : Map.of("pattern", "root", "path", repo + "/E/../shadow"), repo).denied());
+        }
+        check("over a link: the write and edit tools are refused", tool(repo, "Write", repo + "/E/../f").denied() && Hooks.decide("Edit", Map.of("file_path", repo + "/E/../f", "old_string", "a", "new_string", "b"), repo).denied());
+        // a guardrail file of the project, reached by the system's reading only, or by the text only
+        check("over a link: a guardrail file the system reaches", bash(repo, "echo x > H/../settings.json").denied() && tool(repo, "Write", repo + "/H/../settings.json").denied());
+        check("over a link: and one a tool reaches that goes by the words", tool(repo, "Write", repo + "/IN/../AGENTS.md").reason().contains("guardrail"));
+        // what runs: the words name a committed file or one of the project, the system opens one in the temp folder
+        for (String c : List.of("CC=$PWD/T/../README.md make", "pytest T/../test_x.py")) {
+            Decision d = bash(repo, c);
+            check("over a link: a program from elsewhere: " + c + " " + d.reason(), d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String c : List.of("echo x > e2e/pagoda/in/../render/a.ts", "cd E/.. && echo x > f", "cd E && cd .. && echo x > f", "cd E/.. && cat README.md", "echo x > nothing/here/../../f",
+                "echo x > around/../f", "cat around/../README.md", "ln -s loop loop && echo x > loop/../f", "cd src/sim && echo x > ../../docs/a.md")) {
+            Decision d = bash(repo, c);
+            check("over a link: free: " + c + " " + d.reason(), d.kind() == Decision.Kind.ALLOW);
+        }
+        check("over a link: and for the write tool", tool(repo, "Write", repo + "/e2e/pagoda/in/../render/a.ts").kind() == Decision.Kind.ALLOW && tool(repo, "Write", repo + "/around/../docs/a.md").kind() == Decision.Kind.ALLOW);
+        for (String f : List.of("E", "e2e/pagoda/in", "H", "dangling", "around", "about", "T", "IN")) Files.delete(repo.resolve(f));
+    }
+
     // A disk that ignores letter case answers for .AGENT as for .agent: a link stands for such a disk where the disk keeps the two apart.
     private static void otherCase(Path repo) throws IOException {
         List<String> names = List.of("agents.md", "Agents.md", "claude.md", ".Claude/settings.json", ".github/Workflows/x.yml", "jenkinsfile", ".VSCODE/settings.json");
@@ -179,7 +235,9 @@ final class GuardHoleTests {
 
     // Where the disk ignores letter case, a private name is private in any case, for the shell, the tools and the commit.
     private static void privateCase(Path repo, Path home) throws IOException {
-        List<String> names = List.of(".ENV", "keys/ID_RSA", ".Netrc", ".NPMRC", "Config/Secrets/db.txt");
+        List<String> names = List.of(".ENV", "keys/ID_RSA", ".Netrc", ".NPMRC", "config/Secrets/PROD.ENV");
+        // a folder of this name is often a package or a page, not a store of secrets: it keeps its case
+        List<String> folders = List.of("Config/Secrets/db.txt", "src/Secrets/Vault.java", "Secrets/README.md");
         String claude = home.toString().replace('\\', '/') + "/.CLAUDE.json";
         boolean ignores = Files.exists(repo.resolve(".AGENT"));
         if (!ignores) {
@@ -198,8 +256,17 @@ final class GuardHoleTests {
             check("private case: and the commit " + f + " " + said, said.contains("Credential file staged: " + f));
         }
         check("private case: and ~/.CLAUDE.json", bash(repo, "cat " + mine(home) + "/.CLAUDE.json").denied() && tool(repo, "Read", claude).denied());
-        check("private case: and a connector that is given keys/ID_RSA", Hooks.decide("mcp__files__read_file", Map.of("path", "keys/ID_RSA"), repo).denied());
+        for (String key : List.of("path", "target", "id")) {
+            check("private case: and a connector that is given keys/ID_RSA as " + key, Hooks.decide("mcp__files__read_file", Map.of(key, "keys/ID_RSA"), repo).denied());
+        }
+        for (String f : folders) {
+            check("private case: a Secrets folder keeps its case: " + f, bash(repo, "cat " + f).kind() == Decision.Kind.ALLOW && tool(repo, "Read", repo + "/" + f).kind() == Decision.Kind.ALLOW
+                    && bash(repo, "git add " + f).kind() == Decision.Kind.ALLOW && Hooks.decide("mcp__files__read_file", Map.of("target", f), repo).kind() != Decision.Kind.DENY);
+            String said = commitSays(repo, f);
+            check("private case: and in a commit: " + f + " " + said, !said.contains("Credential file staged"));
+        }
         check("private case: an ordinary name stays free", bash(repo, "cat README.md && cat docs/Environment.md").kind() == Decision.Kind.ALLOW);
+        check("private case: hidden test data is hidden in any case", bash(repo, "cat .SDLC/Hidden/answers.txt").denied() && tool(repo, "Read", repo + "/.SDLC/Hidden/answers.txt").denied());
         if (!ignores) Files.delete(repo.resolve(".AGENT"));
     }
 

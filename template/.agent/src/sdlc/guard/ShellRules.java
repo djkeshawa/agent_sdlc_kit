@@ -999,10 +999,25 @@ public final class ShellRules {
         return check(a.get(k));
     }
 
+    // Programs that open the files their words name. Only there, and behind <, is a bare word such as secrets read as the file of
+    // that name: git commit -m secrets and make secrets open nothing.
+    private static final Set<String> OPENERS = Set.of("cat", "tac", "nl", "head", "tail", "less", "more", "bat", "batcat", "wc", "sort", "uniq", "cut", "paste", "comm",
+            "join", "diff", "cmp", "grep", "egrep", "fgrep", "zgrep", "rg", "awk", "gawk", "sed", "strings", "hexdump", "od", "xxd", "base64", "base32", "md5sum",
+            "sha1sum", "sha256sum", "sha512sum", "cp", "mv", "install", "ln", "dd", "scp", "rsync", "tar", "zip", "gzip", "openssl", "gpg", "jq", "yq", "source", ".",
+            "vi", "vim", "nano", "type", "get-content", "gc", "copy", "copy-item");
+
     private Decision secretsAndToolCopy(List<String> words) {
-        for (String w : words) {
+        String program = words.isEmpty() ? "" : baseName(words.get(0));
+        boolean opens = OPENERS.contains(program), grep = program.endsWith("grep") || program.equals("rg");
+        // grep's first operand is what it looks for, unless -e or -f gave that
+        boolean pattern = grep && words.stream().noneMatch(w -> ShellCommand.shortFlag(w, "ef"));
+        for (int i = 0; i < words.size(); i++) {
+            String w = words.get(i);
+            // no option, and not the text -e looks for or a name that --exclude leaves out
+            boolean operand = opens && i > 0 && !w.startsWith("-") && !(grep && words.get(i - 1).equals("-e")) && !words.get(i - 1).startsWith("--exclude");
+            if (operand && pattern && !w.matches("\\d+")) operand = pattern = false;
             if (w.toUpperCase(Locale.ROOT).contains(Markers.APPROVAL_WORD)) return Decision.deny("approvals are posted by a human in Jira, never by an agent.");
-            if (g.files.isSecretWord(w)) return Decision.deny("`" + sdlc.util.SafeOut.oneLine(w) + "` holds credentials or hidden test data. Agents never read it.");
+            if (g.files.isSecretWord(w, operand || inputFile(w))) return Decision.deny("`" + sdlc.util.SafeOut.oneLine(w) + "` holds credentials or hidden test data. Agents never read it.");
             if (w.replace('\\', '/').contains(".agent/.build") || !w.startsWith("-") && (g.files.relative(w).startsWith(".agent/.build")
                     || g.files.otherReadings(w).stream().anyMatch(r -> r.startsWith(".agent/.build")))) return Decision.deny("the compiled tool copy is managed by the tool only.");
         }
