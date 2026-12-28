@@ -222,8 +222,8 @@ final class AloneTests {
 
     private static void session(Path repo) throws IOException {
         String text = said(() -> hook(repo, "session-start", ""));
-        check("no workflow: the first words of a session ask for no task and no approval: " + text, text.contains("works without the kit's workflow") && text.contains("docs/agent/lessons.md")
-                && text.contains("before you commit code, run `java .agent/Sdlc.java verify` instead of all tests") && !text.contains("blocked") && !text.contains("PAY-1") && !text.contains("Humans approve") && !text.contains("task scope"));
+        check("no workflow: the first words of a session ask for no task and no approval: " + text, text.contains("works without the kit's workflow")
+                && text.contains("your commit runs the build and says the result") && !text.contains("blocked") && !text.contains("PAY-1") && !text.contains("Humans approve") && !text.contains("task scope"));
     }
 
     // The end of a session asks for the project's own tests on the code as it is, or for verify. With the workflow only verify counts.

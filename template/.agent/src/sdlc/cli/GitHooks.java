@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 
+import sdlc.core.AgentRun;
 import sdlc.core.BranchRule;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
@@ -31,11 +32,45 @@ public final class GitHooks {
 
     public static int run(String hook, String[] args, String stdin) throws IOException {
         return switch (hook) {
-            case "pre-commit" -> preCommit();
-            case "commit-msg" -> commitMsg(Path.of(args[0]));
+            case "pre-commit" -> {
+                int code = preCommit();
+                if (code == 0 && alone()) verifyCommit();
+                yield code;
+            }
+            case "commit-msg" -> {
+                int code = commitMsg(Path.of(args[0]));
+                if (code == 0 && alone()) listCommit();
+                yield code;
+            }
             case "pre-push" -> prePush(stdin);
             default -> 0;
         };
+    }
+
+    // An agent's commit without the workflow. QuickStart calls the checks themselves, not the steps below.
+    private static boolean alone() {
+        return !Ctx.cfg.workflow() && AgentRun.marker() != null;
+    }
+
+    // Verifies what an agent commits, so that it need not run verify itself. It never refuses the commit: the push does.
+    private static void verifyCommit() {
+        int seconds = Ctx.cfg.num("build.commitVerifySeconds", 60);
+        if (Ctx.cfg.verifyCommand().isBlank() || seconds < 1) return;
+        List<String> files = staged("ACMRD");
+        if (!files.isEmpty() && files.stream().allMatch(Glob.matching(Ctx.cfg.list("paths.doc")))) {
+            System.out.println("[sdlc] documents only: no verify for this commit.");
+        } else if (Verify.current()) {
+            Verify.passed(" before, on these files");
+        } else {
+            Verify.atCommit(seconds);
+        }
+    }
+
+    // One line in place of a git status after the commit.
+    private static void listCommit() {
+        List<String> files = staged("ACMRD"), left = Verify.leftOut();
+        System.out.println("[sdlc] committing " + files.size() + (files.size() == 1 ? " file" : " files") + (files.isEmpty() ? "" : ": " + some(files))
+                + "; " + (left.isEmpty() ? "nothing left out" : "left out: " + some(left)));
     }
 
     // core.hooksPath names the kit's folder however it is written: .githooks, ./.githooks/ or the folder's full path.

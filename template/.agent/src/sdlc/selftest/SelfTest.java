@@ -115,6 +115,7 @@ public final class SelfTest {
             ManifestTests.run();
             AloneTests.run();
             AloneTextTests.run();
+            CommitHookTests.run();
             BuildLogTests.run();
             HookStartTests.run(savedRoot, quick);
             CommitRecordTests.run(quick, kitTexts ? savedRoot : null);

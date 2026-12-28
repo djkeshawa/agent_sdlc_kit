@@ -416,7 +416,10 @@ final class HookStartTests {
     // The record of an agent's commit is made from a note that the guard writes in .git: in a copy, the copy's note and settings.
     private static void recorded(Path copy, Path original) throws IOException {
         Map<String, String> agent = Map.of("CLAUDECODE", "1", "CLAUDE_CODE_SESSION_ID", "copied-session");
-        write(copy, ".agent/sdlc.yml", OFF + "audit:\n  commitRecord: on\n");
+        // the build stands for one that runs git: it must not get the names git gives its hooks, which lead into the commit
+        write(copy, ".agent/sdlc.yml", OFF + "audit:\n  commitRecord: on\nbuild:\n  verify: 'test -z \"$GIT_INDEX_FILE\"'\n");
+        write(copy, ".hooks/pre-commit", "#!/bin/sh\nexec sh .agent/bin/sdlc git-hook pre-commit\n");
+        copy.resolve(".hooks/pre-commit").toFile().setExecutable(true);
         write(copy, ".hooks/commit-msg", "#!/bin/sh\nexec sh .agent/bin/sdlc git-hook commit-msg \"$1\"\n");
         copy.resolve(".hooks/commit-msg").toFile().setExecutable(true);
         for (String[] s : new String[][] {{"core.hooksPath", ".hooks"}, {"user.name", "selftest"}, {"user.email", "selftest@example.com"}, {"commit.gpgsign", "false"}}) TestRepo.git(copy, "config", s[0], s[1]);
@@ -427,6 +430,8 @@ final class HookStartTests {
         String message = Proc.run(copy, "git", "log", "-1", "--format=%B").out(), rules = Proc.run(copy, "git", "rev-parse", "HEAD:.agent/sdlc.yml").out();
         check("quick start: an agent's commit in a copy gets the record of the copy: " + commit.err() + message, commit.ok() && message.contains("guard refused 1, asked a person 0")
                 && rules.length() > 10 && message.contains("Audit-Rules: sdlc.yml " + rules.substring(0, 10)));
+        check("commit hook: the verify of a real commit passes, and its build gets no name of the commit's index: " + commit.out() + commit.err(),
+                (commit.out() + commit.err()).contains("[sdlc] verify passed") && message.contains("Audit-Verify: passed on "));
         check("quick start: and nothing of it is noted in the original", Files.isDirectory(copy.resolve(".git/sdlc/audit")) && !Files.exists(original.resolve(".git/sdlc/audit")));
     }
 

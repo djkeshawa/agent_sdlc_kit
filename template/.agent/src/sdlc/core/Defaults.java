@@ -258,6 +258,7 @@ public final class Defaults {
               preCommit: ""
               preCommitWindows: ""
               mutation: ""
+              commitVerifySeconds: 60
             tests:
               requireTestsForMainChanges: true
               lockAcceptance: false

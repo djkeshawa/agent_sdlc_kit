@@ -282,6 +282,9 @@ a person reports), with what went wrong and what to do instead. A finding of the
 QA or CI on the change itself gets no line, and neither does a choice the agent made. `setup` and
 `upgrade` create the file when it is missing and never write over it.
 
+With [`workflow.enabled: false`](03-configuration.md#workflow-on-or-off) they write on one occasion only: when
+a person tells them something beyond the ticket that holds for later. The start of a session shows the lines.
+
 Agents add their lines in the same change as their work, so each line arrives in the pull
 request diff. There a person reads it, corrects it or removes it. The file is plain text that an
 agent reads as data from the team, not a rule the tools check: a wrong line stays wrong until

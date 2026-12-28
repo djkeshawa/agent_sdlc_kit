@@ -98,6 +98,16 @@ names it. `config check` also says whether the workflow is on. `lanes.enabled` n
 
 Protected branches, credentials, guardrail files, dangerous commands and skipped tests are refused in both.
 
+**With `false` the hooks do some steps for the agent**, so that it spends no calls on them:
+
+- **Its commit runs `verify`** where the commit holds more than documents (`paths.doc`) and no pass for these files is on record. The build gets
+  `build.commitVerifySeconds` (60); one that takes longer is stopped and counts as not run, and the push runs it. A red result does not refuse
+  the commit: the agent reads the first failing lines, `Audit-Verify` says `failed`, and the push refuses. `verify` builds the files on disk:
+  where the commit leaves one out that the build reads, the line says so. A person's commit runs nothing more than before.
+- **After the commit it reads which files went in and which were left out**, in one line.
+- **The start of a session shows `docs/agent/lessons.md`** (subagents too): the lines added to the file, the newest 4,000 characters of them.
+  An agent whose program runs no hooks does not see them.
+
 **After you change the switch, run `java .agent/Sdlc.java config apply`** and commit what it changed.
 Your coding agent then reads and finds only what holds:
 
@@ -199,10 +209,9 @@ Audit-Rules: sdlc.yml f732d9be16; org.yml none; kit code b25655e53e15; kit versi
 | `Audit-Checks` | what the commit adds against its first parent: tests switched off, lines marked `guard:allow-secret`, guardrail files (`paths.protected`) changed. `not known` where an amend cannot be told from a new commit (Windows, a commit within seconds of the one before) |
 | `Audit-Rules` | git's ids of `.agent/sdlc.yml` and `org.yml` (compare `git rev-parse <commit>:.agent/sdlc.yml`), and the version of the kit's code that ran |
 
-The short rules ask an agent to run `verify` before it commits code, so such a commit reads `passed on the files of
-this commit`, as long as the commit takes in every change `verify` saw, or only documents changed since. A commit of
-docs or lessons alone needs no run: it reads `not run`, or `passed; only documents changed since` where an earlier
-`verify` passed.
+With the workflow off an agent's commit runs `verify` itself (above), so it reads `passed` or `failed on the files of
+this commit`, as long as the commit takes in every change `verify` saw. A commit of docs or lessons alone needs no
+run: it reads `not run`, or `passed; only documents changed since` where an earlier `verify` passed.
 
 `verify` reads `not known` where a file is marked `assume-unchanged` or `skip-worktree` (a sparse
 checkout), a submodule has changes of its own or is not checked out, or the last run was by an older
@@ -386,6 +395,7 @@ The report cannot prove what happened: see [what the record proves](06-guardrail
 | `catalog.repos` | `[]` | more repositories (`owner/name`) for `catalog sync`, besides `github.relatedRepos` |
 | `tests.lockAcceptance` | `false` | `true`: `task start` refuses until QE has locked the story's acceptance tests (`tests lock`) |
 | `holdout.jenkinsJob` | `""` | QE's Jenkins job that runs the hold-out scenarios against the PR build (on `ci.jenkins.url`); read by `holdout status` |
+| `build.commitVerifySeconds` | `60` | with `workflow.enabled: false`: how long the `verify` that an agent's commit starts may run, all its steps together. `0` starts none |
 | `build.mutation` | `""` | optional mutation test command run by `verify` after the build (e.g. PIT on changed code); non-zero fails verify, and so does a command that leaves changed files behind: name a report it writes in `.gitignore` or `verify.ignore` |
 | `lanes.enabled` | `false` | `true`: `tasks create` checks the LLD's `lane:` and `solutionSlice:`, the PR policy refuses contract file changes in a patch-lane story |
 
