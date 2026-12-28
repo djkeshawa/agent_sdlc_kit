@@ -201,28 +201,27 @@ look (worst first), each commit, and twelve questions an auditor asks, each with
 comes from, or `not known`. It says nothing about the quality of the code. The start of a report:
 
 ```
-Audit of feature/payouts since develop (payments-service e8072e8a7..c36b4ba7d, 2026-12-28)
+Audit of feature/payouts since develop (payments-service db676a3d4..00f2e02d2, 2026-12-28)
 
 10 commits (1 a merge): 7 by an AI agent, 2 of them tested on exactly their files, 1 with failed
-tests, 4 with no test result for their files. 1 commit has a record that is not valid. No approval
-by another person found.
+tests, 4 with no test result for their files; 2 with no sign of an agent. 1 commit has a record that
+is not valid. No approval by another person found.
 
 Needs a look, worst first
-  1. !! Record lines that are not a valid record
+  1. !! Tests failed on these files
+        The last verify of exactly these files failed.
+         3597c47c9  feat(PAY-302): retry a failed payout
+  2. !! Record lines that are not a valid record
         Typed, doubled, cut or changed lines, or records joined by a squash. Nothing they say is
         used here.
-         a12e41156  feat: fees <script>alert('x')</script> <U+202E> gnp.exe
-  2. !  Agent commit without a record
-        The message names an agent, but the kit's hook wrote nothing: it was off, or the commit was
-        made elsewhere.
-         830756ecf  fix: handle a closed account
+         f881092e3  feat: fees <script>alert('x')</script> <U+202E> gnp.exe
 ```
 
 - **A record counts** only when it is all seven lines, once each, among the message's trailers, in the
   forms above. Where its tree is not the commit's, it is shown as written for other files, and what it
   says about tests and checks is not used.
-- **A commit without a record** is listed as a person's, which is no fault, unless its message or
-  author address names an agent. That does not show that a person wrote it.
+- **A commit with neither a record nor an agent's mark** reads `no sign of an agent`, which is no
+  fault. It does not show that a person wrote it.
 - **The git host** is read only through your own `gh`, and nothing is written to it: who approved each
   pull request of the range, and its checks. An approval counts where it is on the pull request's
   latest commit, by somebody who neither opened it nor wrote one of its commits, and is not a bot.

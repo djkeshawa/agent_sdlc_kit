@@ -16,14 +16,14 @@ public final class AuditPage {
 
     static final String MADE_BY = "<meta name=\"generator\" content=\"sdlc audit\">";
     private static final int WIDTH = 100, ROWS = 40, NAMED = 6, LINKED = 12;
-    // a look about the range or the host, not about what a commit holds: it does not mark the commit
-    private static final Set<String> OF_THE_RANGE = Set.of("approval", "approval-unknown", "host-checks");
+    // a look that does not mark a commit: it is about the range or the host, or only tells
+    private static final Set<String> NO_MARK = Set.of("approval", "approval-unknown", "host-checks", "refused");
     private static final String NOTHING = "Nothing in the records asks for a look. That says nothing about the quality of the code.";
 
     // A commit's sign, readable without colour: the terminal's, the page's, the page's class.
     private enum Sign {
         BAD("!!", "\u2715", "tests failed or record not valid"), LOOK(" !", "!", "needs a look"), OK("ok", "\u2713", "tested on exactly its files"),
-        PERSON(" -", "\u2013", "by a person, or a merge"), UNKNOWN(" ?", "?", "not known");
+        NO_SIGN(" -", "\u2013", "no sign of an agent"), UNKNOWN(" ?", "?", "not known"), INFO(" i", "i", "for information");
 
         final String text, mark, says;
 
@@ -36,9 +36,9 @@ public final class AuditPage {
 
     private static Sign sign(Audit.Commit c, Audit.Report r) {
         if (c.by() == Audit.By.INVALID || c.tests() == Audit.Tests.FAILED) return Sign.BAD;
-        if (r.looks().stream().anyMatch(l -> !OF_THE_RANGE.contains(l.kind()) && l.ids().contains(c.id()))) return Sign.LOOK;
+        if (r.looks().stream().anyMatch(l -> !NO_MARK.contains(l.kind()) && l.ids().contains(c.id()))) return Sign.LOOK;
         if (c.tests() == Audit.Tests.PASSED) return Sign.OK;
-        return c.by() == Audit.By.PERSON || c.by() == Audit.By.MERGE ? Sign.PERSON : Sign.UNKNOWN;
+        return c.by() == Audit.By.NO_SIGN_OF_AGENT || c.by() == Audit.By.MERGE ? Sign.NO_SIGN : Sign.UNKNOWN;
     }
 
     // Control, format and other characters that do not show, written out: none of another's text moves the cursor or turns the line.
@@ -56,11 +56,15 @@ public final class AuditPage {
         return visible(text.length() > 300 ? text.substring(0, 300) + "..." : text);
     }
 
+    private static boolean onlyTells(Audit.Report r) {
+        return r.looks().stream().allMatch(l -> l.sign().equals("i"));
+    }
+
+    // what a row says after the test result
     private static List<String> facts(Audit.Commit c) {
         List<String> out = new ArrayList<>();
         out.add(shown(c.committer()) + (c.committer().equals(c.author()) ? "" : " (written by " + shown(c.author()) + ")"));
         out.add(c.record() != null ? c.record().program() + ", " + c.record().model() : c.by().says);
-        if (!c.tests().says.isEmpty()) out.add(c.tests().says);
         return out;
     }
 
@@ -70,14 +74,14 @@ public final class AuditPage {
 
     // ---- terminal ----
 
-    static String text(Audit.Report r) {
+    public static String text(Audit.Report r) {
         StringBuilder out = new StringBuilder();
         wrap(out, "", "Audit of " + shown(r.range()) + " (" + shown(r.repo()) + " " + r.from() + ".." + r.to() + ", " + r.made() + ")");
         out.append('\n');
         wrap(out, "", r.verdict());
         Map<String, Audit.Commit> commits = byId(r);
         if (!r.commits().isEmpty()) out.append("\nNeeds a look, worst first\n");
-        if (r.looks().isEmpty() && !r.commits().isEmpty()) wrap(out, "  ", NOTHING);
+        if (onlyTells(r) && !r.commits().isEmpty()) wrap(out, "  ", NOTHING);
         for (int i = 0; i < r.looks().size(); i++) {
             Audit.Look look = r.looks().get(i);
             out.append(String.format("%3d. %-2s %s%n", i + 1, look.sign(), look.title()));
@@ -85,10 +89,10 @@ public final class AuditPage {
             look.ids().stream().limit(NAMED).forEach(id -> out.append("         ").append(commits.get(id).shortId()).append("  ").append(cut(shown(commits.get(id).subject()), 72)).append('\n'));
             if (look.ids().size() > NAMED) out.append("         and ").append(look.ids().size() - NAMED).append(" more\n");
         }
-        if (!r.commits().isEmpty()) out.append("\nCommits, oldest first   (ok tested  !! failed or not valid  ! needs a look  ? not known  - person or merge)\n");
+        if (!r.commits().isEmpty()) out.append("\nCommits, oldest first   (ok tested  !! failed or not valid  ! needs a look  ? not known  - no sign of an agent)\n");
         for (Audit.Commit c : r.commits().subList(Math.max(0, r.commits().size() - ROWS), r.commits().size())) {
             out.append(' ').append(sign(c, r).text).append("  ").append(c.shortId()).append("  ").append(c.when()).append("  ").append(cut(shown(c.subject()), 64)).append('\n');
-            wrap(out, "                ", String.join(" | ", facts(c)));
+            wrap(out, "                ", (c.tests().says.isEmpty() ? "" : c.tests().says + " | ") + String.join(" | ", facts(c)));
             c.notes().forEach(n -> wrap(out, "                ", visible(n)));
         }
         if (r.commits().size() > ROWS) out.append("     ").append(r.commits().size() - ROWS).append(" older commits are not shown here; --html and --json have all.\n");
@@ -168,14 +172,18 @@ public final class AuditPage {
             .bad{background:var(--ink);color:var(--paper)}
             .look{border-color:var(--accent);color:var(--accent);border-width:2.5px}
             .ok{border-color:transparent;font-size:1.1rem}
-            .person{border-color:transparent;color:var(--soft)}
+            .no_sign{border-color:transparent;color:var(--soft)}
+            .info{border-color:var(--soft);color:var(--soft);border-radius:50%}
             .unknown{border-style:dashed;border-color:var(--soft);color:var(--soft)}
             .number{font-variant-numeric:tabular-nums;color:var(--accent);font-weight:600}
             .ids{margin-top:.5rem;font-size:.9rem}
             .ids li{padding:.1rem 0}
             a{color:inherit;text-decoration-color:var(--rule);text-underline-offset:3px}
-            code{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.85em;color:var(--soft);margin-right:.5rem}
+            code{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.85em;color:var(--soft)}
+            .ids code{margin-right:.5rem}
             .facts span:not(:last-child)::after{content:"\\00B7";margin:0 .45rem}
+            .facts .result{color:var(--ink)}
+            .facts .result::after{color:var(--soft)}
             .note{font-size:.9rem;border-left:2px solid var(--rule);padding-left:.6rem;margin-top:.4rem}
             h2+p{margin-top:1rem}
             .legend{break-inside:avoid;break-after:avoid}
@@ -207,10 +215,15 @@ public final class AuditPage {
         Map<String, Audit.Commit> commits = byId(r);
         if (!r.commits().isEmpty()) {
             out.append("<h2>What needs a look</h2>\n");
-            if (r.looks().isEmpty()) out.append("<p>").append(NOTHING).append("</p>\n");
+            if (onlyTells(r)) out.append("<p>").append(NOTHING).append("</p>\n");
             out.append("<ol class=\"rows\">\n");
             for (Audit.Look look : r.looks()) {
-                out.append("<li>").append(mark(look.sign().equals("?") ? Sign.UNKNOWN : look.sign().equals("!!") ? Sign.BAD : Sign.LOOK)).append("<div><h3>").append(escape(look.title())).append("</h3><p class=\"soft\">")
+                out.append("<li>").append(mark(switch (look.sign()) {
+                    case "!!" -> Sign.BAD;
+                    case "?" -> Sign.UNKNOWN;
+                    case "i" -> Sign.INFO;
+                    default -> Sign.LOOK;
+                })).append("<div><h3>").append(escape(look.title())).append("</h3><p class=\"soft\">")
                         .append(escape(look.why())).append("</p><ul class=\"ids\">");
                 for (String id : look.ids().subList(0, Math.min(LINKED, look.ids().size()))) {
                     out.append("<li><a href=\"#c").append(id).append("\"><code>").append(commits.get(id).shortId()).append("</code>").append(escape(shown(commits.get(id).subject()))).append("</a></li>");
@@ -219,11 +232,12 @@ public final class AuditPage {
                 out.append("</ul></div></li>\n");
             }
             out.append("</ol>\n<h2>Commits</h2>\n<p class=\"legend\">");
-            for (Sign sign : Sign.values()) out.append("<span>").append(mark(sign)).append(sign.says).append("</span>");
+            for (Sign sign : Sign.values()) if (sign != Sign.INFO) out.append("<span>").append(mark(sign)).append(sign.says).append("</span>");
             out.append("</p>\n<ol class=\"rows\">\n");
             for (Audit.Commit c : r.commits()) {
-                out.append("<li id=\"c").append(c.id()).append("\">").append(mark(sign(c, r))).append("<div><h3>").append(escape(shown(c.subject())))
-                        .append("</h3><p class=\"facts\"><code>").append(c.shortId()).append("</code><span>").append(escape(c.when())).append("</span>");
+                out.append("<li id=\"c").append(c.id()).append("\">").append(mark(sign(c, r))).append("<div><h3>").append(escape(shown(c.subject()))).append("</h3><p class=\"facts\">");
+                if (!c.tests().says.isEmpty()) out.append("<span class=\"result\">").append(c.tests().says).append("</span>");
+                out.append("<span><code>").append(c.shortId()).append("</code></span><span>").append(escape(c.when())).append("</span>");
                 for (String fact : facts(c)) out.append("<span>").append(escape(fact)).append("</span>");
                 out.append("</p>");
                 c.notes().forEach(n -> out.append("<p class=\"note\">").append(escape(n)).append("</p>"));

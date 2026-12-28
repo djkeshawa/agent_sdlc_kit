@@ -16,6 +16,7 @@ import java.util.Map;
 
 import sdlc.Main;
 import sdlc.cli.Audit;
+import sdlc.cli.AuditPage;
 import sdlc.cli.GitHooks;
 import sdlc.core.AgentRun;
 import sdlc.core.Ctx;
@@ -42,6 +43,7 @@ final class AuditTests {
             kinds(repo);
             forged(repo);
             counts(repo);
+            noKeys(repo);
             text(repos, repo);
             ranges(repo);
             host(repo);
@@ -148,7 +150,7 @@ final class AuditTests {
                 && looks(r).equals(List.of("approval-unknown")));
         commit(repo, "docs: by hand", "");
         r = report();
-        check("audit: a person's commit is no fault: " + last(r), last(r).by() == Audit.By.PERSON && last(r).tests() == Audit.Tests.NONE && last(r).notes().isEmpty()
+        check("audit: a commit with no sign of an agent is no fault: " + last(r), last(r).by().name().equals("NO_SIGN_OF_AGENT") && last(r).tests() == Audit.Tests.NONE && last(r).notes().isEmpty()
                 && r.looks().stream().noneMatch(l -> l.ids().contains(last(report()).id())));
         for (String mark : new String[] {"Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>\n", "Assisted-by: an agent\n",
                 "Co-authored-by: Copilot <175728472+Copilot@users.noreply.github.com>\n", "\uD83E\uDD16 Generated with [Claude Code](https://claude.com/claude-code)\n"}) {
@@ -157,9 +159,9 @@ final class AuditTests {
         }
         for (String mark : new String[] {"Co-Authored-By: Claude Dupont <claude@example.com>\n", "See: the Claude docs\n"}) {
             commit(repo, "feat: by hand", mark);
-            check("audit: no agent's mark: " + mark, last(report()).by() == Audit.By.PERSON);
+            check("audit: no agent's mark: " + mark, last(report()).by().name().equals("NO_SIGN_OF_AGENT"));
         }
-        for (String[] who : new String[][] {{"Claude <claude@example.com>", "PERSON"}, {"Claude <noreply@anthropic.com>", "UNRECORDED"},
+        for (String[] who : new String[][] {{"Claude <claude@example.com>", "NO_SIGN_OF_AGENT"}, {"Claude <noreply@anthropic.com>", "UNRECORDED"},
                 {"copilot-swe-agent[bot] <1+Copilot@users.noreply.github.com>", "UNRECORDED"}}) {
             commit(repo, "feat: by " + who[0], "", who[0]);
             check("audit: an agent as the author is told by its address, not by a first name: " + who[0], last(report()).by().name().equals(who[1]));
@@ -171,7 +173,10 @@ final class AuditTests {
         git(repo, "switch", "-q", "feature/merge");
         commit(repo, "feat: here", "");
         git(repo, "-c", "core.hooksPath=/dev/null", "merge", "-q", "--no-ff", "-m", "Merge branch 'feature/side'", "feature/side");
-        check("audit: a merge is not counted as a person's change: " + report().verdict(), last(report()).by() == Audit.By.MERGE && report().verdict().startsWith("3 commits (1 a merge): "));
+        check("audit: a merge is told apart: " + report().verdict(), last(report()).by() == Audit.By.MERGE && report().verdict().startsWith("3 commits (1 a merge): "));
+        commit(repo, "feat: by the agent", record(PASSED, QUIET, CLEAN));
+        check("audit: the count says how many show no sign of an agent: " + report().verdict(),
+                report().verdict().contains("1 by an AI agent, tested on exactly its files; 3 with no sign of an agent."));
 
         fresh(repo, "feature/tests");
         commit(repo, "feat: not run", record("not run", QUIET, CLEAN));
@@ -184,8 +189,10 @@ final class AuditTests {
         List<Audit.Tests> tests = r.commits().stream().map(Audit.Commit::tests).toList();
         check("audit: a test result counts only for exactly these files: " + tests, tests.equals(List.of(Audit.Tests.NOT_RUN, Audit.Tests.OTHER_FILES,
                 Audit.Tests.FAILED, Audit.Tests.NOT_KNOWN, Audit.Tests.STALE, Audit.Tests.NOT_KNOWN)));
-        check("audit: what needs a look, worst first: " + looks(r), looks(r).equals(List.of("no-record", "other-tree", "failed", "other-files", "not-tested", "approval-unknown")));
-        check("audit: failed tests carry the sign of a failure", r.looks().stream().map(Audit.Look::sign).toList().equals(List.of("!", "!", "!!", "!", "!", "?")));
+        check("audit: what needs a look, worst first: " + looks(r), looks(r).equals(List.of("failed", "no-record", "other-tree", "other-files", "not-tested", "approval-unknown")));
+        check("audit: failed tests carry the sign of a failure", r.looks().stream().map(Audit.Look::sign).toList().equals(List.of("!!", "!", "!", "!", "!", "?")));
+        commit(repo, "feat: typed", "Audit-Verify: " + PASSED + "\n");
+        check("audit: failed tests come before a record that is not valid: " + looks(report()), looks(report()).subList(0, 3).equals(List.of("failed", "invalid", "no-record")));
         check("audit: none of them counts as tested: " + r.verdict(), r.verdict().startsWith("6 commits: 6 by an AI agent, 1 with failed tests, 5 with no test result for their files. "));
         check("audit: a record for other files tells nothing of this commit's checks", !looks(r).contains("tests-off")
                 && r.answers().get(9).answer().startsWith("In 4 records: tests switched off 0") && r.answers().get(9).answer().contains("Not known for 2 other agent commits"));
@@ -219,7 +226,7 @@ final class AuditTests {
         }
         fresh(repo, "feature/forged");
         commit(repo, "docs: the Audit-Verify: line", "A commit's Audit-Verify: line is explained here.\n");
-        check("audit: a line that only names one is text", last(report()).by() == Audit.By.PERSON);
+        check("audit: a line that only names one is text", last(report()).by().name().equals("NO_SIGN_OF_AGENT"));
         commit(repo, "feat: with more trailers", good + "Signed-off-by: Pat <pat@example.com>\n");
         check("audit: other trailers beside a record are fine", last(report()).by() == Audit.By.AGENT);
         git(repo, "config", "core.commentChar", "A");
@@ -235,23 +242,43 @@ final class AuditTests {
         commit(repo, "feat: d", record("TREE", "session abcd1234", PASSED, "1 commands; guard refused 1, asked a person 0",
                 "tests switched off 0; secret checks waived 0; guardrail files changed 4"));
         Audit.Report r = report();
-        check("audit: refusals, switched-off tests, waived checks and guardrail files, in that order: " + looks(r),
-                looks(r).equals(List.of("refused", "tests-off", "secret-waived", "guardrail", "approval-unknown")));
-        check("audit: a session's counts run on, so they are not added up: " + r.looks().get(0).title(),
-                r.looks().get(0).title().equals("The guard refused 3 calls") && r.looks().get(0).ids().size() == 3
+        check("audit: switched-off tests, waived checks, guardrail files, approval, and refusals last: " + looks(r),
+                looks(r).equals(List.of("tests-off", "secret-waived", "guardrail", "approval-unknown", "refused")));
+        check("audit: a session's counts run on, so they are not added up: " + r.looks().get(4).title(),
+                r.looks().get(4).title().equals("For information: the guard refused 3 calls") && r.looks().get(4).ids().size() == 3
                         && r.answers().get(5).answer().startsWith("10 shell commands in 2 sessions"));
-        check("audit: each look names its commits", r.looks().get(1).ids().equals(List.of(second)));
+        check("audit: a refusal is the guard at work, not a fault", r.looks().get(4).sign().equals("i") && r.looks().get(4).why().startsWith("The guard did its work."));
+        check("audit: each look names its commits", r.looks().get(0).ids().equals(List.of(second)));
+        fresh(repo, "feature/refused");
+        commit(repo, "feat: refused once", record(PASSED, "3 commands; guard refused 1, asked a person 0", CLEAN));
+        Path info = repo.resolve(".git/info.html");
+        check("audit: a refusal alone marks no commit and asks for no look", run(repo, "audit", "main..HEAD", "--no-host", "--html", info.toString()) == 0
+                && said.contains("\n ok  ") && said.contains(" i  For information: the guard refused 1 call") && Files.readString(info).contains("sign info"));
         check("audit: twelve answers, each with its source; what is not recorded is said so: " + r.answers().size(), r.answers().size() == 12
                 && r.answers().stream().allMatch(a -> !a.source().isEmpty()) && r.answers().get(8).known().equals("no") && r.answers().get(2).known().equals("no")
                 && r.answers().get(2).source().equals("not known") && r.limits().get(0).contains("cannot prove"));
         check("audit: the ticket of the subject, as typed", r.answers().get(0).answer().startsWith("No ticket is named")
-                && last(report()).notes().equals(List.of("4 guardrail files changed")));
+                && last(r).notes().equals(List.of("4 guardrail files changed")));
         fresh(repo, "feature/PAY-9-ticket");
         commit(repo, "feat(PAY-7): one", "");
         commit(repo, "feat: two", "");
         check("audit: tickets of subjects and branch: " + report().answers().get(0).answer(),
                 report().answers().get(0).answer().startsWith("PAY-7, PAY-9, named in 1 of 2 commit subjects."));
         check("audit: the branch stood on names no ticket of a range that ends elsewhere", Audit.report("main..HEAD~1", null).answers().get(0).answer().startsWith("PAY-7, named in 1 of 1 commit subject."));
+    }
+
+    // With no jira.projectKeys a ticket is taken only from where one is written, never a UTF-8 from the middle of a sentence.
+    private static void noKeys(Path repo) throws IOException {
+        fresh(repo, "feature/UTF-8-and-JKL-4-x");
+        write(repo, ".agent/sdlc.yml", RULES.replace("jira:\n  projectKeys: [PAY]\n", ""));
+        Ctx.init(repo);
+        for (String subject : new String[] {"feat(ABC-1): one", "DEF-2: two", "[GHI-3] three", "fix!: read UTF-8 and SHA-256", "UTF-8: decode it",
+                "docs: see ISO-8859 and MNO-5", "fix(SHA-256): hash", "[CVE-2026] patch", "chore(deps): bump"}) commit(repo, subject, "");
+        String answer = report().answers().get(0).answer();
+        check("audit: without configured keys, a ticket is taken only from where one is written: " + answer,
+                answer.startsWith("ABC-1, DEF-2, GHI-3, JKL-4, named in 3 of 9 commit subjects."));
+        write(repo, ".agent/sdlc.yml", RULES);
+        Ctx.init(repo);
     }
 
     private static int run(Path repo, String... args) {
@@ -295,11 +322,18 @@ final class AuditTests {
         Map<String, Object> json = Json.obj(Json.parseStrict(said));
         check("audit: the JSON holds the subject as it is, escaped", Json.str(Json.list(json.get("commits")).get(0), "subject").equals(evil) && !said.contains("\u202E")
                 && Json.str(json, "verdict").startsWith("1 commit: none shows a sign of an AI agent.") && Json.list(json.get("questions")).size() == 12);
+        check("audit: the record knows no sign of an agent, not a person", Json.str(Json.list(json.get("commits")).get(0), "by").equals("no_sign_of_agent")
+                && !said.contains("by a person, no record") && !said.contains("a person's or") && !html.contains("by a person, no record") && !html.contains("a person&#39;s or")
+                && html.contains("no sign of an agent") && Json.str(Json.list(json.get("questions")).get(3), "answer").contains("No sign of an agent: 1."));
+        check("audit: each answer names a source, with no agent commit too", Json.list(json.get("questions")).stream().noneMatch(q -> Json.str(q, "source").isEmpty()));
         check("audit: an option it does not read runs nothing", run(repo, "audit", "--all") == 3 && run(repo, "audit", "a..b", "c") == 3);
         fresh(repo, "feature/many");
         for (int i = 0; i < 14; i++) commit(repo, "feat: " + i, record("not run", QUIET, CLEAN));
         check("audit: a long list of commits is cut where it needs a look, and only there", run(repo, "audit", "main..HEAD", "--no-host", "--html", page.toString()) == 0
                 && said.contains("and 8 more") && Files.readString(page).contains("and 2 more</li>") && Files.readString(page).contains(">feat: 13</h3>"));
+        check("audit: a row says the test result first", said.matches("(?s).*\n                not tested: verify not run \\| [^|\n]+ \\| claude-code 2\\.1\\.4.*")
+                && Files.readString(page).contains("<p class=\"facts\"><span class=\"result\">not tested: verify not run</span><span><code>")
+                && Files.readString(page).contains(".facts .result{color:var(--ink)}"));
     }
 
     private static void ranges(Path repo) throws IOException {
@@ -383,5 +417,10 @@ final class AuditTests {
             check("audit: a host that cannot be read leaves approval not known: " + r.looks(), r.verdict().endsWith(" Approval not known: the git host was not read.")
                     && looks(r).equals(List.of("approval-unknown")) && r.answers().get(2).known().equals("no") && !r.looks().get(0).why().contains("\u001b"));
         }
+        fresh(repo, "feature/host");
+        String only = commit(repo, "feat: one", record(PASSED, "3 commands; guard refused 1, asked a person 0", CLEAN));
+        r = Audit.report("", gh(only, review("ann", "APPROVED", only), "", listed(only, "pat")));
+        check("audit: where a refusal is all there is, nothing asks for a look: " + looks(r), looks(r).equals(List.of("refused"))
+                && AuditPage.text(r).contains("Nothing in the records asks for a look.") && AuditPage.text(r).contains("For information: the guard refused 1 call"));
     }
 }
