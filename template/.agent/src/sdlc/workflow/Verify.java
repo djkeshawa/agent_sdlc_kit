@@ -27,6 +27,7 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
+import sdlc.core.AgentRun;
 import sdlc.core.Console;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
@@ -64,15 +65,19 @@ public final class Verify {
         String saw = Ctx.cfg.bool("audit.commitRecord", false) ? workTree() : ""; // for the record of an agent's commit
         // without the workflow the end of a session takes a pass for a run of the tests, on the code as it was read here
         String tested = Ctx.cfg.workflow() ? "" : fingerprint(Glob.matching(sources()));
-        System.out.println("[sdlc] running: " + cmd);
-        int code = Proc.shell(Ctx.root, cmd);
+        BuildLog log = AgentRun.marker() == null ? null : BuildLog.open(); // an agent gets the result, the whole output is in a file
+        System.out.println("[sdlc] running: " + cmd + (log == null ? "" : " (all it prints: " + BuildLog.NAME + ")"));
+        System.out.flush();
+        int code = build(log, cmd);
         if (code == 0) {
             if (!fingerprint().equals(before)) return Console.TERMINAL.fail(CHANGED);
+            if (log != null) log.counts().forEach(System.out::println);
             String mutation = Ctx.cfg.str("build.mutation");
             if (!mutation.isBlank()) {
                 System.out.println("[sdlc] running mutation tests: " + mutation);
-                int m = Proc.shell(Ctx.root, mutation);
+                int m = build(log, mutation);
                 if (m != 0) {
+                    if (log != null) log.failure().forEach(System.out::println);
                     System.err.println("[sdlc] VERIFY FAILED: mutation tests (exit " + m + "): changed code has mutants no test kills. Add assertions that would notice the code breaking.");
                     failed(before, saw, tested, m);
                     Store.log("verify", Store.map("exit", m, "step", "mutation", "commit", Git.shortHead(), "story", Work.currentStory()));
@@ -91,11 +96,16 @@ public final class Verify {
             if (!tested.isEmpty()) noteTested(tested);
             System.out.println("[sdlc] VERIFY PASSED for the current files.");
         } else {
+            if (log != null) log.failure().forEach(System.out::println);
             failed(before, saw, tested, code);
             System.err.println("[sdlc] VERIFY FAILED (exit " + code + "). Fix the failures above.");
         }
         Store.log("verify", Store.map("exit", code, "commit", Git.shortHead(), "story", Work.currentStory()));
         return code;
+    }
+
+    private static int build(BuildLog log, String command) {
+        return log == null ? Proc.shell(Ctx.root, command) : log.run(command);
     }
 
     private static final String CHANGED = "[sdlc] files changed while the build ran; run verify again. "

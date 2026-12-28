@@ -293,4 +293,6 @@
 # 10743 less 4.
 # Lower on purpose: the rule that let typed Python run without a question is dropped and its tests went (TypedCodeTests 300,
 # AloneTextTests 1), and two came for the way that is allowed instead: 10444 less 4.
-10440
+# A pass of verify counts as a run of the tests at the end of a session (AloneTests), and what an agent reads of a build
+# (BuildLogTests): 10467 less 4.
+10463
