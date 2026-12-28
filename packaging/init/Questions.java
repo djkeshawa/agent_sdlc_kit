@@ -111,6 +111,8 @@ final class Questions {
         String yaml = """
                 # Team configuration. Run java .agent/Sdlc.java config check after edits.
                 stack: %s
+                audit:
+                  commitRecord: on   # Audit- lines on commits a coding agent makes (docs/06)
                 project:
                   name: %s
                   team: %s

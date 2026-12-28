@@ -158,7 +158,7 @@ final class AloneTextTests {
         write(repo, RULES, FULL);
         apply(repo, OFF);
         String words = session();
-        check("workflow off: a session hears nothing of parts where the short text stands: " + words, !words.contains("Of AGENTS.md only") && words.contains("no `task start`. People merge pull requests."));
+        check("workflow off: a session hears no second set of rules where the short text stands: " + words, !words.contains("Of AGENTS.md only") && !words.contains("Rules:") && words.contains("Stack: node"));
         String inside = SHORT.replace("- No secrets.", "- No secrets, says Ann.");
         write(repo, RULES, inside);
         Done back = apply(repo, ON);
@@ -324,13 +324,24 @@ final class AloneTextTests {
                 check("short rules: no word of a step that does not hold", !Pattern.compile("(?i)\\b(stor(y|ies)|pages?|tasks?|approv\\w*|roles?|LLD|test design|Jira|Confluence|orchestrator)\\b").matcher(text).find());
                 check("short rules: the first line is not in the full text, so that an edited short text is known", !shipped.get(RULES).contains(text.lines().findFirst().orElse("")) && !shipped.get(COPILOT).contains(text.lines().findFirst().orElse("")));
             }
-            for (String rule : List.of("Read `docs/agent/lessons.md` before coding, and `docs/agent/project-profile.md` if there is one.", "When a person tells you a rule of the team, add it to `docs/agent/lessons.md` and commit it at once",
-                    "When you fix a bug in merged code, add one line there too", "`/ticket-check` lets a fresh agent compare the committed change with its ticket.", "Then you correct what\nit finds; ", "\"only report\" is for a person to say.", "\nRun it once, after the commit, when one of these is true:\n- ",
-                    "- the ticket has many rules or special cases, about eight or more;", "- rules for this work stand in other files, such as docs or decisions;", "- a mistake could not be taken back: money paid, a message sent, data deleted, access given.",
-                    "For any other change your own tests are enough: do not run it, unless a person asks for it.", "Never skip or weaken checks (", "Never read or print secrets (", "Never edit guardrail or state files (",
-                    "Never work around it.", "Never merge, tag or push to protected branches: people merge.", "Before you finish, run `java .agent/Sdlc.java verify`.", "Report honestly: what changed, the exact verify result, what is not done or not verified.")) {
+            for (String rule : List.of("Write down in `docs/agent/lessons.md` what people tell you that holds for later, and commit it before you answer:", "Read that file before coding.", "A bug in merged code gets a line there too",
+                    "make the branch in a command of its own (`git switch -c NAME`)", "Never commit, merge, tag or push to a protected branch: people merge.", "Test single files freely.", "Before you commit code, run `java .agent/Sdlc.java verify` instead of all tests. The push reuses it.",
+                    "`/ticket-check` (a fresh agent compares the change with its ticket) is for a person to ask for. Do not start it yourself.", "`git ls-files ':!.*'` and `git grep -n TEXT -- ':!.*'`", "for one part of it: secrets (", "a change to\n  a guardrail file (",
+                    "In place of typed code, write a script file in your scratch folder and run it in a command of its own.", "With a person there it asks, else refuses, for most typed", "Never work around it.", "Never skip or weaken a test or a check. Say what is not done or not verified.")) {
                 check("short rules: " + rule, rules.contains(rule));
             }
+            git(repo, "symbolic-ref", "HEAD", "refs/heads/feature/x");
+            for (String advised : List.of("git switch -c feature/x", "git ls-files ':!.*'", "git grep -n TEXT -- ':!.*'", "cat > src/x.js <<'EOF'\nx\nEOF", "sed -i 's/a/b/' src/x.js")) {
+                var d = sdlc.workflow.Gates.guard(null).shell.check(advised, true);
+                check("short rules: the guard lets through what they advise: " + advised + " " + d.reason(), d.kind() == sdlc.guard.Decision.Kind.ALLOW);
+            }
+            if (!sdlc.util.Proc.WINDOWS) {
+                Path scratch = repos.temp("claude-short");
+                write(scratch, "session/scratchpad/fix.py", "print(1)\n");
+                var d = sdlc.workflow.Gates.guard(null).shell.check("python3 " + scratch.resolve("session/scratchpad/fix.py"), true);
+                check("short rules: the guard lets a script of the scratch folder run: " + d.reason(), d.kind() == sdlc.guard.Decision.Kind.ALLOW);
+            }
+            check("short rules: what people say is the first sentence after the title", rules.indexOf("Write down in") == rules.indexOf("\n\n") + 2);
             Set<String> agents = names(off, ".claude/agents/", ".md"), commands = names(off, ".claude/commands/", ".md"), codex = names(off, ".codex/agents/", ".toml");
             check("workflow off: of the kit's agents the checker and the CI fixer are made: " + agents + codex, agents.equals(Set.of("checker", "ci-fixer")) && codex.equals(agents));
             check("workflow off: of the kit's commands /ticket-check and /fix-ci are made: " + commands, commands.equals(Set.of("ticket-check", "fix-ci")));

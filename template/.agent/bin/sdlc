@@ -13,7 +13,18 @@ if [ -d /proc/self ]; then
   esac
 fi
 run() {
-  if [ -f "$dir/.build/sdlc/Main.class" ] && [ -f "$dir/.build/.stamp" ]; then
+  classes=
+  quick=
+  if [ "$1" = hook ] && [ -f "$dir/.build/kit.stamp" ] && [ -f "$dir/.build/.stamp" ]; then
+    read -r classes < "$dir/.build/.stamp"
+    # The classes the jar was made of, and the folder it was made in: a jar and archive that came along with a copy are not used.
+    { read -r quick; IFS= read -r made; } < "$dir/.build/kit.stamp"
+    [ "$made" = "$(CDPATH='' cd -- "$dir/.build" && pwd -P)" ] || quick=
+  fi
+  if [ -n "$quick" ] && [ "$quick" = "$classes" ]; then
+    # The same classes from one jar (QuickStart). An archive that this Java cannot use is left aside without a word.
+    java -XX:SharedArchiveFile="$dir/.build/kit.jsa" -Xshare:auto -Xlog:disable -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -cp "$dir/.build/kit.jar" sdlc.Main "$@"
+  elif [ -f "$dir/.build/sdlc/Main.class" ] && [ -f "$dir/.build/.stamp" ]; then
     java -cp "$dir/.build" sdlc.Main "$@"
   else
     java "$dir/Sdlc.java" "$@"
@@ -28,5 +39,27 @@ if [ "$1" = hook ] && [ "$2" = pre-tool-use ]; then
     exit 2
   fi
   exit "$rc"
+fi
+if [ "$1 $2 $5" = "hook post-tool-use --after" ]; then
+  # Without the workflow this hook has work after few steps only (AgentTools). Words of the call decide, so that Java does not start for the others.
+  input=$(cat)
+  call=${input%%'"tool_response"'*}
+  case $call in *'"tool_input"'*) ;; *) call=$input ;; esac
+  case $6 in
+    edit)
+      case $call in
+        *[Tt]est* | *[Ss]pec* | *e2e* | *cypress* | *playwright* | *src/it/*) ;;
+        *) [ -s "$dir/../docs/agent/proven-lessons.md" ] || exit 0 ;;
+      esac
+      ;;
+    command)
+      case $call in
+        *test* | *verify* | *check* | *jest* | *mvn* | *gradle* | *'gh pr'*) ;;
+        *) exit 0 ;;
+      esac
+      ;;
+  esac
+  printf '%s' "$input" | run "$1" "$2" "$3" "$4"
+  exit
 fi
 run "$@"

@@ -57,6 +57,8 @@ public final class Setup {
         }
         Files.createDirectories(Ctx.work());
         configApply();
+        if (CommitRecord.on()) System.out.println("- audit record: the message of each commit a coding agent makes gets Audit- lines (agent and model, counts of commands and guard refusals, "
+                + "verify, rules; no prompts, commands or file contents). Off: audit.commitRecord: off in .agent/sdlc.yml");
         if (lessons()) System.out.println("- created " + LESSONS + ": agents add the team's rules and bug lessons to it (AGENTS.md); commit it");
         List<String> problems = Ctx.cfg.problems();
         if (!problems.isEmpty()) {
@@ -165,6 +167,7 @@ public final class Setup {
             System.out.println("- " + agentName(u.getKey()) + ": model " + (model.isBlank() ? "(the model picker's choice)" : model));
         }
         AgentTools.write(plan);
+        QuickStart.refresh(true);
         if (generate) {
             Store.writeText(mcp, Json.pretty(mcpConfig()) + "\n");
             System.out.println("- .vscode/mcp.json generated (Atlassian" + (Ctx.cfg.bool("mcp.servers.github", true) ? ", GitHub" : "") + (sonarMcp() ? ", SonarQube" : "") + ", all read-only)");

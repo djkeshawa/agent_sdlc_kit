@@ -26,6 +26,14 @@ workflow:
   enabled: true
 
 # ---------------------------------------------------------------------------------------
+# on = the message of a commit that a coding agent makes gets Audit- lines, written by the kit's commit hook: agent and model,
+# counts of commands and guard refusals, whether verify passed on these files, the rules in force. No prompts, commands or
+# file contents. A person's own commit gets none. What it proves and what not: docs/06.
+# ---------------------------------------------------------------------------------------
+audit:
+  commitRecord: on
+
+# ---------------------------------------------------------------------------------------
 # Jira
 # ---------------------------------------------------------------------------------------
 jira:

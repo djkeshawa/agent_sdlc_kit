@@ -198,6 +198,8 @@ check("setup (hooks path, ignores, local.env, self test)", code == 0 and "SELFTE
 check("setup describes the kit merge, separate profile and first story in order",
       0 <= out.find("merge the kit") < out.find("separate branch and run /analyse") < out.find("merge the profile before starting /feature"), out)
 check("setup set core.hooksPath", git("config", "core.hooksPath")[1].strip() == ".githooks")
+check("setup says what the record of an agent's commit holds and how to switch it off",
+      "- audit record: " in out and "Off: audit.commitRecord: off in .agent/sdlc.yml" in out, out[-1500:])
 write(".agent/local.env", "JIRA_USER=bot@acme.test\nJIRA_TOKEN=jira-test-token\nJENKINS_USER=dev\nJENKINS_TOKEN=jenkins-test-token\nSONAR_TOKEN=sonar-test-token\n")
 code, out = sdlc("config", "check")
 check("config check", code == 0, out)

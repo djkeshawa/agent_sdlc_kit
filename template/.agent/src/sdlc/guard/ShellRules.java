@@ -313,6 +313,7 @@ public final class ShellRules {
             inner.addAll(script.live());
             inner.addAll(script.texts()); // bash <<EOF: the text may be commands
         }
+        if (scriptShell && !g.cfg.workflow() && !runs) inner.removeIf(x -> !script.live().contains(x) && !script.texts().contains(x) && onlyWritten(x, commands));
         for (String nested : inner) {
             Decision d;
             outer = mine;
@@ -334,6 +335,26 @@ public final class ShellRules {
             }
         }
         return result;
+    }
+
+    // sed 's/`src/files`/x/', git commit -m 'Add `docs`': between single quotes the shell runs no `...`. Without the workflow one plain word there is
+    // no command where every command of the line only searches, prints or keeps text. Anything longer, and any other program, is read as before.
+    private static final Pattern PLAIN_WORD = Pattern.compile("[A-Za-z0-9_./\\\\-]+");
+    private static final Set<String> KEEPS_TEXT = Set.of("sed", "grep", "egrep", "fgrep", "rg", "echo", "printf"), GIT_KEEPS = Set.of("commit", "log"), GH_KEEPS = Set.of("pr", "issue"),
+            ONLY_READS = Set.of("cd", "ls", "cat", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "diff", "mkdir", "true");
+
+    private static boolean onlyWritten(String text, List<List<String>> commands) {
+        if (!PLAIN_WORD.matcher(text).matches()) return false;
+        boolean held = false;
+        for (List<String> c : commands) {
+            String name = c.get(0), next = c.size() > 1 ? c.get(1) : "";
+            boolean holds = c.stream().anyMatch(w -> w.contains("`" + text + "`"));
+            boolean keeps = KEEPS_TEXT.contains(name) && !next.startsWith("-v") || name.equals("git") && GIT_KEEPS.contains(next) || name.equals("gh") && GH_KEEPS.contains(next);
+            boolean known = ONLY_READS.contains(name) || name.equals("git") || name.equals("npm") && next.equals("test") || name.equals("java") && next.equals(".agent/Sdlc.java");
+            if (!keeps && (holds || !known)) return false;
+            held |= holds;
+        }
+        return held;
     }
 
     private static final Pattern FIND_BEFORE = Pattern.compile("\\bfind[ \\t]+$");
