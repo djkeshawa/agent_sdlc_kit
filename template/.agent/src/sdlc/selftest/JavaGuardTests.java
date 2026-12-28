@@ -934,7 +934,7 @@ final class JavaGuardTests {
         expect("pom asks", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/pom.xml\"}"), Decision.Kind.ASK);
         expect("pr gate not met", shell("gh pr create --base develop --title 'PROJ-1: refunds'"), Decision.Kind.DENY);
         expect("subagent ok", tool("runSubagent", "{\"agentName\":\"implementer\",\"prompt\":\"x\"}"), Decision.Kind.ALLOW);
-        for (int i = 1; i <= 5; i++) Work.list(Work.taskState(state, "PROJ-2"), "reviews").add(Store.map("round", i, "verdict", "CHANGES_REQUESTED", "commit", "abc", "at", "2026-01-0" + i));
+        for (int i = 1; i <= 5; i++) Work.list(Work.taskState(state, "PROJ-2"), "reviews").add(Store.map("round", i, "verdict", "CHANGES_REQUESTED", "commit", "xyz", "at", "2026-01-0" + i));
         Work.save("PROJ-1", state);
         expect("subagent after max rounds", tool("runSubagent", "{\"agentName\":\"implementer\",\"prompt\":\"fix\"}"), Decision.Kind.DENY);
         for (String codex : List.of("collaborationspawn_agent", "spawn_agent")) {
