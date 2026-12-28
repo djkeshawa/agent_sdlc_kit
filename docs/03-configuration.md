@@ -125,8 +125,9 @@ agent of the workflow. Switching back to `true` and running `config apply` gives
   archive for Java, and keeps a copy of the tool's sources to see at each start whether one changed: about
   16 MB in `.agent/.build`, which git ignores. That takes 2 to 3 seconds once.
   Each later start took 0.12 in place of 0.26 seconds here (Linux, Java 21). Not on Windows. Where Java
-  cannot use the archive, or the file is gone or damaged, the hooks start as before. So do they in a copied or moved project folder,
-  until its next session has made them for that folder.
+  cannot use the archive, or the file is gone or cannot be opened, the hooks start as before. So do they in a copied or moved project folder,
+  until its next session has made them for that folder. A file that opens but is damaged inside does not mend by itself: the calls and
+  commits that need the damaged part, often all, are refused until a person runs `java .agent/Sdlc.java setup`, which makes it again.
 - **Copilot reads its agents and prompts from `.github` itself**, the source of all the others. They
   stay there, so Copilot still lists the commands of the workflow.
 

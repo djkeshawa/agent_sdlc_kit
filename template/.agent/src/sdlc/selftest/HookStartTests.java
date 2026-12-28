@@ -92,19 +92,23 @@ final class HookStartTests {
         for (String hook : List.of("pre-commit", "commit-msg", "pre-push")) hook(repo, hook, Files.readString(hooks.resolve(hook)));
         List<List<String>> starts = List.of(List.of(".githooks/pre-commit"), List.of(".githooks/commit-msg", ".git/COMMIT_EDITMSG"), List.of(".githooks/pre-push", "origin"),
                 List.of(".agent/bin/sdlc", "hook", "pre-tool-use"), List.of(".agent/bin/sdlc", "hook", "post-tool-use", "--for", "claude", "--after", "command"));
-        for (List<String> start : starts) {
-            String plain = bash(repo, "", start);
-            List<String> replaced = java.util.stream.Stream.of("[", "cat", "cd", "command", "diff", "dirname", "echo", "env", "exec", "exit", "git", "grep", "java", "locale", "printf", "pwd", "read", "sh", "test", "true", "unset")
-                    .filter(name -> !bash(repo, name, start).equals(plain)).toList();
-            check("hooks: an exported function takes the place of no command: " + start + " " + replaced, plain.contains(start.get(0).equals(".agent/bin/sdlc") ? "hook p" : "git-hook " + start.get(0).substring(10)) && replaced.isEmpty());
-        }
+        for (List<String> start : starts) functions(repo, "stub/sh", start);
+        // bash by its own name keeps to POSIX less: there a function goes before exec too
+        for (List<String> start : starts.subList(0, 3)) functions(repo, "bash", start);
         Files.delete(repo.resolve("stub/sh"));
     }
 
-    private static String bash(Path repo, String function, List<String> start) {
+    private static void functions(Path repo, String shell, List<String> start) {
+        String plain = bash(repo, shell, "", start);
+        List<String> replaced = java.util.stream.Stream.of("[", "cat", "cd", "command", "diff", "dirname", "echo", "env", "exec", "exit", "git", "grep", "java", "locale", "printf", "pwd", "read", "sh", "test", "true", "unset")
+                .filter(name -> !bash(repo, shell, name, start).equals(plain)).toList();
+        check("hooks: an exported function takes the place of no command: " + shell + " " + start + " " + replaced, plain.contains(start.get(0).equals(".agent/bin/sdlc") ? "hook p" : "git-hook " + start.get(0).substring(10)) && replaced.isEmpty());
+    }
+
+    private static String bash(Path repo, String shell, String function, List<String> start) {
         Map<String, String> env = new java.util.HashMap<>(Map.of("PATH", repo.resolve("stub") + ":" + System.getenv("PATH")));
         if (!function.isEmpty()) env.put("BASH_FUNC_" + function + "%%", "() {  return 0\n}");
-        List<String> cmd = new java.util.ArrayList<>(List.of(repo.resolve("stub/sh").toString()));
+        List<String> cmd = new java.util.ArrayList<>(List.of(shell));
         cmd.addAll(start);
         return Proc.runWithEnv(repo, env, ran("npm test", ""), 120, cmd.toArray(String[]::new)).out();
     }
@@ -160,6 +164,7 @@ final class HookStartTests {
             commits(repo, launcher.resolveSibling("../../.githooks").normalize());
             write(repo, ".agent/.build/.stamp", "first");
             write(repo, ".agent/.build/kit.stamp", "first\n" + at);
+            damaged(repo, build);
             copied(repo, copy, link);
             Ctx.init(repo);
             write(repo, ".agent/src/sdlc/Changed.java", "class Changed {}\n");
@@ -271,6 +276,25 @@ final class HookStartTests {
         Proc.run(repo, "rm", "-rf", ".agent/src", ".agent/.build/src", ".githooks");
         write(repo, ".agent/.build/.stamp", classes);
         write(repo, ".agent/.build/kit.stamp", stamp);
+    }
+
+    // A jar that opens keeps its place before the classes, whatever is inside: nothing passes, and the refusal names the command that makes it again.
+    private static void damaged(Path repo, Path build) throws IOException {
+        Path jar = build.resolve("kit.jar");
+        for (String name : List.of("sdlc/guard/Guard.class", "sdlc/Main.class")) {
+            byte[] bytes = Files.readAllBytes(jar), called = name.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+            int at = 0;
+            while (!java.util.Arrays.equals(bytes, at, at + called.length, called, 0, called.length)) at++;
+            java.util.Arrays.fill(bytes, at + called.length, at + called.length + 200, (byte) 0);
+            Files.write(jar, bytes);
+            // Java takes the whole classes out of the archive while the jar has its size and, to the second, its time
+            Files.setLastModifiedTime(jar, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() + 10_000));
+            Proc guard = guard(repo, "git status"), commit = Proc.runWithEnv(repo, Map.of("CLAUDECODE", "1"), "", 120, "sh", ".agent/bin/sdlc", "git-hook", "pre-commit");
+            check("quick start: a jar damaged in " + name + " lets no call and no commit through, and the refusal names setup: " + guard.err() + commit.err(), guard.code() == 2 && !commit.ok()
+                    && guard.err().contains("Ask a human to run: java .agent/Sdlc.java setup") && (name.endsWith("Main.class") || commit.err().contains("Ask a human to run: java .agent/Sdlc.java setup")));
+            QuickStart.refresh(true); // as setup does
+            check("quick start: setup makes a damaged jar again: " + name, guard(repo, "git status").code() == 0 && start(repo, "{}", "hook", "pre-tool-use").contains("-cp " + jar));
+        }
     }
 
     // The file .githooks/pre-commit judges at once, whoever calls it and whatever git says of an editor.

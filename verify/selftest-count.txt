@@ -297,4 +297,5 @@
 # (BuildLogTests): 10467 less 4.
 # Sources compared by the launcher, refused commits in every state of the jar, the file pre-commit called by a merge, by a hook of
 # the team's own and by hand, and exported functions (HookStartTests): 10463 and 42.
-10505
+# A jar damaged inside, and the commit hooks under bash by its own name (HookStartTests 7, SettingsTests 1): 10505 and 8.
+10513
