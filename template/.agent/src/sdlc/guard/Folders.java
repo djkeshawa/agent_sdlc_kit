@@ -151,8 +151,14 @@ public final class Folders {
 
     // Resolve only the existing prefix. A broken link in it must fail the temp-folder check.
     static Path real(Path absolute) throws IOException {
-        Path prefix = existing(absolute);
-        return prefix == null ? null : prefix.toRealPath().resolve(prefix.relativize(absolute)).normalize();
+        for (int left = 20; ; left--) {
+            Path prefix = existing(absolute);
+            try {
+                return prefix == null ? null : prefix.toRealPath().resolve(prefix.relativize(absolute)).normalize();
+            } catch (java.nio.file.NoSuchFileException e) { // another program removed it since it was found: look again from the folder above
+                if (left == 0) throw e;
+            }
+        }
     }
 
     public List<Path> bases() {
