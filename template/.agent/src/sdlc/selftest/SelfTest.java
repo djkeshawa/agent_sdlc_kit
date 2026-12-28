@@ -2,7 +2,10 @@ package sdlc.selftest;
 
 import static sdlc.selftest.TestRepo.delete;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -40,6 +43,16 @@ public final class SelfTest {
         java.util.Map<String, String> quiet = noMaintenance(System.getenv("GIT_CONFIG_COUNT"));
         Proc.ENV.putAll(quiet);
         Path tmp = Files.createTempDirectory("sdlc-selftest").toRealPath();
+        // a test keeps to itself what it makes the tool say: `setup` would show it to a person as if setup had failed
+        PrintStream err = System.err;
+        ByteArrayOutputStream stray = new ByteArrayOutputStream();
+        if (kitTexts) System.setErr(new PrintStream(new OutputStream() {
+            @Override
+            public void write(int b) {
+                stray.write(b);
+                err.write(b);
+            }
+        }, true));
         try {
             Files.createDirectories(tmp.resolve(".agent"));
             Files.writeString(tmp.resolve(".agent/sdlc.yml"), "stack: java-maven\njira:\n  projectKeys: [PROJ]\nci:\n  jenkins:\n    url: https://ci.x.com\n");
@@ -64,7 +77,7 @@ public final class SelfTest {
             SecretFormTests.run();
             HooksPathTests.run();
             MaskedLinesTests.run();
-            MustPassTests.run(savedRoot);
+            MustPassTests.run(savedRoot, kitTexts);
             TextTests.run();
             WorkflowTests.run(tmp);
             HintCommentTests.run(kitTexts ? savedRoot : null);
@@ -127,7 +140,9 @@ public final class SelfTest {
             if (kitTexts) PromptTests.run(savedRoot);
             if (kitTexts) AloneTextTests.texts(savedRoot);
             PrWorkflowTests.run(savedRoot);
+            if (kitTexts) Asserts.check("the self tests print nothing on stderr", stray.size() == 0);
         } finally {
+            System.setErr(err);
             Ctx.root = savedRoot;
             Ctx.cfg = savedCfg;
             sdlc.core.AgentRun.useEnv(savedEnv);

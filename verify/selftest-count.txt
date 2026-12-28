@@ -325,4 +325,7 @@
 # A folder of the copy that a test closed (OldBugsTests 2): 11348 less 4.
 # More spellings of the old bugs check for the guard, fewer needless questions, a broken link in a scratch folder: 11400 less 4.
 # A link where the copy's own folder was, a word full of ${ and the reason for "$@": 11403 less 4.
-11399
+# Self tests keep their stderr to themselves, audit says when a count or the record is missing, upgrade names the setting:
+# 11323 less 4.
+# Main and the first-look change joined with the guard's small repairs: 11413 less 4.
+11409

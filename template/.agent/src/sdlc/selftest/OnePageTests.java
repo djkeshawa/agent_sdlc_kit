@@ -1118,7 +1118,7 @@ final class OnePageTests {
             check("verify: a mutation command that leaves source changes does not certify the build", ran.code() == 1 && said.contains("VERIFY REFUSED: files changed while the mutation command")
                     && !said.contains("VERIFY PASSED") && saved.equals(Verify.last()) && !Verify.current());
             write(r, "prod.txt", "FIX\n");
-            Ctx.cfg = Config.parse(Files.readString(r.resolve(".agent/sdlc.yml")) + "  mutation: \"echo no mutant survived\"\n");
+            Ctx.cfg = Config.parse(Files.readString(r.resolve(".agent/sdlc.yml")) + "  mutation: \"git status -s -- no-such-file\"\n");
             ran = TestOutput.merged(Verify::run);
             said = ran.out();
             check("verify: a mutation command that changes nothing certifies the build", ran.code() == 0 && said.contains("VERIFY PASSED") && !saved.equals(Verify.last()) && Verify.current());

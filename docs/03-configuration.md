@@ -175,6 +175,7 @@ speaks up. It does not show that its work gets better.
 ## The record of an agent's commit
 
 `audit.commitRecord` (`on` or `off`; a new installation has it on, and without the key it is off).
+An upgrade adds no key: where it is missing, `upgrade` says so, and where it is missing or off, `audit` does.
 With `on`, the kit's commit hook adds these lines to the message of each commit that a coding agent
 makes. A program writes them, not the model, and they travel with the commit to every clone:
 
