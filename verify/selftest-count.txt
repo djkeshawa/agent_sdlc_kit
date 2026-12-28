@@ -302,4 +302,5 @@
 # The limit on the screen and on the disk, the file of a run still going and line numbers as the file counts them: 10489 less 4.
 # The first lines of a cut log: 10491 less 4.
 # The two together, merged: 10540 less 4.
-10536
+# No command of the name [ in the scripts that start the hooks: 10544 less 4.
+10540

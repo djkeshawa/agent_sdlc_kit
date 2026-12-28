@@ -98,6 +98,11 @@ final class HookStartTests {
         List<List<String>> starts = List.of(List.of(".githooks/pre-commit"), List.of(".githooks/commit-msg", ".git/COMMIT_EDITMSG"), List.of(".githooks/pre-push", "origin"),
                 List.of(".agent/bin/sdlc", "hook", "pre-tool-use"), List.of(".agent/bin/sdlc", "hook", "post-tool-use", "--for", "claude", "--after", "command"));
         for (List<String> start : starts) functions(repo, "stub/sh", start);
+        // The bash of a Mac (3.2), run as sh, removes no function whose name is no identifier, such as [. Seen on every system this way.
+        for (String script : List.of(".githooks/pre-commit", ".githooks/commit-msg", ".githooks/pre-push", ".agent/bin/sdlc")) {
+            String text = Files.readString(repo.resolve(script));
+            check("hooks: no command of the name [ in " + script, !java.util.regex.Pattern.compile("(?m)(?:^|[\\s;&|(!])\\[\\s").matcher(text.replaceAll("(?m)^\\s*#.*", "")).find() && !text.contains("unset -f '['"));
+        }
         // bash by its own name keeps to POSIX less: there a function goes before exec too
         for (List<String> start : starts.subList(0, 3)) functions(repo, "bash", start);
         Files.delete(repo.resolve("stub/sh"));
