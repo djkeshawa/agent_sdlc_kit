@@ -296,6 +296,8 @@
 # A pass of verify counts as a run of the tests at the end of a session (AloneTests), and what an agent reads of a build
 # (BuildLogTests): 10467 less 4.
 # A failed build shown as it is, a file for each run and a failure that takes the pass back: 10477 less 4.
+# The limit on the screen and on the disk, the file of a run still going and line numbers as the file counts them: 10489 less 4.
+# The first lines of a cut log: 10491 less 4.
 # `sdlc audit`: each kind of commit, forged records, merges, ranges, what GitHub shows and does not, and where an agent may write the page
-# (AuditTests 162): 10639 less 4.
-10635
+# (AuditTests 162): 10653 less 4.
+10649

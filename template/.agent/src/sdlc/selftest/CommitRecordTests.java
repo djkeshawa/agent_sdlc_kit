@@ -35,8 +35,9 @@ import sdlc.workflow.Verify;
 final class CommitRecordTests {
     private CommitRecordTests() {}
 
-    // a build that prints nothing: what a build prints goes past the streams this test keeps to itself
-    private static final String ON = "stack: node\nworkflow:\n  enabled: false\nbuild:\n  verify: git update-index -q --refresh\naudit:\n  commitRecord: on\n";
+    // a build that prints nothing, for what a build prints goes past the streams this test keeps to itself, and that writes
+    // nothing: git update-index --refresh fails when the index is locked and any file in it is due to be read again
+    private static final String ON = "stack: node\nworkflow:\n  enabled: false\nbuild:\n  verify: git check-ref-format a/b\naudit:\n  commitRecord: on\n";
     private static final String SESSION = "11111111-2222-3333-4444-555555555555", ID = Digests.sha256(SESSION).substring(0, 8);
     private static final Map<String, String> AGENT = Map.of("CLAUDECODE", "1", "CLAUDE_CODE_SESSION_ID", SESSION, "GIT_EDITOR", ":");
 
@@ -533,7 +534,7 @@ final class CommitRecordTests {
         git(repo, "reset", "-q");
         TestRepo.reset(repo);
 
-        write(repo, ".agent/sdlc.yml", ON.replace("git update-index -q --refresh", "git rev-parse --verify -q nothing"));
+        write(repo, ".agent/sdlc.yml", ON.replace("git check-ref-format a/b", "git rev-parse --verify -q nothing"));
         git(repo, "add", "-A");
         Ctx.init(repo);
         check("commit record: verify fails", Verify.run() != 0);
