@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 
 import sdlc.core.Markers;
 import sdlc.util.Fs;
@@ -476,8 +477,12 @@ public final class ShellRules {
         LineBranch outer = g.line;
         g.line = new LineBranch(g.root);
         List<String> feeder = List.of();
+        boolean defines = IntStream.range(0, commands.size()).anyMatch(i -> commands.get(i).contains("function")
+                || commands.get(i).get(commands.get(i).size() - 1).equals("mkdir") && between.get(i + 1).startsWith("("));
         try {
             for (int n = 0; n < commands.size(); n++) {
+                String joined = between.get(n).strip();
+                if (depth == 1 && !joined.equals("&&")) g.folders.chainEnds();
                 shells.between(between.get(n), n == 0 ? List.of() : commands.get(n - 1));
                 while (next < loops.size() && loops.get(next).at() < n) {
                     Loop l = loops.get(next);
@@ -494,6 +499,8 @@ public final class ShellRules {
                 Decision d;
                 try {
                     d = command(words);
+                    // only a mkdir of the line itself, behind no ||, tells something about what runs after it
+                    if (depth == 1 && !defines && (joined.isEmpty() || joined.equals(";") || joined.equals("&&"))) write.makesFolders(words);
                     // F="docs/a AGENTS.md"; touch $F writes both: the shell cuts an unquoted value at its blanks. The guard
                     // does not know whether the word stood in quotes, so it reads the command both ways.
                     List<String> cut = cut(commands.get(n), words);
@@ -511,9 +518,11 @@ public final class ShellRules {
                         .strictest(changedValue(opened(kept.get(n)), known)).strictest(program(kept.get(n), known)).strictest(splitting(commands.get(n)))
                         .strictest(openToPerson(literal));
                 g.line.ran(words, g.folders.base());
+                g.folders.ran();
                 cd.follow(words, shells, CdRules.piped(between, n));
             }
         } finally {
+            if (depth == 1) g.folders.forgetWrites(); // another reading of the line starts from what is on the disk
             g.line = outer;
             g.folders.returnTo(lineStart);
         }
@@ -701,6 +710,7 @@ public final class ShellRules {
             if (secret != null) return secret;
         }
         ShellCommand command = ShellCommand.read(raw, at, write);
+        write.runs(command);
         question = question.strictest(write.unknownTarget(command)).strictest(code.check(command)).strictest(inside(command)).strictest(feed.check(command));
         for (String hidden : HiddenCommands.of(command.name(), command.args())) question = question.strictest(alone(hidden));
         question = question.strictest(HiddenCommands.onFiles(command.name(), command.args()));
@@ -1018,10 +1028,27 @@ public final class ShellRules {
         return check(a.get(k));
     }
 
+    // Programs that open the files their words name. Only there, and behind <, is a bare word such as secrets read as the file of
+    // that name: git commit -m secrets and make secrets open nothing.
+    private static final Set<String> OPENERS = Set.of("cat", "tac", "nl", "head", "tail", "less", "more", "bat", "batcat", "wc", "sort", "uniq", "cut", "paste", "comm",
+            "join", "diff", "cmp", "grep", "egrep", "fgrep", "zgrep", "rg", "awk", "gawk", "sed", "strings", "hexdump", "od", "xxd", "base64", "base32", "md5sum",
+            "sha1sum", "sha256sum", "sha512sum", "cp", "mv", "install", "ln", "dd", "scp", "rsync", "tar", "zip", "gzip", "openssl", "gpg", "jq", "yq", "source", ".",
+            "vi", "vim", "nano", "type", "get-content", "gc", "copy", "copy-item");
+
     private Decision secretsAndToolCopy(List<String> words) {
-        for (String w : words) {
+        String program = words.isEmpty() ? "" : baseName(words.get(0));
+        boolean opens = OPENERS.contains(program), grep = program.endsWith("grep") || program.equals("rg");
+        // grep's first operand is what it looks for, unless -e or -f gave that
+        boolean pattern = grep && words.stream().noneMatch(w -> ShellCommand.shortFlag(w, "ef"));
+        for (int i = 0; i < words.size(); i++) {
+            String w = words.get(i);
+            // no option, and not the text -e looks for, a name --exclude leaves out, or the value of -t of sort and rg
+            boolean operand = opens && i > 0 && !w.startsWith("-") && !(grep && words.get(i - 1).equals("-e")) && !words.get(i - 1).startsWith("--exclude")
+                    && !(words.get(i - 1).equals("-t") && (program.equals("sort") || program.equals("rg")));
+            // the number of grep -A 3 is not what it looks for; the 5432 of grep 5432 is
+            if (operand && pattern && !(w.matches("\\d+") && words.get(i - 1).matches("-[a-zA-Z]*[ABCm]|--.*(context|count)"))) operand = pattern = false;
             if (w.toUpperCase(Locale.ROOT).contains(Markers.APPROVAL_WORD)) return Decision.deny("approvals are posted by a human in Jira, never by an agent.");
-            if (g.files.isSecretWord(w)) return Decision.deny("`" + sdlc.util.SafeOut.oneLine(w) + "` holds credentials or hidden test data. Agents never read it.");
+            if (g.files.isSecretWord(w, operand || inputFile(w))) return Decision.deny("`" + sdlc.util.SafeOut.oneLine(w) + "` holds credentials or hidden test data. Agents never read it.");
             if (w.replace('\\', '/').contains(".agent/.build") || !w.startsWith("-") && (g.files.relative(w).startsWith(".agent/.build")
                     || g.files.otherReadings(w).stream().anyMatch(r -> r.startsWith(".agent/.build")))) return Decision.deny("the compiled tool copy is managed by the tool only.");
         }

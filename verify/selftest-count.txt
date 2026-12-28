@@ -313,4 +313,7 @@
 # 10487 and 82.
 # A clean copy before every run, tests that are skipped here, a build that the time cut off, and packages that a build took away
 # (OldBugsTests): 10569 and 23.
-10835
+# Known holes of the guard: private files, writes over links, letter case, a script written and run by one line, build files (GuardHoleTests), a path that goes up behind a link judged both ways: 344.
+# A name that the line removes and makes again judged by the folder it lies in (GuardHoleTests 58, MustPassTests 1): 59.
+# Joined with the lines above on main: 10890.
+11238

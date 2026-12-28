@@ -8,6 +8,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import sdlc.core.Config;
+import sdlc.util.ShellWords;
 
 public final class EnvRules {
     private static final Set<String> ENV_DUMP = Set.of("env", "printenv", "set", "export", "declare", "typeset", "local", "readonly", "compgen"); // typeset -x NAME=x exports as export does
@@ -20,6 +21,7 @@ public final class EnvRules {
     private static final Pattern BUILD_ENV = Pattern.compile("^(MAVEN_OPTS|MAVEN_ARGS|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|JAVA_OPTS|GRADLE_OPTS|NODE_OPTIONS)$");
     private static final Pattern NPM_CONFIG = Pattern.compile("(?i)^npm_config_(.+)$");
     private static final Pattern INJECT_VAR = Pattern.compile("^(LD_PRELOAD|LD_AUDIT|LD_LIBRARY_PATH|DYLD_[A-Z_]+|BASH_ENV|ENV|PROMPT_COMMAND|PERL5OPT|RUBYOPT|PYTHONSTARTUP)$");
+    private static final Pattern SHELL_VAR = Pattern.compile("^(SHELLOPTS|BASHOPTS)$"); // bash takes its options from them, a git hook's shell too
     private static final Pattern JVM_VAR = Pattern.compile("^(MAVEN_OPTS|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|JAVA_OPTS|GRADLE_OPTS)$");
     private static final Pattern JVM_INJECT = Pattern.compile("(?i)^(-javaagent|-agentlib|-agentpath|-Xbootclasspath|--patch-module|-Djava\\.security\\.|-Djavax\\.net\\.ssl\\.|-Dcom\\.sun\\.net\\.ssl\\."
             + "|-Dsdlc\\.|-D(https?|socks)\\.?proxy|-Djdk\\.internal\\.httpclient\\.).*");
@@ -46,6 +48,7 @@ public final class EnvRules {
         if (INJECT_VAR.matcher(name).matches() && !value.isBlank()) {
             return Decision.deny("`" + name + "` loads code into every program the command starts, the guard's own tool included.");
         }
+        if (SHELL_VAR.matcher(name).matches() && !value.isBlank()) return shellSetting(name);
         String plain = value.replaceAll("[\"']", "").trim(); // java reads JDK_JAVA_OPTIONS='"-cp" "/tmp/x"' without the inner quotes
         if (JVM_VAR.matcher(name).matches() && SPACES.splitAsStream(plain).anyMatch(JVM_INJECT.asMatchPredicate())) {
             return Decision.deny("`" + name + "` loads an agent into, or changes the security settings of, every Java program the command starts.");
@@ -71,6 +74,10 @@ public final class EnvRules {
                     + "Approve only if you know what is in it.");
         }
         return null;
+    }
+
+    private static Decision shellSetting(String name) {
+        return Decision.deny("`" + name + "` sets options for every shell the command starts, so the git hooks can be switched off.");
     }
 
     private String writablePathEntry(String value) {
@@ -113,7 +120,11 @@ public final class EnvRules {
         if (ENV_DUMP.contains(name) && (args.isEmpty() || args.contains("-p"))) return Decision.deny("printing all environment variables would expose tokens.");
         if (ENV_DUMP.contains(name)) {
             Decision question = null;
-            for (String a : args) {
+            boolean exports = name.equals("export") || !name.equals("set") && args.stream().anyMatch(a -> ShellCommand.shortFlag(a, "x"));
+            boolean unexports = name.equals("export") && !args.isEmpty() && args.get(0).equals("-n"); // behind a name, -n is no option
+            // export {SHELLOPTS,X} names both: braces before the = are read as the names they make
+            for (String word : args) for (String a : word.indexOf('{') >= 0 && !word.substring(0, word.indexOf('{')).contains("=") ? ShellWords.braces(word) : List.of(word)) {
+                if (exports && !unexports && SHELL_VAR.matcher(a).matches()) return shellSetting(a);
                 if (GUARD_VAR.matcher(a).find() || IDENTITY_VAR.matcher(a).find()) return Decision.deny("the command changes a variable that controls the guardrails, git or the tools' identity.");
                 Decision env = ShellRules.ASSIGNMENT.matcher(a).matches() ? variable(a) : null;
                 if (env != null && env.denied()) return env;
