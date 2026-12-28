@@ -68,16 +68,23 @@ public final class Hooks {
     static int preToolUse(Map<String, Object> input, HookFormat format) {
         String tool = toolName(input);
         Map<String, Object> args = toolArgs(input);
+        List<Guard> judged = new ArrayList<>();
         Supplier<Guard> fresh = () -> {
             Guard made = guard(args, shellFolder(input));
             made.session(input);
+            judged.add(made);
             return made;
         };
         Guard guard = fresh.get();
         Decision d = decide(guard, fresh, tool, args);
         // a script of the agent's scratch folder that may run (or that a person may approve): its text is kept, so what ran can be
         // read. A script whose copy cannot be kept does not run unasked.
-        List<Map<String, String>> kept = d.denied() ? List.of() : guard.keepScratchRuns(Ctx.work("logs", "scratch"));
+        // of either judgement, where there were two
+        Map<Object, Map<String, String>> runs = new LinkedHashMap<>();
+        for (Guard one : d.denied() ? List.<Guard>of() : judged) {
+            for (Map<String, String> k : one.keepScratchRuns(Ctx.work("logs", "scratch"))) runs.putIfAbsent(k.get("file"), k);
+        }
+        List<Map<String, String>> kept = List.copyOf(runs.values());
         for (Map<String, String> k : kept) {
             if (k.containsKey("problem")) {
                 d = d.strictest(new Decision(Decision.Kind.ASK, "the guard could not keep a copy of `" + sdlc.util.SafeOut.oneLine(k.get("file")) + "` in .sdlc/logs/scratch ("

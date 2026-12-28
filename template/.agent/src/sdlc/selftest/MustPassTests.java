@@ -5,6 +5,7 @@ import static sdlc.selftest.TestRepo.commit;
 import static sdlc.selftest.TestRepo.git;
 import static sdlc.selftest.TestRepo.write;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -169,6 +170,11 @@ final class MustPassTests {
         check("scratch record: of a line the guard refuses nothing is kept", code == 2 && Files.readString(log).lines().count() == 3 && list(copies).size() == 2);
         hook(repo, "echo 1 > " + pad + "/run.sh; sh " + pad + "/run.sh");
         check("scratch record: of a script the guard asks about nothing is kept", Files.readString(log).lines().count() == 3 && list(copies).size() == 2);
+        // a ".." behind a link: the words name the script of the scratch folder, the system another place, and both are judged
+        TestRepo.link(pad, "climb", File.separator + "usr" + File.separator + "share");
+        hook(repo, "python3 " + pad + "/climb/../calc.py");
+        check("scratch record: a script that is in the scratch folder by the words is kept too", Files.readString(log).lines().count() == 4);
+        Files.delete(pad.resolve("climb"));
         check("scratch record: the copies lie where no agent writes", Hooks.decide("Write", Map.of("file_path", kept.get(0).toString(), "content", "x"), repo).denied()
                 && Hooks.decide("Bash", Map.of("command", "rm -rf .sdlc/logs/scratch"), repo).kind() != Decision.Kind.ALLOW);
         check("scratch: a script's output may go to another file of the scratch folder, one that is there or not",

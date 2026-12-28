@@ -21,7 +21,11 @@ public final class Folders {
     // looks. The command that is being read waits in the second set of each until it has been judged.
     private final Set<String> written = new LinkedHashSet<>(), writing = new LinkedHashSet<>();
     private final Map<Path, Path> links = new LinkedHashMap<>(), linking = new LinkedHashMap<>();
-    private final Set<Path> removed = new LinkedHashSet<>(); // names the line has taken away
+    // names the line has removed or moved away, and those of them that nothing has made again since
+    private final Set<Path> taken = new LinkedHashSet<>(), gone = new LinkedHashSet<>(), taking = new LinkedHashSet<>(), making = new LinkedHashSet<>();
+    private final Set<Path> folded = new LinkedHashSet<>(); // names a plain mkdir of the command makes a folder
+    private final Map<Path, Path> freed = new LinkedHashMap<>(); // the links that were at such names
+    private boolean unseen; // a program of the command may make what its words do not show
     private boolean byWords, leftWords;
 
     Folders(Path root, Path start) {
@@ -66,8 +70,36 @@ public final class Folders {
         byWords = true;
     }
 
-    Set<Path> removed() {
-        return removed;
+    void willTake(Path name) {
+        taking.add(name);
+    }
+
+    void willMake(Path name) {
+        making.add(name);
+    }
+
+    void willMakeUnseen() {
+        unseen = true;
+    }
+
+    void willMakeFolder(Path name) {
+        folded.add(name);
+    }
+
+    // Nothing has made the name again since the line removed it, so ln may make the name itself, not an entry of a folder.
+    boolean gone(Path name) {
+        return gone.contains(name);
+    }
+
+    // The line removed the name, and no link of the line's own is there: what makes it, makes it in the folder it lies in.
+    boolean tookAway(Path name) {
+        return taken.contains(name) && !links.containsKey(name);
+    }
+
+    // What follows may run although a mkdir before it failed: the link that had the name may then still be there.
+    void chainEnds() {
+        freed.forEach(links::putIfAbsent);
+        freed.clear();
     }
 
     // Name by name, as the system does it: a link, one the line makes too, is followed where it is met, and only then ".." goes up.
@@ -158,8 +190,24 @@ public final class Folders {
     void ran() {
         written.addAll(writing);
         links.putAll(linking);
+        if (unseen) gone.clear();
+        else gone.removeIf(name -> making.stream().anyMatch(made -> made.startsWith(name)));
+        gone.addAll(taking);
+        taken.addAll(taking);
+        for (Path name : folded) {
+            Path to = links.remove(name);
+            if (to != null) freed.put(name, to);
+        }
         writing.clear();
         linking.clear();
+        clearCommand();
+    }
+
+    private void clearCommand() {
+        taking.clear();
+        making.clear();
+        folded.clear();
+        unseen = false;
     }
 
     boolean writes(List<String> files) {
@@ -175,7 +223,10 @@ public final class Folders {
         writing.clear();
         links.clear();
         linking.clear();
-        removed.clear();
+        taken.clear();
+        gone.clear();
+        freed.clear();
+        clearCommand();
     }
 
     void forgetLine() {

@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 
 import sdlc.core.Markers;
 import sdlc.util.Fs;
@@ -455,8 +456,12 @@ public final class ShellRules {
         LineBranch outer = g.line;
         g.line = new LineBranch(g.root);
         List<String> feeder = List.of();
+        boolean defines = IntStream.range(0, commands.size()).anyMatch(i -> commands.get(i).contains("function")
+                || commands.get(i).get(commands.get(i).size() - 1).equals("mkdir") && between.get(i + 1).startsWith("("));
         try {
             for (int n = 0; n < commands.size(); n++) {
+                String joined = between.get(n).strip();
+                if (depth == 1 && !joined.equals("&&")) g.folders.chainEnds();
                 shells.between(between.get(n), n == 0 ? List.of() : commands.get(n - 1));
                 while (next < loops.size() && loops.get(next).at() < n) {
                     Loop l = loops.get(next);
@@ -473,6 +478,8 @@ public final class ShellRules {
                 Decision d;
                 try {
                     d = command(words);
+                    // only a mkdir of the line itself, behind no ||, tells something about what runs after it
+                    if (depth == 1 && !defines && (joined.isEmpty() || joined.equals(";") || joined.equals("&&"))) write.makesFolders(words);
                     // F="docs/a AGENTS.md"; touch $F writes both: the shell cuts an unquoted value at its blanks. The guard
                     // does not know whether the word stood in quotes, so it reads the command both ways.
                     List<String> cut = cut(commands.get(n), words);
@@ -682,6 +689,7 @@ public final class ShellRules {
             if (secret != null) return secret;
         }
         ShellCommand command = ShellCommand.read(raw, at, write);
+        write.runs(command);
         question = question.strictest(write.unknownTarget(command)).strictest(code.check(command)).strictest(inside(command)).strictest(feed.check(command));
         for (String hidden : HiddenCommands.of(command.name(), command.args())) question = question.strictest(alone(hidden));
         question = question.strictest(HiddenCommands.onFiles(command.name(), command.args()));

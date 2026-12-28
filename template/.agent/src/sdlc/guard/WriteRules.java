@@ -331,10 +331,13 @@ record WriteRules(Guard g, Set<String> inputFiles) {
     // mv, ln, install, sed -i and perl -i put a new file in the place of a link to a file: they write into the folder the link is in.
     // Every other write follows the link to its end.
     private String lands(ShellCommand c, String word) {
+        String anew = anew(word);
+        if (!anew.equals(word)) return anew;
         boolean replaces = TO_THE_LAST.contains(c.name()) || inPlace(c.name(), c.args()) && !c.args().contains("--follow-symlinks");
-        if (!replaces || !g.files.isLink(word)) return word;
-        Path at = g.folders.standIn(word).normalize();
-        return Files.isDirectory(at) && !keepsLink(c) ? word : String.valueOf(at.getParent());
+        // a target with a slash at the end goes into the folder a link leads to
+        if (!replaces || slashed(word) || !g.files.isLink(word)) return word;
+        Path led = place(last(g.files.writeTargets(word))); // a link the line makes is one too, and may lead to a folder
+        return led != null && Files.isDirectory(led) && !keepsLink(c) ? word : String.valueOf(g.folders.standIn(word).normalize().getParent());
     }
 
     // ln -n, and -T of mv, ln and install: a link to a folder is taken as the file it is
@@ -353,7 +356,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
             String to = ShellRules.expandHome(t);
             if (!to.isBlank() && !to.contains("$") && !to.contains("`") && !FileRules.isGlob(to)) g.folders.willWrite(g.files.writeTargets(to));
         }
-        takes(c);
+        names(c);
         boolean copy = ShellRules.COPIERS.contains(c.name()) && c.args().stream().anyMatch(a -> ShellCommand.shortFlag(a, "ls") || a.equals("--link") || a.equals("--symbolic-link"));
         if (!c.name().equals("ln") && !copy) return;
         boolean symbolic = c.args().stream().anyMatch(a -> ShellCommand.shortFlag(a, "s") || a.equals("--symbolic") || a.equals("--symbolic-link"));
@@ -366,8 +369,9 @@ record WriteRules(Guard g, Set<String> inputFiles) {
             if (from.equals(into) || source.contains("$") || source.contains("`") || FileRules.isGlob(source)) continue;
             String name = folder ? into + "/" + Fs.fileName(Fs.stripTrailingSlashes(source.replace('\\', '/'))) : into;
             try {
-                // where the line took the name away before, ln may make that name itself or an entry of the folder: both are kept
-                boolean gone = folder && g.folders.removed().contains(g.folders.standIn(ShellRules.expandHome(into)).normalize());
+                // where the line took the name away before, ln may make that name itself or an entry of the folder: both are kept.
+                // With a slash at the end it can only make an entry.
+                boolean gone = folder && !slashed(into) && g.folders.gone(named(into));
                 for (String made : gone ? List.of(name, into) : List.of(name)) {
                     Path at = g.folders.standIn(ShellRules.expandHome(made)).normalize();
                     // a symbolic link is read from the folder it is in, a hard link from the folder of the command
@@ -382,7 +386,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
     // tar -czf ../backup.tgz src, go build -o ~/go/bin/api: a new file beside the project or in the home folder harms nothing. A hidden
     // place (~/.bashrc, ../other/.git) and the system's folders are refused as with >, and a file that would be lost is asked about.
     private Decision outside(String word) {
-        String typed = ShellRules.expandHome(word), to = oneOf(typed);
+        String typed = ShellRules.expandHome(word), to = anew(oneOf(typed));
         List<String> rels = g.files.writeTargets(to);
         String real = last(rels);
         if (!(real.startsWith("..") || absolute(real)) || temp(real) || NO_FILE.contains(to.toLowerCase(java.util.Locale.ROOT)) || to.startsWith("/dev/fd/")) return null;
@@ -632,18 +636,59 @@ record WriteRules(Guard g, Set<String> inputFiles) {
         }
     }
 
-    // rm, rmdir, unlink and mv (git's too) take names away; mkdir puts a folder there again.
-    private void takes(ShellCommand c) {
+    // rm, rmdir, unlink and mv (git's too) take names away; what a command makes puts them there again.
+    private void names(ShellCommand c) {
         String name = c.name().equals("git") ? c.args().stream().filter(a -> a.equals("rm") || a.equals("mv")).findFirst().orElse("") : c.name();
-        boolean gone = REMOVERS.contains(name) || MOVERS.contains(name) || name.equals("unlink");
-        if (!gone && !name.equals("mkdir")) return;
-        List<String> args = c.args().stream().map(this::fixed).toList(), names = operands(args);
-        if (MOVERS.contains(name)) names.removeAll(destinations(args, names));
-        for (String n : names) {
-            Path at = g.folders.standIn(ShellRules.expandHome(n)).normalize();
-            if (gone) g.folders.removed().add(at);
-            else g.folders.removed().remove(at);
+        Written w = c.written();
+        List<String> args = c.args().stream().map(this::fixed).flatMap(a -> ShellWords.braces(a).stream()).toList(), operands = operands(args);
+        List<String> made = new ArrayList<>(w.made());
+        made.addAll(w.output());
+        for (String[] in : w.inFolder()) made.add(in[1]);
+        if (name.equals("mkdir") || name.equals("install") && args.stream().anyMatch(a -> ShellCommand.shortFlag(a, "d") || a.equals("--directory"))) made.addAll(operands);
+        if (MOVERS.contains(name)) {
+            made.addAll(destinations(args, operands));
+            operands.removeAll(destinations(args, operands));
         }
+        if (REMOVERS.contains(name) || MOVERS.contains(name) || name.equals("unlink")) for (String n : operands) g.folders.willTake(named(n));
+        for (String m : made) {
+            for (String b : ShellWords.braces(m)) {
+                if (b.contains("$") || b.contains("`") || FileRules.isGlob(b)) g.folders.willMakeUnseen();
+                else g.folders.willMake(named(b));
+            }
+        }
+    }
+
+    // The programs whose words and redirects show every file and folder they make; of git, the subcommands that do.
+    private static final Set<String> SHOWN = Set.of("rm", "rmdir", "unlink", "del", "rd", "ri", "remove-item", "mv", "move", "move-item", "mi", "rename-item", "ren", "rename",
+            "cp", "copy", "copy-item", "cpi", "ln", "install", "mkdir", "touch", "tee", "truncate", "chmod", "chown", "echo", "printf", "true", "false", ":", "cd", "pushd",
+            "popd", "pwd", "ls", "cat", "head", "tail", "grep", "wc", "test", "[", "[[", "sleep", "date", "for", "fi", "done", "esac", "{", "}");
+    private static final Set<String> SHOWN_GIT = Set.of("rm", "mv", "add", "status", "log", "diff", "show");
+
+    void runs(ShellCommand c) {
+        boolean shown = c.name().equals("git") ? !c.args().isEmpty() && SHOWN_GIT.contains(c.args().get(0)) : SHOWN.contains(c.name());
+        if (!shown) g.folders.willMakeUnseen();
+    }
+
+    // mkdir without -p fails on a name that is taken, by a link too: what runs only after it worked finds a folder there.
+    void makesFolders(List<String> words) {
+        if (words.size() < 2 || !words.get(0).equals("mkdir") || words.stream().anyMatch(w -> w.startsWith("-") || w.contains("$") || w.contains("`"))) return;
+        for (String n : operands(words.subList(1, words.size()))) g.folders.willMakeFolder(named(n));
+    }
+
+    private Path named(String word) {
+        return g.folders.standIn(ShellRules.expandHome(word)).normalize();
+    }
+
+    private static boolean slashed(String word) {
+        return word.endsWith("/") || word.endsWith("\\");
+    }
+
+    // Where the line removed a name of the project before, the command that makes it again writes into the folder it lies in, not
+    // where the old link led.
+    private String anew(String word) {
+        if (slashed(word) || !g.folders.tookAway(named(word))) return word;
+        String rel = g.files.relative(word);
+        return rel.startsWith("..") || absolute(rel) ? word : String.valueOf(named(word).getParent());
     }
 
     // The words of a command that are no option, no redirect sign and no file a redirect names.

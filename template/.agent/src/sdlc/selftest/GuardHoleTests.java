@@ -34,6 +34,7 @@ final class GuardHoleTests {
             linkedReads(repo, home);
             linkedWrites(repo, temp);
             climbingOverLinks(repo, temp);
+            namesReplaced(repo);
             otherCase(repo);
             privateCase(repo, home);
             writtenThenRun(repo);
@@ -116,7 +117,7 @@ final class GuardHoleTests {
             check("bare name: refused where a program opens it: " + c, bash(repo, c).denied());
         }
         for (String c : List.of("git commit -m secrets", "make secrets", "npm run secrets", "kubectl get secrets", "docker build -t secrets .", "echo secrets id_rsa", "rm secrets",
-                "grep secrets README.md", "grep -rn secrets docs", "grep -A 3 secrets README.md", "grep -e secrets README.md", "git log --grep secrets", "grep -m 5 secrets README.md", "sort -t secrets README.md", "rg -t ts secrets", "grep -rn x --exclude=secrets docs", "tar czf x.tgz --exclude secrets src", "find . -name secrets", "tail id_dsa")) {
+                "grep secrets README.md", "grep -rn secrets docs", "grep -A 3 secrets README.md", "grep -e secrets README.md", "git log --grep secrets", "grep -m 5 secrets README.md", "grep --max-count 5 secrets README.md", "grep --context 3 secrets README.md", "sort -t secrets README.md", "rg -t ts secrets", "grep -rn x --exclude=secrets docs", "tar czf x.tgz --exclude secrets src", "find . -name secrets", "tail id_dsa")) {
             Decision d = bash(repo, c);
             check("bare name: free where nothing opens it: " + c + " " + d.reason(), !d.reason().contains("holds credentials"));
         }
@@ -189,6 +190,60 @@ final class GuardHoleTests {
             check("linked write: free: " + c + " " + d.reason(), d.kind() == Decision.Kind.ALLOW);
         }
         for (String f : List.of("way-out", "out-file", "to-temp", "src/sim/up", "notes", "plain")) Files.delete(repo.resolve(f));
+    }
+
+    // Lines that replace a link, or make a name again that they removed, write inside the project. The places outside are system
+    // folders, so that the answers do not depend on where the project lies: beside a project in the temp folder everything is free.
+    private static void namesReplaced(Path repo) throws IOException {
+        String etc = File.separator + "etc", share = File.separator + "usr" + File.separator + "share";
+        Files.createDirectories(repo.resolve("dist"));
+        TestRepo.link(repo, "vendor-sib", share);
+        TestRepo.link(repo, "LAST", etc + "/hosts");
+        for (String c : List.of(
+                // ln with a slash at the end can only make an entry of a folder that is there
+                "rm -rf dist && npm run build && ln -s /etc dist/ && cp README.md dist/", "rm -rf dist && ln -s /etc dist/ && cp README.md dist/",
+                "rm -rf build && cmake -B build && cmake --build build && ln -sf /etc/hosts build/ && touch build/.stamp",
+                "rm -rf node_modules && npm ci && ln -s /etc node_modules/ && touch node_modules/.stamp",
+                // the name is there again: made at or below it, or a program ran that may have made it
+                "rm -rf dist && npm run build && ln -s /etc dist && cp README.md dist/", "rm -rf dist && mkdir -p dist/js && ln -s /etc dist && cp README.md dist/",
+                "mv dist d2 && cp -r src dist && ln -s /etc dist && cp README.md dist/", "mv dist d2 && install -d dist && ln -s /etc dist && cp README.md dist/",
+                "rm -rf dist && echo x > dist/a && ln -s /etc dist && cp README.md dist/", "rm -rf dist && tar -czf dist/a.tgz src && ln -s /etc dist && cp README.md dist/",
+                // the line removes a link that leads out, and makes that name anew
+                "rm vendor-sib && ln -s /etc vendor-sib", "rm LAST && ln -s README.md LAST", "mv vendor-sib old && cp -r src vendor-sib", "rm LAST && cp README.md LAST",
+                "rm LAST && echo x > LAST", "rm LAST && tar -cf LAST src", "git rm -q vendor-sib && ln -s docs vendor-sib",
+                // the line makes a link, takes it away and makes a folder of that name, each only when the one before it worked
+                "ln -s /usr/share/zoneinfo q && ls q && rm q && mkdir q && echo x > q/f", "ln -s /etc q && mv q q2 && mkdir q && echo x > q/f",
+                "rm -f q && ln -s /etc q && rm q && mkdir q && echo x > q/f && echo y >> q/f",
+                // through a link of the line into the project, and past a link to a folder that -n takes as a file
+                "ln -s docs q && mv README.md q", "ln -s /etc q && ln -sfn docs q")) {
+            Decision d = bash(repo, c);
+            check("name replaced: free: " + c + " " + d.reason(), d.kind() == Decision.Kind.ALLOW);
+        }
+        String own = repo.getFileName().toString();
+        for (String c : List.of(
+                // the name itself only: a path below it is still read over the old link
+                "false && rm vendor-sib; echo x > vendor-sib/f", "rm vendor-sib && echo x > vendor-sib/f", "false && rm LAST; ln -s /etc/hosts q && echo x > q",
+                "rm LAST && ln -s /etc/hosts LAST && echo x > LAST", "rm -f q && ln -s /etc/hosts q && echo x > q",
+                // a target with a slash at the end goes into the folder the link leads to
+                "ln -s /etc q && mv README.md q/", "ln -s /etc q && install README.md q/", "ln -s /etc q && ln -sf /tmp/holes.f q/",
+                "ln -s /etc q && mv README.md q", "ln -s /etc q && install README.md q", "ln -s /etc q && ln -sf /tmp/holes.f q",
+                // still removed: braces, a program that makes nothing, another name, git mv, and the entry ln makes where rm did not run
+                "mv dist{,.old} && ln -s /etc dist && cp README.md dist/", "rm -rf dist && true && ln -s /etc dist && cp README.md dist/",
+                "rm -rf dist && echo ok > docs/a.md && ln -s /etc dist && cp README.md dist/", "git mv docs docs2 && ln -s /etc docs && cp README.md docs/",
+                "false && rm -rf docs; ln -s $PWD docs && echo x > docs/" + own + "/.agent/sdlc.yml",
+                // the link may still be there when the write runs
+                "ln -s /etc q; false && rm q; echo x > q/f", "ln -s /etc q && rm q || true && echo x > q/f", "ln -s /etc q && (rm q) && echo x > q/f",
+                "ln -s /etc q && rm q & echo x > q/f", "ln -s /etc q && if true; then rm q; fi && echo x > q/f", "ln -s /etc q && true || mkdir q && echo x > q/f",
+                "ln -s /etc q && ! mkdir q && echo x > q/f", "ln -s /etc q && mkdir -p q && echo x > q/f", "ln -s /etc q && rm q && mkdir q; echo x > q/f",
+                "ln -s /etc q && rm q && (mkdir q) && echo x > q/f", "ln -s /etc q && rm q && mkdir q | cat && echo x > q/f",
+                "ln -s /etc q && rm q && mkdir q && false || echo x > q/f", "ln -s /etc q && rm q && mkdir q && echo x > q/f; echo y > q/g",
+                "ln -s /etc q && find . -name zz -exec mkdir q \\; && echo x > q/f", "ln -s /etc q && xargs -r mkdir q < /dev/null && echo x > q/f",
+                "ln -s /etc q && echo $(mkdir q) && echo x > q/f", "ln -s /etc q && bash -c 'mkdir q; true' && echo x > q/f",
+                "mkdir(){ :; }; ln -s /etc q && mkdir q && echo x > q/f")) {
+            Decision d = bash(repo, c);
+            check("name replaced: not free: " + c + " " + d.reason(), d.kind() != Decision.Kind.ALLOW && (d.denied() || c.startsWith("mkdir(")));
+        }
+        for (String f : List.of("vendor-sib", "LAST", "dist")) Files.delete(repo.resolve(f));
     }
 
     // LINK/..: the system follows the link first and goes up from the place it leads to, so does the guard.
