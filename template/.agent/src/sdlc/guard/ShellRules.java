@@ -490,9 +490,11 @@ public final class ShellRules {
                         .strictest(changedValue(opened(kept.get(n)), known)).strictest(program(kept.get(n), known)).strictest(splitting(commands.get(n)))
                         .strictest(openToPerson(literal));
                 g.line.ran(words, g.folders.base());
+                g.folders.ran();
                 cd.follow(words, shells, CdRules.piped(between, n));
             }
         } finally {
+            if (depth == 1) g.folders.forgetWrites(); // another reading of the line starts from what is on the disk
             g.line = outer;
             g.folders.returnTo(lineStart);
         }

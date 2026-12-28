@@ -518,6 +518,7 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
                 if (test && inScope(rel) && isTest(rel) && g.files.writeTargets(ShellRules.expandHome(word)).size() == 1) return Decision.allow(); // one name: no link on the way
                 why = "is not a committed file of this repository";
             } else if (g.repo.changedSinceHead(rel) && !inScope(rel)) why = g.cfg.workflow() ? "was changed outside the task scope" : "was changed since the last commit";
+            else if (!inScope(rel) && g.folders.writes(g.files.writeTargets(ShellRules.expandHome(word)))) why = "is written by this line before it runs";
             else return Decision.allow();
         }
         return Decision.ask("`" + SafeOut.oneLine(word) + "` " + why + ", so nobody has reviewed what it runs (it could read secrets or edit files the guard protects). Approve only if you read it." + g.scratch.wayOn());

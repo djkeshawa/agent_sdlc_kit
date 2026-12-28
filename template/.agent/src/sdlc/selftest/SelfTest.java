@@ -115,6 +115,7 @@ public final class SelfTest {
             LoadedCodeTests.run();
             CodeFilesTests.run();
             ProgramOutputTests.run();
+            GuardHoleTests.run();
             HiddenCommandTests.run();
             SubmoduleProgramTests.run();
             TimeBudgetTests.run();

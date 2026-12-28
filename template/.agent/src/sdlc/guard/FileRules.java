@@ -7,6 +7,7 @@ import java.nio.file.PathMatcher;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -116,7 +117,10 @@ public final class FileRules {
         return Fs.relative(g.root, abs);
     }
 
-    private static Path realish(Path abs, int depth) {
+    private Path realish(Path abs, int depth) {
+        for (var link : g.folders.links().entrySet()) {
+            if (depth < 8 && abs.startsWith(link.getKey())) return realish(link.getValue().resolve(link.getKey().relativize(abs)).normalize(), depth + 1);
+        }
         Path existing = Folders.existing(abs);
         if (existing == null) return abs;
         try {
@@ -271,8 +275,19 @@ public final class FileRules {
             List<Path> hits = expandGlob(path);
             return hits == null || hits.stream().anyMatch(h -> !Files.isDirectory(h) && isSecret(h.toString()));
         }
-        if (!(v.contains("/") || v.contains("\\") || v.contains("."))) return false;
-        return isSecret(path);
+        boolean link = isLink(path);
+        if (!(v.contains("/") || v.contains("\\") || v.contains(".") || link)) return false;
+        return isSecret(path) || writeTargets(path).stream().anyMatch(this::isSecret);
+    }
+
+    // A link that is on the disk, or one the line makes.
+    boolean isLink(String word) {
+        try {
+            Path at = g.folders.standIn(word).normalize();
+            return g.folders.links().containsKey(at) || Files.isSymbolicLink(at);
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     private static final Pattern WILDCARDS = Pattern.compile("[*?\\[\\]]");
@@ -290,6 +305,14 @@ public final class FileRules {
 
     // Literal paths and shell globs use the same possible working folders. Only a
     // glob treats backslashes as separators and skips hidden files unless the pattern starts with a dot.
+    // expandGlob reads a pattern in every folder the line visits, so that a cd hides no file from a refusal. Whether the shell, standing
+    // where it is, finds this match is what a question goes by.
+    boolean matchedHere(String pattern, Path hit) {
+        String path = pattern.replace('\\', '/');
+        int wildcard = firstGlob(path);
+        return wildcard < 0 || hit.startsWith(g.folders.resolve(path.substring(0, Math.max(0, path.lastIndexOf('/', wildcard)))).normalize());
+    }
+
     List<Path> expandGlob(String word) {
         int wildcard = firstGlob(word);
         boolean glob = wildcard >= 0;
@@ -420,7 +443,26 @@ public final class FileRules {
 
     // Locked, or a protected path of the settings.
     boolean listed(String rel, Locks.Snapshot locks) {
-        return locks.isLocked(rel) || Glob.any(g.cfg.list("paths.protected"), rel) && !Glob.any(g.cfg.list("paths.agentWritable"), rel);
+        return locks.isLocked(rel) || named("paths.protected", rel) && !named("paths.agentWritable", rel);
+    }
+
+    // Where the disk ignores letter case (macOS, Windows), agents.md is AGENTS.md: the list is read in small letters too.
+    private boolean named(String list, String rel) {
+        List<String> globs = g.cfg.list(list);
+        return Glob.any(globs, rel) || ignoresCase() && Glob.any(globs.stream().map(s -> s.toLowerCase(Locale.ROOT)).toList(), rel.toLowerCase(Locale.ROOT));
+    }
+
+    private Boolean ignoresCase;
+
+    private boolean ignoresCase() {
+        if (ignoresCase == null) {
+            try {
+                ignoresCase = Files.isSameFile(g.root.resolve(".agent"), g.root.resolve(".AGENT"));
+            } catch (IOException e) {
+                ignoresCase = false; // no .AGENT: the disk keeps the two apart
+            }
+        }
+        return ignoresCase;
     }
 
     // For another reading of a path (y/.git after a cd, read from the root): the git folder of another repository counts only where there is one.

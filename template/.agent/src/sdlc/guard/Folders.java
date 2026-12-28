@@ -4,8 +4,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -15,6 +17,10 @@ public final class Folders {
     private final Path start;
     private Path cd;
     private final Set<Path> visited = new LinkedHashSet<>();
+    // What the commands of the line write, and the links they make (name to where it leads): none of it is there yet when the guard
+    // looks. The command that is being read waits in the second set of each until it has been judged.
+    private final Set<String> written = new LinkedHashSet<>(), writing = new LinkedHashSet<>();
+    private final Map<Path, Path> links = new LinkedHashMap<>(), linking = new LinkedHashMap<>();
 
     Folders(Path root, Path start) {
         this.root = root;
@@ -86,8 +92,40 @@ public final class Folders {
         cd = earlier;
     }
 
+    void willWrite(List<String> files) {
+        writing.addAll(files);
+    }
+
+    void willLink(Path name, Path to) {
+        linking.put(name, to);
+    }
+
+    // The next command sees what this one made.
+    void ran() {
+        written.addAll(writing);
+        links.putAll(linking);
+        writing.clear();
+        linking.clear();
+    }
+
+    boolean writes(List<String> files) {
+        return files.stream().anyMatch(written::contains);
+    }
+
+    Map<Path, Path> links() {
+        return links;
+    }
+
+    void forgetWrites() {
+        written.clear();
+        writing.clear();
+        links.clear();
+        linking.clear();
+    }
+
     void forgetLine() {
         cd = null;
         visited.clear();
+        forgetWrites();
     }
 }
