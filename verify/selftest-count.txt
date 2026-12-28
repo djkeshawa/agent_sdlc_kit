@@ -277,4 +277,5 @@
 # A setter and := in a file that is settings and code, such as a Jenkinsfile (SecretFormTests 26, LessonTests 3): 9960 and 29.
 # Old bugs put back into small Node projects, with node:test and a stand-in for Mocha (OldBugsTests): 9989 and 57.
 # The same with the packages copied, own tests wherever they lie, tests that fail now and then, tokens in names and the end of the time (OldBugsTests): 10046 and 25.
-10071
+# A clean copy before every run, tests that are skipped here, a build that the time cut off, and packages that a build took away (OldBugsTests): 10071 and 23.
+10094

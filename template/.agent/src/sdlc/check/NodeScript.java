@@ -348,7 +348,7 @@ abstract sealed class NodeScript extends NodePackages permits NodeScript.Mocha, 
                     const d = data.details || {}, error = d.error, cause = (error && error.cause) || error;
                     // the parent of a failed subtest fails with it, and a file that ends with an error is reported as a test named like it
                     const only = (error && error.failureType === 'subtestsFailed') || d.type === 'suite';
-                    if (only) continue;
+                    if (only && data.skip === undefined) continue; // a suite that is skipped says nothing of the tests in it
                     const e = cause && typeof cause === 'object' ? cause : { name: 'Error', message: String(cause || '') };
                     const state = data.skip !== undefined || data.todo !== undefined ? 'skipped' : type === 'test:pass' ? 'passed'
                       : e.code === 'ERR_ASSERTION' || /Assertion/.test(String(e.name)) || ('actual' in e && 'expected' in e) ? 'failed' : 'errored';

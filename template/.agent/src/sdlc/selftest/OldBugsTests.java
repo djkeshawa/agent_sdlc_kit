@@ -54,6 +54,9 @@ final class OldBugsTests {
         TestRepo.run(repos -> nowAndThen(repos.temp("sdlc-oldbugs-flaky")));
         TestRepo.run(repos -> several(repos.temp("sdlc-oldbugs-several")));
         TestRepo.run(repos -> hidden(repos.temp("sdlc-oldbugs-hidden")));
+        TestRepo.run(repos -> skipped(repos.temp("sdlc-oldbugs-skipped")));
+        TestRepo.run(repos -> cleanRuns(repos.temp("sdlc-oldbugs-clean")));
+        TestRepo.run(repos -> slowBuild(repos.temp("sdlc-oldbugs-slow")));
     }
 
     // A small stand-in for Mocha: all files in one process, hooks, and the reporter's events
@@ -125,6 +128,19 @@ final class OldBugsTests {
         check("old bugs: a Mocha file that does not load hides no other", OldBugs.report(List.of("HEAD~6"), null).contains("by limit.test.js > at the limit"));
         String said = OldBugs.report(List.of("HEAD~5"), null);
         check("old bugs: many files that do not run make no answer, and built files are named", said.contains("UNCLEAR") && said.contains("test/built.test.js does not run here today") && said.contains("--build"));
+        git(repo, "rm", "-qf", "test/far.test.js", "test/open.test.js");
+        write(repo, "test/limit.test.js", "it('leaves', () => require('fs').writeFileSync('left', String(process.pid)));\n");
+        String clean = "it('clean', () => { const fs = require('fs'); if (fs.existsSync('left')) require('assert').equal(fs.readFileSync('left', 'utf8'), String(process.pid)); });\n";
+        write(repo, "test/built.test.js", "");
+        write(repo, "test/a.test.js", "require('../dist/none');\nit('x', () => {});\n");
+        write(repo, "test/m.test.js", clean);
+        write(repo, "test/n.test.js", clean);
+        commit(repo, "Leave something behind");
+        said = OldBugs.report(List.of("HEAD~5"), null);
+        check("old bugs: Mocha's files asked apart find nothing of each other", said.contains("All 3 tests still pass without it"));
+        Path builds = repo.resolve("node_modules/builds");
+        OldBugs.report(List.of("HEAD~5"), "node -e \"require('fs').appendFileSync('" + builds.toString().replace('\\', '/') + "', 'x'); process.exit(1)\"");
+        check("old bugs: a build that fails is not tried again for each of them", Files.readString(builds).equals("x"));
     }
 
     private static void parts(Path repo) throws IOException {
@@ -227,13 +243,31 @@ final class OldBugsTests {
             PackageCopy.maxFiles = 1;
             check("old bugs: more packages than it copies: nothing runs", Asserts.throwsUsage(() -> OldBugs.report(List.of(), "node build.js")) && sums(repo).equals(before));
             PackageCopy.maxFiles = 300_000;
+            PackageCopy.maxBytes = 5;
+            check("old bugs: the same for their size", Asserts.throwsUsage(() -> OldBugs.report(List.of(), "node build.js")) && sums(repo).equals(before));
+            PackageCopy.maxBytes = 2L << 30;
             PackageCopy.spare = Long.MAX_VALUE / 2;
             check("old bugs: nor where the disk has no room for them", Asserts.throwsUsage(() -> OldBugs.report(List.of(), "node build.js")) && sums(repo).equals(before));
         } finally {
             PackageCopy.maxFiles = 300_000;
+            PackageCopy.maxBytes = 2L << 30;
             PackageCopy.spare = 1L << 30;
         }
+        write(repo, "empty.js", "const fs = require('fs');\nfs.rmSync('node_modules', { recursive: true, force: true });\n");
+        write(repo, "test/limit.test.js", TEST + "test('at the limit', () => { fs.mkdirSync('node_modules/late', { recursive: true }); assert.equal(require('../src/shop').free(50), true); });\n");
+        commit(repo, "Write where the packages were");
+        Map<String, String> then = sums(repo);
+        check("old bugs: after a build that took the copy's packages away the project's are not put in their place", OldBugs.report(List.of("HEAD~1"), "node empty.js").contains("CAUGHT") && sums(repo).equals(then));
         if (!links) return;
+        write(repo, "test/limit.test.js", TEST + "test('at the limit', () => { fs.writeFileSync('node_modules/plain/state.js', 'x'); assert.equal(require('../src/shop').free(require('plain')), true); });\n");
+        commit(repo, "Read a package");
+        write(repo, "store/index.js", "module.exports = 50;\n");
+        Files.move(repo.resolve("node_modules"), repo.resolve("store/modules"));
+        link(repo, "node_modules", "store/modules");
+        then = sums(repo);
+        check("old bugs: packages that lie elsewhere in the project, where Git does not look, are copied too", OldBugs.report(List.of("HEAD~2"), null).contains("CAUGHT") && sums(repo).equals(then));
+        Files.delete(repo.resolve("node_modules"));
+        Files.move(repo.resolve("store/modules"), repo.resolve("node_modules"));
         link(repo, "node_modules/out", Files.createDirectories(repo.resolveSibling(repo.getFileName() + "-out")).toString());
         check("old bugs: nor where a package is a link to a folder outside the project", Asserts.throwsUsage(() -> OldBugs.report(List.of(), null)));
         Files.delete(repo.resolveSibling(repo.getFileName() + "-out"));
@@ -268,7 +302,7 @@ final class OldBugsTests {
 
     private static void nowAndThen(Path repo) throws IOException {
         String again = "const once = (at) => { assert(!fs.existsSync(at)); fs.mkdirSync(at, { recursive: true }); };\n";
-        project(repo, "src/a.js", free(">"), "src/b.js", free(">"), "src/c.js", free(">"));
+        project(repo, "src/a.js", free(">"), "src/b.js", free(">"), "src/c.js", free(">"), ".gitignore", "node_modules\n", "node_modules/plain/index.js", "\n");
         write(repo, "src/a.js", free(">="));
         write(repo, "test/a.test.js", TEST + again + "test('one', () => { once('ran'); require('../src/a'); });\ntest('other', () => {});\n");
         commit(repo, "Fix a");
@@ -279,9 +313,9 @@ final class OldBugsTests {
         write(repo, "test/c.test.js", TEST + again + "test('three', () => { once('out'); assert.equal(require('../src/c').free(50), true); });\n");
         commit(repo, "Fix c");
         String said = OldBugs.report(List.of("HEAD~2"), null);
-        check("old bugs: a test that came with the fix and fails on any second run catches nothing", said.contains("UNCLEAR") && said.contains("a.test.js > one fails now and then"));
+        check("old bugs: a test that came with the fix and minds only what it left itself catches nothing, as it runs in a clean copy", said.contains("All 3 tests still pass without it") && !said.contains("a.test.js"));
         said = OldBugs.report(List.of("HEAD~1"), null);
-        check("old bugs: also where a clean copy does not help it", said.contains("UNCLEAR") && said.contains("b.test.js > two fails now and then"));
+        check("old bugs: but where it changes a package it fails now and then", said.contains("UNCLEAR") && said.contains("b.test.js > two fails now and then"));
         check("old bugs: one that sees the bug in a clean copy does", OldBugs.report(List.of("HEAD"), null).contains("by c.test.js > three"));
     }
 
@@ -309,6 +343,94 @@ final class OldBugsTests {
         check("old bugs: a test that hangs with the bug back catches it, and is named", OldBugs.report(List.of("HEAD"), null, 300, 8).contains("by hang.test.js, which does not end within 8 s with it back"));
         said = OldBugs.report(List.of("HEAD"), null, 13, 100);
         check("old bugs: one that only met the end of the time does not", said.contains("UNCLEAR") && said.contains("test/hang.test.js needs more time than there is"));
+        said = OldBugs.report(List.of("HEAD"), null, 14, 8);
+        check("old bugs: nor one whose second look had less time than the first", said.contains("UNCLEAR") && said.contains("test/hang.test.js needs more time than there is"));
+    }
+
+    // A test that is skipped here can say nothing, whatever stands beside it in its file.
+    private static void skipped(Path repo) throws IOException {
+        project(repo, "src/shop.js", free(">"));
+        write(repo, "src/shop.js", free(">="));
+        String limit = " () => assert.equal(require('../src/shop').free(50), true));\n", far = TEST + "test('far', () => assert.equal(require('../src/shop').free(99), true));\n";
+        write(repo, "test/limit.test.js", far + "test('at the limit', { skip: !process.env.SDLC_NO_SUCH_URL }," + limit);
+        commit(repo, "Fix the limit");
+        int back = 0;
+        for (String test : List.of("", "test('at the limit', { todo: true }," + limit, "require('node:test').describe.skip('limits', () => { test('at the limit'," + limit + "});\n",
+                "test('at the limit', (t) => { t.skip(); });\n", "test('limits', async (t) => { await t.test('at the limit', { skip: 'no server' }," + limit.replace("true));", "true)); });"))) {
+            if (!test.isEmpty()) {
+                write(repo, "test/limit.test.js", far + test);
+                commit(repo, "Other words " + ++back);
+            }
+            String said = OldBugs.report(List.of("HEAD~" + back), null);
+            check("old bugs: a test that came with the fix and is skipped here leaves no bug unnoticed: " + back, said.contains("UNCLEAR") && !said.contains("UNNOTICED")
+                    && said.contains("a test in test/limit.test.js, which came with it, was skipped here"));
+        }
+        write(repo, "test/limit.test.js", TEST + "test('at the limit', { skip: true }, () => {});\n");
+        commit(repo, "Skip all");
+        check("old bugs: also where the whole file is", OldBugs.report(List.of("HEAD~" + ++back), null).contains("The test that came with it, test/limit.test.js, was skipped here today."));
+        write(repo, "test/limit.test.js", far + "test('later', { skip: true }, () => {});\ntest('at the limit'," + limit);
+        commit(repo, "Skip one");
+        check("old bugs: a skipped test beside it hides no test that notices", OldBugs.report(List.of("HEAD~" + ++back), null).contains("by limit.test.js > at the limit"));
+        write(repo, "test/limit.test.js", far);
+        write(repo, "src/shop.js", free(">= 0 +"));
+        write(repo, "test/limit.feature", "Scenario: at the limit\n");
+        commit(repo, "Fix the limit for good");
+        check("old bugs: a test in words alone is named as not run", OldBugs.report(List.of("HEAD"), null).contains("test/limit.feature, which came with it, is no test that I can run"));
+        write(repo, "src/shop.js", free(">"));
+        write(repo, "test/password=Zk2LmP0wXr9Tb.test.js", far.replace("free(99), true", "free(50), false"));
+        commit(repo, "Fix the limit once more");
+        String said = OldBugs.report(List.of("HEAD"), null);
+        check("old bugs: a password in the name of a file is masked", said.contains("CAUGHT") && said.contains("(masked)") && !said.contains("Zk2LmP0"));
+        write(repo, "test/password=Zk2LmP0wXr9Tb.test.js", TEST + "test('at the limit', { skip: true }, () => {});\n");
+        commit(repo, "Skip that too");
+        said = OldBugs.report(List.of("HEAD~1"), null);
+        check("old bugs: also with its folder", said.contains("UNCLEAR") && said.contains("(masked)") && !said.contains("Zk2LmP0"));
+    }
+
+    // Every answer comes from a run that finds nothing of the run before it.
+    private static void cleanRuns(Path repo) throws IOException {
+        String made = "if (!fs.existsSync('dist')) { fs.mkdirSync('dist'); fs.copyFileSync('src/shop.js', 'dist/shop.js'); }\n";
+        project(repo, "src/shop.js", free(">"), "web/package.json", "{}\n");
+        write(repo, "src/shop.js", free(">="));
+        write(repo, "test/limit.test.js", TEST + made + "test('at the limit', () => assert.equal(require('../dist/shop').free(50), true));\n");
+        commit(repo, "Fix the limit");
+        check("old bugs: the first run with the bug finds nothing built from today's code", OldBugs.report(List.of(), null).contains("by limit.test.js > at the limit"));
+        write(repo, "test/limit.test.js", TEST + "test('far', () => fs.writeFileSync('left', 'x'));\n");
+        write(repo, "test/shop.test.js", TEST + "test('clean', () => { assert.equal(require('../src/shop').free(99), true); assert.equal(fs.existsSync('left'), false); });\n");
+        commit(repo, "Leave something behind");
+        String said = OldBugs.report(List.of("HEAD~1"), null);
+        check("old bugs: nor does a test see what another one left, today or with the bug", said.contains("UNNOTICED") && said.contains("All 2 tests still pass without it."));
+        write(repo, "test/limit.test.js", TEST + "test('far', () => fs.mkdirSync('node_modules/own', { recursive: true }));\n");
+        write(repo, "test/shop.test.js", TEST + "test('clean', () => assert.equal(fs.existsSync('node_modules'), false));\n");
+        commit(repo, "Leave packages behind");
+        check("old bugs: nor packages that another one made", OldBugs.report(List.of("HEAD~2"), null).contains("All 2 tests still pass without it."));
+        write(repo, ".gitignore", "node_modules\n");
+        write(repo, "node_modules/plain/index.js", "module.exports = 50;\n");
+        write(repo, "test/limit.test.js", TEST + "const at = 'node_modules/plain/time', now = String(fs.statSync('package.json').mtimeMs);\n"
+                + "test('far', () => { if (!fs.existsSync(at)) fs.writeFileSync(at, now); assert.equal(fs.readFileSync(at, 'utf8'), now); });\n");
+        write(repo, "test/shop.test.js", "");
+        commit(repo, "Remember a time as Babel does");
+        check("old bugs: a file that stays the same keeps its time, for the caches that go by it", OldBugs.report(List.of("HEAD~3"), null).contains("The 1 test still passes without it."));
+        if (!TestRepo.linksMade(repo, null)) return;
+        write(repo, "api/package.json", "{}\n");
+        write(repo, "api/node_modules/limits/index.js", "module.exports = 50;\n");
+        link(repo, "web/node_modules", "../api/node_modules");
+        write(repo, "test/limit.test.js", TEST + "test('far', () => {});\n");
+        write(repo, "web/web.test.js", TEST + "test('at the limit', () => assert.equal(require('../src/shop').free(require('limits')), true));\n");
+        commit(repo, "Test the limit in a package");
+        check("old bugs: a link between two folders of packages stands in every clean copy", OldBugs.report(List.of("HEAD~4"), null).contains("by web.test.js > at the limit"));
+    }
+
+    private static void slowBuild(Path repo) throws IOException {
+        String built = "const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms), fs = require('fs');\n";
+        project(repo, "src/shop.js", free(">"), "build.js", built + "if (!fs.readFileSync('src/shop.js', 'utf8').includes('>=')) wait(60000);\n", "slow.js", built + "wait(60000);\n");
+        write(repo, "src/shop.js", free(">="));
+        write(repo, "test/limit.test.js", TEST + "test('at the limit', () => assert.equal(require('../src/shop').free(50), true));\n");
+        commit(repo, "Fix the limit");
+        String said = OldBugs.report(List.of(), "node build.js", 300, 6);
+        check("old bugs: a build that the time cut off is no answer, and says what to do", said.contains("UNCLEAR") && !said.contains("NO BUILD") && said.contains("The time was up while the build command ran. Use --minutes for more."));
+        said = OldBugs.report(List.of(), "node slow.js", 300, 3);
+        check("old bugs: the same where it is too slow from the start", said.contains("The time was up while the build command ran. Use --minutes for more.") && !said.contains("do not run here yet") && said.endsWith("exit 2" + System.lineSeparator()));
     }
 
     // Each text is long enough that a cut falls into the token: half a token is no longer known as one

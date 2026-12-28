@@ -156,11 +156,11 @@ def answers(b):
         out = b.sdlc(r, "bugs")
         b.check(f"caught by {name}", "CAUGHT" in out and by in out, out)
 
-    r = b.repo("left behind", {"package.json": script, "src/shop.js": old})
+    r = b.repo("left behind", {"package.json": script, "src/shop.js": old, ".gitignore": "node_modules\n", "node_modules/plain/index.js": "\n"})
     b.commit(r, "Fix the limit", {"src/shop.js": new})
-    b.commit(r, "Add tests", {"test/limit.test.js": NODE + far + "test('writes a folder', () => require('fs').mkdirSync('out'));\n"})
+    b.commit(r, "Add tests", {"test/limit.test.js": NODE + far + "test('writes a folder', () => require('fs').mkdirSync('node_modules/ran'));\n"})
     out = b.sdlc(r, "bugs", code=2)
-    b.check("a test that fails on its second run whatever the code is does not catch", "UNCLEAR" in out and "fails now and then" in out, out)
+    b.check("a test that fails on its second run whatever the code is, as it changed a package, does not catch", "UNCLEAR" in out and "fails now and then" in out, out)
 
     r = b.repo("settings", {"package.json": script, "src/limits.json": '{"limit":51}\n', "src/shop.js": "const l = require('./limits.json').limit;\nexports.free = (total) => total >= l;\n"})
     b.commit(r, "Fix the limit", {"src/limits.json": '{"limit":50}\n', "src/shop.js": "const { limit } = require('./limits.json');\nexports.free = (total) => total >= limit;\n",
@@ -178,10 +178,11 @@ def answers(b):
 def folders(b):
     """Started by `npm run`, the environment names the project in many ways. What is written there lands in the copy."""
     r = b.repo("folders", {".gitignore": "node_modules\n", "package.json": '{"scripts":{"test":"node --test"}}\n', "src/shop.js": SHOP.format(">", 0)})
-    names = "'PWD', 'OLDPWD', 'INIT_CWD', 'npm_config_local_prefix'"
-    b.commit(r, "Fix the limit", {"src/shop.js": SHOP.format(">=", 0), "test/limit.test.js": f"for (const k of [{names}]) if (process.env[k]) require('fs').writeFileSync(process.env[k] + '/' + k, 'x');\n"
+    names = "'PWD', 'OLDPWD', 'INIT_CWD', 'npm_config_local_prefix', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_PREFIX'"
+    b.commit(r, "Fix the limit", {"src/shop.js": SHOP.format(">=", 0), "test/limit.test.js": f"for (const k of [{names}]) if (process.env[k]) require('fs').writeFileSync(process.env[k] + (k === 'GIT_INDEX_FILE' ? '.' : '/') + k, 'x');\n"
              + NODE.replace("'../src/shop'", "process.env.PWD + '/src/shop'") + "test('at the limit', () => assert.equal(shop.free(50), true));\n"})
-    env = dict(PWD=str(r), OLDPWD=str(r), INIT_CWD=str(r), npm_config_local_prefix=str(r), npm_package_json=str(r / "package.json"))
+    env = dict(PWD=str(r), OLDPWD=str(r), INIT_CWD=str(r), npm_config_local_prefix=str(r), npm_package_json=str(r / "package.json"),
+               GIT_DIR=str(r / ".git"), GIT_WORK_TREE=str(r), GIT_INDEX_FILE=str(r / ".git/index"))  # Git's own, as in a hook
     build = ()
     if UNIX:
         tool = r / "node_modules/.bin/generate"
@@ -189,13 +190,14 @@ def folders(b):
         tool.write_text('#!/bin/sh\necho x > "$(dirname "$0")/../client.js"\n')
         tool.chmod(0o755)
         env["PATH"], build = f"{tool.parent}{os.pathsep}{b.env['PATH']}", ("--build", "generate")
-    before = tree(r)
+    before, named = tree(r), [r / ".git/GIT_DIR", r / ".git/index.GIT_INDEX_FILE"]
     out = b.sdlc(r, "bugs", *build, **env)
-    b.check("a test that finds the project by the names of the environment sees the old bug", "by limit.test.js > at the limit" in out, out)
-    b.check("and neither it nor a tool on the PATH of npm run writes into the project", tree(r) == before, str(set(tree(r)) ^ set(before)))
+    b.check("a test that finds the project by the names of the environment, Git's too, sees the old bug", "by limit.test.js > at the limit" in out, out)
+    b.check("and neither it nor a tool on the PATH of npm run writes into the project", tree(r) == before and not any(p.exists() for p in named), str(set(tree(r)) ^ set(before)))
     b.run(r, "git", "switch", "-qc", "work")
     out = b.run(r, "java", "-cp", str(b.jar), "sdlc.Main", "check", "--base", "HEAD~1", **env)
-    b.check("nor does that hold for check alone", "1 fails before the change and passes after it" in out and {k: v for k, v in tree(r).items() if not k.startswith(".sdlc")} == before, out)
+    b.check("nor does that hold for check alone", "1 fails before the change and passes after it" in out and {k: v for k, v in tree(r).items() if not k.startswith(".sdlc")} == before
+            and not any(p.exists() for p in named), out)
 
     if sys.platform == "linux":
         b.commit(r, "Fix the words", {"docs/\u65e5\u672c.md": "x\n"})
@@ -206,6 +208,18 @@ def folders(b):
     b.check("a shallow clone says how to get the rest", "git fetch --unshallow" in b.sdlc(shallow, "bugs", "HEAD", code=2) and "git fetch --unshallow" in b.sdlc(shallow, code=2))
     if UNIX:
         b.check("a folder of another user is not called no repository", "belongs to another user" in b.sdlc(r, code=3, GIT_TEST_ASSUME_DIFFERENT_OWNER="1"))
+
+
+def rebased(b):
+    """`git rebase -x` names the real repository to what it runs. A test that commits in a repository of its own must not reach it."""
+    commits = ("const { execFileSync } = require('child_process'), fs = require('fs'), dir = fs.mkdtempSync(require('os').tmpdir() + '/own-');\n"
+               "const git = (...a) => execFileSync('git', ['-c', 'user.name=x', '-c', 'user.email=x@example.invalid', ...a], { cwd: dir, stdio: 'ignore' });\n"
+               "test('commits', () => { git('init', '-q'); git('commit', '-q', '--allow-empty', '-m', 'BY A TEST'); fs.rmSync(dir, { recursive: true }); });\n")
+    r = b.repo("rebased", {"package.json": '{"scripts":{"test":"node --test"}}\n', "src/shop.js": SHOP.format(">", 0)})
+    b.commit(r, "Fix the limit", {"src/shop.js": SHOP.format(">=", 0), "test/limit.test.js": NODE + commits + "test('at the limit', () => assert.equal(shop.free(50), true));\n"})
+    out = b.run(r, "git", "-c", "user.name=x", "-c", "user.email=x@example.invalid", "rebase", "-q", "-x", f'java -jar "{b.jar}"', "HEAD~1")
+    log = b.run(r, "git", "log", "--all", "--format=%s")
+    b.check("run by git rebase, a test that commits does so in its own repository", "CAUGHT" in out and log.split("\n")[:2] == ["Fix the limit", "first"], out + log)
 
 
 def packages(b):
@@ -266,7 +280,7 @@ def main():
     work = Path(tempfile.mkdtemp(prefix="sdlc start ")).resolve()
     try:
         b = Bench(jar, work, modules)
-        for part in (old_bugs, stopped, answers, workspace, mocha):
+        for part in (old_bugs, stopped, answers, rebased, workspace, mocha):
             part(b)
         print(f"{b.passed} passed" + ("" if modules else ". Mocha was not run: name a folder with node_modules/mocha"))
     finally:

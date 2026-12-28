@@ -286,9 +286,10 @@ public final class OldBugs {
         final String build;
         private final Thread hook;
         private final CountDownLatch closed = new CountDownLatch(1);
-        private final Set<Path> first;
+        private final Map<Path, java.nio.file.attribute.FileTime> first;
         private volatile Scratch made;
         private volatile boolean stopping;
+        private volatile boolean used;
 
         // full: the seconds after which a single run hangs
         Bench(List<Runner> runners, int seconds, int full, String build) throws IOException {
@@ -314,13 +315,13 @@ public final class OldBugs {
                 goOn();
                 tree = Change.of("HEAD").head;
                 copy = made = Scratch.of(tree, "old-bugs");
-                first = copy.entries();
                 owner = Runners.owner(runners, copy.dir);
                 all = Git.namesOrFail("ls-tree", "-r", "--name-only", "-z", tree);
                 for (String f : all) if (SOURCE.matcher(f).matches() && testSide(f) && owner.apply(f) != null) tests.add(f);
                 Set<String> folders = new LinkedHashSet<>();
                 for (String f : all) if (NodePackages.isManifest(f)) folders.addAll(NodePackages.folders(BuildTrees.folder(f)));
                 PackageCopy.make(copy.dir, folders, this::goOn);
+                first = copy.entries();
                 // Under `npm run` the programs of the project's packages come first on the PATH, and each may write into its own package
                 Proc.ENV.put("PATH", String.valueOf(System.getenv("PATH")).replaceAll(Pattern.quote(Ctx.root.toString()) + "((?:[\\\\/][^;:]*)?[\\\\/]node_modules[\\\\/]\\.bin)",
                         java.util.regex.Matcher.quoteReplacement(copy.dir.toString()) + "$1"));
@@ -369,32 +370,40 @@ public final class OldBugs {
                     dir -> Runners.mavenBuild(dir) || Runners.gradleBuild(dir) || Files.isRegularFile(dir.resolve("package.json"), LinkOption.NOFOLLOW_LINKS))));
         }
 
-        Map<String, FileRun> run(Collection<String> files) {
-            Map<Runner, List<String>> groups = Runners.group(files, owner::apply, f -> {});
+        // What these files say of the code with these texts put back into it (none: today's code). Each run begins in a clean copy,
+        // since a test or a build may have left there what it made of the other code.
+        Map<String, FileRun> run(Collection<String> files, Map<String, String> back) throws IOException {
+            fresh(); // who runs a file is read there too
             Map<String, FileRun> out = new LinkedHashMap<>();
-            goOn();
-            String problem = files.isEmpty() ? null : build();
-            groups.forEach((runner, group) -> {
-                if (problem != null) {
-                    for (String f : group) out.put(f, FileRun.broken(problem));
-                    return;
-                }
-                runner.forgetBuilt(copy.dir, group);
-                Map<String, FileRun> all = runner.run(copy.dir, group, bound());
+            for (var e : Runners.group(files, owner::apply, f -> {}).entrySet()) {
+                Map<String, FileRun> all = once(e.getKey(), e.getValue(), back);
                 int[] runs = {24};
-                out.putAll(runner instanceof NodeScript.Mocha ? apart(runner, group, all, runs) : all);
-                goOn();
-            });
+                out.putAll(e.getKey() instanceof NodeScript.Mocha ? apart(e.getKey(), e.getValue(), back, all, runs) : all);
+            }
+            return out;
+        }
+
+        private Map<String, FileRun> once(Runner runner, List<String> group, Map<String, String> back) throws IOException {
+            goOn();
+            fresh();
+            used = true;
+            for (var f : back.entrySet()) Files.writeString(ReviewPlan.inside(copy.dir, f.getKey(), "source"), f.getValue(), StandardCharsets.UTF_8);
+            String problem = build();
+            Map<String, FileRun> out = new LinkedHashMap<>();
+            if (problem != null) for (String f : group) out.put(f, FileRun.broken(problem));
+            else out.putAll(runner.run(copy.dir, group, bound()));
+            goOn();
             return out;
         }
 
         // Mocha loads every file into one process, so one file that does not load hides all others. Halves find it.
-        private Map<String, FileRun> apart(Runner runner, List<String> group, Map<String, FileRun> all, int[] runs) {
-            if (group.size() < 2 || runs[0] < 2 || left() < 10 || !group.stream().allMatch(f -> all.get(f) != null && all.get(f).broken())) return all;
+        private Map<String, FileRun> apart(Runner runner, List<String> group, Map<String, String> back, Map<String, FileRun> all, int[] runs) throws IOException {
+            if (group.size() < 2 || runs[0] < 2 || left() < 10 || !group.stream().allMatch(f -> all.get(f) != null && all.get(f).broken())
+                    || String.valueOf(all.get(group.get(0)).problem()).startsWith(BUILD_FAILED)) return all;
             Map<String, FileRun> out = new LinkedHashMap<>();
             for (List<String> half : List.of(group.subList(0, group.size() / 2), group.subList(group.size() / 2, group.size()))) {
                 runs[0]--;
-                out.putAll(apart(runner, half, runner.run(copy.dir, half, bound()), runs));
+                out.putAll(apart(runner, half, back, once(runner, half, back), runs));
             }
             return out;
         }
@@ -404,18 +413,24 @@ public final class OldBugs {
             if (build == null) return null;
             Proc p = Proc.WINDOWS ? Proc.runBuild(copy.dir, Map.of(), bound(), null, null, "cmd", "/d", "/s", "/c", build)
                     : Proc.runBuild(copy.dir, Map.of(), bound(), null, null, "sh", "-c", build);
+            if (p.code() == 124) throw new TimeUp();
             return p.ok() ? null : BUILD_FAILED + " with exit " + p.code() + ": " + safe(p.err().strip().lines().reduce((a, b) -> b).orElse(""), 200);
         }
 
-        void learn(Collection<String> files) {
+        void learn(Collection<String> files) throws IOException {
             List<String> unknown = files.stream().filter(f -> !clean.containsKey(f)).distinct().toList();
             if (unknown.isEmpty()) return;
-            clean.putAll(run(unknown));
+            clean.putAll(run(unknown, Map.of()));
         }
 
         boolean green(String file) {
             FileRun r = clean.get(file);
             return r != null && r.problem() == null && r.cases().stream().anyMatch(c -> c.status() == Status.PASSED);
+        }
+
+        boolean skips(String file) {
+            FileRun r = clean.get(file);
+            return r != null && r.cases().stream().anyMatch(c -> c.status() == Status.SKIPPED);
         }
 
         boolean late(String file) {
@@ -447,8 +462,9 @@ public final class OldBugs {
         }
 
         // The copy as it was before anything ran in it, but for the packages
-        void fresh() throws IOException {
-            copy.clean(tree, first);
+        private void fresh() throws IOException {
+            if (used) copy.clean(tree, first);
+            used = false;
         }
 
         private void over() {
@@ -459,6 +475,15 @@ public final class OldBugs {
             } catch (IllegalStateException e) {
                 // the program ends already, and the hook knows
             }
+        }
+    }
+
+    // The build command did not end in its time. What it would have built, and whether it would, nobody knows.
+    private static final class TimeUp extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        TimeUp() {
+            super("The time was up while the build command ran. Use --minutes for more.");
         }
     }
 
@@ -557,13 +582,24 @@ public final class OldBugs {
             out.println();
             // A build of Java costs more than its tests, so one build tells what they all say today. Elsewhere the first answer comes sooner without.
             boolean java = first.stream().anyMatch(f -> f.endsWith(".java"));
-            bench.learn(java || build != null ? first : first.stream().limit(1).toList());
+            try {
+                bench.learn(java || build != null ? first : first.stream().limit(1).toList());
+            } catch (TimeUp e) {
+                return new Report(read[0], fixes, results, e.getMessage());
+            }
             List<String> known = first.stream().filter(bench.clean::containsKey).toList();
+            if (!known.isEmpty() && known.stream().allMatch(bench::late) && java) return new Report(read[0], fixes, results, "Your tests need more time than there is. Use --minutes for more.");
             if (!known.isEmpty() && known.stream().allMatch(f -> bench.clean.get(f).problem() != null) && (java || build != null || missing(bench, known.get(0)))) {
                 return new Report(read[0], fixes, results, "The project's own tests do not run here yet" + bench.problem(known.get(0)));
             }
             for (var e : undo.entrySet()) {
-                Result r = System.nanoTime() > bench.deadline ? new Result(e.getKey(), Answer.UNCLEAR, "The time was up before its turn. Use --minutes for more.", 0) : judge(bench, e.getKey(), e.getValue(), stays.get(e.getKey()), near.get(e.getKey()));
+                Result r;
+                try {
+                    r = System.nanoTime() > bench.deadline ? new Result(e.getKey(), Answer.UNCLEAR, "The time was up before its turn. Use --minutes for more.", 0)
+                            : judge(bench, e.getKey(), e.getValue(), stays.get(e.getKey()), near.get(e.getKey()));
+                } catch (TimeUp up) {
+                    r = new Result(e.getKey(), Answer.UNCLEAR, up.getMessage(), 0);
+                }
                 results.add(r);
                 say(out, r);
             }
@@ -577,10 +613,6 @@ public final class OldBugs {
         return String.valueOf(bench.clean.get(file).problem()).contains("installed");
     }
 
-    private static void put(Bench bench, Map<String, String> back) throws IOException {
-        for (var f : back.entrySet()) Files.writeString(ReviewPlan.inside(bench.copy.dir, f.getKey(), "source"), f.getValue(), StandardCharsets.UTF_8);
-    }
-
     private static Result judge(Bench bench, Fix fix, Map<String, String> back, String stays, List<String> near) throws IOException {
         List<String> own = near.stream().filter(fix.tests::contains).toList(), beside = near.stream().filter(f -> !own.contains(f)).toList();
         List<String> suite = bench.suite(fix).stream().filter(f -> !near.contains(f)).toList();
@@ -588,63 +620,59 @@ public final class OldBugs {
         int ran = 0, broken = 0, gone = 0;
         long dead = 0, asked = 0;
         String why = null, unasked = null, flaky = null;
-        String unrun = fix.tests.stream().filter(t -> !bench.tests.contains(t) && holdsTests(fix, t)).findFirst().map(t -> t + ", which came with it, "
+        // A test in words or data alone counts where nothing else came with the fix: something else would have to run it
+        boolean alone = fix.tests.stream().allMatch(t -> t.matches(".*\\.(?:feature|json)"));
+        String unrun = fix.tests.stream().filter(t -> !bench.tests.contains(t) && (alone || holdsTests(fix, t))).findFirst().map(t -> t + ", which came with it, "
                 + (bench.all.contains(t) ? "is no test that I can run" : "is gone or was moved")).orElse(null);
-        try {
-            // Its own tests first, then those near it, then the rest of its project, then the other projects of the repository:
-            // no test may be left out before saying that none notices.
-            for (List<String> ask : List.of(own, beside, suite, others)) {
-                if (ask.isEmpty()) continue;
-                if (bench.left() < 10) return late(fix, near, ask, ran);
-                restore(bench, back);
-                bench.learn(ask);
-                if (ask.stream().anyMatch(bench::late) && (ask == suite || ask == others || ask.stream().noneMatch(bench::green))) return late(fix, near, ask, ran);
-                if (ask == own) for (String f : own) {
-                    if (!bench.green(f)) return new Result(fix, Answer.UNCLEAR, "The test that came with it, " + f + ", does not pass here today" + bench.problem(f) + ".", 0);
-                }
-                List<String> green = ask.stream().filter(bench::green).toList();
-                List<String> still = ask.stream().filter(bench::dead).toList();
-                asked += ask.size();
-                dead += still.size();
-                // One file that nobody can ask is a note. Where it is near the fix, or one of many, it may be the one that notices.
-                if (unasked == null && !still.isEmpty() && (ask == beside || dead * 10 > asked)) {
-                    unasked = (still.size() == 1 ? still.get(0) + " does" : still.get(0) + " and " + (still.size() - 1) + " more do") + " not run here today" + bench.problem(still.get(0));
-                }
-                if (green.isEmpty()) continue;
-                put(bench, back);
-                Seen seen = compare(bench.clean, green, bench.run(green));
-                // A failure counts where the same test passes once more with the fix and fails once more without it, each time in a clean copy
-                if (!seen.failing.isEmpty()) {
-                    bench.fresh();
-                    Map<String, FileRun> again = bench.run(seen.files);
-                    bench.fresh();
-                    put(bench, back);
-                    Seen second = compare(again, seen.files, bench.run(seen.files));
-                    // What met the end of the report's own time says nothing
-                    if (System.nanoTime() > bench.deadline || again.values().stream().anyMatch(r -> r.timedOut() > 0)) return late(fix, near, seen.files, ran);
-                    if (!second.failing.isEmpty()) return caught(fix, second);
-                    if (flaky == null) flaky = seen.failing.get(0) + " fails now and then";
-                }
-                ran += seen.ran;
-                broken += seen.broken;
-                gone += seen.gone;
-                if (why == null) why = seen.why;
-                if (seen.ran == 0 && seen.broken > 0) break;
+        // Its own tests first, then those near it, then the rest of its project, then the other projects of the repository:
+        // no test may be left out before saying that none notices.
+        for (List<String> ask : List.of(own, beside, suite, others)) {
+            if (ask.isEmpty()) continue;
+            if (bench.left() < 10) return late(fix, near, ask, ran);
+            bench.learn(ask);
+            if (ask.stream().anyMatch(bench::late) && (ask == suite || ask == others || ask.stream().noneMatch(bench::green))) return late(fix, near, ask, ran);
+            if (ask == own) for (String f : own) {
+                if (!bench.green(f)) return new Result(fix, Answer.UNCLEAR, "The test that came with it, " + f + ", " + (bench.skips(f) && bench.red(f) == 0 ? "was skipped here today" : "does not pass here today" + bench.problem(f)) + ".", 0);
             }
-            if (broken > 0) return new Result(fix, ran == 0 ? Answer.STOPPED : Answer.UNCLEAR, (ran == 0 ? "The project does not build with it back (" : "Some test files do not run with it back (")
-                    + safe(String.valueOf(why), 140) + ").", ran);
-            if (ran == 0) return new Result(fix, Answer.UNCLEAR, "No passing test to ask" + (flaky != null ? ": " + flaky : unrun != null ? ": " + unrun : bench.tests.stream().map(bench::problem).filter(p -> !p.isEmpty()).findFirst().orElse("")) + ".", 0);
-            // Nobody noticed. Say so only where everybody was asked and all of the fix was out.
-            String doubt = flaky != null ? flaky : unrun != null ? unrun : gone > 0 ? count(gone, "test that passes", "tests that pass") + " today did not run with it back" + (why == null ? "" : ": " + safe(why, 140))
-                    : own.stream().anyMatch(f -> bench.red(f) > 0) ? "a test in " + own.stream().filter(f -> bench.red(f) > 0).findFirst().orElse("") + ", which came with it, fails here today already"
-                    : unasked != null ? unasked : stays != null ? "only a part of it could be taken out: " + stays + " stays as it is today" : null;
-            String passed = (ran == 1 ? "The 1 test still passes" : "All " + String.format(Locale.ROOT, "%,d", ran) + " tests still pass") + " without it";
-            if (doubt != null) return new Result(fix, Answer.UNCLEAR, passed + ", but " + doubt + ".", ran);
-            return new Result(fix, Answer.UNNOTICED, passed + (dead == 0 ? "" : " (" + count(dead, "test file does", "test files do") + " not run here)") + ". It is in " + where(fix, back) + "."
-                    + (FIX.matcher(fix.subject).find() ? "" : " Its message does not call it a fix."), ran);
-        } finally {
-            restore(bench, back);
+            List<String> green = ask.stream().filter(bench::green).toList();
+            List<String> still = ask.stream().filter(bench::dead).toList();
+            asked += ask.size();
+            dead += still.size();
+            // One file that nobody can ask is a note. Where it is near the fix, or one of many, it may be the one that notices.
+            if (unasked == null && !still.isEmpty() && (ask == beside || dead * 10 > asked)) {
+                unasked = (still.size() == 1 ? still.get(0) + " does" : still.get(0) + " and " + (still.size() - 1) + " more do") + " not run here today" + bench.problem(still.get(0));
+            }
+            if (green.isEmpty()) continue;
+            Seen seen = compare(bench.clean, green, bench.run(green, back));
+            // A failure counts where the same test passes once more with the fix and fails once more without it
+            if (!seen.failing.isEmpty()) {
+                Map<String, FileRun> again = bench.run(seen.files, Map.of());
+                Map<String, FileRun> more = bench.run(seen.files, back);
+                Seen second = compare(again, seen.files, more);
+                // What met the end of the report's own time says nothing. Near the end a run gets less time than a hang takes to show.
+                if (System.nanoTime() > bench.deadline || again.values().stream().anyMatch(r -> r.timedOut() > 0)
+                        || more.values().stream().anyMatch(r -> r.timedOut() > 0 && r.timedOut() < bench.full)) return late(fix, near, seen.files, ran);
+                if (!second.failing.isEmpty()) return caught(fix, second);
+                if (flaky == null) flaky = seen.failing.get(0) + " fails now and then";
+            }
+            ran += seen.ran;
+            broken += seen.broken;
+            gone += seen.gone;
+            if (why == null) why = seen.why;
+            if (seen.ran == 0 && seen.broken > 0) break;
         }
+        if (broken > 0) return new Result(fix, ran == 0 ? Answer.STOPPED : Answer.UNCLEAR, (ran == 0 ? "The project does not build with it back (" : "Some test files do not run with it back (")
+                + safe(String.valueOf(why), 140) + ").", ran);
+        if (ran == 0) return new Result(fix, Answer.UNCLEAR, "No passing test to ask" + (flaky != null ? ": " + flaky : unrun != null ? ": " + unrun : bench.tests.stream().map(bench::problem).filter(p -> !p.isEmpty()).findFirst().orElse("")) + ".", 0);
+        // Nobody noticed. Say so only where everybody was asked and all of the fix was out.
+        String skipped = own.stream().filter(bench::skips).findFirst().orElse(null);
+        String doubt = flaky != null ? flaky : skipped != null ? "a test in " + skipped + ", which came with it, was skipped here" : unrun != null ? unrun : gone > 0 ? count(gone, "test that passes", "tests that pass") + " today did not run with it back" + (why == null ? "" : ": " + safe(why, 140))
+                : own.stream().anyMatch(f -> bench.red(f) > 0) ? "a test in " + own.stream().filter(f -> bench.red(f) > 0).findFirst().orElse("") + ", which came with it, fails here today already"
+                : unasked != null ? unasked : stays != null ? "only a part of it could be taken out: " + stays + " stays as it is today" : null;
+        String passed = (ran == 1 ? "The 1 test still passes" : "All " + String.format(Locale.ROOT, "%,d", ran) + " tests still pass") + " without it";
+        if (doubt != null) return new Result(fix, Answer.UNCLEAR, passed + ", but " + doubt + ".", ran);
+        return new Result(fix, Answer.UNNOTICED, passed + (dead == 0 ? "" : " (" + count(dead, "test file does", "test files do") + " not run here)") + ". It is in " + where(fix, back) + "."
+                + (FIX.matcher(fix.subject).find() ? "" : " Its message does not call it a fix."), ran);
     }
 
     private static boolean holdsTests(Fix fix, String path) {
@@ -664,12 +692,6 @@ public final class OldBugs {
     private static Result caught(Fix fix, Seen seen) {
         int more = seen.failing.size() - 1;
         return new Result(fix, Answer.CAUGHT, seen.failing.get(0) + (more == 0 ? "" : " and " + more + " more"), seen.ran);
-    }
-
-    private static void restore(Bench bench, Map<String, String> back) throws IOException {
-        bench.copy.write(bench.tree, List.copyOf(back.keySet()));
-        // Checkout keeps no time of its own, but a build may compare times: a file put back must be newer than what was built from the other text
-        for (String f : back.keySet()) Files.setLastModifiedTime(bench.copy.dir.resolve(f), java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis()));
     }
 
     // The first file and line where today's code and the code with the bug differ.
@@ -699,9 +721,15 @@ public final class OldBugs {
         out.println("           " + (r.answer == Answer.CAUGHT ? "by " : "") + words(r.detail));
     }
 
-    // Names of files stand in these sentences too, and one of them may hold a token
+    // Names of files stand in these sentences too, and one of them may hold a token or a password
     private static String words(String text) {
-        return SafeOut.oneLine(java.util.Arrays.stream(text.split(" ")).map(w -> DiffRules.login(w) ? "(masked)" : w).collect(java.util.stream.Collectors.joining(" ")));
+        return SafeOut.oneLine(java.util.Arrays.stream(text.split(" ")).map(w -> DiffRules.login(w) || hides(w.replaceFirst("(?:\\.[a-z]+)+[.,:]*$", "")) ? "(masked)" : w)
+                .collect(java.util.stream.Collectors.joining(" ")));
+    }
+
+    private static boolean hides(String name) {
+        String last = name.substring(name.lastIndexOf('/') + 1);
+        return last.contains("=") && !safe(last, last.length()).equals(last);
     }
 
     // Tests that ask for a file of the project which is not there most often run on built files.

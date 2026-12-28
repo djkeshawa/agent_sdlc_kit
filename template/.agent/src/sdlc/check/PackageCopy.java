@@ -55,14 +55,23 @@ public final class PackageCopy {
         PackageCopy copy = new PackageCopy(goOn);
         try {
             Path root = Ctx.root.toRealPath();
+            Map<Path, Path> linked = new LinkedHashMap<>();
             for (String dir : folders) {
                 Path from = Ctx.root.resolve(dir).resolve("node_modules"), to = checkout.resolve(dir).resolve("node_modules");
                 if (!Files.isDirectory(from) || !Files.isDirectory(checkout.resolve(dir)) || Files.exists(to, LinkOption.NOFOLLOW_LINKS)) continue;
                 Path real = from.toRealPath();
-                if (Files.isSymbolicLink(from) && real.startsWith(root)) copy.links.add(new Item(from, to));
+                if (Files.isSymbolicLink(from) && real.startsWith(root)) linked.put(from, to);
                 else {
                     copy.places.put(real, to);
                     copy.read(real, to);
+                }
+            }
+            for (var e : linked.entrySet()) { // to another of these folders, or to one that Git may not know
+                Path real = e.getKey().toRealPath();
+                if (copy.places.keySet().stream().anyMatch(real::startsWith)) copy.links.add(new Item(e.getKey(), e.getValue()));
+                else {
+                    copy.places.put(real, e.getValue());
+                    copy.read(real, e.getValue());
                 }
             }
             copy.places.put(root, checkout); // the last one asked: packages lie below it

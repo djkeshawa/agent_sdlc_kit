@@ -175,6 +175,8 @@ public record Proc(int code, String out, String err) {
 
     private static final java.util.regex.Pattern OTHER_FOLDER = java.util.regex.Pattern.compile("OLDPWD|INIT_CWD|PROJECT_CWD|PNPM_SCRIPT_SRC_DIR|npm_(?:package|lifecycle)_.*|npm_config_(?:local_prefix|dir)");
 
+    private static final java.util.regex.Pattern REPOSITORY = java.util.regex.Pattern.compile("GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|PREFIX|NAMESPACE)");
+
     private record Ran(int code, Kept out, Kept err, String error) {}
 
     private static Ran launch(Path dir, java.util.Map<String, String> env, byte[] stdin, int asked, int head, int tail,
@@ -185,7 +187,9 @@ public record Proc(int code, String out, String err) {
         try {
             ProcessBuilder pb = new ProcessBuilder(cmd).directory(dir.toFile());
             // These name the folder that this program was started from. What a build or a test writes there would land in the project and not in its copy.
-            pb.environment().keySet().removeIf(k -> OTHER_FOLDER.matcher(k).matches());
+            // Git names the repository so to its hooks, and this program may run in one. Only its own Git commands mean that repository.
+            boolean git = cmd[0].equals("git");
+            pb.environment().keySet().removeIf(k -> OTHER_FOLDER.matcher(k).matches() || !git && REPOSITORY.matcher(k).matches());
             pb.environment().put("PWD", dir.toAbsolutePath().toString());
             pb.environment().putAll(ENV);
             env.forEach((k, v) -> {

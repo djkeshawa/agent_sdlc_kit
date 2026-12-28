@@ -20,7 +20,8 @@ Think of a fire drill. You do not wait for a fire to learn whether the alarm wor
    packages in `node_modules` too. There it takes one fix back out, as `git revert` would. The old bug is now back in
    today's code.
 3. It runs your tests: those that came with the fix, then those near it, then all the others. A test that fails must
-   pass once more with the fix and fail once more without it, each time in a clean copy, before it counts.
+   pass once more with the fix and fail once more without it before it counts. Every run begins in a clean copy of your
+   files, so nothing that a run before it built or left there answers for it. The packages are copied once for all runs.
 4. It says whether one of them failed, and does the same with the next fix.
 
 By default it takes the five newest fixes that still come out cleanly, and stops after five minutes.
@@ -36,7 +37,7 @@ folder would have less than 1 GB left, or where a package is a link to a folder 
 | `CAUGHT` | A test that passes today fails, hangs or no longer starts with the old bug back | Nothing. This bug cannot return unseen |
 | `UNNOTICED` | The tests that came with the fix, and every other test that could run, still pass | Read the commit. If it was a real bug, a test is missing. If not, nothing is |
 | `NO BUILD` | The project does not compile with the bug back | Nothing. The compiler notices |
-| `UNCLEAR` | It cannot be judged here, with the reason: the test that came with the fix is gone or is none that it can run, a test fails now and then, only a part of the fix comes out, or the time is up | Read the reason. Often `--build` or `--minutes` helps |
+| `UNCLEAR` | It cannot be judged here, with the reason: the test that came with the fix is gone, was skipped here or is none that it can run, a test fails now and then, only a part of the fix comes out, or the time is up | Read the reason. Often `--build` or `--minutes` helps |
 
 `UNNOTICED` is a question, not a verdict. Some commits are called a fix and change nothing a test could see:
 a refactoring, a faster way to the same result, a message. So look before you act. In Express, for example,
@@ -57,7 +58,7 @@ The exit code is 0 only when every fix it asked about is noticed. It is 1 when o
 | --- | --- |
 | `--max N` | How many fixes to put back. 5 without it |
 | `--minutes N` | When to stop. 5 without it |
-| `--build "npm run build"` | A command to run in the copy before the tests, where they test built files. No install: the copy uses the packages you have |
+| `--build "npm run build"` | A command to run in the copy before each run of the tests, where they test built files. No install: the copy uses the packages you have |
 
 ### What it cannot see
 
@@ -68,7 +69,11 @@ The exit code is 0 only when every fix it asked about is noticed. It is 1 when o
 
 Your tests run as you, with your permissions. Git runs as you have set it up, so a filter such as Git LFS or a file
 watcher (`core.fsmonitor`) of yours runs too. A test that writes to a fixed place outside your project, such as a database
-or your home folder, still writes there. Use it on code you trust.
+or your home folder, still writes there. Two ways lead even into your project itself: a link in Git that names a place
+in it by its full path, and a configuration file that does. Use it on code you trust.
+
+A test that fails now and then can still count as `CAUGHT`. One that failed in half of its runs did so in 2 of 8 tries:
+it passed and failed at just the right moments. So look at the test that the answer names.
 
 A line of your project that seems to hold a password or a token is shown as `(masked)`.
 
