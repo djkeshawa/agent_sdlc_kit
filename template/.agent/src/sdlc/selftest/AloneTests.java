@@ -192,7 +192,7 @@ final class AloneTests {
         check("own branch: without it the session goes back", sdlc.core.Git.branch().equals("develop") && !branchThere(repo, waits));
         git(repo, "reset", "-q", "--hard", "HEAD~1");
         write(repo, ".git/info/exclude", "");
-        for (String left : List.of("work/2026-01-02-0c2d", "empty-of-mine", made)) git(repo, "branch", "-q", "-D", left);
+        for (String left : List.of("empty-of-mine", made)) git(repo, "branch", "-q", "-D", left);
     }
 
     private static boolean branchThere(Path repo, String name) {
