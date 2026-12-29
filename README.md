@@ -193,7 +193,7 @@ All numbers and limits: [RESULTS.md](docs/experiments/final-comparison/RESULTS.m
 ## Also in the kit: did a fix miss other places?
 
 After a fix, `java .agent/Sdlc.java where-else` lists the functions that do a similar job and lack the correction. With the
-workflow on, the commit of a fix prints a shorter list. It is a hint and stops nothing ([docs/14](docs/14-where-else.md)).
+workflow on, the commit of a fix prints a shorter list. It is a hint and stops nothing ([docs/15](docs/15-where-else.md)).
 
 ## Also in the kit: do the tests notice the fix?
 
@@ -211,7 +211,7 @@ pilot](docs/12-team-pilot.md).
 - Work: [daily workflow](docs/04-daily-workflow.md), [CI](docs/05-ci-jenkins-sonar.md), [guardrails and
   limits](docs/06-guardrails-reference.md), [troubleshooting](docs/07-troubleshooting.md)
 - More: [several repositories](docs/08-multi-component.md), [mandates](docs/10-mandate.md), [proven
-  lessons](docs/13-lessons.md), [where else?](docs/14-where-else.md), [snippets for your build](snippets)
+  lessons](docs/13-lessons.md), [where else?](docs/15-where-else.md), [snippets for your build](snippets)
 - For people who change the kit: [verification](docs/11-verification.md), [packaging](packaging/README.md)
 
 ## License
