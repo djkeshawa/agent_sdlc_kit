@@ -155,7 +155,9 @@ a person may have edited, or an older kit made. To clear that list:
 
 ### What the project holds with `false`
 
-`setup`, `config apply` and `upgrade` keep the project small, and say in one line what they did:
+`setup`, `config apply` and `upgrade` keep the project small, and say in one line what they did. (The first
+upgrade from a kit that did not do this yet, such as v0.2.0, still runs the older kit's code: run
+`config apply` after it, whatever tools you use.)
 
 - **`.agent/src` becomes `.agent/src.zip`.** The tool is compiled from it, into `.agent/.build`, as before.
 - **Files of the kit that this project does not use go into the same file**, under `files/`: those of a
@@ -185,7 +187,9 @@ diff -r -x files /tmp/packed <release>/template/.agent/src        # the tool's s
 diff -r /tmp/packed/files <release>/template | grep -v '^Only in <release>'   # the kit's other files
 ```
 
-The second may show the model line of an agent, which comes from your `sdlc.yml`. `upgrade` stops when
+The second may show two things that are not the release's own text: the model line of an agent, which comes
+from your `sdlc.yml`, and, where `copilot` is not in `tools`, `.github/copilot-instructions.md` in its short
+form, which is `<release>/template/.agent/templates/alone/copilot.md`. `upgrade` stops when
 `.agent/src.zip` is not in the last commit as it is, so commit it first.
 
 ### The branch of a session

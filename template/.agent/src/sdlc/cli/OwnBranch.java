@@ -40,7 +40,8 @@ final class OwnBranch {
         String name = current();
         if (name.isEmpty()) return;
         String from = git("config", "--get", "branch." + name + MARK).out().trim();
-        if (from.isEmpty() || linkedWorktree() || !clean() || !unused(name, from) || !git("checkout", "-q", from).ok()) return;
+        if (from.isEmpty() || linkedWorktree() || !clean() || !unused(name, from)
+                || !git("checkout", "-q", "--no-overwrite-ignore", from).ok()) return; // an ignored file is the person's: where it is in the way, the branch stays
         git("branch", "-q", "-D", name);
     }
 

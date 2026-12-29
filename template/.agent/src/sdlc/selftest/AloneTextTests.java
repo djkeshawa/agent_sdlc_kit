@@ -531,9 +531,12 @@ final class AloneTextTests {
         String on2 = yml.replace("enabled: false", "enabled: true");
         apply(repo, on2);
         write(repo, ".gitignore", "*.zip\n");
+        write(repo, ".gitattributes", "*.zip filter=lfs diff=lfs merge=lfs -text\n");
         String said = apply(repo, yml).said;
         check("thin: a rule of the project that ignores *.zip does not hide the archive from git: " + said, Files.exists(repo.resolve(".agent/src.zip")) && !Files.exists(repo.resolve(".agent/src"))
                 && !sdlc.util.Proc.run(repo, "git", "check-ignore", "-q", ".agent/src.zip").ok() && sdlc.util.Proc.run(repo, "git", "check-ignore", "-q", "other.zip").ok() && said.contains("added !.agent/src.zip"));
+        String attr = sdlc.util.Proc.run(repo, "git", "check-attr", "filter", "--", ".agent/src.zip").out();
+        check("thin: a rule that puts *.zip into Git LFS leaves the archive out: " + attr, attr.trim().endsWith("filter: unset"));
         apply(repo, on2);
         write(repo, ".agent/.gitignore", "*.zip\n");
         said = apply(repo, yml).said;

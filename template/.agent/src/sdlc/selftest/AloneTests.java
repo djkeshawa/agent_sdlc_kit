@@ -175,6 +175,23 @@ final class AloneTests {
         check("own branch: one that another worktree has checked out stays", branchThere(repo, "work/2026-01-02-0c2d") && !next.equals("develop"));
         said(() -> hook(repo, "session-end", end));
         git(repo, "worktree", "remove", "--force", linked.toString());
+
+        said(() -> hook(repo, "session-start", start));
+        String waits = sdlc.core.Git.branch();
+        git(repo, "worktree", "add", "-q", linked.toString(), "develop");
+        write(linked, "kept.txt", "the team's\n");
+        commit(linked, "Add a file");
+        git(repo, "worktree", "remove", "--force", linked.toString());
+        write(repo, ".git/info/exclude", "kept.txt\n");
+        write(repo, "kept.txt", "a person's own\n");
+        said(() -> hook(repo, "session-end", end));
+        check("own branch: an ignored file that going back would overwrite keeps the session where it is: " + sdlc.core.Git.branch(),
+                sdlc.core.Git.branch().equals(waits) && Files.readString(repo.resolve("kept.txt")).equals("a person's own\n"));
+        Files.delete(repo.resolve("kept.txt"));
+        said(() -> hook(repo, "session-end", end));
+        check("own branch: without it the session goes back", sdlc.core.Git.branch().equals("develop") && !branchThere(repo, waits));
+        git(repo, "reset", "-q", "--hard", "HEAD~1");
+        write(repo, ".git/info/exclude", "");
         for (String left : List.of("work/2026-01-02-0c2d", "empty-of-mine", made)) git(repo, "branch", "-q", "-D", left);
     }
 

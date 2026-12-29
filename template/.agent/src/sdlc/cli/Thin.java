@@ -204,7 +204,7 @@ public final class Thin {
     // The same content gives the same bytes on one Java; an archive that holds it already is left as it is.
     private static void write(Path zip, Map<String, byte[]> entries, Path from) throws IOException {
         // also where the team's .gitattributes turns the line ends of every file
-        Setup.addLines(Links.target(Ctx.root.resolve(".gitattributes")), List.of(ARCHIVE + " binary"));
+        Setup.addLines(Links.target(Ctx.root.resolve(".gitattributes")), List.of(ARCHIVE + " binary -filter")); // -filter: not into Git LFS with a *.zip of the project
         Path part = Ctx.root.resolve(ARCHIVE + ".tmp"), stamp = Ctx.root.resolve(".agent/.build/.stamp");
         boolean built = Files.isRegularFile(stamp) && Files.readString(stamp).trim().equals(sdlc.Main.fingerprint(from != null ? from : zip));
         try (OutputStream file = Files.newOutputStream(part); ZipOutputStream out = new ZipOutputStream(file)) {
