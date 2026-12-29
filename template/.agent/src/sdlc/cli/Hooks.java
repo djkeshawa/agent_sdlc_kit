@@ -1,5 +1,7 @@
 package sdlc.cli;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -16,6 +18,7 @@ import sdlc.core.BranchRule;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.core.Store;
+import sdlc.core.UsageException;
 import sdlc.core.Work;
 import sdlc.guard.Decision;
 import sdlc.guard.FileRules;
@@ -39,6 +42,10 @@ public final class Hooks {
             case "post-tool-use" -> postToolUse(input, format, sync);
             case "stop" -> stop(format, sync);
             case "session-start" -> sessionStart(input, format);
+            case "session-end" -> {
+                OwnBranch.end(input);
+                yield 0;
+            }
             case "subagent-start" -> subagentStart(input, format);
             default -> 0;
         };
@@ -297,9 +304,11 @@ public final class Hooks {
 
     // core.hooksPath is local to a clone: a fresh clone has no git hooks until a person runs setup. A warning, no refusal.
     static int sessionStart(Map<String, Object> input, HookFormat format) {
-        String scratch = scratchFolder(input);
+        String from = OwnBranch.make(input, format), scratch = scratchFolder(input);
+        String status = Status.text();
+        if (!from.isEmpty()) status = new StringBuilder(status).insert(status.indexOf('\n'), " (your own, made from " + from + " at this start and switched to)").toString();
         String text = (GitHooks.active() ? "" : "Warning: git hooks are not active in this clone, so commits and pushes are not checked. Ask a person to run: java .agent/Sdlc.java setup\n")
-                + Status.text() + (Ctx.cfg.workflow() ? workflowRules() : RulesText.isShort("AGENTS.md") ? "" : RULES + FULL_TEXT + " People merge pull requests.") + (scratch.isEmpty() ? "" : "\n" + scratch);
+                + status + (Ctx.cfg.workflow() ? workflowRules() : RulesText.isShort("AGENTS.md") ? "" : RULES + FULL_TEXT + " People merge pull requests.") + lessons() + (scratch.isEmpty() ? "" : "\n" + scratch);
         System.out.println(Json.write(format.context("SessionStart", text)));
         QuickStart.refresh(false);
         return 0;
@@ -307,9 +316,32 @@ public final class Hooks {
 
     // A subagent gets none of the text of the session's start.
     static int subagentStart(Map<String, Object> input, HookFormat format) {
-        String scratch = scratchFolder(input);
-        if (!scratch.isEmpty()) System.out.println(Json.write(format.context("SubagentStart", scratch)));
+        String scratch = scratchFolder(input), text = (lessons() + (scratch.isEmpty() ? "" : "\n" + scratch)).strip();
+        if (!text.isEmpty()) System.out.println(Json.write(format.context("SubagentStart", text)));
         return 0;
+    }
+
+    private static final int LESSONS_SHOWN = 4000;
+
+    // Without the workflow the team's lessons come with the start, so that no agent has to open the file: the lines added to the one that
+    // setup writes, the newest of a long one. Never through a link, which could show a file that no agent reads.
+    private static String lessons() {
+        if (Ctx.cfg.workflow()) return "";
+        String text;
+        try {
+            Path file = Links.none(Ctx.root.resolve(Setup.LESSONS));
+            if (!Files.isRegularFile(file) || Files.size(file) > 1 << 20) return "";
+            List<String> seed = (Setup.LESSONS_TEXT + Setup.LESSONS_ALONE).lines().toList();
+            text = String.join("\n", new String(Files.readAllBytes(file), StandardCharsets.UTF_8).lines().filter(l -> !l.isBlank() && !seed.contains(l)).toList());
+        } catch (IOException | UsageException e) {
+            return "";
+        }
+        if (text.isEmpty()) return "";
+        if (text.length() > LESSONS_SHOWN) {
+            int from = text.length() - LESSONS_SHOWN, line = text.indexOf('\n', from);
+            text = "(older lines are in " + Setup.LESSONS + ")\n" + text.substring(line < 0 ? from : line + 1);
+        }
+        return "\nThe lessons of this team (" + Setup.LESSONS + "):\n" + text;
     }
 
     private static String scratchFolder(Map<String, Object> input) {
@@ -319,7 +351,7 @@ public final class Hooks {
     }
 
     // Without the workflow and without the short text in AGENTS.md, which says the same
-    private static final String RULES = "\nRules: read docs/agent/lessons.md before coding; work on a branch of its own; never skip tests or checks; before you commit code, run `java .agent/Sdlc.java verify` instead of all tests, and a push reuses it; "
+    private static final String RULES = "\nRules: work on a branch of its own; never skip tests or checks; test single files, not the whole suite: your commit runs the build and says the result; "
             + "never merge, tag or push to protected branches. This project works without the kit's workflow: no test design, no LLD, no story and no `task start`.";
     private static final String FULL_TEXT = " Of AGENTS.md only what the team has learned and the hard rules on checks, secrets, guardrail files, verify and honest reports hold.";
 

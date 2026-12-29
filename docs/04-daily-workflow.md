@@ -449,7 +449,7 @@ example again, corrects what is wrong, with a test, and leaves the rest.
 itself, so it pays only where a careful agent still goes wrong: a ticket with many rules or special
 cases (about eight or more), rules that stand in other files, or a mistake that cannot be taken
 back, such as money paid or a message sent. No agent starts it by itself: you ask for it. With
-`workflow.enabled: false` the rules file tells the agent so.
+`workflow.enabled: false` Claude Code does not offer the command to the model.
 In the flow above, run it before the review: a correction after the reviewer's APPROVE needs a new
 review. It also runs in a project that
 uses nothing else of the workflow, with no Jira, story, task or page. There, set

@@ -201,5 +201,6 @@ agents:
 #   fullRoute+: ["**/payments/ledger/**"]   # a story that touches these is never small (gates.onePageSmall)
 # git:
 #   branchPattern: "^(feature|bugfix)/[A-Z]+-[0-9]+-.+$"
+#   sessionBranch: false     # without the workflow: make no own branch when a Claude Code session starts on a protected one
 # mcp:
 #   servers: {atlassian: true, github: true, sonarqube: true}

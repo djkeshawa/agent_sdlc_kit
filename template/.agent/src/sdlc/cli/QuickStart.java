@@ -32,6 +32,7 @@ public final class QuickStart {
         try {
             if (Ctx.cfg.workflow() || Proc.WINDOWS) { // Windows locks a file that a running hook has open
                 for (String file : List.of("kit.stamp", "kit.jsa", "kit.jar")) Files.deleteIfExists(build.resolve(file));
+                Files.deleteIfExists(build.resolve("src.zip"));
                 Fs.removeTree(build.resolve("src"));
                 return;
             }
@@ -50,7 +51,10 @@ public final class QuickStart {
     private static void sources(Path build, String stamp) {
         Path from = Fs.parent(build).resolve("src"), to = build.resolve("src");
         Fs.removeTree(to);
-        if (!Files.isDirectory(from)) return;
+        if (!Files.isDirectory(from)) {
+            packed(from.resolveSibling("src.zip"), to.resolveSibling("src.zip"), stamp);
+            return;
+        }
         try (Stream<Path> files = Files.walk(from)) {
             for (Path p : files.filter(Files::isRegularFile).toList()) {
                 Path copy = to.resolve(Fs.relative(from, p));
@@ -62,6 +66,17 @@ public final class QuickStart {
             // without the copy Java compares the fingerprint at each start
         }
         Fs.removeTree(to);
+    }
+
+    private static void packed(Path from, Path to, String stamp) {
+        try {
+            Files.deleteIfExists(to);
+            if (!Files.isRegularFile(from)) return;
+            Files.copy(from, to);
+            if (!sdlc.Main.fingerprint(to).equals(stamp)) Files.delete(to);
+        } catch (IOException e) {
+            // without the copy Java compares the fingerprint at each start
+        }
     }
 
     private static boolean make(Path build, int seconds) throws IOException {

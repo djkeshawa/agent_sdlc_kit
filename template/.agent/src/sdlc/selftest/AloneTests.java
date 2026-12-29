@@ -59,8 +59,9 @@ final class AloneTests {
             git(repo, "push", "-q", "origin", "develop");
             git(repo, "fetch", "-q", "origin");
             Ctx.init(repo);
-            String first = said(() -> hook(repo, "session-start", ""));
-            check("no workflow: the first words of a session on a protected branch name a branch without a key: " + first, first.contains("PROTECTED - before editing, create a branch named like feature/short-name)") && !first.contains("KEY"));
+            readyBranch(repos, repo);
+            String first = said(() -> hook(repo, "session-start", ",\"source\":\"resume\""));
+            check("no workflow: a resumed session on a protected branch is told to make one, without a key: " + first, first.contains("PROTECTED - before editing, create a branch named like feature/short-name)") && !first.contains("KEY"));
             Config free = Ctx.cfg;
             Ctx.cfg = Config.parse(OFF + "git:\n  branchPattern: \"^(feat|fix)/[a-z-]+$\"\n");
             String rule = "a name that matches git.branchPattern ^(feat|fix)/[a-z-]+$", ownHook = said(() -> GitHooks.run("pre-commit", new String[0], ""));
@@ -83,6 +84,123 @@ final class AloneTests {
             commands(repo);
             judgedByBase(repo);
         });
+    }
+
+    private static void readyBranch(TestRepo repos, Path repo) throws IOException {
+        String start = ",\"source\":\"startup\"";
+        String said = said(() -> hook(repo, "session-start", start));
+        String made = sdlc.core.Git.branch();
+        check("ready branch: a start on a clean protected branch is on a branch of its own: " + made + " " + said, made.matches("work/\\d{4}-\\d\\d-\\d\\d-[0-9a-f]{4}")
+                && said.contains("Branch: " + made + " (your own, made from develop at this start and switched to)") && !said.contains("PROTECTED"));
+        said(() -> hook(repo, "session-start", start));
+        said(() -> hook(repo, "session-start", ",\"source\":\"resume\""));
+        check("ready branch: a second start and a resumed one make no other", sdlc.core.Git.branch().equals(made) && branches(repo) == 2);
+        git(repo, "switch", "-q", "develop");
+        for (String source : List.of("resume", "compact")) said(() -> hook(repo, "session-start", ",\"source\":\"" + source + "\""));
+        check("ready branch: nor does one back on the protected branch", sdlc.core.Git.branch().equals("develop") && branches(repo) == 2);
+        git(repo, "branch", "-q", "-D", made);
+        write(repo, "notes.txt", "a new file\n");
+        said(() -> hook(repo, "session-start", start));
+        check("ready branch: with a change in the tree nothing is done", sdlc.core.Git.branch().equals("develop") && branches(repo) == 1);
+        Files.delete(repo.resolve("notes.txt"));
+        git(repo, "switch", "-q", "--detach");
+        said(() -> hook(repo, "session-start", start));
+        check("ready branch: nor on a detached HEAD", !sdlc.util.Proc.run(repo, "git", "symbolic-ref", "-q", "HEAD").ok() && branches(repo) == 1); // Git.branch() reads a CI's variables here
+        git(repo, "switch", "-q", "-c", "mine");
+        Path linked = repos.temp("sdlc-alone-linked").resolve("tree");
+        git(repo, "worktree", "add", "-q", linked.toString(), "develop");
+        Ctx.init(linked);
+        said(() -> hook(linked, "session-start", start));
+        check("ready branch: nor in a linked worktree", sdlc.core.Git.branch().equals("develop") && branches(repo) == 2);
+        Ctx.init(repo);
+        said(() -> hook(repo, "session-start", start));
+        check("ready branch: nor on another branch", sdlc.core.Git.branch().equals("mine") && branches(repo) == 2);
+        git(repo, "worktree", "remove", "--force", linked.toString());
+        git(repo, "switch", "-q", "develop");
+        git(repo, "branch", "-q", "-D", "mine");
+        Config free = Ctx.cfg;
+        Ctx.cfg = Config.parse(OFF + "git:\n  branchPattern: \"^(feat|fix)/[a-z-]+$\"\n");
+        said(() -> hook(repo, "session-start", start));
+        check("ready branch: where the team's rule refuses the neutral name, none is made", sdlc.core.Git.branch().equals("develop") && branches(repo) == 1);
+        Ctx.cfg = free;
+        Ctx.cfg = Config.parse(OFF + "git:\n  sessionBranch: false\n");
+        said(() -> hook(repo, "session-start", start));
+        check("ready branch: git.sessionBranch: false makes none", sdlc.core.Git.branch().equals("develop") && branches(repo) == 1);
+        Ctx.cfg = free;
+        said(() -> Hooks.run("session-start", "{}", HookFormat.of("codex"), null));
+        check("ready branch: none for a program without a hook at the end of a session", sdlc.core.Git.branch().equals("develop") && branches(repo) == 1);
+        unusedBranch(repo);
+    }
+
+    // A session that leaves nothing on its branch leaves no branch.
+    private static void unusedBranch(Path repo) throws IOException {
+        String start = ",\"source\":\"startup\"", end = ",\"reason\":\"other\"";
+        said(() -> hook(repo, "session-start", start));
+        for (String reason : List.of("clear", "resume")) said(() -> hook(repo, "session-end", ",\"reason\":\"" + reason + "\""));
+        check("own branch: a session that goes on after clear or resume keeps it", branches(repo) == 2 && !sdlc.core.Git.branch().equals("develop"));
+        said(() -> hook(repo, "session-end", end));
+        check("own branch: the end of a session with nothing done goes back and deletes it", sdlc.core.Git.branch().equals("develop") && branches(repo) == 1);
+        said(() -> hook(repo, "session-start", start));
+        String made = sdlc.core.Git.branch();
+        write(repo, "notes.txt", "a new file\n");
+        said(() -> hook(repo, "session-end", end));
+        check("own branch: with a change in the tree it stays", sdlc.core.Git.branch().equals(made));
+        commit(repo, "Keep a note");
+        said(() -> hook(repo, "session-end", end));
+        check("own branch: with a commit of its own it stays", sdlc.core.Git.branch().equals(made) && branches(repo) == 2);
+        git(repo, "switch", "-q", "develop");
+        git(repo, "branch", "-q", "empty-of-mine");
+        git(repo, "switch", "-q", "-c", "work/2026-01-02-0a1b");
+        git(repo, "config", "branch.work/2026-01-02-0a1b.sdlcfrom", "develop");
+        git(repo, "switch", "-q", "develop");
+        said(() -> hook(repo, "session-start", start));
+        String next = sdlc.core.Git.branch();
+        check("own branch: a later start deletes an empty one the kit left, and no other: " + branches(repo), !branchThere(repo, "work/2026-01-02-0a1b") && branchThere(repo, made)
+                && branchThere(repo, "empty-of-mine") && branches(repo) == 4);
+        said(() -> hook(repo, "session-end", end));
+        said(() -> hook(repo, "session-start", start));
+        git(repo, "branch", "-m", "feature/named");
+        said(() -> hook(repo, "session-end", end));
+        check("own branch: one that a person renamed is theirs and stays: " + sdlc.core.Git.branch(), sdlc.core.Git.branch().equals("feature/named"));
+        git(repo, "switch", "-q", "develop");
+        said(() -> hook(repo, "session-start", start));
+        said(() -> hook(repo, "session-end", end));
+        check("own branch: at a later start too", branchThere(repo, "feature/named") && branches(repo) == 4);
+        git(repo, "branch", "-q", "-D", "feature/named");
+        Path linked = repo.resolveSibling(repo.getFileName() + "-tree");
+        git(repo, "branch", "-q", "work/2026-01-02-0c2d", "develop");
+        git(repo, "config", "branch.work/2026-01-02-0c2d.sdlcfrom", "develop");
+        git(repo, "worktree", "add", "-q", linked.toString(), "work/2026-01-02-0c2d");
+        said(() -> hook(repo, "session-start", start));
+        check("own branch: one that another worktree has checked out stays", branchThere(repo, "work/2026-01-02-0c2d") && !next.equals("develop"));
+        said(() -> hook(repo, "session-end", end));
+        git(repo, "worktree", "remove", "--force", linked.toString());
+
+        said(() -> hook(repo, "session-start", start));
+        String waits = sdlc.core.Git.branch();
+        git(repo, "worktree", "add", "-q", linked.toString(), "develop");
+        write(linked, "kept.txt", "the team's\n");
+        commit(linked, "Add a file");
+        git(repo, "worktree", "remove", "--force", linked.toString());
+        write(repo, ".git/info/exclude", "kept.txt\n");
+        write(repo, "kept.txt", "a person's own\n");
+        said(() -> hook(repo, "session-end", end));
+        check("own branch: an ignored file that going back would overwrite keeps the session where it is: " + sdlc.core.Git.branch(),
+                sdlc.core.Git.branch().equals(waits) && Files.readString(repo.resolve("kept.txt")).equals("a person's own\n"));
+        Files.delete(repo.resolve("kept.txt"));
+        said(() -> hook(repo, "session-end", end));
+        check("own branch: without it the session goes back", sdlc.core.Git.branch().equals("develop") && !branchThere(repo, waits));
+        git(repo, "reset", "-q", "--hard", "HEAD~1");
+        write(repo, ".git/info/exclude", "");
+        for (String left : List.of("empty-of-mine", made)) git(repo, "branch", "-q", "-D", left);
+    }
+
+    private static boolean branchThere(Path repo, String name) {
+        return sdlc.util.Proc.run(repo, "git", "rev-parse", "-q", "--verify", "refs/heads/" + name).ok();
+    }
+
+    private static long branches(Path repo) throws IOException {
+        return sdlc.util.Proc.run(repo, "git", "branch", "--list", "--format=%(refname:short)").out().lines().filter(b -> !b.startsWith("(")).count();
     }
 
     private static void settings() {
@@ -222,8 +340,8 @@ final class AloneTests {
 
     private static void session(Path repo) throws IOException {
         String text = said(() -> hook(repo, "session-start", ""));
-        check("no workflow: the first words of a session ask for no task and no approval: " + text, text.contains("works without the kit's workflow") && text.contains("docs/agent/lessons.md")
-                && text.contains("before you commit code, run `java .agent/Sdlc.java verify` instead of all tests") && !text.contains("blocked") && !text.contains("PAY-1") && !text.contains("Humans approve") && !text.contains("task scope"));
+        check("no workflow: the first words of a session ask for no task and no approval: " + text, text.contains("works without the kit's workflow")
+                && text.contains("your commit runs the build and says the result") && !text.contains("blocked") && !text.contains("PAY-1") && !text.contains("Humans approve") && !text.contains("task scope"));
     }
 
     // The end of a session asks for the project's own tests on the code as it is, or for verify. With the workflow only verify counts.

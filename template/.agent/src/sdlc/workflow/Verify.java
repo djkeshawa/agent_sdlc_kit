@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.security.MessageDigest;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Path;
@@ -50,7 +51,69 @@ public final class Verify {
 
     private Verify() {}
 
+    private static final String SLOW = "commit-verify-slow.json";
+
+    private static void quick() {
+        try {
+            Files.deleteIfExists(Ctx.work(SLOW));
+        } catch (IOException e) {
+            // the next commit does not wait for verify then; the push runs it
+        }
+    }
+
     public static int run() {
+        return run(0);
+    }
+
+    // The verify of an agent's commit without the workflow, from its commit hook (GitHooks): the build gets `seconds` in all, and of what it
+    // prints only the first failing lines are said. A run that did not end is recorded as none. Never a refusal: the push refuses.
+    public static void atCommit(int seconds) {
+        PrintStream out = System.out, err = System.err;
+        // a build that did not end in this time before is not waited for again, until one is seen to be quicker or the setting changes
+        Map<String, Object> slow = Map.of("command", Ctx.cfg.verifyCommand(), "seconds", String.valueOf(seconds));
+        if (slow.equals(Store.read(Ctx.work(SLOW)))) {
+            System.out.println("[sdlc] verify not run: it did not finish within " + seconds + " s before (build.commitVerifySeconds); the push runs it.");
+            return;
+        }
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        PrintStream quiet = new PrintStream(bytes, true, StandardCharsets.UTF_8);
+        System.setOut(quiet);
+        System.setErr(quiet);
+        int code;
+        try {
+            code = run(seconds);
+        } catch (RuntimeException e) {
+            quiet.println(e.getMessage());
+            code = 1;
+        } finally {
+            System.setOut(out);
+            System.setErr(err);
+        }
+        List<String> said = bytes.toString(StandardCharsets.UTF_8).lines().filter(l -> !l.isBlank()).toList();
+        String failing = said.stream().filter(l -> l.startsWith(FIRST_FAILING)).findFirst().orElse(null);
+        if (code == Proc.TIMED_OUT) {
+            Store.write(Ctx.work(SLOW), slow);
+            System.out.println("[sdlc] verify did not finish within " + seconds + " s (build.commitVerifySeconds): not run for this commit, nor for the next ones; the push runs it.");
+        } else if (code == 0) passed("");
+        else if (failing != null) System.out.println("[sdlc] verify FAILED: the commit is made, and the push will refuse until it passes. First failing lines:\n" + failing);
+        else System.out.println("[sdlc] verify says nothing of this commit: " + (said.isEmpty() ? "exit " + code : said.get(said.size() - 1).replace("[sdlc] ", "")));
+    }
+
+    // What the commit hook says of a pass: it holds for the files on disk, which the commit may not be.
+    public static void passed(String how) {
+        List<String> left = leftOut().stream().filter(Glob.matching(sources()).and(ignored().negate())).toList();
+        System.out.println("[sdlc] verify passed" + (left.isEmpty() ? how : " on the files on disk, not on this commit, which leaves out "
+                + sdlc.util.SafeOut.oneLine(String.join(", ", left.subList(0, Math.min(5, left.size())))) + (left.size() > 5 ? " and " + (left.size() - 5) + " more" : "")) + ".");
+    }
+
+    /** Files that differ on disk from the commit being made, and files git does not track: the index git has set for the commit is read. */
+    public static List<String> leftOut() {
+        List<String> out = new ArrayList<>(Git.names("diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=dirty"));
+        out.addAll(Git.names("ls-files", "-z", "-o", "--exclude-standard"));
+        return out;
+    }
+
+    private static int run(int seconds) {
         String cmd = Ctx.cfg.verifyCommand();
         if (cmd.isBlank()) throw new UsageException("build.verify is not set in .agent/sdlc.yml");
         for (Map.Entry<String, String> e : System.getenv().entrySet()) {
@@ -68,26 +131,31 @@ public final class Verify {
         String tested = Ctx.cfg.workflow() ? "" : fingerprint(Glob.matching(sources()));
         // an agent gets the result, and the whole output is in a file; a person, and a run in CI, sees all of it as it comes
         String ci = AgentRun.env("CI");
-        BuildLog log = AgentRun.marker() == null || ci != null && !ci.isEmpty() && !ci.equalsIgnoreCase("false") ? null : BuildLog.open();
+        boolean whole = AgentRun.marker() == null || ci != null && !ci.isEmpty() && !ci.equalsIgnoreCase("false");
+        BuildLog log = whole && seconds == 0 ? null : BuildLog.open();
         System.out.println("[sdlc] running: " + cmd + (log == null ? "" : " (all it prints: " + log.name() + ")"));
         System.out.flush();
         try (log) { // a very large file is cut down once the run is over
-            return judge(log, cmd, before, saw, tested);
+            return judge(log, cmd, before, saw, tested, seconds);
         }
     }
 
     // Runs the build and says whether it passed.
-    private static int judge(BuildLog log, String cmd, String before, String saw, String tested) {
-        int code = build(log, cmd);
+    private static int judge(BuildLog log, String cmd, String before, String saw, String tested, int seconds) {
+        long begin = System.nanoTime(), end = begin + seconds * 1_000_000_000L;
+        int code = build(log, cmd, seconds);
+        if (code == Proc.TIMED_OUT) return code;
+        if (System.nanoTime() - begin < Ctx.cfg.num("build.commitVerifySeconds", 60) * 1_000_000_000L) quick();
         if (code == 0) {
             if (!fingerprint().equals(before)) return Console.TERMINAL.fail(CHANGED);
             if (log != null) log.counts().forEach(System.out::println);
             String mutation = Ctx.cfg.str("build.mutation");
             if (!mutation.isBlank()) {
                 System.out.println("[sdlc] running mutation tests: " + mutation);
-                int m = build(log, mutation);
+                int m = build(log, mutation, seconds == 0 ? 0 : (int) Math.max(1, (end - System.nanoTime()) / 1_000_000_000L));
+                if (m == Proc.TIMED_OUT) return m;
                 if (m != 0) {
-                    showFailure(log);
+                    showFailure(log, seconds);
                     System.err.println("[sdlc] VERIFY FAILED: mutation tests (exit " + m + "): changed code has mutants no test kills. Add assertions that would notice the code breaking.");
                     failed(before, saw, tested, m);
                     Store.log("verify", Store.map("exit", m, "step", "mutation", "commit", Git.shortHead(), "story", Work.currentStory()));
@@ -106,7 +174,7 @@ public final class Verify {
             if (!tested.isEmpty()) noteTested(tested);
             System.out.println("[sdlc] VERIFY PASSED for the current files.");
         } else {
-            showFailure(log);
+            showFailure(log, seconds);
             failed(before, saw, tested, code);
             System.err.println("[sdlc] VERIFY FAILED (exit " + code + "). Fix the failures above.");
         }
@@ -114,13 +182,19 @@ public final class Verify {
         return code;
     }
 
-    private static int build(BuildLog log, String command) {
-        return log == null ? Proc.shell(Ctx.root, command) : log.run(command);
+    private static int build(BuildLog log, String command, int seconds) {
+        return log == null ? Proc.shell(Ctx.root, command) : log.run(command, seconds);
     }
 
+    private static final String FIRST_FAILING = "[sdlc]   ";
+
     // The path comes last, before the line that says it failed: that is where to look.
-    private static void showFailure(BuildLog log) {
+    private static void showFailure(BuildLog log, int seconds) {
         if (log == null) return;
+        if (seconds > 0) {
+            System.out.println(FIRST_FAILING + String.join(" | ", log.firstFailing()) + "  (all it printed: " + log.name() + ")");
+            return;
+        }
         log.failure().forEach(System.out::println);
         System.out.println("[sdlc] all it printed: " + log.name());
         System.out.flush();

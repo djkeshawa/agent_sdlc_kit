@@ -47,12 +47,14 @@ risky ones and lets the rest through. For example:
 | run `npm install left-pad` or `curl https://example.com` | asks you first |
 | run `git status` | says nothing |
 
-Git hooks check commits and pushes too, also those of people. All rules: [docs/06](docs/06-guardrails-reference.md).
+Git hooks check commits and pushes too, also those of people. An agent's commit also runs your build's `verify` and
+says in a line what passed and which files were left out. All rules: [docs/06](docs/06-guardrails-reference.md).
 
 **2. The short rules file.** `AGENTS.md` tells the agent the few rules that hold for every change. It also sends the
-agent to `docs/agent/lessons.md`, where your team's own rules stand, one line each. Tell the agent "amounts in
-`src/billing` are in cents", and it should add that line and commit it, so that later sessions and colleagues have it
-too. You review the line in the pull request like any other change. The text of the rules:
+agent to `docs/agent/lessons.md`, where your team's own rules stand, one line each; each session starts with them.
+Tell the agent "amounts in `src/billing` are in cents", and it should add that line and commit it, so that later
+sessions and colleagues have it too. You review the line in the pull request like any other change. The text of the
+rules:
 [rules.md](template/.agent/templates/alone/rules.md).
 
 **3. `/ticket-check`.** A fresh agent, which did not write the change, gets only the ticket and the commit where the

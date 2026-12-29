@@ -1,13 +1,16 @@
 package sdlc.cli;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 import sdlc.core.Ctx;
@@ -65,19 +68,32 @@ public final class Upgrade {
             Map<String, Object> shipped = Store.read(pin);
             List<String> writes = new ArrayList<>();
             Map<String, String> here = new LinkedHashMap<>();
+            // a packed project holds its sources and some of its files in the archive: they count as here
+            Map<String, byte[]> packed = Thin.archived();
+            boolean loose = Files.isRegularFile(Ctx.root.resolve(".agent/src/sdlc/Main.java"));
+            Set<String> unpacked = new HashSet<>();
             for (String rel : theirs) {
                 Path to = Ctx.root.resolve(rel);
-                if (!Files.exists(to)) {
+                byte[] held = Files.exists(to) || loose && rel.startsWith(".agent/src/") ? null : packed.get(rel);
+                if (!Files.exists(to) && held == null) {
                     added.add(rel);
                 } else {
-                    String text = Files.readString(to);
+                    if (held != null) unpacked.add(rel);
+                    String text = held != null ? new String(held, StandardCharsets.UTF_8) : Files.readString(to);
                     if (lf(text).equals(lf(wants.get(rel)))) continue;
                     changed.add(rel);
                     here.put(rel, text);
                 }
                 writes.add(rel);
             }
-            if (!check) committed(changed, here);
+            Set<String> had = Set.of();
+            if (!check) {
+                committed(changed.stream().filter(f -> !unpacked.contains(f)).toList(), here);
+                if (!writes.isEmpty() && !packed.isEmpty()) {
+                    archiveCommitted();
+                    had = Thin.restore(true); // then all is here as in a project that was never packed
+                }
+            }
             for (String rel : check ? List.<String>of() : writes) {
                 Path to = Ctx.root.resolve(rel);
                 Fs.makeParent(to);
@@ -101,6 +117,7 @@ public final class Upgrade {
             Map<String, String> texts = new TreeMap<>();
             for (String rel : theirs) if (Glob.any(TEXTS, rel)) texts.put(rel, hash(rel, ships.get(rel)));
             Store.write(pin, Store.map("version", label, "from", from, "at", Instant.now().toString(), "files", theirs.size(), "texts", texts));
+            Thin.apply(had); // without the workflow: packed again, with what the new kit ships
             System.out.println(n + " kit file(s) updated to " + label + ". Next: java .agent/Sdlc.java selftest, config apply (if you use Claude Code or Codex), "
                     + "then commit on a branch; CODEOWNERS review the guardrail changes.");
             // sdlc.yml is the project's own, so a setting that is new to it is named here and not added
@@ -131,6 +148,14 @@ public final class Upgrade {
             wants.put(rel, now == null ? text : now);
         }
         return kept;
+    }
+
+    // What the archive holds is replaced or unpacked: its text must be in the last commit.
+    private static void archiveCommitted() {
+        Proc there = Proc.run(Ctx.root, "git", "ls-files", "--error-unmatch", "--", Thin.ARCHIVE);
+        Proc same = Proc.run(Ctx.root, "git", "status", "--porcelain", "--", Thin.ARCHIVE);
+        if (!there.ok() || !same.ok() || !same.out().isBlank())
+            throw new UsageException("Upgrade would replace what " + Thin.ARCHIVE + " holds, and the file is not in the last commit as it is. Nothing was written. Commit it, then run upgrade again.");
     }
 
     // A file upgrade replaces must hold here what the last commit holds (line ends aside): its text would be lost for good otherwise.
@@ -175,7 +200,7 @@ public final class Upgrade {
     }
 
     // Line ends do not count, nor an agent's model line, which upgrade and config apply write from sdlc.yml.
-    private static String hash(String rel, String text) {
+    static String hash(String rel, String text) {
         String t = lf(text);
         return Digests.sha256(agent(rel) ? Setup.setModel(t, "") : t);
     }

@@ -98,15 +98,30 @@ names it. `config check` also says whether the workflow is on. `lanes.enabled` n
 
 Protected branches, credentials, guardrail files, dangerous commands and skipped tests are refused in both.
 
+**With `false` the hooks do some steps for the agent**, so that it spends no calls on them:
+
+- **Its commit runs `verify`** where the commit holds more than documents (`paths.doc`) and no pass for these files is on record. The build gets
+  `build.commitVerifySeconds` (60); one that takes longer is stopped and counts as not run, and the push runs it. Later commits in this clone
+  then do not wait for it again, until the command or the time changes, or a `verify` is seen to end in time. A red result does not refuse
+  the commit: the agent reads the first failing lines, `Audit-Verify` says `failed`, and the push refuses. `verify` builds the files on disk:
+  where the commit leaves one out that the build reads, the line says so. A person's commit runs nothing more than before.
+- **After the commit it reads which files went in and which were left out**, in one line.
+- **A commit that deletes a test file or switches a test off names it**, and asks the agent to tell you.
+- **A Claude Code session gets a branch of its own** (below).
+- **The start of a session shows `docs/agent/lessons.md`** (subagents too): the lines added to the file, the newest 4,000 characters of them.
+  An agent whose program runs no hooks does not see them.
+
 **After you change the switch, run `java .agent/Sdlc.java config apply`** and commit what it changed.
 Your coding agent then reads and finds only what holds:
 
 | | `true` | `false` |
 | --- | --- | --- |
-| `AGENTS.md`, `.github/copilot-instructions.md` | the full text | a short one (`.agent/templates/alone/`): the team's lessons, the ways of working that pass the guard, what it refuses. It leaves `/ticket-check` to you |
+| `AGENTS.md`, `.github/copilot-instructions.md` | the full text | a short one (`.agent/templates/alone/`): how to note a team lesson, how to leave the kit's files out of a search, and what the guard stops |
 | Agents for Claude Code and Codex | all | `checker` and `ci-fixer` |
-| Commands for Claude Code and Codex | all | `/ticket-check` and `/fix-ci`. The CI fixer has its own words here, with no task and no story |
-| Skills | all | without `jira-confluence` and `code-review` |
+| Commands for Claude Code and Codex | all | `/ticket-check`, for you only (Claude Code does not offer it to the model), and `/fix-ci`. The CI fixer has its own words here, with no task and no story |
+| Skills | all | without `jira-confluence`, `code-review` and those of another language than your `stack` |
+| `.github` agents, prompts, skills, instructions, hooks, `.vscode` | there | only what a tool in `tools` uses (below) |
+| `.agent/src` | a folder | one file, `.agent/src.zip` (below) |
 
 Agents, prompts and skills that your team added in `.github` stay, except a prompt that starts an
 agent of the workflow. Switching back to `true` and running `config apply` gives every file as it was.
@@ -128,8 +143,8 @@ agent of the workflow. Switching back to `true` and running `config apply` gives
   cannot use the archive, or the file is gone or cannot be opened, the hooks start as before. So do they in a copied or moved project folder,
   until its next session has made them for that folder. A file that opens but is damaged inside does not mend by itself: the calls and
   commits that need the damaged part, often all, are refused until a person runs `java .agent/Sdlc.java setup`, which makes it again.
-- **Copilot reads its agents and prompts from `.github` itself**, the source of all the others. They
-  stay there, so Copilot still lists the commands of the workflow.
+- **Copilot reads its agents and prompts from `.github` itself.** With `copilot` in `tools` those of
+  `ci-fixer`, `checker`, `/ticket-check` and `/fix-ci` stay, so it no longer lists the commands of the workflow.
 
 `config apply` removes a generated file only if it is as it would make it now. It lists the others, which
 a person may have edited, or an older kit made. To clear that list:
@@ -137,6 +152,63 @@ a person may have edited, or an older kit made. To clear that list:
 - A file with somebody's edits: move them where they belong, then delete the file.
 - Nobody's edits in any of them: set `workflow.enabled: true`, run `config apply`, set it to `false`,
   run `config apply`. This writes over the files, then removes them.
+
+### What the project holds with `false`
+
+`setup`, `config apply` and `upgrade` keep the project small, and say in one line what they did. (The first
+upgrade from a kit that did not do this yet, such as v0.2.0, still runs the older kit's code: run
+`config apply` after it, whatever tools you use.)
+
+- **`.agent/src` becomes `.agent/src.zip`.** The tool is compiled from it, into `.agent/.build`, as before.
+- **Files of the kit that this project does not use go into the same file**, under `files/`: those of a
+  tool that is not in `tools`, of another language than `stack`, or of the workflow. Only a file that
+  holds what the kit shipped is moved. One that somebody changed stays where it is.
+
+Commit `.agent/src.zip` like the rest. Where your `.gitignore` ignores `*.zip`, the kit adds the line
+`!.agent/src.zip` and says so. Where git ignores it all the same, `.agent/src` stays a folder.
+
+Nothing is lost. When you add a tool, change `stack` or turn the workflow on, run `config apply`, and
+the files come back. To look inside:
+
+```bash
+unzip -l .agent/src.zip                  # the list
+unzip -q .agent/src.zip -d /tmp/packed   # all of it, to read
+```
+
+(On Windows without `unzip`: `tar -tf .agent/src.zip`, and `tar -xf .agent/src.zip -C <folder>`.)
+
+**Reviewing an upgrade.** `upgrade` shows up in a pull request as one changed binary file beside the
+text files. To check that it holds only what the release ships, unpack it and compare, where `<release>`
+is a checkout of that release of the kit:
+
+```bash
+unzip -q .agent/src.zip -d /tmp/packed
+diff -r -x files /tmp/packed <release>/template/.agent/src        # the tool's sources: no difference
+diff -r /tmp/packed/files <release>/template | grep -v '^Only in <release>'   # the kit's other files
+```
+
+The second may show two things that are not the release's own text: the model line of an agent, which comes
+from your `sdlc.yml`, and, where `copilot` is not in `tools`, `.github/copilot-instructions.md` in its short
+form, which is `<release>/template/.agent/templates/alone/copilot.md`. `upgrade` stops when
+`.agent/src.zip` is not in the last commit as it is, so commit it first.
+
+### The branch of a session
+
+When a Claude Code session starts on a protected branch with nothing changed, the kit makes a branch
+`work/<date>-<4 letters>` and switches to it, before the agent reads a word. A session that ends with no
+commit and nothing changed goes back to where it came from and deletes that branch, so a session in
+which you only ask something leaves nothing behind. Where a session ended without that step (it
+crashed), a later start deletes the empty branch. The kit deletes only branches it made itself, never
+one with a commit of its own, never one you renamed and never one that a worktree has checked out. Once the commits of such a
+branch are in the branch it came from (you merged it), it counts as empty and goes too.
+
+No branch is made when files are changed or untracked, on a detached HEAD, in a linked worktree, for
+other agent programs, or where your `git.branchPattern` refuses the name. To switch it off:
+
+```yaml
+git:
+  sessionBranch: false
+```
 
 ## Ask first
 
@@ -199,10 +271,9 @@ Audit-Rules: sdlc.yml f732d9be16; org.yml none; kit code b25655e53e15; kit versi
 | `Audit-Checks` | what the commit adds against its first parent: tests switched off, lines marked `guard:allow-secret`, guardrail files (`paths.protected`) changed. `not known` where an amend cannot be told from a new commit (Windows, a commit within seconds of the one before) |
 | `Audit-Rules` | git's ids of `.agent/sdlc.yml` and `org.yml` (compare `git rev-parse <commit>:.agent/sdlc.yml`), and the version of the kit's code that ran |
 
-The short rules ask an agent to run `verify` before it commits code, so such a commit reads `passed on the files of
-this commit`, as long as the commit takes in every change `verify` saw, or only documents changed since. A commit of
-docs or lessons alone needs no run: it reads `not run`, or `passed; only documents changed since` where an earlier
-`verify` passed.
+With the workflow off an agent's commit runs `verify` itself (above), so it reads `passed` or `failed on the files of
+this commit`, as long as the commit takes in every change `verify` saw. A commit of docs or lessons alone needs no
+run: it reads `not run`, or `passed; only documents changed since` where an earlier `verify` passed.
 
 `verify` reads `not known` where a file is marked `assume-unchanged` or `skip-worktree` (a sparse
 checkout), a submodule has changes of its own or is not checked out, or the last run was by an older
@@ -386,6 +457,7 @@ The report cannot prove what happened: see [what the record proves](06-guardrail
 | `catalog.repos` | `[]` | more repositories (`owner/name`) for `catalog sync`, besides `github.relatedRepos` |
 | `tests.lockAcceptance` | `false` | `true`: `task start` refuses until QE has locked the story's acceptance tests (`tests lock`) |
 | `holdout.jenkinsJob` | `""` | QE's Jenkins job that runs the hold-out scenarios against the PR build (on `ci.jenkins.url`); read by `holdout status` |
+| `build.commitVerifySeconds` | `60` | with `workflow.enabled: false`: how long the `verify` that an agent's commit starts may run, all its steps together. `0` starts none |
 | `build.mutation` | `""` | optional mutation test command run by `verify` after the build (e.g. PIT on changed code); non-zero fails verify, and so does a command that leaves changed files behind: name a report it writes in `.gitignore` or `verify.ignore` |
 | `lanes.enabled` | `false` | `true`: `tasks create` checks the LLD's `lane:` and `solutionSlice:`, the PR policy refuses contract file changes in a patch-lane story |
 
@@ -405,6 +477,7 @@ The report cannot prove what happened: see [what the record proves](06-guardrail
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `git.protectedBranches` | `[main, master, develop, "release/*"]` | no commits, pushes or edits here |
+| `git.sessionBranch` | `true` | with `workflow.enabled: false`: [a Claude Code session gets a branch of its own](#the-branch-of-a-session) |
 | `git.branchPattern` | `^(feature\|bugfix\|hotfix\|chore)/[A-Z][A-Z0-9]+-[0-9]+(-[a-z0-9._-]+)?$` | branch names |
 | `git.commitPattern` | `^(feat\|fix\|test\|refactor\|docs\|chore\|perf\|build\|ci\|style\|revert)\([A-Z][A-Z0-9]+-[0-9]+\)!?: .{5,}` | commit subjects, e.g. `feat(PAY-101): add refund window policy` |
 

@@ -106,7 +106,7 @@ final class BuildLog implements AutoCloseable {
     }
 
     // Runs a command of the build and adds what it prints to the file.
-    int run(String command) {
+    int run(String command, int seconds) {
         OutputStream to;
         try {
             from = Files.exists(file) ? Files.size(file) : 0;
@@ -116,10 +116,23 @@ final class BuildLog implements AutoCloseable {
             return Proc.shell(Ctx.root, command); // what could not be kept is seen
         }
         try (to) {
-            return Proc.shell(Ctx.root, command, to);
+            return Proc.shell(Ctx.root, command, to, seconds);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    // For the commit hook: the first two lines of the last command that mention an error, else its last two.
+    List<String> firstFailing() {
+        List<String> first = new ArrayList<>(), last = new ArrayList<>();
+        read(at -> {
+            String line = cut(at.text().strip(), 150, 50);
+            if (line.isEmpty()) return;
+            if (first.size() < 2 && (MENTION.matcher(line).find() || line.startsWith("not ok "))) first.add(line);
+            last.add(line);
+            if (last.size() > 2) last.remove(0);
+        });
+        return !first.isEmpty() ? first : !last.isEmpty() ? last : List.of("the command printed nothing");
     }
 
     // The counts the test tool itself printed in the last command, in one line; none where it says nothing.

@@ -37,14 +37,25 @@ final class MustPassTests {
 
     record Parsed(List<Entry> entries, List<String> problems) {}
 
+    // A project without the workflow holds the tool's sources packed, and the list with them.
+    private static String listText(Path kit) throws IOException {
+        Path loose = kit.resolve(LIST), packed = kit.resolve(".agent/src.zip");
+        if (Files.isRegularFile(loose)) return Files.readString(loose);
+        if (!Files.isRegularFile(packed)) return null;
+        try (var zip = new java.util.zip.ZipFile(packed.toFile())) {
+            var entry = zip.getEntry(LIST.substring(".agent/src/".length()));
+            return entry == null ? null : new String(zip.getInputStream(entry).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+    }
+
     static void run(Path kit, boolean kitTexts) throws IOException {
         judging();
-        Path list = kit.resolve(LIST);
-        if (!Files.isRegularFile(list)) {
+        String lines = listText(kit);
+        if (lines == null) {
             System.out.println("(must-pass list skipped: " + LIST + " is not in this copy of the tool)");
             return;
         }
-        Parsed parsed = parse(Files.readString(list));
+        Parsed parsed = parse(lines);
         check("must-pass list: every line is read" + (parsed.problems().isEmpty() ? "" : ": " + parsed.problems()), parsed.problems().isEmpty());
         check("must-pass list: it holds at least 30 ordinary commands (" + parsed.entries().size() + ")", parsed.entries().size() >= 30);
         TestRepo.run(repos -> {

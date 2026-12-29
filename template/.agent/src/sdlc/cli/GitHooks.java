@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 
+import sdlc.core.AgentRun;
 import sdlc.core.BranchRule;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
@@ -31,11 +32,45 @@ public final class GitHooks {
 
     public static int run(String hook, String[] args, String stdin) throws IOException {
         return switch (hook) {
-            case "pre-commit" -> preCommit();
-            case "commit-msg" -> commitMsg(Path.of(args[0]));
+            case "pre-commit" -> {
+                int code = preCommit();
+                if (code == 0 && alone()) verifyCommit();
+                yield code;
+            }
+            case "commit-msg" -> {
+                int code = commitMsg(Path.of(args[0]));
+                if (code == 0 && alone()) listCommit();
+                yield code;
+            }
             case "pre-push" -> prePush(stdin);
             default -> 0;
         };
+    }
+
+    // An agent's commit without the workflow. QuickStart calls the checks themselves, not the steps below.
+    private static boolean alone() {
+        return !Ctx.cfg.workflow() && AgentRun.marker() != null;
+    }
+
+    // Verifies what an agent commits, so that it need not run verify itself. It never refuses the commit: the push does.
+    private static void verifyCommit() {
+        int seconds = Ctx.cfg.num("build.commitVerifySeconds", 60);
+        if (Ctx.cfg.verifyCommand().isBlank() || seconds < 1) return;
+        List<String> files = staged("ACMRD");
+        if (!files.isEmpty() && files.stream().allMatch(Glob.matching(Ctx.cfg.list("paths.doc")))) {
+            System.out.println("[sdlc] documents only: no verify for this commit.");
+        } else if (Verify.current()) {
+            Verify.passed(" before, on these files");
+        } else {
+            Verify.atCommit(seconds);
+        }
+    }
+
+    // One line in place of a git status after the commit.
+    private static void listCommit() {
+        List<String> files = staged("ACMRD"), left = Verify.leftOut();
+        System.out.println("[sdlc] committing " + files.size() + (files.size() == 1 ? " file" : " files") + (files.isEmpty() ? "" : ": " + some(files))
+                + "; " + (left.isEmpty() ? "nothing left out" : "left out: " + some(left)));
     }
 
     // core.hooksPath names the kit's folder however it is written: .githooks, ./.githooks/ or the folder's full path.
@@ -72,7 +107,7 @@ public final class GitHooks {
             String shown = SafeOut.oneLine(f);
             if (SafeOut.breaksLine(f)) errors.add("File name with a line break or a control character (shown as ?): " + shown + " (give it a name of printable characters)");
             Path p = file(f);
-            if (p != null && Files.isRegularFile(p) && Files.size(p) > maxKb * 1024L) errors.add("File too large (> " + maxKb + " KB): " + shown);
+            if (p != null && Files.isRegularFile(p) && Files.size(p) > maxKb * 1024L && !f.equals(".agent/src.zip")) errors.add("File too large (> " + maxKb + " KB): " + shown);
             if (files.isCredential(f)) errors.add("Credential file staged: " + shown);
             if (f.startsWith(".sdlc/")) errors.add("Local state staged: " + shown + " (add .sdlc/ to .gitignore)");
             if (protectedPath.test(f)) guardrails++;
@@ -82,6 +117,7 @@ public final class GitHooks {
         for (String b : stagedLockProblems(staged, deleted)) {
             errors.add("Locked acceptance test " + SafeOut.oneLine(b) + ". The code must pass it as QE locked it; if the test is wrong, QE changes it and runs tests lock again.");
         }
+        if (!Ctx.cfg.workflow() && AgentRun.marker() != null) warnings.addAll(tellThePerson(staged, deleted, added));
         warnings.addAll(sdlc.lesson.Reminder.atCommit(java.util.stream.Stream.concat(staged.stream(), deleted.stream()).toList()));
         if (Checks.testsMissing(staged)) warnings.add("Main code changed without a test change in this commit.");
         String quick = Ctx.WINDOWS ? Ctx.cfg.str("build.preCommitWindows", Ctx.cfg.str("build.preCommit")) : Ctx.cfg.str("build.preCommit");
@@ -90,6 +126,18 @@ public final class GitHooks {
             if (Proc.shell(Ctx.root, quick) != 0) errors.add("Pre-commit command failed: " + quick);
         }
         return report("pre-commit", errors, warnings);
+    }
+
+    // Without the workflow an agent's commit that deletes a test file or switches a test off names it, so that the person hears of it.
+    private static List<String> tellThePerson(List<String> staged, List<String> deleted, Map<String, List<String>> added) {
+        List<String> extensions = Ctx.cfg.list("tests.codeExtensions"), tests = Ctx.cfg.list("paths.test"), found = new ArrayList<>();
+        for (String f : deleted) {
+            String name = f.substring(f.lastIndexOf('/') + 1);
+            if (extensions.contains(name.substring(name.lastIndexOf('.') + 1)) && sdlc.check.Integrity.testFile(f, tests)
+                    && staged.stream().noneMatch(s -> s.equals(name) || s.endsWith("/" + name))) found.add("deletes " + SafeOut.oneLine(f)); // else moved
+        }
+        for (String hit : Checks.disabledTests(added)) found.add("switches a test off in " + SafeOut.oneLine(hit.substring(0, Math.max(0, hit.indexOf(": ")))));
+        return found.isEmpty() ? List.of() : List.of("Tell the person: this commit " + String.join(", ", found.stream().distinct().toList()) + ". Say why.");
     }
 
     // A name Windows does not take as a path (a control character in it) is refused by name above.

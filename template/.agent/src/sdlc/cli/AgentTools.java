@@ -86,7 +86,7 @@ public final class AgentTools {
         }
         prompts = prompts(workflow);
         skillFiles = skills();
-        if (!workflow) skillFiles.keySet().removeIf(rel -> FLOW_SKILLS.contains(Path.of(rel).getName(0).toString()));
+        if (!workflow) skillFiles.keySet().removeIf(rel -> FLOW_SKILLS.contains(Path.of(rel).getName(0).toString()) || !Thin.forStack(Path.of(rel).getName(0).toString()));
         // A subagent must not run the commands that would start it again.
         Map<String, StringJoiner> commands = new LinkedHashMap<>();
         for (Prompt p : prompts) commands.computeIfAbsent(p.agent(), ignored -> new StringJoiner(" or ")).add("/" + p.name());
@@ -210,7 +210,9 @@ public final class AgentTools {
 
     public static Map<String, Object> hooks(String tool) {
         Map<String, Object> hooks = new LinkedHashMap<>();
-        for (String e : EVENTS) {
+        List<String> events = new ArrayList<>(EVENTS);
+        if (tool.equals("claude") && !Ctx.cfg.workflow()) events.add("SessionEnd:session-end"); // takes an unused own branch away
+        for (String e : events) {
             String[] p = e.split(":");
             Map<String, Object> entry = new LinkedHashMap<>();
             if (p[0].equals("PreToolUse")) entry.put("matcher", "*");
@@ -252,7 +254,8 @@ public final class AgentTools {
                     : "Key: $ARGUMENTS\n" + before(p.agent()) + "Going on: use the `" + p.agent() + "` subagent for that key. ")
                     + "Give it " + given(p.agent(), "the key") + ". When it finishes, report its result to the user as it is.\n";
             plan.text(root.resolve(".claude/commands/" + p.name() + ".md"),
-                    "---\ndescription: " + yamlString(p.description()) + "\nargument-hint: " + yamlString(p.argumentHint()) + "\n---\n" + p.made() + body);
+                    "---\ndescription: " + yamlString(p.description()) + "\nargument-hint: " + yamlString(p.argumentHint()) + (p.name().equals("ticket-check") && !Ctx.cfg.workflow() ? "\ndisable-model-invocation: true" : "")
+                    + "\n---\n" + p.made() + body);
         }
         skillFiles.forEach((rel, from) -> plan.copy(root.resolve(".claude/skills").resolve(rel), from));
         Path claudeMd = root.resolve("CLAUDE.md");

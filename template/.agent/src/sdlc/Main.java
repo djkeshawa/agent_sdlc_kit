@@ -429,7 +429,8 @@ public final class Main {
 
     public static String fingerprint(Path src) throws IOException {
         var md = sdlc.util.Digests.sha256();
-        try (Stream<Path> files = Files.walk(src)) {
+        if (Files.isRegularFile(src)) md.update(Files.readAllBytes(src)); // .agent/src.zip
+        else try (Stream<Path> files = Files.walk(src)) {
             for (Path p : files.filter(f -> f.toString().endsWith(".java")).sorted().toList()) {
                 md.update(sdlc.util.Fs.relative(src, p).getBytes(StandardCharsets.UTF_8));
                 md.update((byte) 0);
@@ -447,7 +448,8 @@ public final class Main {
             if (!Files.isDirectory(build) || !sdlc.util.Fs.name(build).equals(".build")) return null;
             Path stamp = build.resolve(".stamp");
             Path src = sdlc.util.Fs.parent(build).resolve("src");
-            if (!Files.exists(stamp) || !Files.isDirectory(src)) return null;
+            if (!Files.isDirectory(src)) src = src.resolveSibling("src.zip");
+            if (!Files.exists(stamp) || !Files.exists(src)) return null;
             boolean fresh;
             try {
                 fresh = Files.readString(stamp).trim().equals(fingerprint(src));

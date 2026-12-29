@@ -338,4 +338,6 @@
 # The pom rule and the audit report joined: 11600 less 4.
 # The sister places of a fix joined main (WhereElseTests, 27 checks): 11626 less 4.
 # The shapes of function that where-else reads and the files it leaves out (WhereElseTests, 8 checks): 11634 less 4.
-11630
+# Without the workflow the project holds only what it uses (packed sources, a branch of its own for a session): 11670 less 4.
+# Both joined: 11704 less 4.
+11700

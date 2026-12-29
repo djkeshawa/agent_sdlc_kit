@@ -145,6 +145,10 @@ java .agent/Sdlc.java config check
 java .agent/Sdlc.java config apply
 ```
 
+With `workflow.enabled: false` these pack the tool's sources into `.agent/src.zip` and move the kit's files
+that you do not use in there too: [what the project holds](03-configuration.md#what-the-project-holds-with-false).
+`upgrade` works on such a project as on any other.
+
 ## Step 4. Tokens in `.agent/local.env`
 
 `local.env` is git-ignored, and hooks block direct agent reads. Code running under your account can still access it. Use narrowly scoped credentials. Environment
@@ -281,6 +285,9 @@ correction, a review or an answer; and when they fix a bug in merged code (a bug
 a person reports), with what went wrong and what to do instead. A finding of the reviewer agent,
 QA or CI on the change itself gets no line, and neither does a choice the agent made. `setup` and
 `upgrade` create the file when it is missing and never write over it.
+
+With [`workflow.enabled: false`](03-configuration.md#workflow-on-or-off) they write on one occasion only: when
+a person tells them something beyond the ticket that holds for later. The start of a session shows the lines.
 
 Agents add their lines in the same change as their work, so each line arrives in the pull
 request diff. There a person reads it, corrects it or removes it. The file is plain text that an

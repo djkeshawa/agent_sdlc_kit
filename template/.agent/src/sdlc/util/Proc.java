@@ -30,6 +30,7 @@ public record Proc(int code, String out, String err) {
     }
 
     public static final int TOO_MUCH_OUTPUT = 125;
+    public static final int TIMED_OUT = -1; // no exit code of a program
 
     public static Proc runWithEnv(Path dir, java.util.Map<String, String> env, String stdin, int timeoutSeconds, String... cmd) {
         return exec(dir, env, stdin, timeoutSeconds, maxOutput, 0, null, null, cmd);
@@ -341,12 +342,25 @@ public record Proc(int code, String out, String err) {
     // As shell, with all the program prints copied to `to` as it comes, both streams in one, in place of the screen. The program writes to a pipe,
     // as it does under an agent's tool: a script that opens /dev/stderr by its name must not empty a file of ours.
     public static int shell(Path dir, String line, OutputStream to) {
+        return shell(dir, line, to, 0);
+    }
+
+    // As above, and with seconds > 0 the program is stopped after that time (TIMED_OUT), with all it started. It is then run from a commit
+    // hook, whose variables must not lead the program's own git commands into the commit.
+    public static int shell(Path dir, String line, OutputStream to, int seconds) {
         List<String> cmd = WINDOWS ? List.of("cmd", "/c", line) : List.of("sh", "-c", line);
         started.accept(java.util.Collections.unmodifiableList(new java.util.ArrayList<>(cmd)));
         try {
-            Process p = new ProcessBuilder(cmd).directory(dir.toFile()).redirectInput(ProcessBuilder.Redirect.INHERIT).redirectErrorStream(true).start();
+            ProcessBuilder pb = new ProcessBuilder(cmd).directory(dir.toFile()).redirectInput(ProcessBuilder.Redirect.INHERIT).redirectErrorStream(true);
+            if (seconds > 0) pb.environment().keySet().removeIf(k -> REPOSITORY.matcher(k).matches());
+            Process p = pb.start();
             Thread copy = background(() -> pass(p.getInputStream(), to));
-            int code = p.waitFor();
+            boolean ended = seconds <= 0 || p.waitFor(seconds, TimeUnit.SECONDS);
+            if (!ended) {
+                p.descendants().forEach(ProcessHandle::destroyForcibly);
+                p.destroyForcibly();
+            }
+            int code = ended ? p.waitFor() : TIMED_OUT;
             copy.join(5000); // a process the build left behind may hold the pipe open
             return code;
         } catch (IOException e) {
