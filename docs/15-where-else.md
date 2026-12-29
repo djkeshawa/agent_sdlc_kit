@@ -61,10 +61,14 @@ files or more than 6 functions.
 - **The same mistake in another layer.** The command line and the server do one job with other words. After you
   mend the one, think of the other yourself.
 - **Places in other repositories.**
-- **Some shapes of function are not read:**
+- **A fix that changes only a text in quotes or a Python decorator**, such as a topic's name, an SQL statement or an added
+  `@transactional`. Texts and decorators are left out of the comparison, so the function counts as unchanged.
+- **Some shapes of function are not read,** among them:
   - an arrow function given to a call, as in `app.get("/", async (req, res) => {`, or written after `name:`
   - a body without braces: `x => x.id`, and Kotlin, C# or Scala bodies written after `=` or `=>`
-  - a TypeScript function whose return type is written as `{ ... }` or as an arrow
+  - a TypeScript function whose return type is written as `{ ... }` or as an arrow, or one that takes a function with a typed
+    result, as in `f: (row: Row) => void`
+  - an arrow function that returns an arrow function, and a Go function whose one result is `interface{}` or a `chan struct{}`
   - a `function` whose arguments have a default written as an arrow, as in `({ onClose = () => {} })`
 - **Some files are not read:** those the guard keeps from agents, such as `secrets/`, and those with a line of more than
   5,000 characters or more than about 500,000 characters in all, such as bundles.
