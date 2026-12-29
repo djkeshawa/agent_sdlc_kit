@@ -318,6 +318,9 @@ public final class Config {
         return patterns.computeIfAbsent("\\b" + prefix + "-[0-9]+\\b", Pattern::compile);
     }
 
+    /** Said with every refusal for a protected branch: which list makes it one, and that the agent is not the one to change it. */
+    public static final String PROTECTED_BY = " (git.protectedBranches in .agent/sdlc.yml; a person changes it)";
+
     public boolean isProtectedBranch(String branch) {
         return !branch.isEmpty() && Glob.any(list("git.protectedBranches"), branch);
     }

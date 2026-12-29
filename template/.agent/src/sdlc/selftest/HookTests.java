@@ -82,6 +82,11 @@ final class HookTests {
                 && editor(repo, "text_editor", "write", ".agent/sdlc.yml").denied() && Hooks.decide("editor", Map.of("command", List.of("create"), "path", ".agent/sdlc.yml"), repo).denied());
         check("hooks: the editor may look at a guardrail file, and at no credential file", editor(repo, "str_replace_editor", "view", ".agent/sdlc.yml").kind() == Decision.Kind.ALLOW
                 && editor(repo, "str_replace_editor", "view", ".agent/local.env").denied() && editor(repo, "read_lines", "tail", ".agent/sdlc.yml").kind() == Decision.Kind.ALLOW);
+        for (String tool : List.of("Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch", "edit", "create", "create_file", "replace_string_in_file", "insert_edit_into_file", "text_editor", "runner")) {
+            check("hooks: an argument `command: view` makes no read of " + tool, editor(repo, tool, "view", ".agent/sdlc.yml").denied()
+                    && editor(repo, tool, "view", "docs/tide.md").equals(Hooks.decide(tool, Map.of("path", repo + "/docs/tide.md"), repo)));
+        }
+        check("hooks: the other editor that has a view looks at a guardrail file too", editor(repo, "str_replace_based_edit_tool", "view", ".agent/sdlc.yml").kind() == Decision.Kind.ALLOW);
         for (String shell : List.of("Bash", "bash", "shell", "local_shell", "run_in_terminal", "PowerShell", "exec_command")) {
             check("hooks: a shell tool is judged by its command: " + shell, Hooks.decide(shell, Map.of("command", "git status", "path", ".agent"), repo).kind() == Decision.Kind.ALLOW
                     && Hooks.decide(shell, Map.of("command", "git push --force", "path", "docs/tide.md"), repo).denied() && Hooks.decide(shell, Map.of("command", "echo x > .agent/sdlc.yml"), repo).denied());
