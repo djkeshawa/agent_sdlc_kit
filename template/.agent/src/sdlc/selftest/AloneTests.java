@@ -150,23 +150,32 @@ final class AloneTests {
         check("own branch: with a commit of its own it stays", sdlc.core.Git.branch().equals(made) && branches(repo) == 2);
         git(repo, "switch", "-q", "develop");
         git(repo, "branch", "-q", "empty-of-mine");
-        git(repo, "switch", "-q", "-c", "work/left");
-        git(repo, "config", "branch.work/left.sdlcfrom", "develop");
+        git(repo, "switch", "-q", "-c", "work/2026-01-02-0a1b");
+        git(repo, "config", "branch.work/2026-01-02-0a1b.sdlcfrom", "develop");
         git(repo, "switch", "-q", "develop");
         said(() -> hook(repo, "session-start", start));
         String next = sdlc.core.Git.branch();
-        check("own branch: a later start deletes an empty one the kit left, and no other: " + branches(repo), !branchThere(repo, "work/left") && branchThere(repo, made)
+        check("own branch: a later start deletes an empty one the kit left, and no other: " + branches(repo), !branchThere(repo, "work/2026-01-02-0a1b") && branchThere(repo, made)
                 && branchThere(repo, "empty-of-mine") && branches(repo) == 4);
         said(() -> hook(repo, "session-end", end));
-        Path linked = repo.resolveSibling(repo.getFileName() + "-tree");
-        git(repo, "branch", "-q", "work/open", "develop");
-        git(repo, "config", "branch.work/open.sdlcfrom", "develop");
-        git(repo, "worktree", "add", "-q", linked.toString(), "work/open");
         said(() -> hook(repo, "session-start", start));
-        check("own branch: one that another worktree has checked out stays", branchThere(repo, "work/open") && !next.equals("develop"));
+        git(repo, "branch", "-m", "feature/named");
+        said(() -> hook(repo, "session-end", end));
+        check("own branch: one that a person renamed is theirs and stays: " + sdlc.core.Git.branch(), sdlc.core.Git.branch().equals("feature/named"));
+        git(repo, "switch", "-q", "develop");
+        said(() -> hook(repo, "session-start", start));
+        said(() -> hook(repo, "session-end", end));
+        check("own branch: at a later start too", branchThere(repo, "feature/named") && branches(repo) == 4);
+        git(repo, "branch", "-q", "-D", "feature/named");
+        Path linked = repo.resolveSibling(repo.getFileName() + "-tree");
+        git(repo, "branch", "-q", "work/2026-01-02-0c2d", "develop");
+        git(repo, "config", "branch.work/2026-01-02-0c2d.sdlcfrom", "develop");
+        git(repo, "worktree", "add", "-q", linked.toString(), "work/2026-01-02-0c2d");
+        said(() -> hook(repo, "session-start", start));
+        check("own branch: one that another worktree has checked out stays", branchThere(repo, "work/2026-01-02-0c2d") && !next.equals("develop"));
         said(() -> hook(repo, "session-end", end));
         git(repo, "worktree", "remove", "--force", linked.toString());
-        for (String left : List.of("work/open", "empty-of-mine", made)) git(repo, "branch", "-q", "-D", left);
+        for (String left : List.of("work/2026-01-02-0c2d", "empty-of-mine", made)) git(repo, "branch", "-q", "-D", left);
     }
 
     private static boolean branchThere(Path repo, String name) {

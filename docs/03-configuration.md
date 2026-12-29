@@ -192,7 +192,7 @@ When a Claude Code session starts on a protected branch with nothing changed, th
 commit and nothing changed goes back to where it came from and deletes that branch, so a session in
 which you only ask something leaves nothing behind. Where a session ended without that step (it
 crashed), a later start deletes the empty branch. The kit deletes only branches it made itself, never
-one with a commit of its own and never one that a worktree has checked out. Once the commits of such a
+one with a commit of its own, never one you renamed and never one that a worktree has checked out. Once the commits of such a
 branch are in the branch it came from (you merged it), it counts as empty and goes too.
 
 No branch is made when files are changed or untracked, on a detached HEAD, in a linked worktree, for

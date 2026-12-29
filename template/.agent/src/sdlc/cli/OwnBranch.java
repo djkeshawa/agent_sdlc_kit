@@ -19,7 +19,7 @@ import sdlc.util.Proc;
 final class OwnBranch {
     private OwnBranch() {}
 
-    private static final String MARK = ".sdlcfrom";
+    private static final String MARK = ".sdlcfrom", NAMED = "work/\\d{4}-\\d\\d-\\d\\d-[0-9a-f]{4}";
 
     /** The branch it was made from, or "" where nothing was done: a resumed session, a linked worktree, a detached HEAD, changes in the tree. */
     static String make(Map<String, Object> input, HookFormat format) {
@@ -56,7 +56,8 @@ final class OwnBranch {
     }
 
     private static boolean unused(String name, String from) {
-        return git("rev-list", "--count", "refs/heads/" + from + "..refs/heads/" + name, "--").out().trim().equals("0");
+        // git keeps the mark when a person renames the branch: then it is theirs
+        return name.matches(NAMED) && git("rev-list", "--count", "refs/heads/" + from + "..refs/heads/" + name, "--").out().trim().equals("0");
     }
 
     private static String current() {
