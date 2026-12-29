@@ -8,4 +8,5 @@ sdlc.check    89
 sdlc.guard    90
 sdlc.lesson   90
 sdlc.mandate  90
+sdlc.sister   85
 sdlc.util     80

@@ -59,6 +59,8 @@ Read `docs/agent/lessons.md` before coding. On the story branch it needs no task
   and prevention, a regression test that fails without the fix, and a commit line `Cause: ...`.
   Only merged bugs get that line. Never write `Cause: none`. Your choices and review, QA or CI
   findings on this branch earn neither a lesson nor a cause.
+- A fix covers every place with the same mistake, not only the reported one. `where-else` lists likely
+  ones, and so does the commit of a fix. Mend those in your scope, and name the ones you left and why.
 - If a person accepts a BLOCKING finding as is or declares it no defect, record the decision only in
   `docs/agent/review-decisions/<STORY>.md`, even for “write it down”. Include round, finding ID,
   file, problem, citation, decision maker, their exact words in quotes and date on one line.
