@@ -3,7 +3,8 @@
 A bug report names one place. The same mistake often sits in the functions next to it, which were written
 the same way. When a fix mends only the reported place, the bug comes back under another name.
 
-`where-else` lists those places after a fix. It calls no model, needs a JDK 17+ and git, and takes about a second.
+`where-else` lists those places after a fix. It calls no model, needs a JDK 17+ and git, and takes some seconds at most in a
+repository of a few hundred files.
 
 ## An example
 
@@ -34,6 +35,9 @@ Without a commit the command takes your open edits, or the last commit when noth
 
 ## When the kit speaks by itself
 
+Only with the workflow on. With `workflow.enabled: false` the kit says nothing of this by itself, neither in its rules
+nor at a commit; the command works when you run it.
+
 | Moment | What happens |
 | --- | --- |
 | A commit whose subject has the word fix, bug, hotfix or defect | The commit-msg hook prints the same list, shorter and only with places that are clearly alike. The commit goes on. |
@@ -41,9 +45,14 @@ Without a commit the command takes your open edits, or the last commit when noth
 
 Nothing ever fails on this list. It is a hint where to look, and many places on it are right as they are.
 
+At a commit the hook compares what is staged with the last commit. It gives up without a word after 3 seconds, so a large
+repository can get no note; the command has no such limit. It also stays silent for a commit that changes more than 40
+files or more than 6 functions.
+
 ## How it finds them
 
-1. It reads the functions of the main code: Java, Kotlin, Groovy, Scala, C#, Go, Rust, JavaScript, TypeScript and Python. Tests are left out.
+1. It reads the functions of the main code: Java, Kotlin, Groovy, Scala, C#, Go, Rust, JavaScript, TypeScript and Python. Tests and the kit's own
+   folder `.agent/` are left out.
 2. It compares the words of their code with the function as it was before the fix: what it calls, its types, its annotations. A word that few functions use counts more than one that all use.
 3. A function that already uses a name that the fix added is told apart.
 
@@ -52,7 +61,7 @@ Nothing ever fails on this list. It is a hint where to look, and many places on 
 - **The same mistake in another layer.** The command line and the server do one job with other words. After you
   mend the one, think of the other yourself.
 - **Places in other repositories.**
-- **A fix that adds a new name to nothing**, such as two lines in another order: then a place that is right already is listed too.
+- **A fix that adds no new name**, such as two lines in another order: then a place that is right already is listed too.
 
 ## How well it does
 

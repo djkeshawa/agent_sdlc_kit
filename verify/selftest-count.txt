@@ -3,8 +3,9 @@
 # longer called, a block that returns early. Raise it when self tests are added; lower it only
 # with the reason written here. The history of each raise is in git (git log -p on this file).
 #
-# The floor is the count as root: three self tests do not run as root (two of a rules file and
-# one of a folder nobody can walk), so the floor is the count measured not as root, less 3.
+# The floor is the count as root: four self tests do not run as root (two of a rules file, one
+# of a folder nobody can walk and one of a commit message nobody can write), so the floor is the
+# count measured not as root, less 4.
 # With an empty LANG fewer run (Java then writes names in ASCII, and the self tests of names
 # with other letters are skipped); the coverage job of .github/workflows/verify.yml pins node 22
 # before the self tests.
@@ -266,5 +267,74 @@
 # Ready names by Jira's category and an exact list, and a review's move back seen from a second copy (JiraFlowTests): 47 checks, 9423 here.
 # Ready for another look after a move back, and a Jira without marks (JiraFlowTests): 57 checks, 9480 here.
 # Joined with the secrets that a lesson does not show (LessonTests, 118 checks since 9164): 9480 and 118.
-# The sister places of a fix (WhereElseTests): 21 checks, 9619 here.
-9619
+# The secrets that are written beside their name in JSON, a setter, XML, Go and a sentence, and the ordinary lines that look like them (SecretFormTests 237, LessonTests 8): 9598 and 245.
+# Messages that show at most the key of a line with a secret (SecretFormTests 21, IntegrityTests 1, TrustTests 1): 9843 and 23.
+# A reference with a default and the ARN of an AWS secret pass, a password beside a reference does not (SecretFormTests): 9866 and 30.
+# Setup says which git hooks of the project stop (HooksPathTests): 9896 and 12.
+# A default is judged as a password when its name is one (SecretFormTests): 9908 and 9.
+# Long runs of one sign take no time (SecretFormTests): 9917 and 7.
+# Every message that prints a line of the change, with a token in the line (MaskedLinesTests): 9924 and 22.
+# Messages hide the forms in a test file and a login in an address, and six more ordinary values pass (MaskedLinesTests 8, SecretFormTests 6): 9946 and 14.
+# A setter and := in a file that is settings and code, such as a Jenkinsfile (SecretFormTests 26, LessonTests 3): 9960 and 29.
+# A plain word in backticks between single quotes is no command without the workflow (AloneTests): 9989 and 27.
+# The short rules say what the guard lets through, and leave the ticket check to people (AloneTextTests): 10016 and 1.
+# A session without the workflow ends after the project's own tests (AloneTests): 10017 and 26.
+# The hook after a tool starts only where it has work without the workflow (HookStartTests): 10043 and 26.
+# The hooks start from one jar with an archive of its classes without the workflow (HookStartTests): 10069 and 13.
+# Code typed into a command that only reads and writes files it names runs without the workflow (TypedCodeTests, AloneTextTests): 10082 and 305.
+# The record of an agent's commit (CommitRecordTests): 10387 and 159.
+# Lower on purpose: JavaScript typed into a command asks again, so the tests of its reader went, and tests of Python file names
+# came (TypedCodeTests: 304 to 300): 10546 less 4.
+# A copy of a repository judges itself, not the original the archive was made in, and a linked .agent the folder that holds the
+# link (HookStartTests): 10542 and 6.
+# A typed line of the record, a tree verify did not see, and a commit git would refuse (CommitRecordTests), and the record in a
+# copy of a repository (HookStartTests): 10694 less 4.
+# Encodings, another comment sign, what verify leaves behind when it is stopped, and a write that stops (CommitRecordTests):
+# 10743 less 4.
+# Lower on purpose: the rule that let typed Python run without a question is dropped and its tests went (TypedCodeTests 300,
+# AloneTextTests 1), and two came for the way that is allowed instead: 10444 less 4.
+# A pass of verify counts as a run of the tests at the end of a session (AloneTests), and what an agent reads of a build
+# (BuildLogTests): 10467 less 4.
+# Sources compared by the launcher, refused commits in every state of the jar, the file pre-commit called by a merge, by a hook of
+# the team's own and by hand, and exported functions (HookStartTests): 10463 and 42.
+# A jar damaged inside, and the commit hooks under bash by its own name (HookStartTests 7, SettingsTests 1): 10505 and 8.
+# A failed build shown as it is, a file for each run and a failure that takes the pass back: 10477 less 4.
+# The limit on the screen and on the disk, the file of a run still going and line numbers as the file counts them: 10489 less 4.
+# The first lines of a cut log: 10491 less 4.
+# `sdlc audit`: each kind of commit, forged records, merges, ranges, what GitHub shows and does not, and where an agent may write the page
+# (AuditTests 162): 10653 less 4.
+# The merge commit an approval covers, every run of a check, who can veto, merges counted as git counts them in histories made
+# at random, and the limit of a record's counts (AuditTests 185): 10676 less 4.
+# A merge with lines of its own that another pull request lists, and a squash of a pull request that cannot be judged
+# (AuditTests 193): 10684 less 4.
+# The two together, merged: 10540 less 4.
+# `sdlc audit` on the merged faster commits: 10734 less 4.
+# Old bugs put back into small Node projects, with node:test and a stand-in for Mocha, beside a copy of the packages (OldBugsTests):
+# 10487 and 82.
+# A clean copy before every run, tests that are skipped here, a build that the time cut off, and packages that a build took away
+# (OldBugsTests): 10569 and 23.
+# Known holes of the guard: private files, writes over links, letter case, a script written and run by one line, build files (GuardHoleTests), a path that goes up behind a link judged both ways: 344.
+# A name that the line removes and makes again judged by the folder it lies in (GuardHoleTests 58, MustPassTests 1): 59.
+# Joined with the lines above on main: 10890.
+# rules.askFirst: off changes no byte, on adds one paragraph to the short rules (AloneTextTests): 10520 less 4.
+# rules.askFirst goes only below a short text that ends its line, and two planted faults have their tests (AloneTextTests):
+# 10558 less 4.
+# No command of the name [ in the scripts that start the hooks: 10544 less 4.
+# The five changes joined: 11313 less 4.
+# The guard reads the text of --build, and the audit page reads protected patterns in both cases: 11345 less 4.
+# A folder of the copy that a test closed (OldBugsTests 2): 11348 less 4.
+# More spellings of the old bugs check for the guard, fewer needless questions, a broken link in a scratch folder: 11400 less 4.
+# A link where the copy's own folder was, a word full of ${ and the reason for "$@": 11403 less 4.
+# Self tests keep their stderr to themselves, audit says when a count or the record is missing, upgrade names the setting:
+# 11323 less 4.
+# Main and both first-look commits joined with the guard's small repairs: 11416 less 4.
+# A test that left a link where its copy was, in a check of a Node project: 11416 less 4.
+# Of a pom.xml only the project's own version needs no question, and a refusal for a protected branch names the list: 11501 less 4.
+# The pom rule's planted faults, and no way without a question offered where the team's own line names the file: 11521 less 4.
+# An argument `command: view` makes no call of a tool that writes a read: 11534 less 4.
+# The audit report tells a red run, what needed a yes and how it ended, deleted test files, a pass before documents and the
+# lines added to the lessons file: 11476 less 4.
+# A commit of documents is no longer guessed to have passed, and two kinds of denial have tests: 11482 less 4.
+# The pom rule and the audit report joined: 11600 less 4.
+# The sister places of a fix joined main (WhereElseTests, 27 checks): 11626 less 4.
+11622

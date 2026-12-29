@@ -6,8 +6,8 @@ a passing boundary test beside a test that catches the change is advisory in the
 The standard check and mandate keep the stricter rule below.
 
 `sdlc check` needs no configuration, no account and no tracker. It works in any git repository,
-with or without the rest of the kit, and it writes nothing to your working tree or index (but for
-Vitest's own cache in the ignored `node_modules`: see [Which tests it can run](#which-tests-it-can-run)).
+with or without the rest of the kit, and it writes nothing to your working tree or index (but for what
+Vitest and your tests write into the ignored `node_modules`: see [Which tests it can run](#which-tests-it-can-run)).
 
 It answers one question about the change you (or your agent) just made: **would its own tests
 notice if the change were missing?**
@@ -19,6 +19,8 @@ sdlc check
 From a repository that has the kit installed, the same command is
 `java .agent/Sdlc.java check`. Where the team keeps [proven lessons](13-lessons.md), the check
 also names a place that repeats a corrected mistake. That never changes its result.
+
+The same question about bugs your project fixed long ago is `sdlc bugs`: see [the small start](14-small-start.md).
 
 ## Which edits can disappear?
 
@@ -785,6 +787,10 @@ also when an obligation is violated or a commit is not covered, and 3 on a usage
 | Java with Gradle | The task `test` of the test's project, through `./gradlew` when the repository has it, else `gradle` (below) | A JDK and Gradle, as for your normal build |
 | Local JavaScript and TypeScript with Jest | The installed Jest CLI with `--ci --runInBand --runTestsByPath` and its JSON report | Node, declared and installed Jest, and the project's own transforms |
 | JavaScript and TypeScript with Vitest | `vitest run` with its JUnit reporter, and a reporter of the check's own beside it (below) | Node.js, and `npm install` already done in the repository |
+| Local JavaScript and TypeScript with Mocha | The installed Mocha with a reporter of the check's own, and the setup options of your test script (`--require`, `--import`, `--ui`, `--file` and the like) | Node.js, declared and installed Mocha |
+| Local JavaScript and TypeScript with `node:test` | `node --test` with a reporter of the check's own, and the setup options of your test script, `tsx` included | A Node.js whose test runner takes a reporter: 20 or newer |
+
+Mocha and `node:test` run for the local check and for `sdlc bugs`, not for mandates, hooks or the report on a pull request.
 
 For local checks including mandates, declare Jest in the nearest package manifest and
 install dependencies before checking. Use `.test` or `.spec` files, or tests in `__tests__`.
@@ -848,9 +854,11 @@ check removes between the runs of one side are those in
 `build/classes/java/test`; a build that moved its build folder keeps them, and then relies on
 Gradle's own check of what changed. The check was run with Gradle 9.9.2 and 8.14.8 only.
 
-Both sides run in throw-away copies outside the repository, written by git. For Vitest the
-copies link to the repository's `node_modules` folders. Running a test runs the repository's
-code, with your user's rights, as your normal test run does.
+Both sides run in throw-away copies outside the repository, written by git. For JavaScript the
+copies link to your project's installed packages (`node_modules`), so the tests use the same ones as
+your own test run. A test that writes into an installed package changes it, and `npm ci` puts it back;
+[`sdlc bugs`](14-small-start.md) works with a copy of them. Running a test runs the repository's code,
+with your user's rights, as your normal test run does.
 
 Vitest's JUnit report writes a test that failed and then passed when Vitest ran it again (the
 `retry` of the test, of its `describe` block or of the configuration; a test's own wins over the

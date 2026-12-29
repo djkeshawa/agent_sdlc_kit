@@ -187,12 +187,19 @@ code, out = sdlc("selftest", "--bogus")
 check("selftest --bogus runs no self test: one line that names its options, exit 3", code == 3 and "SELFTEST" not in out
       and out.strip().splitlines()[-1:] == ["--bogus is not an option of `selftest`, so nothing ran. Its options: --quick, --kit-texts."], out)
 # setup runs the self tests, which take more than ten minutes on a slow runner
+own_hook = PROJ / ".git/hooks/post-checkout"
+own_hook.parent.mkdir(exist_ok=True)
+own_hook.write_text("#!/bin/sh\n")
+own_hook.chmod(0o755)
 code, out = run("java", ".agent/Sdlc.java", "setup", timeout=1800)
+check("setup names the project's own git hooks that stop", "Git no longer runs the hooks in .git/hooks: post-checkout." in out and own_hook.exists(), out[:1500])
 SELFTEST_OUT = out  # setup runs the quick suite, including the Vitest reporter
-check("setup (hooks path, ignores, local.env, self test)", code == 0 and "SELFTEST PASSED" in out, out)
+check("setup (hooks path, ignores, local.env, self test)", code == 0 and "SELFTEST PASSED" in out, "\n".join(ln for ln in out.splitlines() if "FAIL" in ln) or out)
 check("setup describes the kit merge, separate profile and first story in order",
       0 <= out.find("merge the kit") < out.find("separate branch and run /analyse") < out.find("merge the profile before starting /feature"), out)
 check("setup set core.hooksPath", git("config", "core.hooksPath")[1].strip() == ".githooks")
+check("setup says what the record of an agent's commit holds and how to switch it off",
+      "- audit record: " in out and "Off: audit.commitRecord: off in .agent/sdlc.yml" in out, out[-1500:])
 write(".agent/local.env", "JIRA_USER=bot@acme.test\nJIRA_TOKEN=jira-test-token\nJENKINS_USER=dev\nJENKINS_TOKEN=jenkins-test-token\nSONAR_TOKEN=sonar-test-token\n")
 code, out = sdlc("config", "check")
 check("config check", code == 0, out)

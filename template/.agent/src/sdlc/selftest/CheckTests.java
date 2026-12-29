@@ -46,6 +46,7 @@ final class CheckTests {
             alone(repo.resolveSibling(repo.getFileName() + "-alone"));
             classFiles();
             removal(repo.resolve("removal"));
+            linkedCopy(repo.resolve("linked-copy"));
             budgets(repo.resolve("budgets"));
             effective(repo.resolve("effective"));
             mavenHeirs(repo.resolve("heirs-module"));
@@ -1056,6 +1057,36 @@ final class CheckTests {
     }
 
     // The one removal of a tree: it never throws, opens a folder it cannot enter, never follows a link, stays in the tree, and says whether all is gone.
+    // A node:test file left a link where its copy was: the next run links nothing and starts nothing in what the link leads to
+    private static void linkedCopy(Path r) throws IOException {
+        Files.createDirectories(r);
+        if (Proc.WINDOWS || !TestRepo.linksMade(r, null)) return;
+        if (Proc.run(r, "node", "--version").code() == 127) {
+            System.out.println("  (check: node is not on the PATH, so no test leaves a link where its copy was)");
+            return;
+        }
+        Path outside = r.resolve(".git/outside"), ran = r.resolve(".git/ran");
+        String node = "{\"scripts\":{\"test\":\"node --test\"}}\n";
+        git(r, "init", "-q", "-b", "main");
+        write(r, ".gitignore", "node_modules\n");
+        write(r, "node_modules/.keep", "");
+        write(r, "package.json", node);
+        write(r, "shop.js", "exports.free = (a) => a > 50;\n");
+        commit(r, "first");
+        git(r, "checkout", "-q", "-b", "feat");
+        write(r, "shop.js", "exports.free = (a) => a >= 50;\n");
+        write(r, "test/limit.test.js", "const fs = require('fs'), free = require('../shop').free, here = process.cwd();\n"
+                + "require('node:test').test('at the limit', () => { fs.renameSync(here, " + sdlc.util.Json.quote(r.resolve(".git/moved").toString()) + " + process.pid); "
+                + "fs.symlinkSync(" + sdlc.util.Json.quote(outside.toString()) + ", here); require('assert').equal(free(50), true); });\n");
+        commit(r, "Free at the limit");
+        write(outside, "package.json", node);
+        write(outside, "test/limit.test.js", "require('fs').writeFileSync(" + sdlc.util.Json.quote(ran.toString()) + ", '');\n");
+        Ctx.init(r);
+        String said = report(Map.of());
+        check("check: a test that left a link where its copy was: not judged, and nothing is linked or started in what it leads to", said.contains("1 could not be judged")
+                && said.contains("no longer a folder of its own") && !Files.exists(ran) && !Files.exists(outside.resolve("node_modules"), java.nio.file.LinkOption.NOFOLLOW_LINKS));
+    }
+
     private static void removal(Path r) throws IOException {
         if (Proc.WINDOWS) return;
         Path chain = r.resolve("chain"), bottom = chain;

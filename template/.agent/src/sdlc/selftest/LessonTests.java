@@ -677,6 +677,9 @@ final class LessonTests {
             write(repo, FILE, mine.replace("the request.", "password=" + SECRET + "."));
             sdlc(repo, "", "lesson", "list");
             check("lesson: password=... in a sentence is a secret for every kind of file (" + c[0] + ")", code == 1 && out.contains("looks like it holds a password") && !out.contains(SECRET));
+            write(repo, FILE, mine.replace("the request.", "the request. It was password: " + SECRET + "."));
+            sdlc(repo, "", "lesson", "list");
+            check("lesson: so is password: ... (" + c[0] + ")", code == 1 && out.contains("looks like it holds a password") && !out.contains(SECRET));
             write(repo, FILE, mine.replace("the request.", "the password: attackers read it."));
             sdlc(repo, "", "lesson", "list");
             check("lesson: a sentence on passwords is none (" + c[0] + ")", code == 0 && out.contains("not the password: attackers"));
@@ -686,6 +689,12 @@ final class LessonTests {
         commit(repo, "Client");
         write(repo, "src/main/java/shop/Client.java", "class Client {\n    int a = open(2);\n}\n");
         commit(repo, "Fix the client");
+        for (String[] c : new String[][] {{"conf/db.json", "\"password\": \"" + SECRET + "\""}, {"conf/db.xml", "<password>" + SECRET + "</password>"}, {"app/db.py", "db.set_password(\"" + SECRET + "\")"}, {"cmd/db.go", "token := \"" + SECRET + "\""}, {"ci/db.groovy", "db.setPassword('" + SECRET + "')"}, {"ci/xml.groovy", "text '<password>" + SECRET + "</password>'"}, {"Jenkinsfile", "db.setPassword('" + SECRET + "')"}}) {
+            write(repo, FILE, "\n## Open two.\n- files: `" + c[0] + "`\n- find: `open(1)`\n```diff\n-open(1)\n-" + c[1] + "\n+open(2)\n```\n");
+            sdlc(repo, "", "lesson", "list");
+            check("lesson: the commit check and the lessons know the same forms (" + c[0] + ")", code == 1 && out.contains("looks like it holds a password") && !out.contains(SECRET));
+        }
+        Files.delete(repo.resolve(FILE));
         for (String[] say : new String[][] {{}, {"--say", "Open two."}}) {
             learn(repo, java.util.stream.Stream.concat(java.util.stream.Stream.of("HEAD", "--find", "open(1)"), java.util.stream.Stream.of(say)).toArray(String[]::new));
             check("lesson: an unquoted password beside the mistake is not kept, with " + say.length + " more words", code == 1 && out.contains("Not saved: this lesson looks like it holds") && !out.contains(SECRET) && !Files.exists(repo.resolve(FILE)));

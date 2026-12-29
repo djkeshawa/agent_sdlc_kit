@@ -1,3 +1,4 @@
 #!/bin/sh
+unset -f cat exec git printf sh # where sh is bash, a function that the caller exported would take the place of one of these
 root=$(git rev-parse --show-toplevel) || exit 1
 exec sh "$root/.agent/bin/sdlc" git-hook pre-push "$1"

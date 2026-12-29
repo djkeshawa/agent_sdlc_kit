@@ -1,6 +1,7 @@
 package sdlc.cli;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -60,7 +61,7 @@ public final class GitHooks {
         else if (!branch.isEmpty() && !BranchRule.ok(branch)) errors.add(BranchRule.problem(branch));
         Map<String, List<String>> added = Git.addedLines(Git.patch("--cached"));
         for (String s : Checks.secrets(added)) errors.add("Possible secret: " + s + "  (false positive? add the comment guard:allow-secret on that line)");
-        for (String s : Checks.disabledTests(added)) errors.add("Disabled or focused test: " + s + "  (fix the test; do not switch it off)");
+        for (String s : Checks.disabledTests(added)) errors.add("Disabled or focused test: " + Checks.shown(s) + "  (fix the test; do not switch it off)");
         Git.Changes index = Git.stagedChanges();
         List<String> staged = index == null ? staged("ACMR") : index.edited();
         int maxKb = Ctx.cfg.num("guard.maxFileKb", 1024);
@@ -122,7 +123,13 @@ public final class GitHooks {
     }
 
     static int commitMsg(Path file) throws IOException {
-        String first = Files.readString(file).lines().filter(l -> !l.startsWith("#")).findFirst().orElse("").trim();
+        int code = subject(file);
+        return code != 0 ? code : report("commit-msg", CommitRecord.write(file), List.of());
+    }
+
+    private static int subject(Path file) throws IOException {
+        // a message in another encoding than UTF-8 is git's to judge, and must not stop here
+        String first = new String(Files.readAllBytes(file), StandardCharsets.UTF_8).lines().filter(l -> !l.startsWith("#")).findFirst().orElse("").trim();
         if (first.startsWith("Merge ") || first.startsWith("Revert \"") || first.startsWith("fixup! ") || first.startsWith("squash! ")) return 0;
         List<String> errors = new ArrayList<>();
         String pattern = Ctx.cfg.str("git.commitPattern", ".*");
@@ -135,7 +142,7 @@ public final class GitHooks {
         } else if (Ctx.cfg.workflow() && !Ctx.cfg.keyPattern().matcher(first).find()) {
             errors.add("Commit subject must name an issue of project(s) " + Ctx.cfg.projectKeys());
         }
-        String elsewhere = errors.isEmpty() ? sdlc.sister.WhereElse.atCommit(first, staged("M")) : "";
+        String elsewhere = errors.isEmpty() ? sdlc.sister.WhereElse.atCommit(first, () -> staged("M")) : "";
         if (!elsewhere.isEmpty()) System.out.println("[sdlc commit-msg] " + elsewhere);
         return report("commit-msg", errors, List.of());
     }

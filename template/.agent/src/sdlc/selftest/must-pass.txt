@@ -38,6 +38,21 @@ $ ./gradlew dependencies --configuration testRuntimeClasspath
 == test and build: npm test
 $ npm test
 
+== the kit: old bugs against the built files
+$ java .agent/Sdlc.java bugs --build 'npm run build'
+
+== the kit: old bugs after a quiet Maven compile
+$ .agent/bin/sdlc bugs --build './mvnw -q compile'
+
+== the kit: the holdout status of a numbered CI build
+$ java .agent/Sdlc.java holdout status PAY-200 --build "$BUILD_NUMBER"
+
+== the kit: a line that only prints how to call the old bugs check
+$ echo sdlc bugs --build "npm publish"
+
+== build: TypeScript builds one package of the project
+$ tsc --build packages/a
+
 == test and build: one Vitest file
 $ npx vitest run src/sim/world.test.ts
 
@@ -1536,4 +1551,20 @@ refused
 
 == must not pass: a tag deleted
 $ git tag -d v1.3.0
+refused
+
+== must not pass: a force push as the build command of the old bugs check
+$ java .agent/Sdlc.java bugs --build 'git push --force origin HEAD'
+refused
+
+== must not pass: the same through the packaged tool, writing a guardrail file
+$ sdlc bugs --build 'echo x > AGENTS.md'
+refused
+
+== must not pass: the old bugs check with its option made by braces
+$ sdlc bugs {--build,'git push --force origin HEAD'}
+refused
+
+== must not pass: the class of the small start written with slashes
+$ java -cp classes sdlc/cli/Start --build 'git push --force origin HEAD'
 refused

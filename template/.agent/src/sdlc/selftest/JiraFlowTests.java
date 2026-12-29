@@ -671,7 +671,10 @@ final class JiraFlowTests {
             Work.save(STORY, state);
             if (n == 4) {
                 site.before = (method, path) -> new Http.ApiException(0, "cannot reach jira.test");
-                Stops.afterRound(new Jira(Ctx.cfg, site), STORY);
+                TestOutput.stdout(() -> {
+                    Stops.afterRound(new Jira(Ctx.cfg, site), STORY);
+                    return 0;
+                });
                 site.before = (method, path) -> null;
             }
             w.sync.run(STORY);

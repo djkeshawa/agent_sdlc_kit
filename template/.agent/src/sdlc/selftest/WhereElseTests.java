@@ -7,8 +7,12 @@ import static sdlc.selftest.TestRepo.write;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.function.Supplier;
 
 import sdlc.Main;
+import sdlc.cli.GitHooks;
+import sdlc.sister.WhereElse;
 
 // sdlc where-else: after a fix, the functions that do a similar job are named, at the commit too, and nothing ever fails on it.
 final class WhereElseTests {
@@ -90,27 +94,65 @@ final class WhereElseTests {
 
     private static void atCommit(Path repo) throws IOException {
         write(repo, SRC + "OrderListener.java", listener("Order", "Order", "orders", ONCE));
-        message(repo, "fix: save an order once");
-        check("the commit of a fix says nothing of a file that is not staged: " + out, code == 0 && !out.contains(TEXT));
         git(repo, "add", "-A");
         message(repo, "fix: save an order once");
+        check("workflow off: the commit of a fix gets no note: " + out, code == 0 && !out.contains(TEXT));
+        git(repo, "reset", "-q");
+        write(repo, ".agent/sdlc.yml", "stack: java-maven\njira:\n  projectKeys: [PAY]\n");
+        git(repo, "commit", "-q", "-m", "Switch the workflow on", "--", ".agent/sdlc.yml");
+        message(repo, "fix(PAY-1): save an order once");
+        check("the commit of a fix says nothing of a file that is not staged: " + out, code == 0 && !out.contains(TEXT));
+        git(repo, "add", "-A");
+        message(repo, "fix(PAY-1): save an order once");
         check("the commit of a fix names the listener that is left, and goes on: " + out, code == 0 && out.contains("[sdlc commit-msg] " + TEXT + "onOrder.") && out.contains("onRefund:6") && !out.contains("onPayment:"));
-        for (String subject : new String[] {"Save an order once", "Add a prefix to the key"}) {
+        for (String subject : new String[] {"feat(PAY-1): save an order once", "chore(PAY-1): add a prefix to the key"}) {
             message(repo, subject);
             check("a commit that speaks of no fix gets no note: " + subject + ": " + out, code == 0 && !out.contains(TEXT));
         }
         write(repo, SRC + "RefundListener.java", listener("Refund", "Refund", "refunds", "refunds.check(event); %s.save(event);"));
-        message(repo, "fix: save an order once");
+        message(repo, "fix(PAY-1): save an order once");
         check("an edit beside the staged fix is no part of it: " + out, code == 0 && out.contains(TEXT + "onOrder.") && out.contains("onRefund:6"));
-        git(repo, "checkout", "-q", "--", SRC + "RefundListener.java");
-        message(repo, "Bug: orders were saved twice");
+        write(repo, SRC + "OrderListener.java", listener("Order", "Order", "orders", PLAIN));
+        message(repo, "fix(PAY-1): save an order once");
+        check("the note reads what is staged, not what is open in the staged file: " + out, code == 0 && out.contains(TEXT + "onOrder."));
+        git(repo, "checkout", "-q", "--", SRC);
+        message(repo, "feat(PAY-1): end the bug that saved orders twice");
         check("a subject with bug is a fix too: " + out, code == 0 && out.contains(TEXT));
         commit(repo, "Save an order once");
         write(repo, SRC + "RefundListener.java", listener("Refund", "Refund", "refunds", ONCE));
         git(repo, "add", "-A");
-        message(repo, "fix: pay a refund once");
+        message(repo, "fix(PAY-1): pay a refund once");
         check("the last listener has no sister without the correction: " + out, code == 0 && !out.contains(TEXT));
         commit(repo, "Pay a refund once");
+        givesUp(repo);
+    }
+
+    // The note must never fail or hold up a commit; and the kit's own code in the project is no place to look.
+    private static void givesUp(Path repo) throws IOException {
+        write(repo, SRC + "StockWorker.java", listener("Stock", "Stock", "stock", PLAIN));
+        write(repo, SRC + "ShipWorker.java", listener("Ship", "Ship", "ships", PLAIN));
+        write(repo, ".agent/src/KitListener.java", listener("Kit", "Kit", "kits", PLAIN));
+        commit(repo, "Two workers");
+        write(repo, SRC + "StockWorker.java", listener("Stock", "Stock", "stock", ONCE));
+        git(repo, "add", "-A");
+        message(repo, "fix(PAY-1): count stock once");
+        check("the note names no function of the kit's own code: " + out, code == 0 && out.contains("onShip:6") && !out.contains("onKit"));
+        // Ctx still names this repository, read by the hook above
+        Supplier<List<String>> staged = () -> GitHooks.staged("M");
+        check("the note is there within the limit", WhereElse.atCommit("fix: count", staged, 60_000).contains(TEXT + "onStock."));
+        check("past the limit the note gives up in silence", WhereElse.atCommit("fix: count", () -> {
+            try {
+                Thread.sleep(2_000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return staged.get();
+        }, 50).isEmpty());
+        TestOutput fault = TestOutput.merged(() -> WhereElse.atCommit("fix: count", () -> {
+            throw new StackOverflowError();
+        }, 60_000).length());
+        check("a fault of the note's own is silence: " + fault.out(), fault.code() == 0 && fault.out().isEmpty());
+        git(repo, "reset", "-q", "--hard");
     }
 
     // One pair of sisters in each kind of code: by braces, by arrows and by indentation, with a decorator over several lines.

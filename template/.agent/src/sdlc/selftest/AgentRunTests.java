@@ -59,8 +59,9 @@ final class AgentRunTests {
             AgentRun.useEnv(Map.of("CLAUDECODE", "1"));
             try {
                 boolean before = Files.exists(root.resolve(".gitattributes"));
-                int code = Main.run(new String[] {"setup"}, "", root);
-                check("sdlc setup under an agent exits 3 and writes nothing", code == 3 && Files.exists(root.resolve(".gitattributes")) == before);
+                TestOutput ran = TestOutput.both(() -> Main.run(new String[] {"setup"}, "", root));
+                check("sdlc setup under an agent exits 3, says it is for a person and writes nothing: " + ran.err(), ran.code() == 3 && ran.err().contains("`setup` is for a person")
+                        && Files.exists(root.resolve(".gitattributes")) == before);
             } finally {
                 Ctx.root = root;
                 Ctx.cfg = cfg;

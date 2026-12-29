@@ -8,7 +8,7 @@ first the common ones, then the preset for your `stack`. After editing:
 
 ```bash
 java .agent/Sdlc.java config check     # validates and prints the effective key settings
-java .agent/Sdlc.java config apply     # only after changing agents.*, mcp.* or workflow.enabled
+java .agent/Sdlc.java config apply     # only after changing agents.*, mcp.*, workflow.enabled or rules.askFirst
 ```
 
 **Replace or extend a list.** Setting a list replaces the default. To add to it, end the key
@@ -91,6 +91,7 @@ names it. `config check` also says whether the workflow is on. `lanes.enabled` n
 | Editing code | needs `task start`, inside the task's scope | on any branch that is not protected; `paths.ask` still asks |
 | `gh pr create` | needs the story's reviews, QA and pages | needs what every change needs: all committed, `verify` passed for these files, and the rules of `check-pr` (no secret, no test switched off, tests with main code, locks and contracts) |
 | Running a changed code file or a new test file by its name | when the task's scope covers it | when it is under `paths.code`; a new file must also be a test (`paths.test`, `tests.codeExtensions`) |
+| The end of a session | needs `verify` passed for these files | needs that, or that all the project's own tests ran on this code; a push still runs `verify` |
 | Branch names, commit subjects, PR titles | must name an issue | free, unless you set `git.branchPattern` or `git.commitPattern` yourself |
 | `jira.*`, `confluence.*`, the project profile | needed | not needed, `doctor` does not look at them |
 | A story or task left open in `.sdlc/` | in force | ignored |
@@ -102,7 +103,7 @@ Your coding agent then reads and finds only what holds:
 
 | | `true` | `false` |
 | --- | --- | --- |
-| `AGENTS.md`, `.github/copilot-instructions.md` | the full text | a short one (`.agent/templates/alone/`): the team's lessons, the hard rules, `/ticket-check` |
+| `AGENTS.md`, `.github/copilot-instructions.md` | the full text | a short one (`.agent/templates/alone/`): the team's lessons, the ways of working that pass the guard, what it refuses. It leaves `/ticket-check` to you |
 | Agents for Claude Code and Codex | all | `checker` and `ci-fixer` |
 | Commands for Claude Code and Codex | all | `/ticket-check` and `/fix-ci`. The CI fixer has its own words here, with no task and no story |
 | Skills | all | without `jira-confluence` and `code-review` |
@@ -120,6 +121,13 @@ agent of the workflow. Switching back to `true` and running `config apply` gives
   from `.agent/templates/alone/`. `config apply` names an edited one once an `upgrade` has recorded
   what the kit shipped; before that it cannot tell.
 - **A prompt of yours with no `agent:` line is left out** and named, as it goes to the orchestrator.
+- **The hooks start faster** with `false`: the first session puts the tool's classes into one file with an
+  archive for Java, and keeps a copy of the tool's sources to see at each start whether one changed: about
+  16 MB in `.agent/.build`, which git ignores. That takes 2 to 3 seconds once.
+  Each later start took 0.12 in place of 0.26 seconds here (Linux, Java 21). Not on Windows. Where Java
+  cannot use the archive, or the file is gone or cannot be opened, the hooks start as before. So do they in a copied or moved project folder,
+  until its next session has made them for that folder. A file that opens but is damaged inside does not mend by itself: the calls and
+  commits that need the damaged part, often all, are refused until a person runs `java .agent/Sdlc.java setup`, which makes it again.
 - **Copilot reads its agents and prompts from `.github` itself**, the source of all the others. They
   stay there, so Copilot still lists the commands of the workflow.
 
@@ -129,6 +137,182 @@ a person may have edited, or an older kit made. To clear that list:
 - A file with somebody's edits: move them where they belong, then delete the file.
 - Nobody's edits in any of them: set `workflow.enabled: true`, run `config apply`, set it to `false`,
   run `config apply`. This writes over the files, then removes them.
+
+## Ask first
+
+`rules.askFirst` (`true` or `false`; off unless you set it). With `true`, the short rules in `AGENTS.md` get one
+paragraph more, which Claude Code (through `CLAUDE.md`), Codex and Copilot read:
+
+> Before you change code, compare the ticket with itself, the team's docs and the code that it touches. If no change to
+> the code can satisfy all of them, change nothing yet: show the two statements that clash, one example where they give
+> different results, and one question with A or B, then end your turn and wait for the answer. Otherwise build, and do
+> not mention this check.
+
+After you change it, run `java .agent/Sdlc.java config apply` and commit what it changed. `false` takes the paragraph
+out again, and your own lines stay. `config apply` does not add the paragraph, and says so, where `AGENTS.md` is
+missing, where it does not hold the kit's short text word for word, or where words stand behind the last line of that
+text (blanks are fine).
+
+A paragraph that somebody edited is theirs: `false` leaves it, and `true` adds the kit's own again. Take the old one
+out by hand.
+
+**It is for a project without the workflow** (`workflow.enabled: false`). With the workflow on, no file gets the
+paragraph, and `config check` and `config apply` say so: the full rules have their own way to ask, and these sentences
+were not tried with them.
+
+What was measured, with Claude Haiku on 12 practice tickets that contradicted themselves, a rule or the code, 2 runs
+each. The paragraph stood alone in the rules file, without the rest of the kit:
+
+| In 24 runs | With the paragraph | Without it |
+| --- | --- | --- |
+| Asked before it built | 24 | 0 |
+| Named the contradiction after it had built | - | 22 |
+
+The price is about 10 seconds more on a small clear ticket, and sometimes a question you did not need: in the second
+round, 2 of 12 runs on clear tickets asked one, both on tickets that were unclear themselves. This shows when the agent
+speaks up. It does not show that its work gets better.
+
+## The record of an agent's commit
+
+`audit.commitRecord` (`on` or `off`; a new installation has it on, and without the key it is off).
+An upgrade adds no key. Where it is missing or off, `audit` says so. `upgrade` names a missing key too,
+except on the upgrade that first brings this message: the old kit runs that one.
+With `on`, the kit's commit hook adds these lines to the message of each commit that a coding agent
+makes. A program writes them, not the model, and they travel with the commit to every clone:
+
+```
+Audit-Version: 1
+Audit-Tree: 0c38c4aaabe6b9b364d4478df86f4413a69e2672
+Audit-Agent: claude-code 2.1.353; model claude-sonnet-5-5; session d3252c01
+Audit-Run: 5 commands; guard refused 1, asked a person 0
+Audit-Verify: passed on the files of this commit
+Audit-Checks: tests switched off 0; secret checks waived 0; guardrail files changed 0
+Audit-Rules: sdlc.yml f732d9be16; org.yml none; kit code b25655e53e15; kit version not known
+```
+
+| Line | Meaning |
+| --- | --- |
+| `Audit-Tree` | the files the lines were written for (`git rev-parse <commit>^{tree}`). Where it differs from the commit's own tree, git carried the lines to other files: a cherry-pick, a rebase, or an amend by a person |
+| `Audit-Agent` | the agent's program and version, the models that answered in the session so far (its subagents too), and a short hash of the session's id |
+| `Audit-Run` | shell commands the agent called in the session so far, this commit's one included, and calls the guard refused or asked about. Commits of one session count up. Where a call needed a person's yes it reads, for example, `asked 2 (build file, branch change), allowed 0`: how many, what each was about as one of a fixed list of kinds (`build file`, `branch change`, `recursive delete`, `discard work`, `network`, `inline code`, `unreviewed code`, `install`, `outside file`, `remote`, `MCP action`, `infrastructure`, `other`), and how many of them then ran. That is read from Claude Code's transcript: 0 where a person said no or nobody was there, `not known` where it does not say. An older kit wrote `asked a person 2`, with no outcome; it does not read the longer form and calls such a record not valid |
+| `Audit-Verify` | `passed` or `failed`, each `on the files of this commit` or `on other files`; `passed; only documents changed since` (after the passing run only files of `paths.doc` that are no guardrail files differ; for the record only, a push wants what it wanted before); `not run`; or `not known`. "On the files of this commit" means that when `verify` started, the work tree as git would commit it (modes, links and submodules too, untracked files too) was exactly this commit's tree. **Ignored files are not looked at**, nor anything outside the repository: a build that reads them may pass here and fail elsewhere |
+| `Audit-Checks` | what the commit adds against its first parent: tests switched off, lines marked `guard:allow-secret`, guardrail files (`paths.protected`) changed. `not known` where an amend cannot be told from a new commit (Windows, a commit within seconds of the one before) |
+| `Audit-Rules` | git's ids of `.agent/sdlc.yml` and `org.yml` (compare `git rev-parse <commit>:.agent/sdlc.yml`), and the version of the kit's code that ran |
+
+The short rules ask an agent to run `verify` before it commits code, so such a commit reads `passed on the files of
+this commit`, as long as the commit takes in every change `verify` saw, or only documents changed since. A commit of
+docs or lessons alone needs no run: it reads `not run`, or `passed; only documents changed since` where an earlier
+`verify` passed.
+
+`verify` reads `not known` where a file is marked `assume-unchanged` or `skip-worktree` (a sparse
+checkout), a submodule has changes of its own or is not checked out, or the last run was by an older
+kit. It reads so too where the files git does not track yet come to more than 50 MB together, and
+where `verify` ran after a merge conflict but before the resolved files were added. A value the kit
+cannot read is written as `not known`. No prompt, no command, no file content, no name of a person,
+no path and no session id goes in.
+
+Only the kit writes these lines. **An agent's commit is refused** where its message holds any line
+that reads as one of them (typed, pasted or given with `--trailer`); only a whole older record, as
+an amend or a squash carries it, is taken out and written anew. It is also refused where the message
+is empty, only comments or the commit template as it was, and where `i18n.commitEncoding` is set to
+anything but UTF-8, US-ASCII, ISO-8859-x or windows-125x. A person's own commit is never touched and
+gets no lines.
+
+The program is told by the variables of the agent's terminal. **Claude Code** gives every line: the
+version, the models and the commands are read from its session transcript, whose format it does not
+promise, so after an update of Claude Code they may read `not known`. A transcript over 32 MB is not
+read. Only a plain version number and the public name of a Claude model (`claude-sonnet-4-5`, with a
+date or `[1m]`) are written; any other name, such as a company's own or a cloud account's id, reads
+`other model`. **Codex, Copilot and other agents** get the program's name, `not known` for version, model and
+commands, and the refusals only where the session can be told (Codex). Read the lines with
+`git log --format='%h %(trailers:key=Audit-Verify,valueonly)'`.
+
+### Read the records: `audit`
+
+```bash
+java .agent/Sdlc.java audit                       # this branch against the main branch
+java .agent/Sdlc.java audit v1.4.0..v1.5.0        # a release
+java .agent/Sdlc.java audit --html audit.html     # one page to send, print or read on a phone
+```
+
+It reads the commits of the range and changes nothing. It gives one sentence of facts, what needs a
+look (worst first), each commit, and twelve questions an auditor asks, each with where the answer
+comes from, or `not known`. It says nothing about the quality of the code. The start of a report:
+
+```
+Audit of feature/payouts since develop (payments-service 088dd7fb0..85d81208b, 2026-12-28)
+
+13 commits (2 merges): 8 by an AI agent, 2 of them tested on exactly their files, 1 with failed
+tests, 5 with no test result for their files; 4 with no sign of an agent. 1 commit has a record that
+is not valid. No approval found on GitHub.
+
+Needs a look, worst first
+  1. !! Tests failed on these files
+        The last verify of exactly these files failed.
+         744abf0e2  feat(PAY-302): retry a failed payout
+  2. !! Record lines that are not a valid record
+        Typed, doubled, cut or changed lines. Nothing they say is used here.
+         ed4b133a8  feat: fees <script>alert('x')</script> <U+202E> gnp.exe
+```
+
+A comfort needs proof: what the report cannot see reads `not known`.
+
+- **A record counts** only when it is all seven lines, once each, among the message's trailers, in the
+  forms above. Where its tree is not the commit's, it is shown as written for other files, and what it
+  says about tests and checks is not used.
+- **A commit with neither a record nor an agent's mark** reads `no sign of an agent`, which is no
+  fault. It does not show that a person wrote it.
+- **A merge that holds lines of its own** (`git show --cc` shows them) is listed under what needs a
+  look and is something to approve. A merge that keeps one side of a change and drops the other holds
+  no line of its own, and is not flagged.
+- **The counts** of switched-off tests, waived secret checks and guardrail files are the record's own,
+  of what was staged when it was written. A fixup or a squash can leave one record on the changes of
+  several commits, so they can be short; `audit` does not count them again from the commit.
+- **A squash** that puts whole records into one message is told from a typed record by its shape, and
+  reads `joined from N commits`. None of those records says anything about the files of the squash.
+- **Documents alone** (`paths.doc`, and no guardrail file) after a passing verify read `passed; only
+  documents changed since` and ask for no look. The record says so, `audit` does not guess it from the
+  files of the commit: code under them may have changed since the run.
+- **A red run** shows as `!!`: tests failed on these files, or the last run before the commit failed on
+  other files and none passed on these.
+- **Questions of the guard** are told by kind and outcome, never as if a person was asked: `2 allowed, 0
+  not allowed`, or `outcome not recorded` for lines of an older kit.
+- **Deleted test files** are counted from git, for every commit of the range, and are no fault by
+  themselves. A moved test file is not a deleted one.
+- **Rules said by a person**: the report lists the lines the range adds to `docs/agent/lessons.md`, with
+  commit and date. It cannot tell that a person said them.
+- **The git host** is read only through your own `gh`: one list and at most two GraphQL queries, and
+  nothing is written. A pull request counts when it holds a commit of the range (never by the name of
+  a branch). An approval counts where the latest review of a reviewer approves the pull request's
+  latest commit, and the reviewer is an owner, member or collaborator, is not a bot (GitHub's account
+  type, `[bot]` or `gates.botAccounts`), did not open it and wrote none of its commits. A second
+  account of the same person cannot be told. The branch the pull request goes into is named with the
+  approver. An author for whom GitHub names no account, commits that are not on the host, or an answer
+  that cannot be read leave approval `not known`, as do `--no-host` and a missing `gh`; everything
+  else works offline.
+- **What an approval covers** is the pull request's own commits, and its merge commit only where that
+  merge holds no line of its own. Else the verdict reads `Approval not known: the merge of #12 changes
+  files itself`.
+- **Changes asked for** by an owner, member or collaborator who is not a bot cancel the approvals of
+  their pull request, open or merged; while it is open they also cancel any other approval of the same
+  commits. Those asked for by a bot or somebody without a role are named beside the approval and stop
+  nothing. A pull request closed without a merge approves nothing.
+- **Checks** of a pull request's latest commit, open or merged, are told in GitHub's own word, every
+  run of them: a failed run is named even where a later one passed (`build: failed, passed`), as the
+  report does not ask which run stands for which. Anything but passed, neutral and skipped is listed
+  under what needs a look.
+- **What may be missing is said first:** a shallow checkout, grafts, more than 100 commits (only the
+  newest 100 are looked up on GitHub) or more than 20 pull requests (the newest 20 are read).
+- **A squash or rebase merge** makes new commits. Their pull request is found through GitHub, but
+  their records are joined or written for other files. For the records, audit the branch before it is
+  merged, or merge with a merge commit.
+- `--html FILE` writes one page with no scripts and nothing from elsewhere. It writes only a new
+  `.html` file, or a page it wrote before, and puts it in place whole, so a full disk leaves the old
+  page. When a coding agent runs it, the page must also lie inside the project (links followed), off
+  the guardrail paths (`paths.protected`) and out of `.git`; a person writes it where they like.
+  `--json` gives the whole report to a tool.
+
+The report cannot prove what happened: see [what the record proves](06-guardrails-reference.md#the-record-of-an-agents-commit-what-it-proves).
 
 ## Jira
 
@@ -234,7 +418,7 @@ a person may have edited, or an older kit made. To clear that list:
 | `paths.hidden` | `.sdlc/hidden/**` | agents never read or write these (eval ground truth and report, any local copy of hold-out tests); unlike `paths.secret`, a commit of them is not blocked, but keep them out of git: git commands would show them |
 | `paths.code` | Java: `src/**`, `**/src/**` | code: edits need a started task and must be in its scope |
 | `paths.main` / `paths.test` | Java: `**/src/main/**` / `**/src/test/**`, `**/src/it/**`, `**/src/integrationTest/**` | main vs test code (tests-with-changes, disabled-test checks) |
-| `paths.ask` | Java: `pom.xml`, `.mvn/**`, `mvnw*`, DB migrations, checkstyle/spotbugs configs, `lombok.config` | edits need a human click (build, dependencies, schema) |
+| `paths.ask` | Java: `pom.xml`, `.mvn/**`, `mvnw*`, DB migrations, checkstyle/spotbugs configs, `lombok.config` | edits need a human click (build, dependencies, schema). An edit of only the project's own version in a `pom.xml` needs none ([docs/06](06-guardrails-reference.md)) |
 | `paths.doc` | `docs/**`, `README.md`, `CHANGELOG.md` | always editable (outside protected paths) |
 | `paths.fullRoute` | security: folders such as `security`, `auth`, `authn`, `iam`, `identity`, `oidc`, and names with `authenticat`, `authoriz`, `jwt`, `oauth`, `saml`, `password`, `permission`, `credential`, `Login`, `csrf`, `crypto`, `encrypt`, `passport`, `keycloak`, `ApiKey`, or with `Auth`, `SSO`, `OIDC`, `ACL`, `RBAC`, `CORS`, `SignIn`, `RoleGuard` as a word of its own (`BasicAuthFilter`, `useAuth.ts`, `role.guard.ts`), and `middleware.ts`. Database: `*.sql`, `*.prisma`, `migrations`, `drizzle`, `db/changelog`, `knexfile.*`. Build files that `paths.ask` does not name: `gradle.properties`, Gradle scripts, `buildSrc`, lock files, `pnpm-workspace.yaml`, `Dockerfile`, `docker-compose*`, `Jenkinsfile`, `Makefile`, `next.config.*`. API contracts: names with `openapi`, `asyncapi`, `swagger`, and `*.proto`, `*.graphql`, `*.avsc`, `*.wsdl`, `*.xsd` | a story that touches one of these is never small (`gates.onePageSmall`). **Files are recognised by their names, nothing else**: a security rule in `Pricing.java` is not seen, so the approver of the page looks for it. `Author.java`, `authors.ts`, `AssignInvoice.java` and `ParoleGuardian.java` are left alone. `config check` names a line whose braces do not match. `Token` and `Session` as bare words are not in the list, as ordinary code uses them too often: add them if they mean security in your code. The lines are read in order. A line that starts with `!` takes files out again, and a line below it can take them back: `!docs/**` stands above the contracts, so a text about security under `docs/` does not count and `docs/openapi.yaml` does. A line in small letters takes any letter case. `paths.ask` and the contract files of `catalog-info.yaml` count as well, and `!` takes none of them out. Add yours with `fullRoute+:`, for example `["**/*Token*", "!**/legacy/**"]` |
 | `trace.dir` | `docs/test-links` | where `<STORY>.md` links scenarios to tests |
@@ -278,6 +462,21 @@ does not use these keys: it runs the task `test` of a test's Gradle project itse
 `stack` ([docs/09](09-check.md#which-tests-it-can-run)). See
 `.agent/src/sdlc/core/Defaults.java` for the exact lists. Test links for JS name the test by its
 string: `| TS-01 | src/refund/policy.test.ts#refuses a refund after day 30 |`.
+
+**What an agent reads of `verify`.** Under an agent, all the build prints goes to a file of the run's own,
+`.sdlc/logs/verify-<time>-<pid>.log`, which the agent may read and not change; the files of the newest five runs stay,
+and that of a run still going. Of a log over 20 MB only the last 20 MB stay once the run is over. On a pass the agent
+reads two or three lines: the command and the file, the count of the tests where the test tool prints one, and the
+result. After a failure it reads a log of up to 200 lines as it is; of a longer one the first 20 lines, then up to 20
+lines from between that mention an error, then the last 150 lines, and is told that older lines are not shown. The first
+lines and the error lines carry their line numbers in the file as `grep -n` counts them, and show at most 200 characters
+each. Colours are removed and a line of more than 500 characters keeps its start and its end. The whole screen stays
+under about 10,000 characters, which is what Claude Code shows of a failing command: where it would not, the start of
+the last lines gives way, and a shorter log is cut in the same way. Nothing tries to tell which test failed. In a
+person's terminal, in a person's push and wherever `CI` is set to anything but `false` or nothing, the build prints as
+it always did.
+
+A failed `verify` also takes back an earlier pass of the same files, so a push does not go through on that pass.
 
 ## Guard
 

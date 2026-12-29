@@ -69,7 +69,8 @@ public class Sdlc {
         if (home == null) throw new IOException("no folder to build in: " + build);
         Path tmp = Files.createTempDirectory(home, ".build-tmp");
         try {
-            List<String> argv = new ArrayList<>(List.of("-nowarn", "-encoding", "UTF-8", "-d", tmp.toString()));
+            // text put together by plain calls: what javac does else makes classes at each start, and the hooks start before every step
+            List<String> argv = new ArrayList<>(List.of("-nowarn", "-XDstringConcat=inline", "-encoding", "UTF-8", "-d", tmp.toString()));
             try (Stream<Path> s = Files.walk(src)) {
                 s.map(Path::toString).filter(p -> p.endsWith(".java")).forEach(argv::add);
             }

@@ -16,6 +16,8 @@ final class Asserts {
 
     static int passed;
     static int failed;
+    // notes that only the kit's own runs print: a person who runs setup reads them as something gone wrong
+    static boolean kitTexts;
 
     static boolean throwsUsage(Runnable r) {
         try {

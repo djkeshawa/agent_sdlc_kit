@@ -25,7 +25,7 @@ public final class Setup {
     private Setup() {}
 
     static final String LESSONS = "docs/agent/lessons.md";
-    private static final String LESSONS_TEXT = """
+    static final String LESSONS_TEXT = """
             # Lessons
 
             What people told agents in this repository, and bugs not to repeat. One line each: first the file
@@ -41,8 +41,7 @@ public final class Setup {
         Path hooks = Ctx.root.resolve(".githooks");
         Links.none(hooks);
         if (Files.isDirectory(hooks)) for (Path h : sdlc.util.Fs.children(hooks)) Links.none(h);
-        Proc.run(Ctx.root, "git", "config", "core.hooksPath", ".githooks");
-        System.out.println("- git hooks: core.hooksPath = .githooks");
+        HooksPath.take().forEach(System.out::println);
         addLines(Ctx.root.resolve(".gitignore"), List.of("# agent SDLC kit (local only)", ".sdlc/", ".agent/local.env", ".agent/.build/"));
         addLines(Ctx.root.resolve(".gitattributes"), List.of("# agent SDLC kit: shell scripts keep LF, Windows scripts CRLF", ".githooks/* text eol=lf", ".agent/bin/sdlc text eol=lf", "*.cmd text eol=crlf"));
         System.out.println("- .gitignore / .gitattributes updated");
@@ -58,6 +57,8 @@ public final class Setup {
         }
         Files.createDirectories(Ctx.work());
         configApply();
+        if (CommitRecord.on()) System.out.println("- audit record: the message of each commit a coding agent makes gets Audit- lines (agent and model, counts of commands and guard refusals, "
+                + "verify, rules; no prompts, commands or file contents). Off: audit.commitRecord: off in .agent/sdlc.yml");
         if (lessons()) System.out.println("- created " + LESSONS + ": agents add the team's rules and bug lessons to it (AGENTS.md); commit it");
         List<String> problems = Ctx.cfg.problems();
         if (!problems.isEmpty()) {
@@ -166,6 +167,7 @@ public final class Setup {
             System.out.println("- " + agentName(u.getKey()) + ": model " + (model.isBlank() ? "(the model picker's choice)" : model));
         }
         AgentTools.write(plan);
+        QuickStart.refresh(true);
         if (generate) {
             Store.writeText(mcp, Json.pretty(mcpConfig()) + "\n");
             System.out.println("- .vscode/mcp.json generated (Atlassian" + (Ctx.cfg.bool("mcp.servers.github", true) ? ", GitHub" : "") + (sonarMcp() ? ", SonarQube" : "") + ", all read-only)");

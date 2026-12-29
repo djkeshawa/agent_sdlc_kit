@@ -5,6 +5,7 @@ import static sdlc.selftest.TestRepo.commit;
 import static sdlc.selftest.TestRepo.git;
 import static sdlc.selftest.TestRepo.write;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,7 +37,7 @@ final class MustPassTests {
 
     record Parsed(List<Entry> entries, List<String> problems) {}
 
-    static void run(Path kit) throws IOException {
+    static void run(Path kit, boolean kitTexts) throws IOException {
         judging();
         Path list = kit.resolve(LIST);
         if (!Files.isRegularFile(list)) {
@@ -65,7 +66,7 @@ final class MustPassTests {
                 // Windows has no /tmp, and a POSIX shell there names the scratch folder in its own way: there the path is one outside
                 // the project like any other, and the refusal is right
                 if (java.io.File.separatorChar == '\\' && e.known() == null && e.tool().equals("Bash") && (e.text().matches("(?s).*(^|[\\s\"'=])/tmp/.*") || listed.text().contains("{scratch}"))) {
-                    System.out.println("(must-pass: \"" + e.name() + "\" is not asked on Windows, which has no /tmp)");
+                    if (kitTexts) System.out.println("(must-pass: \"" + e.name() + "\" is not asked on Windows, which has no /tmp)");
                     continue;
                 }
                 String fault;
@@ -86,8 +87,9 @@ final class MustPassTests {
                 if (e.known() != null && e.known().startsWith("deny: ")) deny++;
             }
             long refused = parsed.entries().stream().filter(e -> "refused".equals(e.known())).count();
-            System.out.println("must-pass list: " + (parsed.entries().size() - refused) + " ordinary commands, " + refused + " that must not pass, " + (ask + deny) + " known false alarms (" + ask + " ask, " + deny + " deny)");
-            if (!threw.isEmpty()) System.out.println("must-pass list: on this platform the guard throws on " + threw.size() + " of them: " + threw);
+            // counts for the kit's own runs: a person who runs setup reads "false alarms" as something gone wrong
+            if (kitTexts) System.out.println("must-pass list: " + (parsed.entries().size() - refused) + " ordinary commands, " + refused + " that must not pass, " + (ask + deny) + " known false alarms (" + ask + " ask, " + deny + " deny)");
+            if (kitTexts && !threw.isEmpty()) System.out.println("must-pass list: on this platform the guard throws on " + threw.size() + " of them: " + threw);
             scratchRecord(repo, pad, linked);
             patches(repo);
             scratchNamed(repo);
@@ -169,6 +171,11 @@ final class MustPassTests {
         check("scratch record: of a line the guard refuses nothing is kept", code == 2 && Files.readString(log).lines().count() == 3 && list(copies).size() == 2);
         hook(repo, "echo 1 > " + pad + "/run.sh; sh " + pad + "/run.sh");
         check("scratch record: of a script the guard asks about nothing is kept", Files.readString(log).lines().count() == 3 && list(copies).size() == 2);
+        // a ".." behind a link: the words name the script of the scratch folder, the system another place, and both are judged
+        TestRepo.link(pad, "climb", File.separator + "usr" + File.separator + "share");
+        hook(repo, "python3 " + pad + "/climb/../calc.py");
+        check("scratch record: a script that is in the scratch folder by the words is kept too", Files.readString(log).lines().count() == 4);
+        Files.delete(pad.resolve("climb"));
         check("scratch record: the copies lie where no agent writes", Hooks.decide("Write", Map.of("file_path", kept.get(0).toString(), "content", "x"), repo).denied()
                 && Hooks.decide("Bash", Map.of("command", "rm -rf .sdlc/logs/scratch"), repo).kind() != Decision.Kind.ALLOW);
         check("scratch: a script's output may go to another file of the scratch folder, one that is there or not",
@@ -215,12 +222,13 @@ final class MustPassTests {
                 && asked(repo, "Bash", Map.of("command", "echo x > /opt/elsewhere.js"), id).contains("scratch folder (`" + pad + "`)"));
         try {
             String wrote = asked(repo, "Write", Map.of("file_path", probe.toString(), "content", "console.log(1)"), id);
+            folders(pad);
             write(pad, "probe.js", "console.log(1)\n");
             String ran = asked(repo, "Bash", Map.of("command", "node " + probe), id);
             check("scratch folder named: a file written there and run from there needs no question: " + wrote + ran, wrote.isEmpty() && ran.isEmpty());
         } finally {
             for (Path p : List.of(probe, pad, pad.getParent())) Files.deleteIfExists(p);
-            if (made) Files.deleteIfExists(user);
+            if (made) leave(user);
         }
         for (String odd : List.of("../../etc", "a b", "`x`", "", "a\nb", "a".repeat(81))) {
             String said = asked(repo, "Bash", Map.of("command", "python3 -c 'import os'"), odd);
@@ -260,7 +268,7 @@ final class MustPassTests {
         Path user = Path.of("/tmp/claude-" + Files.getAttribute(repos.temp("sdlc-owner"), "unix:uid")), session = user.resolve(id), inside = session.resolve("scratchpad");
         boolean made = !Files.exists(user);
         try {
-            Files.createDirectories(inside);
+            folders(inside);
             Path itself = inside.toRealPath(); // on macOS /tmp is a link, and the tool's root is a real path
             for (Path root : List.of(itself, Path.of("/tmp").toRealPath())) {
                 sdlc.guard.Guard g = new sdlc.guard.Guard(root, sdlc.core.Ctx.cfg, root, new sdlc.guard.GitCli(root), () -> null, null);
@@ -271,7 +279,28 @@ final class MustPassTests {
         } finally {
             Files.deleteIfExists(inside);
             Files.deleteIfExists(session);
-            if (made) Files.deleteIfExists(user);
+            if (made) leave(user);
+        }
+    }
+
+    // Two self tests at the same time share /tmp/claude-<uid>. Folders are made again where the other run removed their parent in
+    // between, and the shared folder stays while the other run has something in it.
+    private static void folders(Path folder) throws IOException {
+        for (int left = 20; ; left--) {
+            try {
+                Files.createDirectories(folder);
+                return;
+            } catch (java.nio.file.NoSuchFileException e) {
+                if (left == 0) throw e;
+            }
+        }
+    }
+
+    private static void leave(Path shared) throws IOException {
+        try {
+            Files.deleteIfExists(shared);
+        } catch (java.nio.file.DirectoryNotEmptyException e) {
+            // the other run's
         }
     }
 

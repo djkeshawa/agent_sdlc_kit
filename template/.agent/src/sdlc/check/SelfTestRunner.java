@@ -74,7 +74,7 @@ final class SelfTestRunner implements Runner.Inherited, Runner.Coverage {
 
     @Override
     public void forgetBuilt(Path checkout, List<String> files) {
-        sdlc.util.Fs.removeTree(checkout.resolve(".built"));
+        if (Scratch.own(checkout)) sdlc.util.Fs.removeTree(checkout.resolve(".built"));
     }
 
     // A file with a line "abstract" runs no test of its own; one with "extends: path" runs the tests of that file too, but those it names itself.

@@ -28,6 +28,24 @@ public final class AgentTools {
     // use runs for every tool.
     static final String CHANGING_TOOLS = "Bash|PowerShell|Edit|MultiEdit|Write|NotebookEdit|apply_patch";
 
+    // Without the workflow it has work only after an edit of a test file, which may switch a test off, or where the team keeps proven lessons,
+    // and after a command that runs the tests or opens a pull request. bin/sdlc looks for such words first (--after). Where the team's own
+    // test folders or its verify command hold none of them, it looks for nothing.
+    static final String EDIT_TOOLS = "Edit|MultiEdit|Write|NotebookEdit|apply_patch", SHELL_TOOLS = "Bash|PowerShell";
+    private static final Pattern TEST_WORD = Pattern.compile("[Tt]est|[Ss]pec|e2e|cypress|playwright|src/it/"), RUN_WORD = Pattern.compile("test|verify|check|jest|mvn|gradle");
+
+    private static List<Object> afterTool(Map<String, Object> run) {
+        if (Ctx.cfg.workflow()) return List.of(Store.map("matcher", CHANGING_TOOLS, "hooks", List.of(run)));
+        boolean edits = Ctx.cfg.list("paths.test").stream().allMatch(p -> TEST_WORD.matcher(p).find()), commands = RUN_WORD.matcher(Ctx.cfg.verifyCommand()).find();
+        return List.of(Store.map("matcher", EDIT_TOOLS, "hooks", List.of(edits ? after(run, "edit") : run)), Store.map("matcher", SHELL_TOOLS, "hooks", List.of(commands ? after(run, "command") : run)));
+    }
+
+    private static Map<String, Object> after(Map<String, Object> run, String what) {
+        Map<String, Object> only = new LinkedHashMap<>(run);
+        only.put("command", String.valueOf(run.get("command")).replaceFirst("( --for [a-z]+);", "$1 --after " + what + ";"));
+        return only;
+    }
+
     private record Agent(String name, String description, List<String> tools, String effort, String body, String made) {}
 
     public record Prompt(String name, String description, String agent, String argumentHint, String body, String made) {}
@@ -190,17 +208,17 @@ public final class AgentTools {
                 + "if [ -f \"$d/.agent/bin/sdlc\" ]; then sh \"$d/.agent/bin/sdlc\" hook " + event + " --for " + tool + "; else " + missing + "; fi";
     }
 
-    static Map<String, Object> hooks(String tool) {
+    public static Map<String, Object> hooks(String tool) {
         Map<String, Object> hooks = new LinkedHashMap<>();
         for (String e : EVENTS) {
             String[] p = e.split(":");
             Map<String, Object> entry = new LinkedHashMap<>();
-            if (p[0].endsWith("ToolUse")) entry.put("matcher", p[0].equals("PostToolUse") ? CHANGING_TOOLS : "*");
+            if (p[0].equals("PreToolUse")) entry.put("matcher", "*");
             Map<String, Object> run = Store.map("type", "command", "command", hookCommand(p[1], tool), "timeout", p[0].equals("Stop") ? 120 : 30);
             // Codex runs the call when a hook fails or runs out of time, unless the hook says otherwise.
             if (tool.equals("codex") && p[0].equals("PreToolUse")) run.put("onFailure", "block");
             entry.put("hooks", List.of(run));
-            hooks.put(p[0], List.of(entry));
+            hooks.put(p[0], p[0].equals("PostToolUse") ? afterTool(run) : List.of(entry));
         }
         return hooks;
     }

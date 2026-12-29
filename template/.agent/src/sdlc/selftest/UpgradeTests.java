@@ -157,6 +157,8 @@ final class UpgradeTests {
                     && first.printed().endsWith("Upgrade has no record yet of the texts the kit shipped before, so this time it cannot tell your own edits from the kit's changes in 4 replaced text(s): "
                             + LLD + ", " + agent + ", " + prompt + ", " + RULES + "." + how)
                     && first.printed().contains("changed  " + HOOK + "\n") && first.printed().contains("5 kit file(s) updated to r2. Next: "));
+            String unset = "An upgrade turns on no new setting: without commitRecord: on under audit: in .agent/sdlc.yml, a coding agent's commits get no record for `audit`.\n";
+            check("upgrade: a project without audit.commitRecord is told of it", first.printed().contains(unset));
             check("upgrade: .agent/kit.version records the kit's texts and only those", pinned.get("version").equals("r2") && pinned.get("texts") instanceof Map<?, ?> texts
                     && texts.keySet().equals(java.util.Set.of(LLD, agent, prompt, RULES)) && texts.values().stream().allMatch(h -> String.valueOf(h).matches("[0-9a-f]{64}")));
             write(repo, RULES, "# rules of the kit, r2\n- our own rule\n");
@@ -175,7 +177,16 @@ final class UpgradeTests {
             check("upgrade: every line it printed before stays word for word", second.printed().equals("changed  " + LLD + "\nchanged  " + HOOK + "\nchanged  " + agent
                     + "\nchanged  " + ours + "\nchanged  " + prompt + "\nchanged  " + RULES + "\n"
                     + "6 kit file(s) updated to r3. Next: java .agent/Sdlc.java selftest, config apply (if you use Claude Code or Codex), "
-                    + "then commit on a branch; CODEOWNERS review the guardrail changes.\n" + said));
+                    + "then commit on a branch; CODEOWNERS review the guardrail changes.\n" + unset + said));
+            Config kept = Ctx.cfg;
+            for (String set : new String[] {"on", "off"}) {
+                // the reviewer's model stays as it is: the upgrade would else replace a text that is not committed, and print nothing
+                Ctx.cfg = Config.parse("stack: java-maven\nagents:\n  reviewer:\n    model: 'Claude Sonnet (copilot)'\naudit:\n  commitRecord: " + set + "\n");
+                Result r = upgrade(r3, "r3", false);
+                check("upgrade: a project that set audit.commitRecord " + set + " is told nothing of it: " + r.code() + " " + r.refusal(),
+                        r.code() == 0 && r.printed().contains("kit file(s) updated to r3") && !r.printed().contains("commitRecord"));
+            }
+            Ctx.cfg = kept;
             Proc.run(repo, "git", "restore", "--source=HEAD", "--", RULES);
             commit(repo, "our rule kept");
             for (String broken : java.util.List.of("not json {", "[1, 2]", "{\"version\": \"r3\", \"texts\": \"none\"}")) {

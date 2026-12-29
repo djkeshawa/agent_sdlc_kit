@@ -90,7 +90,7 @@ def test(jar, work):
     pkg.write_text("DO_NOT_PRINT")
     check(2, "valid JSON", cwd=module)
     pkg.write_text("{}")
-    check(2, "Declare Jest or Vitest", cwd=module)
+    check(2, "No Jest, Vitest, Mocha or node --test found", cwd=module)
     pkg.write_text('{"devDependencies":{"jest":"*"}}')
     check(2, "needs node_modules", cwd=module)
     modules = repo / "node_modules"

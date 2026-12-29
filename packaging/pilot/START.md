@@ -70,7 +70,7 @@ to locate their common ancestor with `git merge-base origin/main HEAD`.
   It skips the build. Git can still run filters configured on your machine.
 - **check** adds test runs on temporary copies of both versions. Have the project's build
   tools and dependencies ready. It supports Maven Surefire, Gradle's standard Java test task,
-  Jest and Vitest. Builds can run project code, access your environment, download dependencies
+  Jest, Vitest, Mocha and `node:test`. Builds can run project code, access your environment, download dependencies
   and update caches. Use the same precautions as a local build. Allow several minutes.
 - This JAR has no reporting service. Keep terminal output local. Filenames, test names and
   error details can identify work. Share only the anonymous counts in the feedback sheet.
@@ -83,15 +83,16 @@ A custom cache may be in use and a populated cache may still lack required versi
 ### JavaScript and TypeScript
 
 Use the project's Node version and install its dependencies as usual. The pilot calls
-the local Jest or Vitest CLI directly. It needs a runner declared in `package.json`,
-an installed `node_modules` tree and permission to create directory symlinks. For TypeScript
+the local Jest, Vitest or Mocha CLI directly, or `node --test`. It needs a runner declared in `package.json`
+(`node:test` needs none), an installed `node_modules` tree and permission to create directory symlinks. For TypeScript
 and JSX, keep your normal runner transforms in the project configuration. If the package
 names both runners, a simple test script like "jest --ci" or "vitest run" selects one.
 An ambiguous choice gives INCOMPLETE. The pilot never runs that script or its extra flags.
 
 Try one `.test.js` or `.spec.ts` file first. Jest also supports files in `__tests__`.
 The pilot uses the current dependencies for both versions. Run type checks, lint,
-browser tests and the full suite separately.
+browser tests and the full suite separately. For Mocha and `node:test` the pilot takes the setup options of your
+test script, such as `--require` and `--import`.
 
 ### Choose an independent assertion
 

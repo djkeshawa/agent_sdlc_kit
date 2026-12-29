@@ -5,7 +5,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.security.MessageDigest;
+import java.io.IOException;
+import java.nio.file.DirectoryIteratorException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.UserPrincipal;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
@@ -14,9 +22,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
+import java.util.regex.Pattern;
 
+import sdlc.core.AgentRun;
 import sdlc.core.Console;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
@@ -28,6 +40,8 @@ import sdlc.util.Digests;
 import sdlc.util.GitQuote;
 import sdlc.util.Glob;
 import sdlc.util.Proc;
+import sdlc.util.ShellScript;
+import sdlc.util.ShellWords;
 
 public final class Verify {
     private static final List<String> IGNORE = List.of(".sdlc/**", ".agent/.build/**", "**/.gradle/**", "**/node_modules/**", "**/.next/**", ".idea/**",
@@ -49,42 +63,73 @@ public final class Verify {
         String before = fingerprint();
         if (before.isEmpty()) return Console.TERMINAL.fail("[sdlc] VERIFY REFUSED: git could not list or read all files of the project, so it is not known what the build reads. "
                 + "See what `git ls-files -s` says. If that works, `git hash-object` hangs on a file: a link to a pipe or a device, or a slow disk.");
-        System.out.println("[sdlc] running: " + cmd);
-        int code = Proc.shell(Ctx.root, cmd);
+        String saw = Ctx.cfg.bool("audit.commitRecord", false) ? workTree() : ""; // for the record of an agent's commit
+        // without the workflow the end of a session takes a pass for a run of the tests, on the code as it was read here
+        String tested = Ctx.cfg.workflow() ? "" : fingerprint(Glob.matching(sources()));
+        // an agent gets the result, and the whole output is in a file; a person, and a run in CI, sees all of it as it comes
+        String ci = AgentRun.env("CI");
+        BuildLog log = AgentRun.marker() == null || ci != null && !ci.isEmpty() && !ci.equalsIgnoreCase("false") ? null : BuildLog.open();
+        System.out.println("[sdlc] running: " + cmd + (log == null ? "" : " (all it prints: " + log.name() + ")"));
+        System.out.flush();
+        try (log) { // a very large file is cut down once the run is over
+            return judge(log, cmd, before, saw, tested);
+        }
+    }
+
+    // Runs the build and says whether it passed.
+    private static int judge(BuildLog log, String cmd, String before, String saw, String tested) {
+        int code = build(log, cmd);
         if (code == 0) {
             if (!fingerprint().equals(before)) return Console.TERMINAL.fail(CHANGED);
+            if (log != null) log.counts().forEach(System.out::println);
             String mutation = Ctx.cfg.str("build.mutation");
             if (!mutation.isBlank()) {
                 System.out.println("[sdlc] running mutation tests: " + mutation);
-                int m = Proc.shell(Ctx.root, mutation);
+                int m = build(log, mutation);
                 if (m != 0) {
+                    showFailure(log);
                     System.err.println("[sdlc] VERIFY FAILED: mutation tests (exit " + m + "): changed code has mutants no test kills. Add assertions that would notice the code breaking.");
-                    failed(before, m);
+                    failed(before, saw, tested, m);
                     Store.log("verify", Store.map("exit", m, "step", "mutation", "commit", Git.shortHead(), "story", Work.currentStory()));
                     return 1;
                 }
                 if (!fingerprint().equals(before)) return Console.TERMINAL.fail("[sdlc] VERIFY REFUSED: files changed while the mutation command (build.mutation) ran. "
                         + "If it writes a report there, name that path in .gitignore or verify.ignore. Then run verify again.");
             }
-            Map<String, Object> record = Store.map("fingerprint", before, "at", Instant.now().toString(), "commit", Git.head(), "command", cmd);
+            Map<String, Object> record = Store.map("fingerprint", before, "tree", saw, "docless", saw.isEmpty() ? "" : docless, "at", Instant.now().toString(), "commit", Git.head(), "command", cmd);
             String story = Work.currentStory();
             if (onePage(story)) {
                 record.put("proof", measure(story));
                 if (!fingerprint().equals(before)) return Console.TERMINAL.fail(CHANGED);
             }
             Store.write(Ctx.work("verify.json"), record);
+            if (!tested.isEmpty()) noteTested(tested);
             System.out.println("[sdlc] VERIFY PASSED for the current files.");
         } else {
-            failed(before, code);
+            showFailure(log);
+            failed(before, saw, tested, code);
             System.err.println("[sdlc] VERIFY FAILED (exit " + code + "). Fix the failures above.");
         }
         Store.log("verify", Store.map("exit", code, "commit", Git.shortHead(), "story", Work.currentStory()));
         return code;
     }
 
+    private static int build(BuildLog log, String command) {
+        return log == null ? Proc.shell(Ctx.root, command) : log.run(command);
+    }
+
+    // The path comes last, before the line that says it failed: that is where to look.
+    private static void showFailure(BuildLog log) {
+        if (log == null) return;
+        log.failure().forEach(System.out::println);
+        System.out.println("[sdlc] all it printed: " + log.name());
+        System.out.flush();
+    }
+
     private static final String CHANGED = "[sdlc] files changed while the build ran; run verify again. "
             + "If the build itself writes them, name that path in .gitignore (files git does not track) or verify.ignore.";
     private static final int PROOF_SECONDS = 300;
+    private static final long MOST_UNTRACKED = 50L << 20;
 
     static boolean onePage(String story) {
         return !story.isEmpty() && "one-page".equals(Work.state(story).get("route"));
@@ -211,6 +256,37 @@ public final class Verify {
         return m.get(key) instanceof Number n ? n.longValue() : 0;
     }
 
+    // The commands that run all tests of a project, as the first words of a command, for the hooks of a project without the workflow. One with a
+    // test file or a test's name behind it runs a part only.
+    private static final Pattern TESTS = Pattern.compile("(?:npx )?(?:(?:npm|pnpm|yarn|bun)(?: run)? (?:test|t|verify|check)|node --test|vitest|jest|(?:\\S*/)?(?:mvnw?|gradlew?)(?:\\.cmd|\\.bat)? (?:.* )?(?:test|verify|check|build|install))(?: .*)?"),
+            PART = Pattern.compile("[^*]*(?:[._-](?:test|spec)\\.[a-z]+|Tests?\\.java)|-D(?:it\\.)?test=.*|--tests(?:=.*)?|-t|-g|--grep(?:=.*)?|--test-?[nN]ame-?[pP]attern(?:=.*)?");
+
+    public static boolean isTest(String command) {
+        List<List<String>> commands = ShellWords.commands(ShellScript.read(command).line(), false, true), own = ShellWords.commands(Ctx.cfg.verifyCommand(), false, true);
+        return !own.isEmpty() && commands.containsAll(own) || commands.stream().anyMatch(Verify::runsTests);
+    }
+
+    private static boolean runsTests(List<String> command) {
+        int at = 0;
+        while (at < command.size() && (command.get(at).matches("time|[A-Za-z_][A-Za-z0-9_]*=.*") || command.get(at).equals("timeout"))) at += command.get(at).equals("timeout") ? 2 : 1;
+        List<String> words = command.subList(Math.min(at, command.size()), command.size());
+        return TESTS.matcher(String.join(" ", words)).matches() && words.stream().noneMatch(w -> PART.matcher(w).matches());
+    }
+
+    /** The hook after a command keeps the code on which the project's own tests ran. Never a proof: only verify writes verify.json. */
+    public static void testsRan() {
+        noteTested(fingerprint(Glob.matching(sources())));
+    }
+
+    private static void noteTested(String code) {
+        Store.write(Ctx.work("tests.json"), Store.map("fingerprint", code, "at", Instant.now().toString()));
+    }
+
+    /** Whether the tests ran on the code and build files as they are. A line in the docs or the lessons since then changes nothing for them. */
+    public static boolean testsCurrent() {
+        return Store.read(Ctx.work("tests.json")).get("fingerprint") instanceof String saved && !saved.isEmpty() && saved.equals(fingerprint(Glob.matching(sources())));
+    }
+
     public static boolean current() {
         return matches(last());
     }
@@ -223,6 +299,10 @@ public final class Verify {
     // (LANG=C), is hashed by git like any other. A name git cannot hash gets a fixed mark, so unchanged files give the same print.
     // Empty where git did not list the files, or gave no answer for one (it ran out of time): no build matches that.
     public static String fingerprint() {
+        return fingerprint(name -> true);
+    }
+
+    private static String fingerprint(Predicate<String> of) {
         Predicate<String> output = output();
         // Keep Git's skip-worktree flag so one missing path never makes us stat the entire checkout.
         Map<byte[], Boolean> names = new TreeMap<>(Arrays::compareUnsigned);
@@ -236,7 +316,7 @@ public final class Verify {
         }
         if (code != 0) return "";
         var ignored = ignored();
-        names.keySet().removeIf(name -> ignored.test(GitQuote.name(name)));
+        names.keySet().removeIf(name -> ignored.test(GitQuote.name(name)) || !of.test(GitQuote.name(name)));
         return names.isEmpty() ? Digests.sha256("\n") : hashes(names);
     }
 
@@ -356,6 +436,128 @@ public final class Verify {
         }
     }
 
+    // Of the last workTree(): what it holds beside documents, for a pass that only documents came after.
+    private static String docless = "";
+
+    // Documents that no test can say anything of: paths.doc, without the guardrail files among them.
+    private static Predicate<String> documents() {
+        return Glob.matching(Ctx.cfg.list("paths.doc")).and(Glob.matching(Ctx.cfg.list("paths.protected")).negate());
+    }
+
+    // Every file of the tree that is no document, by name, mode and content, as one digest; "" where git does not say. Of the tree and
+    // not of the index, which lists a file that is only meant to be added and no commit holds.
+    public static String withoutDocuments(Map<String, String> env, String tree) {
+        Proc p = Proc.runWithEnv(Ctx.root, env, null, 120, "git", "ls-tree", "-r", "-z", "--full-tree", tree);
+        if (!p.ok()) return "";
+        Predicate<String> document = documents();
+        return Digests.sha256(Arrays.stream(p.out().split("\0")).filter(e -> !document.test(e.substring(e.indexOf('\t') + 1))).collect(Collectors.joining("\0")));
+    }
+
+    /**
+     * The git tree that a commit of everything here would have, ignored files left out: modes and submodules included, the files as
+     * git would commit them. Empty where git does not say, or where a build may read what no such commit holds: a file git was told
+     * not to look at (assume-unchanged, skip-worktree), a submodule with changes of its own or not checked out.
+     */
+    public static String workTree() {
+        docless = "";
+        try {
+            // H is a file git looks at; S and lower-case tags are ones it was told not to
+            if (Arrays.stream(text("ls-files", "-v", "-z").split("\0")).anyMatch(e -> !e.isEmpty() && !e.startsWith("H "))) return "";
+            for (String entry : text("status", "--porcelain=v2", "-z", "--ignore-submodules=none").split("\0")) {
+                String[] field = entry.split(" ", 4);
+                if (field.length > 3 && field[0].matches("[12u]") && field[2].startsWith("S") && !field[2].endsWith("..")) return "";
+            }
+            if (Files.exists(Ctx.root.resolve(".gitmodules")) && text("submodule", "status", "--recursive").lines().anyMatch(l -> l.startsWith("-") || l.startsWith("U"))) return "";
+            Path index = gitPath("index"), tmp = Files.createTempDirectory("sdlc-tree");
+            // a verify that is stopped ends the git it started and takes its folder along
+            Thread stopped = new Thread(() -> {
+                List<ProcessHandle> started = ProcessHandle.current().descendants().toList();
+                started.forEach(ProcessHandle::destroy);
+                started.forEach(p -> p.onExit().completeOnTimeout(null, 5, TimeUnit.SECONDS).join());
+                started.forEach(ProcessHandle::destroyForcibly);
+                sdlc.util.Fs.removeTree(tmp);
+            });
+            Runtime.getRuntime().addShutdownHook(stopped);
+            try {
+                removeLeft(tmp);
+                if (untracked() > MOST_UNTRACKED) return ""; // writing them into the folder takes seconds
+                // the copy keeps the index's time, by which git tells which files it has to read again
+                if (Files.exists(index)) Files.copy(index, tmp.resolve("index"), StandardCopyOption.COPY_ATTRIBUTES);
+                // new objects go to the folder that is removed here, not into the repository
+                Map<String, String> env = Map.of("GIT_INDEX_FILE", tmp.resolve("index").toString(), "GIT_OBJECT_DIRECTORY", Files.createDirectory(tmp.resolve("objects")).toString(),
+                        "GIT_ALTERNATE_OBJECT_DIRECTORIES", gitPath("objects").toString());
+                if (!Proc.runWithEnv(Ctx.root, env, null, 120, "git", "add", "-A").ok()) return "";
+                Proc tree = Proc.runWithEnv(Ctx.root, env, null, 120, "git", "write-tree");
+                docless = tree.ok() ? withoutDocuments(env, tree.out().strip()) : "";
+                return tree.ok() ? tree.out().strip() : "";
+            } finally {
+                unhook(stopped);
+                sdlc.util.Fs.removeTree(tmp);
+            }
+        } catch (IOException | RuntimeException e) {
+            return "";
+        }
+    }
+
+    // Once the JVM is shutting down, this thread stays here: it must not go on and start the build.
+    private static void unhook(Thread stopped) {
+        try {
+            Runtime.getRuntime().removeShutdownHook(stopped);
+        } catch (IllegalStateException shuttingDown) {
+            try {
+                stopped.join();
+                Thread.currentThread().join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    // What an earlier verify of this user left behind, where it was killed before it could remove it: a day old, so none at work.
+    private static void removeLeft(Path mine) {
+        FileTime old = FileTime.from(Instant.now().minus(1, ChronoUnit.DAYS));
+        Path temporary = mine.getParent();
+        if (temporary == null) return;
+        try (DirectoryStream<Path> near = Files.newDirectoryStream(temporary, "sdlc-tree*")) {
+            UserPrincipal owner = Files.getOwner(mine);
+            for (Path dir : near) {
+                try {
+                    if (String.valueOf(dir.getFileName()).matches("sdlc-tree[0-9]+") && Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)
+                            && Files.getOwner(dir, LinkOption.NOFOLLOW_LINKS).equals(owner) && Files.getLastModifiedTime(dir, LinkOption.NOFOLLOW_LINKS).compareTo(old) < 0) {
+                        sdlc.util.Fs.removeTree(dir);
+                    }
+                } catch (IOException gone) {
+                    // removed by another run meanwhile
+                }
+            }
+        } catch (IOException | DirectoryIteratorException e) {
+            // the temporary folder cannot be listed: the next verify tries again
+        }
+    }
+
+    // The bytes of the files git would newly add.
+    private static long untracked() throws IOException {
+        long bytes = 0;
+        for (String name : text("ls-files", "-o", "--exclude-standard", "-z").split("\0")) {
+            Path file = Ctx.root.resolve(name);
+            if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) bytes += Files.size(file);
+        }
+        return bytes;
+    }
+
+    private static Path gitPath(String name) {
+        return Ctx.root.resolve(text("rev-parse", "--git-path", name).strip()).toAbsolutePath();
+    }
+
+    // what a git command prints; an exception where it fails
+    private static String text(String... args) {
+        List<String> cmd = new ArrayList<>(List.of("git"));
+        cmd.addAll(List.of(args));
+        Proc.Raw r = Proc.raw(Ctx.root, null, 120, cmd.toArray(String[]::new));
+        if (r.code() != 0) throw new IllegalStateException("git " + args[0] + " failed");
+        return new String(r.out(), StandardCharsets.UTF_8);
+    }
+
     public static Map<String, Object> last() {
         return Store.read(Ctx.work("verify.json"));
     }
@@ -365,7 +567,10 @@ public final class Verify {
         return Store.read(Ctx.work("verify-failed.json"));
     }
 
-    private static void failed(String fingerprint, int code) {
-        Store.write(Ctx.work("verify-failed.json"), Store.map("fingerprint", fingerprint, "at", Instant.now().toString(), "exit", code));
+    private static void failed(String fingerprint, String tree, String tested, int code) {
+        Store.write(Ctx.work("verify-failed.json"), Store.map("fingerprint", fingerprint, "tree", tree, "docless", tree.isEmpty() ? "" : docless, "at", Instant.now().toString(), "exit", code));
+        // an earlier pass of these files no longer stands: a push must not go through on it, nor a session end on a run of the tests
+        if (fingerprint.equals(last().get("fingerprint"))) Store.write(Ctx.work("verify.json"), Store.map());
+        if (!tested.isEmpty() && tested.equals(Store.read(Ctx.work("tests.json")).get("fingerprint"))) Store.write(Ctx.work("tests.json"), Store.map());
     }
 }

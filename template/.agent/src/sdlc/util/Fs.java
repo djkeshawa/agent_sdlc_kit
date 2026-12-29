@@ -187,6 +187,11 @@ public final class Fs {
         }
     }
 
+    /** Gives the owner the rights to list a folder and to write in it, where one is missing. Nothing happens to a link. */
+    public static void open(Path dir) {
+        if (!Files.isWritable(dir) || !Files.isReadable(dir) || !Files.isExecutable(dir)) open(dir, true);
+    }
+
     // Gives the owner read, write and enter rights on a folder that is no link; whether it could. The JDK sets rights without following a link only
     // by opening the file, which a folder of no rights does not allow: so the rights are set on the path just found to be a folder, not a link.
     // Before listing, leave accessible directories alone. On a retry, also clear DOS read-only.

@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Supplier;
 
 import sdlc.core.AgentRun;
 import sdlc.core.BranchRule;
@@ -67,22 +68,37 @@ public final class Hooks {
     static int preToolUse(Map<String, Object> input, HookFormat format) {
         String tool = toolName(input);
         Map<String, Object> args = toolArgs(input);
-        Guard guard = guard(args, shellFolder(input));
-        guard.session(input);
-        Decision d = decide(guard, tool, args);
+        List<Guard> judged = new ArrayList<>();
+        Supplier<Guard> fresh = () -> {
+            Guard made = guard(args, shellFolder(input));
+            made.session(input);
+            judged.add(made);
+            return made;
+        };
+        Guard guard = fresh.get();
+        Decision d = decide(guard, fresh, tool, args);
         // a script of the agent's scratch folder that may run (or that a person may approve): its text is kept, so what ran can be
         // read. A script whose copy cannot be kept does not run unasked.
-        List<Map<String, String>> kept = d.denied() ? List.of() : guard.keepScratchRuns(Ctx.work("logs", "scratch"));
+        // of either judgement, where there were two
+        Map<Object, Map<String, String>> runs = new LinkedHashMap<>();
+        for (Guard one : d.denied() ? List.<Guard>of() : judged) {
+            for (Map<String, String> k : one.keepScratchRuns(Ctx.work("logs", "scratch"))) runs.putIfAbsent(k.get("file"), k);
+        }
+        List<Map<String, String>> kept = List.copyOf(runs.values());
         for (Map<String, String> k : kept) {
             if (k.containsKey("problem")) {
                 d = d.strictest(new Decision(Decision.Kind.ASK, "the guard could not keep a copy of `" + sdlc.util.SafeOut.oneLine(k.get("file")) + "` in .sdlc/logs/scratch ("
                         + sdlc.util.SafeOut.oneLine(k.get("problem")) + "), and a script from the scratch folder runs only with a copy kept. Approve only if you read the script."));
             }
         }
-        if (d.kind() == Decision.Kind.ALLOW && kept.isEmpty()) return 0;
+        if (d.kind() == Decision.Kind.ALLOW && kept.isEmpty()) {
+            CommitRecord.seen(input, "ALLOW", "");
+            return 0;
+        }
         // the logs call a question nobody could answer UNANSWERED, with the question as its reason; the agent gets a refusal
         Decision answer = d.kind() == Decision.Kind.ASK ? unanswered(d, AgentRun.nobodyThere(input.get("permission_mode")), format) : d;
         String decision = answer == d ? d.kind().name() : "UNANSWERED";
+        CommitRecord.seen(input, decision, d.reason());
         String story = Work.currentStory(), branch = Git.branch();
         if (d.kind() != Decision.Kind.ALLOW) {
             Store.log("guard-decisions", Store.map("tool", tool, "decision", decision, "reason", d.reason(), "story", story, "branch", branch));
@@ -108,13 +124,23 @@ public final class Hooks {
     }
 
     public static Decision decide(String tool, Map<String, Object> args, Path shellFolder) {
-        return decide(guard(args, shellFolder), tool, args);
+        return decide(guard(args, shellFolder), () -> guard(args, shellFolder), tool, args);
     }
 
     private static Guard guard(Map<String, Object> args, Path shellFolder) {
         Path base = shellFolder == null ? Ctx.root : shellFolder;
         Path workdir = Guard.folder(Ctx.root, base, args.containsKey("workdir") ? args.get("workdir") : args.get("cwd"));
         return Gates.guard(workdir != null ? workdir : shellFolder);
+    }
+
+    // A ".." behind a link: the words of a path name one place and the system reaches another, and a program may go by either. Where
+    // that happens the call is judged both ways and the stricter answer counts.
+    private static Decision decide(Guard guard, Supplier<Guard> again, String tool, Map<String, Object> args) {
+        Decision d = decide(guard, tool, args);
+        if (d.denied() || !guard.folders.leftTheWords()) return d;
+        Guard words = again.get();
+        words.folders.goByWords();
+        return d.strictest(decide(words, tool, args));
     }
 
     private static Decision decide(Guard guard, String tool, Map<String, Object> args) {
@@ -134,13 +160,15 @@ public final class Hooks {
             if (cmd.contains("*** ")) d = d.strictest(guard.files.checkEdit(FileRules.paths(Map.of("input", cmd))));
             // str_replace_editor {"command": "insert", "path": ...}: the word says what the editor does with the file it names
             List<String> named = SHELL_TOOL.matcher(tool).find() ? List.of() : FileRules.paths(args);
-            return named.isEmpty() ? d : d.strictest(cmd.equals("view") || isReadTool(tool) ? guard.files.checkRead(named) : guard.files.checkEdit(named, tool, args));
+            return named.isEmpty() ? d : d.strictest(cmd.equals("view") && VIEWERS.contains(tool) || isReadTool(tool) ? guard.files.checkRead(named) : guard.files.checkEdit(named, tool, args));
         }
         List<String> paths = FileRules.paths(args);
         if (!paths.isEmpty()) return isReadTool(tool) ? guard.files.checkRead(paths) : guard.files.checkEdit(paths, tool, args);
         return Decision.allow();
     }
 
+    // the editors whose argument `command` can be `view`; with any other tool the word makes no call a read
+    private static final java.util.Set<String> VIEWERS = java.util.Set.of("str_replace_editor", "str_replace_based_edit_tool");
     private static final java.util.regex.Pattern SHELL_TOOL = java.util.regex.Pattern.compile("(?i)bash|shell|terminal|exec");
 
     private static boolean isReadTool(String tool) {
@@ -173,7 +201,7 @@ public final class Hooks {
         var tests = Glob.matching(Ctx.cfg.list("paths.test"));
         for (String path : isReadTool(tool) ? List.<String>of() : paths) {
             String rel = files.relative(path);
-            if (main.test(rel)) notes.add("You changed main code (" + rel + "). Add or update the test that proves it, then run: java .agent/Sdlc.java verify");
+            if (Ctx.cfg.workflow() && main.test(rel)) notes.add("You changed main code (" + rel + "). Add or update the test that proves it, then run: java .agent/Sdlc.java verify");
             try {
                 if (tests.test(rel) && Files.isRegularFile(Ctx.root.resolve(rel)) && Checks.containsDisabled(Files.readString(Ctx.root.resolve(rel)))) {
                     notes.add("Test file " + rel + " contains a disabled or focused test. The git hook refuses it. Fix the test instead.");
@@ -182,12 +210,20 @@ public final class Hooks {
             }
         }
         if (!isReadTool(tool)) notes.addAll(sdlc.lesson.Reminder.afterEdit(paths.stream().map(files::relative).distinct().toList(), input.getOrDefault("session_id", input.get("sessionId"))));
+        if (!Ctx.cfg.workflow() && args.get("command") instanceof String cmd && Verify.isTest(cmd) && ended(input, args)) Verify.testsRan();
         String time = sdlc.workflow.TimeBudget.hookNote(Instant.now());
         if (!time.isEmpty()) notes.add(time);
         if (notes.isEmpty()) return 0;
         String text = String.join("\n", notes);
         System.out.println(Json.write(format.context("PostToolUse", text)));
         return 0;
+    }
+
+    // Whether the command ran to its end, as far as the agent's program says: not in the background, not stopped, no exit code but 0.
+    private static boolean ended(Map<String, Object> input, Map<String, Object> args) {
+        Map<String, Object> said = input.get("tool_response") instanceof Map<?, ?> r ? Json.obj(r) : Map.of();
+        boolean failed = java.util.stream.Stream.of("exit_code", "exitCode").anyMatch(k -> said.get(k) instanceof Number n && n.intValue() != 0);
+        return !failed && !Boolean.TRUE.equals(args.get("run_in_background")) && !Boolean.TRUE.equals(said.get("interrupted"));
     }
 
     /** Without the workflow: only what gh says about the pull request; null when it knows none. */
@@ -229,15 +265,18 @@ public final class Hooks {
         if (!fp.isEmpty() && fp.equals(String.valueOf(Verify.last().get("fingerprint")))) return "";
         Map<String, Object> blocks = Store.read(Ctx.work("stop-blocks.json"));
         int count = blocks.get(fp) instanceof Double d ? d.intValue() : 0;
-        boolean failed = !fp.isEmpty() && fp.equals(Verify.lastFailed().get("fingerprint"));
+        boolean failed = !fp.isEmpty() && fp.equals(Verify.lastFailed().get("fingerprint")), free = !Ctx.cfg.workflow();
+        // without the workflow the project's own tests on this code are enough here: the hook before a push runs verify
+        if (free && !failed && Verify.testsCurrent()) return "";
         int most = Ctx.cfg.num("guard.maxStopBlocks", 3);
         if (count >= (failed ? Math.min(1, most) : most)) return ""; // asking again for a build that failed on these files brings nothing new
         blocks.clear();
         blocks.put(fp, count + 1);
         Store.write(Ctx.work("stop-blocks.json"), blocks);
         return (failed ? "verify failed on the files as they are now. Fix every failure and run `java .agent/Sdlc.java verify` again. "
+                : free ? "The code changed since its tests last ran. Run `java .agent/Sdlc.java verify` now, fix every failure, and only then finish. "
                 : "The code changed since the last passing build. Run `java .agent/Sdlc.java verify` now, fix every failure, and only then finish. ")
-                + "Report the result with the command output. If you cannot repair a failure, do not call the work finished: say that verify fails, and why.";
+                + "Report the result with the command output. If you cannot repair a failure, do not call the work finished: say " + (free ? "what fails" : "that verify fails") + ", and why.";
     }
 
     // What a person must know of Jira, once for each cause.
@@ -260,8 +299,9 @@ public final class Hooks {
     static int sessionStart(Map<String, Object> input, HookFormat format) {
         String scratch = scratchFolder(input);
         String text = (GitHooks.active() ? "" : "Warning: git hooks are not active in this clone, so commits and pushes are not checked. Ask a person to run: java .agent/Sdlc.java setup\n")
-                + Status.text() + (Ctx.cfg.workflow() ? workflowRules() : RULES + (RulesText.isShort("AGENTS.md") ? "" : FULL_TEXT) + " People merge pull requests.") + (scratch.isEmpty() ? "" : "\n" + scratch);
+                + Status.text() + (Ctx.cfg.workflow() ? workflowRules() : RulesText.isShort("AGENTS.md") ? "" : RULES + FULL_TEXT + " People merge pull requests.") + (scratch.isEmpty() ? "" : "\n" + scratch);
         System.out.println(Json.write(format.context("SessionStart", text)));
+        QuickStart.refresh(false);
         return 0;
     }
 
@@ -278,9 +318,9 @@ public final class Hooks {
         return guard.scratchTold();
     }
 
-    private static final String RULES = "\nRules: read docs/agent/lessons.md before coding; work on a branch of its own; never skip tests or checks; run `java .agent/Sdlc.java verify` before you finish; "
+    // Without the workflow and without the short text in AGENTS.md, which says the same
+    private static final String RULES = "\nRules: read docs/agent/lessons.md before coding; work on a branch of its own; never skip tests or checks; before you commit code, run `java .agent/Sdlc.java verify` instead of all tests, and a push reuses it; "
             + "never merge, tag or push to protected branches. This project works without the kit's workflow: no test design, no LLD, no story and no `task start`.";
-    // Where config apply has not put the short text into AGENTS.md
     private static final String FULL_TEXT = " Of AGENTS.md only what the team has learned and the hard rules on checks, secrets, guardrail files, verify and honest reports hold.";
 
     private static String workflowRules() {

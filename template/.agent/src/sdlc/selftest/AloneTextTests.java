@@ -36,6 +36,7 @@ final class AloneTextTests {
     private static final String RULES = "AGENTS.md", COPILOT = ".github/copilot-instructions.md", FLOW = ".agent/templates/flow/", ALONE = ".agent/templates/alone/";
     private static final String FULL = "# Full rules\n\nTake a task.\n- No secrets.\n", SHORT = "# Short rules\n\nWork your way.\n- No tricks.\n- No secrets.\n";
     private static final String TEAM = "- Our own line.\n";
+    private static final String ASK = "Ask first where two statements clash.", ASKS = OFF + "rules:\n  askFirst: true\n";
 
     private record Done(String said, Map<String, String> files) {
         String text(String file) {
@@ -53,6 +54,7 @@ final class AloneTextTests {
                 teamFiles(repos.temp("sdlc-short-files"), repos.temp("sdlc-short-outside"));
                 teamSources(repos.temp("sdlc-short-sources"));
                 upgrade(repos.temp("sdlc-short-upgrade"), repos.temp("sdlc-short-kit"));
+                askFirst(repos.temp("sdlc-short-ask"), repos.temp("sdlc-short-ask-kit"));
             });
         } finally {
             Trusted.env = env;
@@ -87,6 +89,7 @@ final class AloneTextTests {
         write(kit, ALONE + "rules.md", SHORT + version);
         write(kit, FLOW + "copilot.md", "# Full for Copilot\n\nTake a task.\n" + version);
         write(kit, ALONE + "copilot.md", "# Short for Copilot\n\nRead AGENTS.md.\n" + version);
+        write(kit, ALONE + "ask-first.md", ASK + "\n");
     }
 
     private static Done apply(Path repo, String yml) throws IOException {
@@ -133,6 +136,116 @@ final class AloneTextTests {
                 + "  5. From the updated base, create a separate branch and run /analyse in Copilot Chat or Claude Code or Codex.\n  6. Review and merge the profile before starting /feature. Run doctor again.\n"));
     }
 
+    // rules.askFirst: off, every file is as without the key; on, one paragraph of the kit stands below its short text, and no other file differs.
+    private static void askFirst(Path repo, Path next) throws IOException {
+        kit(repo);
+        String off = OFF + "rules:\n  askFirst: false\n", asked = SHORT + "\n" + ASK + "\n", added = "- AGENTS.md: the paragraph of rules.askFirst added\n", taken = "- AGENTS.md: the paragraph of rules.askFirst taken out\n";
+        Done full = apply(repo, ON), none = apply(repo, OFF);
+        Done same = apply(repo, off);
+        check("askFirst false: every file is as without the key, and nothing is said of it: " + same.said, same.files.equals(none.files) && !same.said.contains("askFirst") && apply(repo, ON + "rules:\n  askFirst: false\n").files.equals(full.files));
+        apply(repo, OFF);
+        Done on = apply(repo, ASKS);
+        Map<String, String> others = new TreeMap<>(on.files);
+        others.put(RULES, none.text(RULES));
+        check("askFirst: AGENTS.md holds the paragraph once below the short rules, and no other file differs: " + on.said, on.text(RULES).equals(asked) && others.equals(none.files) && on.said.contains(added));
+        Done again = apply(repo, ASKS);
+        check("askFirst: a second config apply changes nothing and says nothing of it: " + again.said, again.files.equals(on.files) && !again.said.contains("askFirst"));
+        Done back = apply(repo, off);
+        check("askFirst off again: every file is as before, byte for byte: " + back.said, back.files.equals(none.files) && back.said.contains(taken));
+        apply(repo, ASKS);
+        check("askFirst, the key removed: the paragraph goes too", apply(repo, OFF).files.equals(none.files));
+        check("askFirst: from the full rules straight to the short ones with the paragraph", apply(repo, ON).files.equals(full.files) && apply(repo, ASKS).files.equals(on.files));
+        check("askFirst: switching the workflow on takes the paragraph out with the short rules", apply(repo, ON).files.equals(full.files));
+        for (String end : List.of("\n", "\r\n")) {
+            String ends = end.equals("\n") ? "LF" : "CRLF", mine = "# Ours" + end + end, after = end + "Last line, no end", block = SHORT.replace("\n", end);
+            write(repo, RULES, mine + block + TEAM + after);
+            Done with = apply(repo, ASKS);
+            check("askFirst: the team's lines around stay, line ends " + ends, with.text(RULES).equals(mine + asked.replace("\n", end) + TEAM + after) && apply(repo, ASKS).files.equals(with.files));
+            check("askFirst off again: and the file is as the team left it, line ends " + ends, apply(repo, OFF).text(RULES).equals(mine + block + TEAM + after));
+            String between = mine + SHORT.strip().replace("\n", end) + end + TEAM.replace("\n", end) + end + ASK + end + after;
+            write(repo, RULES, between);
+            check("askFirst: a paragraph with a line of the team's above it stays where it is, line ends " + ends, apply(repo, ASKS).text(RULES).equals(between));
+            check("askFirst off: and goes alone, the team's line stays, line ends " + ends, apply(repo, OFF).text(RULES).equals(mine + SHORT.strip().replace("\n", end) + end + TEAM.replace("\n", end) + after));
+        }
+        String inside = SHORT.replace("- No secrets.", "- No secrets, says Ann."), not = "- AGENTS.md: rules.askFirst is on, but its paragraph was not added: the kit's short text, with nothing behind its last line, was not found in it word for word. To take over by hand: .agent/templates/alone/ask-first.md\n";
+        write(repo, RULES, inside);
+        Done edited = apply(repo, ASKS);
+        check("askFirst: an edited short text stays as it is, and it is said that the paragraph was not added: " + edited.said, edited.text(RULES).equals(inside) && edited.said.contains(not));
+        write(repo, RULES, inside + "\n" + ASK + "\n");
+        check("askFirst off: a paragraph taken over by hand beside an edited short text is taken out", apply(repo, OFF).text(RULES).equals(inside));
+        write(repo, RULES, FULL);
+        String needs = "rules.askFirst is for a project without the workflow (workflow.enabled: false): the full rules do not get its text";
+        Done flow = apply(repo, ON + "rules:\n  askFirst: true\n");
+        check("askFirst with the workflow: no file gets it, config apply and config check say why: " + flow.said, flow.files.equals(full.files) && flow.said.contains("- " + needs + "\n") && Ctx.cfg.problems().contains(needs));
+        apply(repo, OFF);
+        Done odd = apply(repo, OFF + "rules:\n  askFirst: ture\n");
+        check("askFirst: a value that is neither yes nor no keeps it off and config check names it: " + Ctx.cfg.problems(), odd.files.equals(none.files) && Ctx.cfg.problems().equals(List.of("rules.askFirst must be true or false; as it stands it is off")));
+        for (String yes : List.of("true", "yes", "on", "false", "no", "off")) check("askFirst: " + yes + " is a value", Config.parse(OFF + "rules:\n  askFirst: " + yes + "\n").problems().isEmpty());
+        // the paragraph goes only below a short text that ends its line: on, on, off, off gives the first bytes again
+        for (String end : List.of("\n", "\r\n")) {
+            String ends = end.equals("\n") ? "LF" : "CRLF", block = SHORT.strip().replace("\n", end);
+            for (String last : List.of("", end, "  ", " \t" + end, end + TEAM)) {
+                String first = block + last, shown = ends + ", behind the short text: " + last.replace("\r", "CR").replace("\n", "LF").replace("\t", "TAB");
+                write(repo, RULES, first);
+                Done one = apply(repo, ASKS), two = apply(repo, ASKS);
+                int at = block.length() + (!last.startsWith(" ") ? 0 : last.endsWith(end) ? last.length() - end.length() : last.length());
+                check("askFirst: the paragraph goes behind the line, blanks and all, once, " + shown, one.text(RULES).equals(first.substring(0, at) + end + end + ASK + first.substring(at)) && two.files.equals(one.files));
+                Done off1 = apply(repo, OFF), off2 = apply(repo, OFF);
+                check("askFirst off twice: and the first bytes are back, " + shown, off1.text(RULES).equals(first) && off2.files.equals(off1.files));
+            }
+            String words = block + " Ask Ann if unsure." + end;
+            write(repo, RULES, words);
+            Done one = apply(repo, ASKS), two = apply(repo, ASKS), gone = apply(repo, OFF);
+            check("askFirst: with words behind the last line the file is never touched and it is said, " + ends + ": " + one.said, one.text(RULES).equals(words) && two.text(RULES).equals(words) && gone.text(RULES).equals(words) && one.said.contains(not) && two.said.contains(not));
+            String blanks = block + end + end + ASK + " \t" + end;
+            write(repo, RULES, blanks);
+            check("askFirst: a paragraph with blanks behind it is there, " + ends, apply(repo, ASKS).text(RULES).equals(blanks));
+            check("askFirst off: and it goes with its blanks, " + ends, apply(repo, OFF).text(RULES).equals(block + end));
+            // an edited paragraph is the team's: off leaves it, on adds the kit's own again
+            for (String theirs : List.of(ASK + " Ask Ann.", "Ann: " + ASK)) {
+                String edit = block + end + end + theirs + end;
+                write(repo, RULES, edit);
+                check("askFirst off: an edited paragraph stays, " + ends + ", " + theirs, apply(repo, OFF).text(RULES).equals(edit));
+                check("askFirst: and the kit's own is added again, " + ends + ", " + theirs, apply(repo, ASKS).text(RULES).equals(block + end + end + ASK + end + end + theirs + end));
+            }
+        }
+        write(repo, RULES, SHORT);
+        apply(repo, ASKS);
+        check("askFirst still on while the workflow goes on: the paragraph goes with the short rules", apply(repo, ON + "rules:\n  askFirst: true\n").files.equals(full.files));
+        apply(repo, OFF);
+        Files.delete(repo.resolve(RULES));
+        String absent = "- AGENTS.md: rules.askFirst is on, but there is no such file, so its paragraph is nowhere\n";
+        Done missing = apply(repo, ASKS);
+        check("askFirst: no AGENTS.md is made where the team has none, and it is said: " + missing.said, !missing.files.containsKey(RULES) && missing.said.contains(absent));
+        check("askFirst off: nothing is said of a missing AGENTS.md", !apply(repo, OFF).said.contains("askFirst"));
+        // an upgrade brings the next short text and leaves the paragraph in its place
+        write(repo, RULES, SHORT);
+        apply(repo, ASKS);
+        commit(repo, "Ask first");
+        write(next, ".agent/Sdlc.java", "class Sdlc {}\n");
+        write(next, RULES, FULL);
+        write(next, COPILOT, "# Full for Copilot\n\nTake a task.\n");
+        rules(next, "- New in r2.\n");
+        Ctx.cfg = Config.parse(ASKS);
+        Done r2 = upgraded(repo, next, false);
+        check("askFirst: an upgrade brings the new short text and keeps the paragraph: " + r2.said, r2.text(RULES).equals(SHORT + "- New in r2.\n\n" + ASK + "\n") && apply(repo, ASKS).text(RULES).equals(r2.text(RULES)));
+        // a folder of short texts that became a link, after AGENTS.md got the short text: nothing else would look at it with Copilot only
+        if (!TestRepo.linksMade(repo, "a folder of the paragraph that is a link")) return;
+        String held = Files.readString(repo.resolve(ALONE + "rules.md"));
+        write(repo, RULES, held);
+        sdlc.util.Fs.makeParent(repo.resolve("docs/alone"));
+        Files.move(repo.resolve(ALONE), repo.resolve("docs/alone"));
+        TestRepo.link(repo, ".agent/templates/alone", "../../docs/alone");
+        Ctx.cfg = Config.parse(ASKS.replace("copilot, claude, codex", "copilot"));
+        String refused = "";
+        try {
+            Setup.configApply();
+        } catch (UsageException e) {
+            refused = e.getMessage();
+        }
+        check("askFirst: a paragraph behind a folder that is a link is refused, and AGENTS.md stays: " + refused, refused.startsWith(".agent/templates/alone is a link: ") && Files.readString(repo.resolve(RULES)).equals(held));
+    }
+
     private static Set<String> made(Done done) {
         Set<String> out = new TreeSet<>(done.files.keySet());
         out.removeIf(f -> !f.startsWith(".claude/") && !f.startsWith(".codex/") && !f.startsWith(".agents/"));
@@ -158,7 +271,7 @@ final class AloneTextTests {
         write(repo, RULES, FULL);
         apply(repo, OFF);
         String words = session();
-        check("workflow off: a session hears nothing of parts where the short text stands: " + words, !words.contains("Of AGENTS.md only") && words.contains("no `task start`. People merge pull requests."));
+        check("workflow off: a session hears no second set of rules where the short text stands: " + words, !words.contains("Of AGENTS.md only") && !words.contains("Rules:") && words.contains("Stack: node"));
         String inside = SHORT.replace("- No secrets.", "- No secrets, says Ann.");
         write(repo, RULES, inside);
         Done back = apply(repo, ON);
@@ -312,6 +425,7 @@ final class AloneTextTests {
             Path repo = repos.temp("sdlc-short-texts");
             for (String part : List.of(".github", ".agent/templates")) copy(kit, repo, part);
             Files.copy(kit.resolve(RULES), repo.resolve(RULES));
+            Files.copy(kit.resolve(".agent/sdlc.yml"), repo.resolve(".agent/sdlc.yml"));
             git(repo, "init", "-q", "-b", "develop");
             Ctx.init(repo);
             Map<String, String> shipped = tree(repo);
@@ -324,13 +438,24 @@ final class AloneTextTests {
                 check("short rules: no word of a step that does not hold", !Pattern.compile("(?i)\\b(stor(y|ies)|pages?|tasks?|approv\\w*|roles?|LLD|test design|Jira|Confluence|orchestrator)\\b").matcher(text).find());
                 check("short rules: the first line is not in the full text, so that an edited short text is known", !shipped.get(RULES).contains(text.lines().findFirst().orElse("")) && !shipped.get(COPILOT).contains(text.lines().findFirst().orElse("")));
             }
-            for (String rule : List.of("Read `docs/agent/lessons.md` before coding, and `docs/agent/project-profile.md` if there is one.", "When a person tells you a rule of the team, add it to `docs/agent/lessons.md` and commit it at once",
-                    "When you fix a bug in merged code, add one line there too", "`/ticket-check` lets a fresh agent compare the committed change with its ticket.", "Then you correct what\nit finds; ", "\"only report\" is for a person to say.", "\nRun it once, after the commit, when one of these is true:\n- ",
-                    "- the ticket has many rules or special cases, about eight or more;", "- rules for this work stand in other files, such as docs or decisions;", "- a mistake could not be taken back: money paid, a message sent, data deleted, access given.",
-                    "For any other change your own tests are enough: do not run it, unless a person asks for it.", "Never skip or weaken checks (", "Never read or print secrets (", "Never edit guardrail or state files (",
-                    "Never work around it.", "Never merge, tag or push to protected branches: people merge.", "Before you finish, run `java .agent/Sdlc.java verify`.", "Report honestly: what changed, the exact verify result, what is not done or not verified.")) {
+            for (String rule : List.of("Write down in `docs/agent/lessons.md` what people tell you that holds for later, and commit it before you answer:", "Read that file before coding.", "A bug in merged code gets a line there too",
+                    "make the branch in a command of its own (`git switch -c NAME`)", "Never commit, merge, tag or push to a protected branch: people merge.", "Test single files freely.", "Before you commit code, run `java .agent/Sdlc.java verify` instead of all tests. The push reuses it.",
+                    "`/ticket-check` (a fresh agent compares the change with its ticket) is for a person to ask for. Do not start it yourself.", "`git ls-files ':!.*'` and `git grep -n TEXT -- ':!.*'`", "for one part of it: secrets (", "a change to\n  a guardrail file (",
+                    "In place of typed code, write a script file in your scratch folder and run it in a command of its own.", "With a person there it asks, else refuses, for most typed", "Never work around it.", "Never skip or weaken a test or a check. Say what is not done or not verified.")) {
                 check("short rules: " + rule, rules.contains(rule));
             }
+            git(repo, "symbolic-ref", "HEAD", "refs/heads/feature/x");
+            for (String advised : List.of("git switch -c feature/x", "git ls-files ':!.*'", "git grep -n TEXT -- ':!.*'", "cat > src/x.js <<'EOF'\nx\nEOF", "sed -i 's/a/b/' src/x.js")) {
+                var d = sdlc.workflow.Gates.guard(null).shell.check(advised, true);
+                check("short rules: the guard lets through what they advise: " + advised + " " + d.reason(), d.kind() == sdlc.guard.Decision.Kind.ALLOW);
+            }
+            if (!sdlc.util.Proc.WINDOWS) {
+                Path scratch = repos.temp("claude-short");
+                write(scratch, "session/scratchpad/fix.py", "print(1)\n");
+                var d = sdlc.workflow.Gates.guard(null).shell.check("python3 " + scratch.resolve("session/scratchpad/fix.py"), true);
+                check("short rules: the guard lets a script of the scratch folder run: " + d.reason(), d.kind() == sdlc.guard.Decision.Kind.ALLOW);
+            }
+            check("short rules: what people say is the first sentence after the title", rules.indexOf("Write down in") == rules.indexOf("\n\n") + 2);
             Set<String> agents = names(off, ".claude/agents/", ".md"), commands = names(off, ".claude/commands/", ".md"), codex = names(off, ".codex/agents/", ".toml");
             check("workflow off: of the kit's agents the checker and the CI fixer are made: " + agents + codex, agents.equals(Set.of("checker", "ci-fixer")) && codex.equals(agents));
             check("workflow off: of the kit's commands /ticket-check and /fix-ci are made: " + commands, commands.equals(Set.of("ticket-check", "fix-ci")));
@@ -344,6 +469,13 @@ final class AloneTextTests {
                     && fix.contains("at most three times in all") && fix.contains("Never merge."));
             check("workflow off: /fix-ci takes no pending check, no check at all and no failed gh for green, nor the result of an older commit", fix.contains("no pull request, no check reported, checks still pending at the limit, or `gh` failed.")
                     && fix.contains("Never call that green.") && fix.contains("run it again.\n   - First look for a warning that the PR head is not your local HEAD: the result, green or not, is for an older commit.") && fix.contains("if it still warns, say so and stop."));
+            // the wording was measured as it is: a change of it needs a new measurement
+            String measured = "Before you change code, compare the ticket with itself, the team's docs and the code that it touches. If no change to the code can satisfy all of them, change nothing yet: show the two statements that clash, one example where they give different results, and one question with A or B, then end your turn and wait for the answer. Otherwise build, and do not mention this check.";
+            check("rules.askFirst: the shipped paragraph is the measured text", shipped.getOrDefault(ALONE + "ask-first.md", "").replace("\r\n", "\n").equals(measured + "\n"));
+            check("rules.askFirst: the shipped settings have it off", shipped.getOrDefault(".agent/sdlc.yml", "").replace("\r\n", "\n").contains("\nrules:\n  askFirst: false"));
+            Done asks = apply(repo, ASKS);
+            check("rules.askFirst: the shipped short rules get the paragraph once, and Copilot's instructions do not", asks.text(RULES).replace("\r\n", "\n").equals(rules.stripTrailing() + "\n\n" + measured + "\n") && asks.text(COPILOT).equals(off.text(COPILOT)));
+            check("rules.askFirst off again: the shipped short rules are as before", apply(repo, OFF).files.equals(off.files));
             Done back = apply(repo, ON);
             check("workflow on again: the shipped texts come back sign for sign", back.text(RULES).equals(shipped.get(RULES)) && back.text(COPILOT).equals(shipped.get(COPILOT)) && !back.text(RULES).equals(off.text(RULES)));
             write(repo, RULES, rules.replace("Work in your own way.", "Work as Ann says."));

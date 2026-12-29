@@ -816,7 +816,14 @@ final class Witness {
         if (!alone.isEmpty() && runs > 1 && !sensitive.isEmpty()) restore(change.head, batch, base, files);
         comparisons.keySet().removeAll(seen.blinded.keySet());
         switched.removeAll(seen.blinded.keySet());
-        return decide(tests, comparisons, switched, fourth, seen, by);
+        List<Verdict> out = new ArrayList<>(decide(tests, comparisons, switched, fourth, seen, by));
+        // Where a run found a link in place of its copy, what the other runs of the file said is no verdict
+        for (String f : files) {
+            if (java.util.Arrays.stream(Side.values()).flatMap(s -> seen.of(s, f).stream()).noneMatch(r -> r != null && Scratch.GONE.equals(r.problem()))) continue;
+            out.removeIf(v -> v.file().equals(f));
+            out.add(new Verdict(f, "", Kind.UNKNOWN, "could not be run: " + Scratch.GONE, by, Cover.NONE));
+        }
+        return out;
     }
 
     private static List<Verdict> blindly(String f, String why, List<FileRun> afters, Map<String, String> sh, String by) {

@@ -103,6 +103,9 @@ public final class Upgrade {
             Store.write(pin, Store.map("version", label, "from", from, "at", Instant.now().toString(), "files", theirs.size(), "texts", texts));
             System.out.println(n + " kit file(s) updated to " + label + ". Next: java .agent/Sdlc.java selftest, config apply (if you use Claude Code or Codex), "
                     + "then commit on a branch; CODEOWNERS review the guardrail changes.");
+            // sdlc.yml is the project's own, so a setting that is new to it is named here and not added
+            if (Ctx.cfg.str("audit.commitRecord").isEmpty()) System.out.println("An upgrade turns on no new setting: without commitRecord: on under audit: in .agent/sdlc.yml, "
+                    + "a coding agent's commits get no record for `audit`.");
             // the short rules, where the workflow was off until now, are no edit of the team's; nor is anything lost where the text written is not the one shipped
             rules.forEach((rel, kit) -> here.computeIfPresent(rel, (f, text) -> java.util.Objects.requireNonNullElse(kit.in(text, true), text)));
             String edits = edits(changed.stream().filter(f -> Glob.any(TEXTS, f) && wants.get(f).equals(ships.get(f))).toList(), here, shipped);

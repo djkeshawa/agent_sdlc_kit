@@ -254,6 +254,8 @@ public final class Config {
     public List<String> projectKeys() { return list("jira.projectKeys"); }
     /** Tickets, approved pages, tasks and reviews. Only a plain no switches them off: a value nobody can read keeps every rule. */
     public boolean workflow() { return !str("workflow.enabled", "true").matches("(?i)false|no|off"); }
+    public static final String ASK_FIRST_ALONE = "rules.askFirst is for a project without the workflow (workflow.enabled: false): the full rules do not get its text";
+    public boolean askFirst() { return bool("rules.askFirst", false); }
     public boolean codeNeedsTask() { return workflow() && bool("guard.requireTaskForCodeEdits", true); }
     /** What to do on a protected branch: a name git.branchPattern takes, or the rule itself where no name is known without a ticket. */
     public String ownBranch(String from) {
@@ -316,6 +318,9 @@ public final class Config {
         return patterns.computeIfAbsent("\\b" + prefix + "-[0-9]+\\b", Pattern::compile);
     }
 
+    /** Said with every refusal for a protected branch: which list makes it one, and that the agent is not the one to change it. */
+    public static final String PROTECTED_BY = " (git.protectedBranches in .agent/sdlc.yml; a person changes it)";
+
     public boolean isProtectedBranch(String branch) {
         return !branch.isEmpty() && Glob.any(list("git.protectedBranches"), branch);
     }
@@ -339,6 +344,9 @@ public final class Config {
         if (workflow()) workflowProblems(p);
         for (String line : list("paths.fullRoute")) if (!bracesClose(line)) p.add("paths.fullRoute: the braces of " + line + " do not match, so no file name can be compared with it");
         if (!str("guard.unattended", "auto").matches("auto|always|never")) p.add("guard.unattended must be auto, always or never");
+        if (!str("audit.commitRecord", "off").matches("(?i)true|yes|on|false|no|off")) p.add("audit.commitRecord must be on or off; as it stands the record is off");
+        if (!str("rules.askFirst", "false").matches("(?i)true|yes|on|false|no|off")) p.add("rules.askFirst must be true or false; as it stands it is off");
+        if (workflow() && askFirst()) p.add(ASK_FIRST_ALONE);
         for (String re : List.of("git.branchPattern", "git.commitPattern")) {
             if (!valid(re)) p.add(re + " is not a valid regular expression");
         }

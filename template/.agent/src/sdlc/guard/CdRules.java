@@ -176,7 +176,10 @@ record CdRules(Guard g) {
         String arg = arg(words);
         if (arg == null) return null;
         try {
-            return g.folders.resolve(ShellRules.expandHome(arg)).normalize();
+            String folder = ShellRules.expandHome(arg);
+            Path written = g.folders.asWritten(folder).normalize(), reached = g.folders.resolve(folder).normalize();
+            // bash's cd goes by the words: cd LINK/.. stays here. With -P, or where the words name no folder, it goes where the link leads.
+            return words.contains("-P") || !java.nio.file.Files.isDirectory(written) && java.nio.file.Files.isDirectory(reached) ? reached : written;
         } catch (RuntimeException e) {
             return null;
         }

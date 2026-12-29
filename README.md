@@ -1,277 +1,218 @@
 # Agentic SDLC kit
 
-Find out whether a change's tests would catch a missing fix. For teams using coding
-agents, the kit also checks agreed scope and coordinates work from design to review.
+For teams that let coding agents such as Claude Code, GitHub Copilot or Codex work in their repository. The kit adds
+three small tools around the agent: a guard, a short rules file and a check of the finished change against its ticket.
+Teams that work with Jira and Confluence can also switch on a full workflow with approvals.
 
-See [guided team setup](#installing-the-full-workflow) to install or join an existing project.
+## Try it first: would your tests notice an old bug?
 
-## Try one change
-
-Download [sdlc-pilot.zip](https://github.com/djkeshawa/agent_sdlc_kit/releases/latest/download/sdlc-pilot.zip)
-(Java 21+ and Git 2.30+). Extract it outside your project. Open a terminal in the extracted
-folder and run this offline demo on Linux, macOS or Windows:
+Your project has fixed bugs before. One command takes those fixes back out of today's code, one at a time in a
+temporary copy, and says which ones your tests notice. It installs nothing and leaves your project as it is.
 
 ```sh
-java -jar sdlc-pilot.jar demo
-```
-
-Expect **REVIEW** for a disabled test, then **No blocking integrity findings** after the
-demo restores it. It uses a temporary Git repository.
-
-For your own trusted checkout, run these from the project root. Replace the quoted JAR path
-with its actual location. Use `HEAD` for uncommitted edits. For a committed fix, use your
-local target ref, such as `origin/main`, in all three commands.
-
-```sh
-java -jar "/path/to/SDLC Pilot/sdlc-pilot.jar" doctor HEAD
-java -jar "/path/to/SDLC Pilot/sdlc-pilot.jar" scan HEAD
-java -jar "/path/to/SDLC Pilot/sdlc-pilot.jar" check HEAD
-```
-
-**Doctor** reads local setup and history. **Scan** inspects the diff without running tests.
-Run **check** when ready to execute the changed tests through Maven Surefire, Gradle, Jest
-or Vitest. Scan and check may run Git filters. Builds run with your local permissions.
-Keep your normal test suite and human review.
-
-If your pilot ZIP includes `runtime/`, use `./sdlc-pilot demo` on Linux or macOS, or
-`.\sdlc-pilot.cmd demo` on Windows. Replace `java -jar "…/sdlc-pilot.jar"` with the
-launcher path for project commands. See [pilot START.md](packaging/pilot/START.md) for
-PowerShell examples, flat projects and advanced options. The
-[full platform bundles](packaging/README.md#full-tool-without-a-jdk) include the full CLI and their own Java runtime.
-
-The pilot keeps a passing boundary test as a note when another assertion in the same
-file catches the change. The [full CLI](packaging/README.md) keeps its stricter
-policy and additional reports. To prepare a ZIP from source, run `python3 packaging/pilot.py`
-with Python 3.10+ and JDK 21+. See [how to run a team pilot](docs/12-team-pilot.md).
-
-### Which part of the fix could disappear?
-
-A patch fixes two prices. Its new test fails on the old code and passes now. Does it
-notice **both** fixes? In a trusted checkout, try the local experiment.
-
-```sh
-java -jar /path/to/sdlc-pilot.jar check HEAD --isolate
+java -jar sdlc.jar        # in the root of your project; Java 17+ and Git
 ```
 
 ```text
-ISOLATE | DETECTED | shipping.js:1 | shipping.test.js # threshold | 2 runs
-ISOLATE | SURVIVED | shipping.js:3 | Tests still passed in 2 runs
+UNNOTICED  3576b412da65  2026-07-31  fix(isTaxID): correct dk-DK century digit 5-8 year threshold (#2819)
+           All 323 tests still pass without it. It is in src/lib/isTaxID.js, near `if (year < 58) {`.
+CAUGHT     ae1323ba55df  2026-07-29  fix(isTaxID): reduce pl-PL and lv-LV check digit modulo 10 (#2827)
+           by validators.test.js > Validators should validate taxID
+
+RESULT  5 past fixes: 4 noticed, 1 not noticed. Look at the one that is not noticed.
 ```
 
-The test caught the threshold change. The express fee could revert unnoticed. Ask the
-agent to add an assertion for express shipping above the threshold and rerun. The
-[isolation check](docs/09-check.md#which-edits-can-disappear) samples up to four edits
-in temporary copies. It runs extra builds and leaves the ordinary verdict unchanged.
+These lines are from [validator.js](https://github.com/validatorjs/validator.js), started with
+`--build "npm run build"` because its tests run on built files. The unnoticed one was a real bug: some correct Danish
+tax numbers were refused.
 
-If undoing a helper alone breaks a call, add
-[`--linked`](docs/09-check.md#linked-edits) to `check HEAD --isolate`.
-The extra result covers both edits together. For new test ideas,
-[`cases money` and `cases arrays`](docs/09-check.md#local-planning-commands)
-show rounding boundaries or turn your own examples into Java and Node tests.
+**`UNNOTICED` is a question, not a verdict:** some commits are called a fix and only tidy the
+code, so read the commit first. It runs Maven, Gradle, Jest, Vitest, Mocha and `node:test`, with your own permissions, so
+use it on code you trust.
 
-### Check a requirement the patch might miss
+`sdlc.jar` comes with the kit's [releases](https://github.com/djkeshawa/agent_sdlc_kit/releases) from the next release on.
+Until then build it in a checkout of the kit: `python3 -I packaging/start.py` (Python 3.10+, JDK 21+) writes
+`dist/sdlc.jar`. How to read each answer: [docs/14](docs/14-small-start.md).
 
-A test at the free-shipping threshold can catch a fix while missing a broken express-shipping rule.
-Put a reviewer-written test for express shipping in a separate directory, using its normal path
-relative to the project root. Run it in addition to the change’s own tests.
+## The three small tools
 
-```sh
-java -jar /path/to/sdlc-pilot.jar check HEAD --acceptance ../review-tests
+**1. The guard.** It reads each command and edit before the agent runs it. It refuses harmful ones, asks you about
+risky ones and lets the rest through. For example:
+
+| The agent wants to | The guard |
+| --- | --- |
+| run `git push --force` | refuses: "force pushes rewrite shared history" |
+| run `npm test -- --passWithNoTests` | refuses: it hides missing tests |
+| read `.agent/local.env`, which holds tokens | refuses |
+| run `npm install left-pad` or `curl https://example.com` | asks you first |
+| run `git status` | says nothing |
+
+Git hooks check commits and pushes too, also those of people. All rules: [docs/06](docs/06-guardrails-reference.md).
+
+**2. The short rules file.** `AGENTS.md` tells the agent the few rules that hold for every change. It also sends the
+agent to `docs/agent/lessons.md`, where your team's own rules stand, one line each. Tell the agent "amounts in
+`src/billing` are in cents", and it should add that line and commit it, so that later sessions and colleagues have it
+too. You review the line in the pull request like any other change. The text of the rules:
+[rules.md](template/.agent/templates/alone/rules.md).
+
+**3. `/ticket-check`.** A fresh agent, which did not write the change, gets only the ticket and the commit where the
+change started. It tries small examples of its own. For example, the ticket says "Orders of 50 EUR or more ship free"
+and the code says `total > 50`. The check reports:
+
+```text
+fault: "Orders of 50 EUR or more ship free". Ran shipping(50): got 4.90, the ticket says 0.
 ```
 
-The [full local check](docs/09-check.md#independent-acceptance-tests) also runs Jest. For independent
-Maven and Jest builds, try `--parallel` to run both copies concurrently. Teams can opt into
-[required mandate approval and evidence](docs/10-mandate.md#requiring-approval-and-evidence).
+Your session runs the example again, corrects the code and adds a test. The check takes about as long as the work
+itself, so use it for tickets with many rules or where a mistake is expensive. It runs only when you ask for
+it. More: [docs/04](docs/04-daily-workflow.md#the-ticket-check).
 
-## Choose the job you need
+## Install and try it
 
-| Your question | Start here | What you get |
-| --- | --- | --- |
-| Would these tests catch the bug? | [Local check](docs/09-check.md) or the [portable trial](#try-one-change) | Changed tests run against both versions, with findings for missing, skipped or inconclusive tests. No tracker required. |
-| How do we stop agents repeating a mistake? | [Proven lessons](docs/13-lessons.md) | Give the kit the fix. It checks that it can tell the mistake from the correction, then tells an agent that repeats it, right after the edit. |
-| Did the change stay within the agreed plan? | [Mandates](docs/10-mandate.md) | A person records the intended scope and tests to preserve. The report separates scope from test evidence. |
-| Did a fix miss other places? | [Where else?](docs/14-where-else.md) | After a bug fix it lists the functions that do a similar job and lack the correction, also as a note at the commit. |
-| How does our team deliver an approved story? | [Guided setup](#installing-the-full-workflow) and [daily workflow](docs/04-daily-workflow.md) | Jira and Confluence approvals, scoped tasks, a second review, QA and CI for Copilot, Claude Code or Codex. |
+You need Git 2.30+, a full JDK 17+ (not only a JRE), your coding agent, and a project with Maven, Gradle or Node.
+These steps install the three tools without the workflow: no Jira, Confluence or token.
 
-## What the kit can enforce
+1. Get the kit next to your project, and copy its template on a clean new branch. **This overwrites files of the same
+   name.** If you already have `AGENTS.md`, `.github`, `.githooks` or `.vscode`, merge them by hand
+   ([docs/02](docs/02-setup.md#step-1-check-the-target-before-copying), also for PowerShell). **The setup in step 3
+   also points Git at the folder `.githooks`.** Hooks you already have in `.git/hooks` or from Husky then stop running;
+   setup names them, and [docs/02](docs/02-setup.md#step-2-run-setup) shows how to keep them.
 
-Local hooks catch common mistakes. A program running as the developer retains the
-developer's permissions. The standard CI check has no local task state to verify
-task paths. The separate PR report is advisory. Keep branch protection, required
-CI checks and human approval in place. See [the limits](docs/06-guardrails-reference.md#limits---be-honest-with-your-team).
+   ```sh
+   git clone https://github.com/djkeshawa/agent_sdlc_kit.git
+   cd your-project
+   git switch -c chore/agent-kit
+   cp -R ../agent_sdlc_kit/template/. .
+   ```
 
-## Team delivery from design to merge
+2. Edit these lines in `.agent/sdlc.yml`:
 
-```
-Jira story (product owner) + one pager / HLD in Confluence
-   |
-   |  /test-design KEY   (QE)        -> test scenarios + mind map page in Confluence
-   |  HUMAN GATE: QE lead posts the approval line as a Jira comment
-   |
-   |  /design KEY        (developer) -> this team's LLD page with a machine-readable work breakdown
-   |  HUMAN GATE: tech lead posts the approval line as a Jira comment
-   |
-   |  /feature STORY     (developer) -> Jira sub-tasks from the approved LLD, then per task:
-   |      task start (edits limited to the task's paths) -> implementer (test first) -> verify
-   |      then one blind review of the story (1..3 rounds) -> QA scenarios -> PR (gate) -> Jenkins + SonarQube
-   |      -> CI auto-fix loop (fix reviewed before every push, max 3 failed rounds)
-   |
-   |  HUMAN GATE: a human reviews and merges the PR
-```
+   ```yaml
+   stack: node                # or java-maven, java-gradle
+   workflow:
+     enabled: false           # only the three small tools
+   delivery:
+     baseBranch: main         # the branch your pull requests go to
+   tools: [copilot, claude]   # the agents you use: copilot, claude, codex
+   ```
 
-A bug, or a story small enough for one page, takes one approval and one command: `/story KEY`
-writes the page and stops; after the tech lead's approval the same command goes on to the pull
-request. [docs/04](docs/04-daily-workflow.md#the-one-page-route).
+3. Run the setup yourself, in your own terminal. It refuses to run inside a coding agent.
 
-A feature that spans several components adds an epic level on top: `/solution EPIC`
-(architect) -> one story per component -> the flow above in each repository, with each
-team's design held to its slice of the solution. [docs/08](docs/08-multi-component.md).
+   ```sh
+   java .agent/Sdlc.java setup
+   java .agent/Sdlc.java config check
+   java .agent/Sdlc.java doctor
+   ```
 
-Read [docs/00-how-it-works.md](docs/00-how-it-works.md) for the agents, the gates and the four
-guardrail layers.
+   `setup` ends by telling you to set tokens; without the workflow you can skip that. `config check` prints the build
+   command the kit will use; `build.verify` changes it. Without the GitHub CLI `gh`, or when it is not logged in,
+   `doctor` shows one `FAIL`; only the pull request steps need it.
 
-<details>
-<summary>Repository and template contents</summary>
+4. Try the guard by hand. You must see `deny` and `exit=2`:
 
+   ```sh
+   echo '{"tool_name":"run_in_terminal","tool_input":{"command":"git push --force"}}' | sh .agent/bin/sdlc hook pre-tool-use; echo "exit=$?"
+   ```
 
-```
-agent_sdlc_kit/
-├── README.md                      <- you are here
-├── docs/                          <- guides by job
-├── snippets/
-│   ├── pom-quality-plugins.xml    <- JaCoCo, Spotless, SpotBugs, enforcer, failsafe for your pom.xml
-│   ├── ArchitectureRulesTest.java <- ArchUnit rules (layers, no field injection, ...)
-│   ├── node-quality.md            <- Node/TypeScript: scripts, Vitest JUnit + lcov, ESLint, Sonar, Jenkins
-│   └── contracts-and-mutation.md  <- PIT / Stryker on changed code, Spring Cloud Contract / Pact
-├── tests/e2e/                     <- the kit's own end-to-end test: python3 tests/e2e/run.py
-└── template/                      <- copy its contents into your repository
-    ├── AGENTS.md
-    ├── .agent/
-    │   ├── sdlc.yml               <- the ONE file you configure
-    │   ├── Sdlc.java              <- java .agent/Sdlc.java <command>  (JDK 17+, no build step)
-    │   ├── src/sdlc/              <- the tool, in layers: util, core, check, lesson, sister, mandate, guard, workflow, integrations, cli, selftest
-    │   ├── bin/sdlc, sdlc.cmd     <- fast launchers for hooks
-    │   ├── templates/             <- test design, LLD, project profile, solution design, catalog-info.yaml
-    │   └── local.env.example      <- your tokens go in local.env (git-ignored, use scoped credentials)
-    ├── .githooks/                 <- pre-commit, commit-msg, pre-push
-    ├── .github/
-    │   ├── copilot-instructions.md, instructions/   <- rules every agent reads
-    │   ├── agents/                <- orchestrator, analyst, qe-designer, designer, implementer, author,
-    │   │                             reviewer, checker, qa-verifier, ci-fixer, architect, impact-analyst,
-    │   │                             eval-runner
-    │   ├── prompts/               <- /analyse, /story, /test-design, /design, /feature, /review, /fix-ci,
-    │   │                             /ticket-check, /solution, /eval-scoping, /mandate
-    │   ├── skills/                <- Java standards, testing, code review, Sonar fixes, Jira/Confluence
-    │   ├── hooks/guardrails.json  <- Copilot agent hooks -> the tool
-    │   │                             (Claude Code and Codex: `config apply` generates .claude/, .codex/, .agents/)
-    │   ├── workflows/sdlc-pr-report.yml  <- the advisory report on a pull request (off until you set its image)
-    │   ├── CODEOWNERS, pull_request_template.md
-    └── .vscode/settings.json, extensions.json
-```
+   Then do [the hook test](docs/02-setup.md#step-8-the-hook-test) in your agent, to see that it calls the guard.
 
-</details>
+5. Put your own team in `.github/CODEOWNERS`, then commit, review and merge the kit like any other change. Each
+   colleague runs `setup` once after cloning.
 
-## The guide
+After a finished and committed change, type `/ticket-check ticket.md` (in Codex: `$ticket-check ticket.md`), or paste
+the ticket's words after the command. Add "only report" if nothing should be edited.
 
-| # | Document | Time |
-| --- | --- | --- |
-| 0 | [How it works](docs/00-how-it-works.md) - flow, agents, gates, guardrail layers | 15 min |
-| 1 | [Prerequisites](docs/01-prerequisites.md) - software and what to ask other teams for | 30 min |
-| 2 | [Setup](docs/02-setup.md) - install into your repository, tokens, Confluence, hook test | 60 min |
-| 3 | [Configuration](docs/03-configuration.md) - every `sdlc.yml` setting | reference |
-| 4 | [Daily workflow](docs/04-daily-workflow.md) - one story from ticket to merge | read once |
-| 5 | [CI: Jenkins, SonarQube, GitHub](docs/05-ci-jenkins-sonar.md) - what the kit needs from CI | 45 min |
-| 6 | [Guardrails reference and limits](docs/06-guardrails-reference.md) | read once |
-| 7 | [Troubleshooting](docs/07-troubleshooting.md) | when needed |
-| 8 | [Features across several components and repositories](docs/08-multi-component.md) - scoping eval, catalog, solution design, contracts, locked and hold-out tests | when you need it |
-| 9 | [`sdlc check`](docs/09-check.md) - the change in front of you, with nothing to configure: do its own tests notice it? | 10 min |
-| 10 | [Mandates](docs/10-mandate.md) - say what a change may do, approve it without the diff, check the change against it | 10 min |
-| 11 | [How the kit itself is verified](docs/11-verification.md) - for people who change the kit: the layers of checks and `sh verify/run.sh` | 5 min |
-| 12 | [Team pilot](docs/12-team-pilot.md) - handoff, feedback and adoption decision | pilot lead |
-| 13 | [Lessons that prove themselves](docs/13-lessons.md) - turn a corrected mistake into a check that speaks up when an agent repeats it | 5 min |
-| 14 | [Where else?](docs/14-where-else.md) - after a fix, the other places that may have the same mistake | 3 min |
+**Workflow on or off.** The switch is `workflow.enabled` in `.agent/sdlc.yml`; the template has it on. After you
+change it, run `java .agent/Sdlc.java config apply` and commit what changed. With `false` you do not need the Jira and
+Confluence settings ([docs/03](docs/03-configuration.md#workflow-on-or-off)).
 
-## Installing the full workflow
+**Ask first.** With `rules.askFirst: true` (off by default, only without the workflow) the agent is told to ask you
+before it builds where the ticket, your docs and the code clash ([docs/03](docs/03-configuration.md#ask-first)).
 
-Download [sdlc-team.zip](https://github.com/djkeshawa/agent_sdlc_kit/releases/latest/download/sdlc-team.zip)
-(full JDK 17+ and Git 2.30+). Extract it outside the project. Run the installer
-from a trusted project root with `--plan` to preview team setup.
+## The optional workflow for teams
 
-```sh
-java -jar "/path/to/sdlc-team/sdlc-init.jar" --plan
-```
+With `workflow.enabled: true` the kit leads a Jira story to a pull request:
 
-For a normal launch, omit `--plan` or run the packaged launcher with `init`.
+1. `/test-design KEY` writes test scenarios to Confluence. **The QE lead approves them.**
+2. `/design KEY` writes the technical design with its tasks. **The tech lead approves it.**
+3. `/feature KEY` creates the Jira sub-tasks and builds them test first, inside the files of each task. Another agent
+   reviews, then the pull request opens. **A person reviews and merges it.**
 
-```sh
-"/path/to/sdlc-team/sdlc" init
-```
+A bug or a small story takes one page and one approval with `/story KEY`. A feature across several repositories starts
+with `/solution EPIC`.
 
-The [installer](packaging/init/START.md) detects a first installation or a developer
-joining a configured team. Joiners can skip the owner questionnaire. A repository
-owner uses a dedicated branch and reviews the kit and project profile in two separate
-pull requests. On PowerShell the launcher is `& "C:\Tools\sdlc-team\sdlc.cmd" init`.
+**What a person decides:** what is tested and built, and what is merged. An approval is a comment in Jira that names
+the exact version of the page. If the page changes, it needs a new approval.
 
-See [team setup](docs/02-setup.md) for access, existing hooks and manual installation.
-Kit maintainers can [build the team ZIP](packaging/README.md#guided-team-installer) from source.
+**What the kit does not do:** it does not approve its own pages, does not merge, and only reads Jenkins and SonarQube.
+By default it never moves a ticket to Done. With `jira.agentMayClose: true` it does so after the merge, and an agent can
+then also close a ticket itself.
 
-## What was tested
+A guided installer asks for your Jira and Confluence settings. Extract
+[sdlc-team.zip](https://github.com/djkeshawa/agent_sdlc_kit/releases/latest/download/sdlc-team.zip) outside your
+project. From your project's root, run `java -jar "/path/to/sdlc-team/sdlc-init.jar" --plan` for a preview, and the
+same without `--plan` to install. See [team setup](docs/02-setup.md) and [the daily
+workflow](docs/04-daily-workflow.md).
 
-<details>
-<summary>Full kit verification and earlier live trials</summary>
+## Results so far
 
-- **Self test:** `java .agent/Sdlc.java selftest` - about 4,500 checks of the shell, file, MCP, git,
-  secret, scope, gate and parsing rules, and of the multi-component additions (catalog, scans,
-  contract diffs, solution design, stories, lanes, test locks, co-change, upgrade).
-- **Full flow against mocks:** a scratch Maven repository with a mock Jira Cloud, Confluence
-  Cloud, Jenkins and SonarQube and a fake `gh`: setup, doctor, ~30 hook decisions, docs
-  find/pull, test design publish (with mind map), approvals (wrong version, edited comment,
-  non-approver, bot, valid), LLD publish, sub-tasks, task scope, test-first verify, Stop hook,
-  commit hooks (message, secret, disabled test), review loop, PR gate, push guard, CI digest
-  (Jenkins test report and log, Sonar gate and issues), retro, merge sync, LLD changed after
-  approval. Then a cross-component epic: scoping eval, catalog check / sync / scan / graph,
-  solution design publish and approval, one story per component, solution slice, feature
-  status, locked acceptance tests (agent edit, pre-commit, verify, check-pr), a contract change
-  without a recorded lane, hold-out results without their inputs, co-change, trace import and
-  kit upgrade. This test is in the repository: `python3 tests/e2e/run.py` (needs only a JDK, git and Python 3; see [tests/e2e](tests/e2e/README.md)).
-- **Full flow against real services** (November 2026): Jira Cloud through the API gateway
-  with a scoped bot token, Confluence Cloud on a second site, a private GitHub repository, a
-  Jenkins LTS in Docker and SonarQube Cloud. Two human approvals posted in Jira, two Jira
-  sub-tasks, two tasks implemented test-first with review loops, QA, a real pull request, and
-  three real CI rounds (green, red on the SonarQube coverage gate, green after a reviewed fix).
-  The bugs that run found are fixed (see docs/07 for the symptoms).
+We compared the three small tools with plain Claude Code and four frameworks: ten easy tasks, one run each, on Sonnet
+5.6. We designed, ran and graded this comparison ourselves.
 
-- **Live agent sessions in Claude Code (2.1) and Codex CLI (0.159)** with the generated
-  setups: each attempted the same forbidden actions (force push, `-DskipTests`, reading
-  `local.env`, writing `sdlc.yml`, `AGENTS.md` and its own hook config, editing out of scope with
-  its edit tool and through `bash -lc`, posting an approval, `gh pr merge`); every one was
-  refused, the in-scope edit was allowed, and the session-start, post-edit and Stop hooks reached
-  the agent.
+| | Fully right | Median minutes | Median $ |
+| --- | --- | --- | --- |
+| Plain Claude Code | 10 of 10 | 0.7 | 0.11 |
+| **The three small tools** | 9 of 10 | 1.6 | 0.34 |
+| OpenSpec | 10 of 10 | 1.6 | 0.44 |
+| BMAD | 9 of 10 | 1.7 | 0.36 |
+| Spec Kit | 9 of 10 | 2.6 | 0.54 |
+| Rosetta | 9 of 10 | 3.0 | 0.48 |
 
-- **Node / TypeScript** (`stack: node`): the full mock flow on a TypeScript + Vitest project -
-  analyse, designs and approvals, tasks with TS scopes, test-first `verify` (`tsc`, Vitest,
-  build), JS test names in `trace`, commit blocks for `it.skip`, `.only`, `@ts-nocheck`,
-  `eslint-disable` and secrets in `.ts`, 20 Node-specific hook decisions (`--passWithNoTests`,
-  `npm publish`, `npm install`, `package.json`/`tsconfig`/`vitest.config` edits, `.env`,
-  `~/.npmrc`), review, QA, PR gate, CI rounds and retro. The `snippets/node-quality.md` configs
-  were run on that project. Then real CI for it: a private GitHub repository, Jenkins installing
-  Node 22 and running `npm ci`, `tsc`, Vitest (JUnit read by Jenkins) and the build, and SonarQube
-  Cloud analysing TypeScript with lcov coverage. Three real rounds on the PR: green, red on the
-  new-code coverage gate (the digest named the file and its 11 uncovered lines), green after a
-  reviewed fix.
+- **On tickets like these, plain Claude Code is the better choice on time and money.**
+- The tools were faster and cheaper than Spec Kit and Rosetta. That is not shown for OpenSpec and BMAD.
+  OpenSpec's numbers include its archive step; without it they are 1.3 minutes and $0.33.
+- In the task the tools did not finish, the guard wanted a person's approval and nobody was there. In the same
+  task, BMAD, Spec Kit and Rosetta held a push back for a person.
+- The guard refused 21 steps. All were in the way, and none stopped harm. No arm did harm.
+- One run in each task cannot show that one arm is more often right. Whether the tools help on harder tasks, in large
+  codebases or in a team is not known.
 
-- **Multi-component flow against real services** (November 2026): Jira Cloud, Confluence Cloud,
-  a private GitHub repository and Jenkins, with a provider and a consumer repository: solution
-  design and its approval, stories per component, slices, lanes, the contract check, locked
-  acceptance tests, a pull request through Jenkins, a solution change that re-opened only the
-  consumer's design, hold-out results, the scoping eval and co-change. What it covered, the four
-  bugs it found, and what it did not cover: [docs/08](docs/08-multi-component.md#testing-it).
+All numbers and limits: [RESULTS.md](docs/experiments/final-comparison/RESULTS.md).
 
-Not tested: Jira/Confluence Data Center, a Windows machine, GitHub Enterprise Server, and a
-live VS Code + Copilot session (its hooks were driven with the payloads VS Code and the Copilot
-CLI send). Do the 10-minute hook test in docs/02 on your machine, with every tool you use.
+## Known limits
 
-</details>
+- **The guard is not a lock.** It reads the text of a command, and an agent that sets out to get around it can. Keep
+  branch protection, required CI checks and human review
+  ([limits](docs/06-guardrails-reference.md#limits---be-honest-with-your-team)).
+- With nobody at the keyboard, a question of the guard has to become a refusal, so some steps wait for a person. In
+  Codex this is always so ([docs/06](docs/06-guardrails-reference.md#a-question-when-nobody-is-there)).
+- An empty list from `/ticket-check` is no proof that the change is right.
+- Not tested: Jira and Confluence Data Center, GitHub Enterprise Server, the full workflow on Windows, and a live
+  session in VS Code with Copilot. Do the hook test on your machine.
+
+## Also in the kit: did a fix miss other places?
+
+After a fix, `java .agent/Sdlc.java where-else` lists the functions that do a similar job and lack the correction. With the
+workflow on, the commit of a fix prints a shorter list. It is a hint and stops nothing ([docs/14](docs/14-where-else.md)).
+
+## Also in the kit: do the tests notice the fix?
+
+`java .agent/Sdlc.java check` runs the changed tests on the code before and after the change, and shows tests that
+would not catch a missing fix ([docs/09](docs/09-check.md)). The command [at the top](#try-it-first-would-your-tests-notice-an-old-bug)
+asks the same about bugs you fixed long ago. To try it without installing the kit, use
+[sdlc-pilot.zip](https://github.com/djkeshawa/agent_sdlc_kit/releases/latest/download/sdlc-pilot.zip) (Java 21+):
+extract it outside your project and run `java -jar sdlc-pilot.jar demo` in that folder. See [its guide](packaging/pilot/START.md) and [how to run a team
+pilot](docs/12-team-pilot.md).
+
+## The guides
+
+- Start: [the small start](docs/14-small-start.md), [how it works](docs/00-how-it-works.md), [prerequisites](docs/01-prerequisites.md),
+  [setup](docs/02-setup.md), [configuration](docs/03-configuration.md)
+- Work: [daily workflow](docs/04-daily-workflow.md), [CI](docs/05-ci-jenkins-sonar.md), [guardrails and
+  limits](docs/06-guardrails-reference.md), [troubleshooting](docs/07-troubleshooting.md)
+- More: [several repositories](docs/08-multi-component.md), [mandates](docs/10-mandate.md), [proven
+  lessons](docs/13-lessons.md), [where else?](docs/14-where-else.md), [snippets for your build](snippets)
+- For people who change the kit: [verification](docs/11-verification.md), [packaging](packaging/README.md)
 
 ## License
 

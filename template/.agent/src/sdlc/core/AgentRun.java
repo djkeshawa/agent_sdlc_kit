@@ -28,6 +28,11 @@ public final class AgentRun {
         return before;
     }
 
+    /** A variable of the tool's environment, or null. */
+    public static String env(String name) {
+        return env.get(name);
+    }
+
     /** The first marker of an agent among the variables, or null. A marker counts whatever its value, also an empty one. */
     public static String marker() {
         for (String m : MARKERS) if (env.containsKey(m)) return m;

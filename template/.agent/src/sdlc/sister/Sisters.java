@@ -8,9 +8,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 
-import sdlc.check.Change;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.sister.Functions.Function;
@@ -38,13 +38,12 @@ final class Sisters {
 
     private Sisters() {}
 
-    // files: which of its files count. The functions of main code that were there before the change and are there after it, with other code.
-    static Sisters changedBy(Change change, Predicate<String> files) {
+    // files: the paths of the change. The functions of main code that were there before the change and are there after it, with other code.
+    static Sisters changedBy(List<String> files, UnaryOperator<String> beforeText, UnaryOperator<String> afterText) {
         Sisters s = new Sisters();
-        for (Change.File file : change.files) {
-            String path = file.path();
-            if (!files.test(path) || !Functions.reads(path) || s.tests.test(path)) continue;
-            String before = change.before(path), after = change.after(path);
+        for (String path : files) {
+            if (!s.mainCode(path)) continue;
+            String before = beforeText.apply(path), after = afterText.apply(path);
             if (before == null || after == null) continue;
             List<Function> now = Functions.of(path, after);
             for (Function f : Functions.of(path, before)) now.stream().filter(g -> g.name().equals(f.name())).min(Comparator.comparingInt(g -> Math.abs(g.line() - f.line()))).ifPresent(g -> {
@@ -52,6 +51,11 @@ final class Sisters {
             });
         }
         return s;
+    }
+
+    // Code that the kit reads and that is no test. .agent/ is the kit itself, installed in the project.
+    private boolean mainCode(String path) {
+        return Functions.reads(path) && !path.startsWith(".agent/") && !tests.test(path);
     }
 
     private void add(Function f, Function now) {
@@ -65,10 +69,10 @@ final class Sisters {
         return f.path() + "\0" + f.name() + "\0" + f.line();
     }
 
-    // Every other function of main code in this tree, the most alike first.
+    // Every other function of main code in this tree (an empty name: the index), the most alike first.
     Sisters lookIn(String tree) {
         List<Function> all = new ArrayList<>();
-        List<String> files = Git.names("ls-tree", "-r", "--name-only", "-z", tree).stream().filter(Functions::reads).filter(tests.negate()).toList();
+        List<String> files = (tree.isEmpty() ? Git.names("ls-files", "-z") : Git.names("ls-tree", "-r", "--name-only", "-z", tree)).stream().filter(this::mainCode).toList();
         Git.readFiles(Ctx.root, tree, files, (path, text) -> {
             if (text != null && text.length() <= MAX_CHARS) all.addAll(Functions.of(path, text));
         });

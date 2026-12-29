@@ -7,12 +7,14 @@ import java.nio.file.PathMatcher;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import sdlc.core.Config;
 import sdlc.core.Locks;
 import sdlc.core.UsageException;
 import sdlc.core.Work;
@@ -36,8 +38,16 @@ public final class FileRules {
 
     FileRules(Guard g) {
         this.g = g;
-        credential = Glob.matching(g.cfg.list("paths.secret"));
-        secret = credential.or(Glob.matching(g.cfg.list("paths.hidden")));
+        credential = anyCase(g.cfg.list("paths.secret"));
+        secret = credential.or(anyCase(g.cfg.list("paths.hidden")));
+    }
+
+    // Where the disk ignores letter case (macOS, Windows), .ENV is .env and agents.md is AGENTS.md: a list of names is read in small
+    // letters too.
+    Predicate<String> anyCase(List<String> globs) {
+        // a folder Secrets is often a package or a page of a project's own, so that one folder pattern keeps its case
+        Predicate<String> typed = Glob.matching(globs), small = Glob.matching(globs.stream().filter(s -> !s.equals("**/secrets/**")).map(s -> s.toLowerCase(Locale.ROOT)).toList());
+        return path -> typed.test(path) || ignoresCase() && small.test(path.toLowerCase(Locale.ROOT));
     }
 
     List<String> otherReadings(String path) {
@@ -116,7 +126,10 @@ public final class FileRules {
         return Fs.relative(g.root, abs);
     }
 
-    private static Path realish(Path abs, int depth) {
+    private Path realish(Path abs, int depth) {
+        for (var link : g.folders.links().entrySet()) {
+            if (depth < 8 && abs.startsWith(link.getKey())) return realish(g.folders.physical(link.getValue().resolve(link.getKey().relativize(abs))).normalize(), depth + 1);
+        }
         Path existing = Folders.existing(abs);
         if (existing == null) return abs;
         try {
@@ -124,7 +137,7 @@ public final class FileRules {
             if (Files.isSymbolicLink(existing) && !Files.exists(existing) && depth < 8) {
                 Path up = existing.getParent();
                 Path parent = up == null ? existing : up.toRealPath();
-                return realish(parent.resolve(Files.readSymbolicLink(existing)).normalize(), depth + 1).resolve(rest).normalize();
+                return realish(g.folders.physical(parent.resolve(Files.readSymbolicLink(existing))).normalize(), depth + 1).resolve(rest).normalize();
             }
             return existing.toRealPath().resolve(rest).normalize();
         } catch (IOException e) {
@@ -260,19 +273,39 @@ public final class FileRules {
         return test.test(rel) || !clean.equals(rel) && test.test(clean) || test.test("x/" + Fs.fileName(clean));
     }
 
-    boolean isSecretWord(String word) {
+    boolean isSecretWord(String word, boolean opened) {
         if (word.startsWith("-") && !word.contains("=")) return false;
         String v = word.contains("=") ? word.substring(word.indexOf('=') + 1) : word;
         if (v.isBlank()) return false;
         List<String> variants = ShellWords.braces(v);
-        if (variants.size() > 1) return variants.stream().anyMatch(this::isSecretWord);
+        if (variants.size() > 1) return variants.stream().anyMatch(w -> isSecretWord(w, opened));
         String path = v.replace("~", System.getProperty("user.home"));
         if (isGlob(path)) {
             List<Path> hits = expandGlob(path);
             return hits == null || hits.stream().anyMatch(h -> !Files.isDirectory(h) && isSecret(h.toString()));
         }
-        if (!(v.contains("/") || v.contains("\\") || v.contains("."))) return false;
-        return isSecret(path);
+        boolean link = isLink(path);
+        if (!(v.contains("/") || v.contains("\\") || v.contains(".") || link || opened && isFileHere(path))) return false;
+        return isSecret(path) || writeTargets(path).stream().anyMatch(this::isSecret);
+    }
+
+    // cat id_rsa, or cd /etc && cat shadow: a bare word that is opened and is a file where the line stands names that file.
+    private boolean isFileHere(String word) {
+        try {
+            return Files.isRegularFile(g.folders.standIn(word));
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    // A link that is on the disk, or one the line makes.
+    boolean isLink(String word) {
+        try {
+            Path at = g.folders.standIn(word).normalize();
+            return g.folders.links().containsKey(at) || Files.isSymbolicLink(at);
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     private static final Pattern WILDCARDS = Pattern.compile("[*?\\[\\]]");
@@ -290,6 +323,14 @@ public final class FileRules {
 
     // Literal paths and shell globs use the same possible working folders. Only a
     // glob treats backslashes as separators and skips hidden files unless the pattern starts with a dot.
+    // expandGlob reads a pattern in every folder the line visits, so that a cd hides no file from a refusal. Whether the shell, standing
+    // where it is, finds this match is what a question goes by.
+    boolean matchedHere(String pattern, Path hit) {
+        String path = pattern.replace('\\', '/');
+        int wildcard = firstGlob(path);
+        return wildcard < 0 || hit.startsWith(g.folders.resolve(path.substring(0, Math.max(0, path.lastIndexOf('/', wildcard)))).normalize());
+    }
+
     List<Path> expandGlob(String word) {
         int wildcard = firstGlob(word);
         boolean glob = wildcard >= 0;
@@ -300,7 +341,7 @@ public final class FileRules {
         try {
             boolean absolute = path.startsWith("/") || Path.of(glob ? WILDCARDS.matcher(path).replaceAll("x") : path).isAbsolute();
             if (absolute) roots = List.of(Path.of(fixed.isEmpty() ? "/" : fixed));
-            else roots = g.folders.bases().stream().map(dir -> dir.resolve(fixed).normalize()).toList();
+            else roots = g.folders.bases().stream().map(dir -> g.folders.physical(dir.resolve(fixed)).normalize()).toList();
         } catch (RuntimeException e) {
             return List.of();
         }
@@ -314,7 +355,11 @@ public final class FileRules {
             List<Path> current = List.of(base);
             for (int i = 0; i < parts.length && !current.isEmpty(); i++) {
                 String part = parts[i];
-                if (part.isEmpty()) continue;
+                if (part.isEmpty() || part.equals(".")) continue;
+                if (part.equals("..")) {
+                    current = current.stream().map(dir -> g.folders.physical(dir.resolve(part)).normalize()).toList();
+                    continue;
+                }
                 try {
                     if (matchers[i] == null) matchers[i] = base.getFileSystem().getPathMatcher("glob:" + part);
                 } catch (RuntimeException e) {
@@ -420,7 +465,24 @@ public final class FileRules {
 
     // Locked, or a protected path of the settings.
     boolean listed(String rel, Locks.Snapshot locks) {
-        return locks.isLocked(rel) || Glob.any(g.cfg.list("paths.protected"), rel) && !Glob.any(g.cfg.list("paths.agentWritable"), rel);
+        return locks.isLocked(rel) || named("paths.protected", rel) && !named("paths.agentWritable", rel);
+    }
+
+    private boolean named(String list, String rel) {
+        return anyCase(g.cfg.list(list)).test(rel);
+    }
+
+    private Boolean ignoresCase;
+
+    private boolean ignoresCase() {
+        if (ignoresCase == null) {
+            try {
+                ignoresCase = Files.isSameFile(g.root.resolve(".agent"), g.root.resolve(".AGENT"));
+            } catch (IOException e) {
+                ignoresCase = false; // no .AGENT: the disk keeps the two apart
+            }
+        }
+        return ignoresCase;
     }
 
     // For another reading of a path (y/.git after a cd, read from the root): the git folder of another repository counts only where there is one.
@@ -609,7 +671,7 @@ public final class FileRules {
             if (isProtected(rel, locks)) return Decision.deny("`" + rel + "` is a guardrail or state file. Only a human changes it (CODEOWNERS review), or the sdlc tool itself.");
             if (Glob.any(g.cfg.list("paths.agentWritable"), rel)) continue;
             if (g.cfg.isProtectedBranch(branch)) {
-                return Decision.deny("you are on protected branch `" + branch + "`. Create a feature branch first: " + g.cfg.ownBranch(" origin/" + g.cfg.baseBranch()));
+                return Decision.deny("you are on protected branch `" + branch + "`" + Config.PROTECTED_BY + ". Create a feature branch first: " + g.cfg.ownBranch(" origin/" + g.cfg.baseBranch()));
             }
             result = result.strictest(scope(rel, () -> Manifest.harmless(g, path, rel, tool, args)));
             if (result.denied()) return result;
@@ -636,8 +698,11 @@ public final class FileRules {
         }
         // The approved design can give this very file to the task by name.
         if (ask && (task == null || !task.scope().contains(rel)) && !harmless.getAsBoolean()) {
-            return Decision.ask("`" + rel + "` changes the build, dependencies, lint/test configuration or the database. Approve only if the task needs it."
-                    + (rel.equals("package.json") ? " An edit of only its version or of a text such as its description needs no question." : ""));
+            // where the team's own line names the file there is no way without a question
+            String free = Glob.any(g.cfg.ownAsk(), rel) ? ""
+                    : rel.equals("package.json") ? " An edit by the edit tool of only its version or of a text such as its description needs no question."
+                    : Fs.fileName(rel).equals("pom.xml") ? " An edit by the edit tool of only the project's own version needs no question." : "";
+            return Decision.ask("`" + rel + "` changes the build, dependencies, lint/test configuration or the database. Approve only if the task needs it." + free);
         }
         return Decision.allow();
     }

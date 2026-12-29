@@ -217,6 +217,13 @@ public final class Change {
             baseTip(ref, "");
             return new Base(mergeBase(ref, true), Trusted.shortName(ref));
         }
+        String ref = baseRef();
+        if (ref != null) return new Base(mergeBase(ref, false), shortName(ref));
+        return new Base(Git.commitId("HEAD"), "HEAD (no base branch found: only uncommitted changes are checked)");
+    }
+
+    // The base branch of a checkout where none is named, by its full name; null where there is none.
+    public static String baseRef() {
         // Full names: a short origin/main resolves first to a local branch of that name.
         List<String> candidates = new ArrayList<>();
         if (Files.isRegularFile(Ctx.root.resolve(".agent/sdlc.yml"))) candidates.add("refs/remotes/origin/" + Ctx.cfg.baseBranch());
@@ -225,9 +232,7 @@ public final class Change {
         for (String prefix : List.of("refs/remotes/origin/", "refs/heads/")) {
             for (String b : List.of("main", "master", "develop")) candidates.add(prefix + b);
         }
-        String ref = Git.firstCommit(candidates);
-        if (ref != null) return new Base(mergeBase(ref, false), shortName(ref));
-        return new Base(Git.commitId("HEAD"), "HEAD (no base branch found: only uncommitted changes are checked)");
+        return Git.firstCommit(candidates);
     }
 
     private static String shortName(String ref) {
