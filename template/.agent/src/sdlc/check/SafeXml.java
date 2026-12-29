@@ -11,10 +11,10 @@ import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 
 // Reports are written by the code under test: no DTD, no external entity, no XInclude; a DOCTYPE is refused.
-final class SafeXml {
+public final class SafeXml {
     private SafeXml() {}
 
-    static DocumentBuilder builder() throws javax.xml.parsers.ParserConfigurationException {
+    public static DocumentBuilder builder() throws javax.xml.parsers.ParserConfigurationException {
         DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
         f.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
         f.setFeature("http://xml.org/sax/features/external-general-entities", false);

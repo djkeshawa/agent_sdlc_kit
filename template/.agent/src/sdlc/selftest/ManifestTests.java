@@ -84,6 +84,146 @@ final class ManifestTests {
             around(repo);
             ownLines(repo);
         });
+        TestRepo.run(repos -> pom(repos.temp("sdlc-manifest-pom")));
+    }
+
+    private static final String POM = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <project xmlns="http://maven.apache.org/POM/4.0.0">
+              <modelVersion>4.0.0</modelVersion>
+              <parent>
+                <groupId>com.example</groupId>
+                <artifactId>root</artifactId>
+                <version>2.3</version>
+              </parent>
+              <artifactId>toolshed</artifactId>
+              <version>2.3</version>
+              <properties>
+                <lib.version>2.3</lib.version>
+              </properties>
+              <!-- <version>2.3</version> -->
+              <dependencies>
+                <dependency><groupId>g</groupId><artifactId>a</artifactId><version>2.3</version></dependency>
+              </dependencies>
+            </project>
+            """;
+    private static final String OWN = "  <artifactId>toolshed</artifactId>\n  <version>2.3</version>\n";
+
+    // Of a pom.xml only the project's own version needs no question. Each attack is a file in which one word differs, and that word is no
+    // version of the project.
+    private static void pom(Path repo) throws IOException {
+        write(repo, ".agent/sdlc.yml", "stack: java-maven\nworkflow:\n  enabled: false\n");
+        write(repo, "pom.xml", POM);
+        write(repo, "tool/pom.xml", POM);
+        git(repo, "init", "-q", "-b", "develop");
+        commit(repo, "chore: start");
+        git(repo, "switch", "-q", "-c", "next-version");
+        Ctx.init(repo);
+        String next = version(POM, "2.4");
+        for (String v : new String[] {"2.4", "2.4-SNAPSHOT", "2.4.0.1_rc.2", "3", "v2.4"}) expect(repo, "pom.xml", version(POM, v), true, "the pom's own version: " + v);
+        expect(repo, "tool/pom.xml", next, true, "a module's own version");
+        check("manifest: one line of the pom's own version needs no question", edit(repo, "Edit", "pom.xml", OWN, OWN.replace("2.3", "2.4")).kind() == Decision.Kind.ALLOW
+                && multi(repo, OWN, OWN.replace("2.3", "2.4")).kind() == Decision.Kind.ALLOW);
+        Map<String, String> cases = new LinkedHashMap<>();
+        cases.put("the parent's version", POM.replaceFirst("<version>2.3</version>", "<version>2.4</version>"));
+        cases.put("a dependency's version", POM.replace("<version>2.3</version></dependency>", "<version>2.4</version></dependency>"));
+        cases.put("a property", POM.replace("<lib.version>2.3", "<lib.version>2.4"));
+        cases.put("a version in a comment", POM.replace("<!-- <version>2.3", "<!-- <version>2.4"));
+        cases.put("the version and a dependency's", next.replace("<version>2.3</version></dependency>", "<version>2.4</version></dependency>"));
+        cases.put("every place of the old version", POM.replace("2.3", "2.4"));
+        cases.put("the version and a new plugin", next.replace("  <dependencies>", "  <build><plugins><plugin><artifactId>x</artifactId></plugin></plugins></build>\n  <dependencies>"));
+        cases.put("the version and a profile", next.replace("</project>", "  <profiles/>\n</project>"));
+        cases.put("a second version", POM.replace(OWN, OWN + "  <version>2.4</version>\n"));
+        cases.put("no version of its own any more", POM.replace(OWN, "  <artifactId>toolshed</artifactId>\n"));
+        for (String v : new String[] {"${revision}", "2.4 ", " 2.4", "", "..", "-2.4", "2.4/../x", "2;id", "2.4<!--x-->", "<![CDATA[2.4]]>", "2&#46;4", "2".repeat(65)}) {
+            cases.put("a version that is no plain word: " + v, version(POM, v));
+        }
+        cases.put("a version that gets an attribute", POM.replace(OWN, OWN.replace("<version>2.3", "<version x=\"y\">2.4")));
+        cases.put("a document type", next.replace("<project ", "<!DOCTYPE project>\n<project "));
+        cases.put("a second project", next + "<project/>\n");
+        cases.put("text that does not parse", next.replace("</project>", ""));
+        cases.forEach((what, text) -> {
+            check("manifest: the case is another pom: " + what, !text.equals(POM));
+            try {
+                expect(repo, "pom.xml", text, false, what);
+            } catch (IOException e) {
+                check("manifest: " + what + ": " + e.getMessage(), false);
+            }
+        });
+        // Files that carry a trick already: one word of them changes, and it is not what Maven reads as the project's version
+        String head = "<project>\n  <version>2.3</version>\n";
+        Map<String, String> tricks = new LinkedHashMap<>();
+        tricks.put("in a comment", "<project>\n  <!--\n  <version>@</version>\n  -->\n  <version>9</version>\n</project>\n");
+        tricks.put("in CDATA", "<project>\n  <description><![CDATA[<version>@</version>]]></description>\n  <version>9</version>\n</project>\n");
+        tricks.put("in a processing instruction", "<project>\n  <?note <version>@</version>?>\n  <version>9</version>\n</project>\n");
+        tricks.put("of a project inside the project", "<project>\n  <version>9</version>\n  <build><project>\n    <version>@</version>\n  </project></build>\n</project>\n");
+        tricks.put("behind a second one", "<project>\n  <version>9</version>\n  <version>@</version>\n</project>\n");
+        tricks.put("beside a second one with a prefix", "<project xmlns:m=\"http://maven.apache.org/POM/4.0.0\">\n  <version>@</version>\n  <m:version>9</m:version>\n</project>\n");
+        tricks.put("of a root with a prefix", "<m:project xmlns:m=\"urn:x\">\n  <version>@</version>\n</m:project>\n");
+        tricks.put("of a root that is no project", "<model>\n  <version>@</version>\n</model>\n");
+        tricks.put("in a file with a document type", "<!DOCTYPE project [<!ENTITY v \"2.3\">]>\n<project>\n  <version>@</version>\n</project>\n");
+        tricks.put("in a file that loads an entity", "<!DOCTYPE project [<!ENTITY v SYSTEM \"file:///etc/hostname\">]>\n<project>\n  <name>&v;</name>\n  <version>@</version>\n</project>\n");
+        tricks.put("in a file that declares another encoding", "<?xml version=\"1.0\" encoding=\"UTF-7\"?>\n<project>\n  <version>@</version>\n</project>\n");
+        tricks.put("in a file of two projects", "<project>\n  <version>@</version>\n</project>\n<project/>\n");
+        for (var trick : tricks.entrySet()) {
+            write(repo, "trick/pom.xml", trick.getValue().replace("@", "2.3"));
+            expect(repo, "trick/pom.xml", trick.getValue().replace("@", "2.4"), false, "a version " + trick.getKey());
+        }
+        write(repo, "trick/pom.xml", head.replace("<project>", "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n<project>") + "</project>\n");
+        expect(repo, "trick/pom.xml", head.replace("2.3", "2.4").replace("<project>", "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n<project>") + "</project>\n", true, "the version of a pom that declares ISO-8859-1");
+        write(repo, "trick/pom.xml", head + "</project>\n");
+        expect(repo, "trick/pom.xml", head.replace("2.3", "2.4") + "</project>\n", true, "the version of a pom of two lines"); // the tricks can pass
+        // A dependency or the parent set to the project's own version: what stands there after the edit is what the project's version says
+        String others = "<project>\n  <parent><version>1.0</version></parent>\n  <version>2.3</version>\n  <dependencies><dependency><version>1.1</version></dependency></dependencies>\n</project>\n";
+        write(repo, "trick/pom.xml", others);
+        expect(repo, "trick/pom.xml", others.replace("1.0", "2.3"), false, "the parent set to the project's own version");
+        expect(repo, "trick/pom.xml", others.replace("1.1", "2.3"), false, "a dependency set to the project's own version");
+        for (String old : new String[] {"${revision}", "2.3 beta", ""}) {
+            write(repo, "trick/pom.xml", head.replace("2.3", old) + "</project>\n");
+            expect(repo, "trick/pom.xml", head.replace("2.3", "2.4") + "</project>\n", false, "a version that was no plain word: " + old);
+        }
+        write(repo, "pom.xml", "\ufeff" + POM.replace("\n", "\r\n"));
+        check("manifest: the pom's version with a byte order mark and Windows line ends", edit(repo, "Edit", "pom.xml", "toolshed</artifactId>\r\n  <version>2.3", "toolshed</artifactId>\r\n  <version>2.4").kind() == Decision.Kind.ALLOW);
+        write(repo, "pom.xml", POM);
+        check("manifest: the pom's version asks for two edits of MultiEdit that change more, and for none", asks(multi(repo, OWN, OWN.replace("2.3", "2.4"), "<lib.version>2.3", "<lib.version>2.4"))
+                && asks(multi(repo)) && asks(multi(repo, "2.3", "2.4")));
+        check("manifest: each edit of MultiEdit is made in the text the one before it left", multi(repo, OWN, OWN.replace("2.3", "2.4-SNAPSHOT"), "2.4-SNAPSHOT", "2.4").kind() == Decision.Kind.ALLOW
+                && asks(multi(repo, "<lib.version>2.3", "<lib.version>2.4", OWN, OWN.replace("2.3", "2.4"))));
+        Map<String, Object> one = Map.of("old_string", OWN, "new_string", OWN.replace("2.3", "2.4"));
+        check("manifest: a MultiEdit with an argument more asks", asks(Hooks.decide("MultiEdit", Map.of("file_path", repo + "/pom.xml", "edits", List.of(one), "mode", "x"), repo)));
+        for (String key : List.of("file_path", "filePath", "path")) {
+            Map<String, Object> named = new java.util.HashMap<>(one);
+            named.put(key, repo + "/pom.xml");
+            check("manifest: a MultiEdit with a " + key + " inside one edit asks", asks(Hooks.decide("MultiEdit", Map.of("file_path", repo + "/pom.xml", "edits", List.of(named)), repo)));
+        }
+        for (String c : List.of("sed -i 's/2.3/2.4/' pom.xml", "echo '<version>2.4</version>' >> pom.xml")) check("manifest: a shell command on the pom asks: " + c, asks(Hooks.decide("Bash", Map.of("command", c), repo)));
+        check("manifest: the question about a pom names the way without one", edit(repo, "Edit", "pom.xml", "<lib.version>2.3", "<lib.version>2.4").reason().endsWith("An edit by the edit tool of only the project's own version needs no question."));
+        for (String own : List.of("  ask+: [pom.xml]\n", "  ask+: [\"**/pom.xml\"]\n", "  ask: [pom.xml, package.json]\n")) {
+            write(repo, ".agent/sdlc.yml", "stack: java-maven\nworkflow:\n  enabled: false\npaths:\n" + own);
+            Ctx.init(repo);
+            expect(repo, "pom.xml", next, false, "the pom's version, by a line of the team's own: " + own.strip());
+            String said = edit(repo, "Edit", "pom.xml", OWN, OWN.replace("2.3", "2.4")).reason();
+            check("manifest: where the team's own line names the file, the question offers no way without one: " + said, said.endsWith("Approve only if the task needs it."));
+        }
+        write(repo, ".agent/sdlc.yml", "stack: java-maven\nworkflow:\n  enabled: false\n");
+        git(repo, "switch", "-q", "develop");
+        Ctx.init(repo);
+        Decision refused = Hooks.decide("Write", Map.of("file_path", repo + "/pom.xml", "content", next), repo);
+        check("manifest: the refusal on a protected branch names the list and whose it is: " + refused.reason(), refused.denied() && refused.reason().contains("(git.protectedBranches in .agent/sdlc.yml; a person changes it)"));
+        for (String c : List.of("git commit -m 'chore: x'", "git merge next-version", "git push", "git push origin HEAD:develop")) {
+            Decision d = Hooks.decide("Bash", Map.of("command", c), repo);
+            check("manifest: so does the refusal of " + c + ": " + d.reason(), d.denied() && d.reason().contains("(git.protectedBranches in .agent/sdlc.yml; a person changes it)"));
+        }
+    }
+
+    private static String version(String pom, String to) {
+        return pom.replace(OWN, OWN.replace("<version>2.3", "<version>" + to));
+    }
+
+    private static Decision multi(Path repo, String... pairs) {
+        List<Map<String, Object>> edits = new java.util.ArrayList<>();
+        for (int i = 0; i < pairs.length; i += 2) edits.add(Map.of("old_string", pairs[i], "new_string", pairs[i + 1]));
+        return Hooks.decide("MultiEdit", Map.of("file_path", repo + "/pom.xml", "edits", edits), repo);
     }
 
     private static void harmless(Path repo) throws IOException {
@@ -211,7 +351,7 @@ final class ManifestTests {
 
     private static void around(Path repo) throws IOException {
         String file = repo + "/package.json", next = PACKAGE.replace("0.9.1", "0.9.2");
-        check("manifest: the question names the way without one", edit(repo, "Edit", "package.json", "node --test", "node x.js").reason().endsWith("An edit of only its version or of a text such as its description needs no question."));
+        check("manifest: the question names the way without one", edit(repo, "Edit", "package.json", "node --test", "node x.js").reason().endsWith("An edit by the edit tool of only its version or of a text such as its description needs no question."));
         git(repo, "switch", "-q", "develop");
         Ctx.init(repo);
         check("manifest: on a protected branch the version is refused as any edit", Hooks.decide("Write", Map.of("file_path", file, "content", next), repo).denied());
@@ -230,6 +370,8 @@ final class ManifestTests {
             Ctx.init(repo);
             expect(repo, "package.json", next, false, "the version, by a line of the team's own: " + own.replace("\n", " "));
             expect(repo, "package-lock.json", lock, false, "the lock file's version, by a line of the team's own: " + own.replace("\n", " "));
+            String said = edit(repo, "Edit", "package.json", "node --test", "node x.js").reason();
+            check("manifest: and the question offers no way without one: " + said, said.endsWith("Approve only if the task needs it."));
         }
         write(repo, ".agent/sdlc.yml", "stack: node\npaths:\n  ask+: [ledger.txt]\n" + off);
         write(repo, ".agent/org.yml", "paths:\n  ask+: [package.json]\n");
