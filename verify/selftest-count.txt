@@ -331,4 +331,5 @@
 # A test that left a link where its copy was, in a check of a Node project: 11416 less 4.
 # The audit report tells a red run, what needed a yes and how it ended, deleted test files, a pass before documents and the
 # lines added to the lessons file: 11476 less 4.
-11472
+# A commit of documents is no longer guessed to have passed, and two kinds of denial have tests: 11482 less 4.
+11478

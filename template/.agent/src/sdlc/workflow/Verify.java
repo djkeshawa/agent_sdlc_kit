@@ -440,7 +440,7 @@ public final class Verify {
     private static String docless = "";
 
     // Documents that no test can say anything of: paths.doc, without the guardrail files among them.
-    public static Predicate<String> documents() {
+    private static Predicate<String> documents() {
         return Glob.matching(Ctx.cfg.list("paths.doc")).and(Glob.matching(Ctx.cfg.list("paths.protected")).negate());
     }
 

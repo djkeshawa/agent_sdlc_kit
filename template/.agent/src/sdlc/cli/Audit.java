@@ -38,7 +38,6 @@ import sdlc.util.Glob;
 import sdlc.util.Proc;
 import sdlc.util.SafeOut;
 import sdlc.workflow.Ci;
-import sdlc.workflow.Verify;
 
 /**
  * `sdlc audit`: what the records in the commits of a range say (CommitRecord), and what GitHub says of them. Messages are written by others:
@@ -61,7 +60,7 @@ public final class Audit {
     public enum Tests {
         PASSED("tested on exactly its files"), FAILED("tests failed on its files"), OTHER_FILES("tests ran on other files"), NOT_RUN("not tested: verify not run"),
         FAILED_BEFORE("last test run failed, on other files than these"), DOCS_SINCE("passed; only documents changed since"),
-        STALE("record is for other files"), DOCS_ONLY("docs only; the tests had passed before them"), NOT_KNOWN("test result not known"), NONE("");
+        STALE("record is for other files"), NOT_KNOWN("test result not known"), NONE("");
 
         final String says;
 
@@ -298,7 +297,6 @@ public final class Audit {
         Set<String> changing = fields.stream().noneMatch(c -> c[1].contains(" ")) ? Set.of() : filesOf(logged(base, head, "--merges", "--cc", "-p", "--unified=0",
                 "--no-ext-diff", "--no-textconv", "--format=%x01%H"), line -> line.startsWith("diff --cc ") || line.startsWith("diff --combined ")).keySet();
         List<Commit> out = fields.stream().map(c -> read(c, changing.contains(c[0]))).collect(Collectors.toCollection(ArrayList::new));
-        docsOnly(base, head, out);
         deletedTests(base, head, out);
         return out;
     }
@@ -312,15 +310,6 @@ public final class Audit {
             else if (keep.test(line)) out.computeIfAbsent(id, i -> new ArrayList<>()).add(line);
         }
         return out;
-    }
-
-    // Verify passed, and only documents came after it: there is nothing a test would say of them.
-    private static void docsOnly(String base, String head, List<Commit> commits) {
-        Predicate<Commit> after = c -> c.tests() == Tests.OTHER_FILES && c.record().verify().equals("passed on other files");
-        if (commits.stream().noneMatch(after)) return;
-        Map<String, List<String>> files = filesOf(logged(base, head, "--no-merges", "--no-renames", "--name-only", "--format=%x01%H"), line -> !line.isEmpty());
-        commits.replaceAll(c -> after.test(c) && files.containsKey(c.id()) && files.get(c.id()).stream().allMatch(Verify.documents())
-                ? new Commit(c.id(), c.tree(), c.author(), c.committer(), c.when(), c.subject(), c.by(), c.record(), Tests.DOCS_ONLY, c.notes(), c.merge(), c.changes()) : c);
     }
 
     private static final String DELETED = "test files deleted: ";
@@ -470,7 +459,7 @@ public final class Audit {
     }
 
     static boolean passedBefore(Commit c) {
-        return c.tests() == Tests.DOCS_ONLY || c.tests() == Tests.DOCS_SINCE;
+        return c.tests() == Tests.DOCS_SINCE;
     }
 
     private static boolean noSign(Commit c) {

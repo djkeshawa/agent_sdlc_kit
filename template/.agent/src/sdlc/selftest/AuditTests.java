@@ -48,6 +48,7 @@ final class AuditTests {
                 counts(repo);
                 unknownCounts(repo);
                 truth(repo);
+                brokenThenDocuments(repo);
                 recordOff(repo);
                 noKeys(repo);
                 text(repos, repo);
@@ -394,6 +395,47 @@ final class AuditTests {
         check("audit: the JSON of the rules", run(repo, "audit", "main..HEAD", "--no-host", "--json") == 0);
         check("audit: a rule's text is shown as all text of others is", !text.contains("\u001b") && text.contains("<U+001B>") && !page.contains("<b>half") && page.contains("&lt;b&gt;half")
                 && !page.contains("\u001b") && !said.contains("\u001b") && said.contains("sick pay"));
+    }
+
+    // A commit of documents alone says nothing of the code under it: where that changed after the last passing verify, the report does
+    // not say that the tests had passed, whoever committed the change.
+    private static void brokenThenDocuments(Path repo) throws IOException {
+        Map<String, String> person = AgentRun.useEnv(Map.of("CLAUDECODE", "1", "CLAUDE_CODE_SESSION_ID", "s", "GIT_EDITOR", ":"));
+        PrintStream out = System.out;
+        try (PrintStream quiet = new PrintStream(java.io.OutputStream.nullOutputStream(), false, StandardCharsets.UTF_8)) {
+            System.setOut(quiet);
+            for (boolean byAgent : new boolean[] {true, false}) {
+                String who = byAgent ? "an agent" : "a person";
+                fresh(repo, "feature/broken");
+                write(repo, "src/a.js", "works\n");
+                git(repo, "add", "-A");
+                check("audit: verify passes before the code is broken", Verify.run() == 0);
+                write(repo, "src/a.js", "broken by " + who + "\n");
+                git(repo, "add", "-A");
+                if (byAgent) agentCommits(repo, "feat: broken");
+                else git(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "feat: broken");
+                write(repo, "docs/agent/lessons.md", "- src/: a note\n");
+                git(repo, "add", "-A");
+                agentCommits(repo, "docs: a note");
+                Audit.Report r = report();
+                String lessons = last(r).id(), text = AuditPage.text(r);
+                check("audit: documents over code that " + who + " broke are not said to have passed: " + last(r).record().verify() + r.verdict(),
+                        last(r).record().verify().equals("passed on other files") && last(r).tests() == Audit.Tests.OTHER_FILES && !r.verdict().contains("passed before")
+                        && !r.answers().get(7).answer().contains("had passed before"));
+                check("audit: and stand under what needs a look, with no tick: " + text, r.looks().stream().anyMatch(l -> l.kind().equals("other-files") && l.ids().contains(lessons))
+                        && !text.contains("\n ok  " + lessons.substring(0, 9)));
+            }
+        } finally {
+            System.setOut(out);
+            AgentRun.useEnv(person);
+        }
+    }
+
+    private static void agentCommits(Path repo, String subject) throws IOException {
+        Path message = repo.resolve(".git/COMMIT_EDITMSG");
+        Files.writeString(message, subject + "\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n");
+        GitHooks.run("commit-msg", new String[] {message.toString()}, "");
+        git(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-F", message.toString());
     }
 
     private static String html(Path repo) throws IOException {
@@ -764,19 +806,6 @@ final class AuditTests {
         Audit.Report r = report();
         check("audit: what was switched off not being known needs a look, and gets no tick: " + looks(r), looks(r).get(0).equals("checks-not-known")
                 && AuditPage.text(r).contains("\n  !  "));
-        fresh(repo, "feature/smaller");
-        commit(repo, "feat: tested", record(PASSED, QUIET, CLEAN));
-        file(repo, "docs/how.md", "how\n", "docs: how\n\n" + record(out(repo, "rev-parse", "HEAD^{tree}"), "session 1234abcd", "passed on other files", QUIET, CLEAN));
-        git(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "--amend", "-m", "docs: how\n\n" + record(out(repo, "rev-parse", "HEAD^{tree}"), "session 1234abcd", "passed on other files", QUIET, CLEAN));
-        r = report();
-        check("audit: documents alone after a passing verify ask for no look: " + last(r).tests() + looks(r), last(r).tests().name().equals("DOCS_ONLY")
-                && looks(r).equals(List.of("approval-unknown")));
-        for (String path : new String[] {"src/more.js", "docs/test-locks/PAY-1.md"}) {
-            write(repo, path, "x\n");
-            git(repo, "add", "-A");
-            git(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "docs: more\n\n" + record(out(repo, "write-tree"), "session 1234abcd", "passed on other files", QUIET, CLEAN));
-            check("audit: code or a guardrail file is not documents alone: " + path, last(report()).tests() == Audit.Tests.OTHER_FILES && looks(report()).contains("other-files"));
-        }
         fresh(repo, "feature/refused");
         String base = out(repo, "rev-parse", "HEAD");
         commit(repo, "feat: later", record(PASSED, "9 commands; guard refused 5, asked a person 0", CLEAN));

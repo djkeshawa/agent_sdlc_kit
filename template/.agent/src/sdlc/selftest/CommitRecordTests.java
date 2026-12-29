@@ -481,11 +481,15 @@ final class CommitRecordTests {
         Files.writeString(main, calls + yes + result("a2", "\"content\":\"The user doesn't want to proceed with this tool use. The tool use was rejected\",\"is_error\":true", "") + failed);
         check("commit record: a refusal told in the result's words: " + line(repo, "Run"), line(repo, "Run").equals("2 commands; " + asked + "2"));
         for (String[] c : new String[][] {{"a call with no result yet", calls + yes + no},
-                {"a call that was interrupted", calls + yes + no + result("a3", "\"content\":\"stopped\",\"is_error\":true", ",\"toolDenialKind\":\"interrupted\"")},
+                {"a call that was interrupted, whatever its result says", calls + yes + no + result("a3", "\"content\":\"Exit code 137\",\"is_error\":true", ",\"toolDenialKind\":\"interrupted\"")},
                 {"an error that does not say whether the call ran", calls + yes + no + result("a3", "\"content\":\"something else\",\"is_error\":true", "")}}) {
             Files.writeString(main, c[1]);
             check("commit record: " + c[0] + " gives not known: " + line(repo, "Run"), line(repo, "Run").equals("2 commands; " + asked + "not known"));
         }
+        // a denial that only the entry's kind tells, not the words of the result
+        Files.writeString(main, calls + yes + no + result("a3", "\"content\":\"Permission for this action was denied by the Claude Code auto mode classifier.\",\"is_error\":true",
+                ",\"toolDenialKind\":\"automode-blocked\""));
+        check("commit record: a call that the auto mode blocked did not run: " + line(repo, "Run"), line(repo, "Run").equals("2 commands; " + asked + "1"));
         write(main.resolveSibling(SESSION).resolve("subagents"), "agent-1.jsonl", failed);
         Files.writeString(main, calls + yes + no);
         check("commit record: a subagent's result counts: " + line(repo, "Run"), line(repo, "Run").equals("2 commands; " + asked + "2"));

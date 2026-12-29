@@ -270,7 +270,9 @@ A comfort needs proof: what the report cannot see reads `not known`.
   several commits, so they can be short; `audit` does not count them again from the commit.
 - **A squash** that puts whole records into one message is told from a typed record by its shape, and
   reads `joined from N commits`. None of those records says anything about the files of the squash.
-- **Documents alone** (`paths.doc`, and no guardrail file) after a passing verify ask for no look.
+- **Documents alone** (`paths.doc`, and no guardrail file) after a passing verify read `passed; only
+  documents changed since` and ask for no look. The record says so, `audit` does not guess it from the
+  files of the commit: code under them may have changed since the run.
 - **A red run** shows as `!!`: tests failed on these files, or the last run before the commit failed on
   other files and none passed on these.
 - **Questions of the guard** are told by kind and outcome, never as if a person was asked: `2 allowed, 0
