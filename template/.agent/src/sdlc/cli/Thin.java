@@ -22,6 +22,7 @@ import java.util.zip.ZipOutputStream;
 import sdlc.core.Ctx;
 import sdlc.core.UsageException;
 import sdlc.util.Fs;
+import sdlc.util.Proc;
 
 /**
  * Without the workflow an installed project holds only what it uses. The kit's sources, and the kit's own files of another tool, another
@@ -145,6 +146,7 @@ public final class Thin {
         Set<String> gone = unused();
         for (String rel : gone) next.put(FILES + rel, Files.readAllBytes(Ctx.root.resolve(rel)));
         if (!same(old, next)) write(zip, next, loose ? src : null);
+        if (!kept(zip, loose)) return;
         for (String rel : gone) {
             Path file = Ctx.root.resolve(rel);
             Files.delete(file);
@@ -157,6 +159,27 @@ public final class Thin {
         if (removed > 0) said.add("removed " + removed + " file(s) of the kit that this project does not use (kept in " + ARCHIVE + ")");
         if (back > 0) said.add("put back " + back + " file(s) of the kit from " + ARCHIVE);
         if (!said.isEmpty()) System.out.println("- " + String.join("; ", said));
+    }
+
+    // Many projects ignore *.zip: git would then take the sources away and not add the archive, and a fresh clone would have no kit. So the
+    // archive is taken out of such a rule. Where that does not help (the rule names the folder .agent) the sources stay, unless git ignores them too.
+    private static boolean kept(Path zip, boolean loose) throws IOException {
+        if (!ignored(ARCHIVE)) return true;
+        boolean local = loose && ignored(MAIN);
+        if (local) return true;
+        Setup.addLines(Links.target(Ctx.root.resolve(".gitignore")), List.of("!" + ARCHIVE));
+        if (!ignored(ARCHIVE)) {
+            System.out.println("- .gitignore: added !" + ARCHIVE + ", because a rule there ignored the kit's own file. Commit it with the archive");
+            return true;
+        }
+        if (!loose) return true;
+        Files.delete(zip);
+        System.out.println("- .agent/src stays a folder: git ignores " + ARCHIVE + ", see git check-ignore -v " + ARCHIVE);
+        return false;
+    }
+
+    private static boolean ignored(String rel) {
+        return Proc.run(Ctx.root, "git", "check-ignore", "-q", "--", rel).ok();
     }
 
     // Only a file that holds what the kit shipped goes, line ends and an agent's model line aside.

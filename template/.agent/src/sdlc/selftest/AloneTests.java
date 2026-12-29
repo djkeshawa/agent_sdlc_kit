@@ -105,7 +105,7 @@ final class AloneTests {
         Files.delete(repo.resolve("notes.txt"));
         git(repo, "switch", "-q", "--detach");
         said(() -> hook(repo, "session-start", start));
-        check("ready branch: nor on a detached HEAD", sdlc.core.Git.branch().isEmpty() && branches(repo) == 1);
+        check("ready branch: nor on a detached HEAD", !sdlc.util.Proc.run(repo, "git", "symbolic-ref", "-q", "HEAD").ok() && branches(repo) == 1); // Git.branch() reads a CI's variables here
         git(repo, "switch", "-q", "-c", "mine");
         Path linked = repos.temp("sdlc-alone-linked").resolve("tree");
         git(repo, "worktree", "add", "-q", linked.toString(), "develop");

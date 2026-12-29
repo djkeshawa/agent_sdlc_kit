@@ -528,6 +528,17 @@ final class AloneTextTests {
         check("thin: another stack changes the skills: " + java.said, java.files.containsKey(".claude/skills/java-testing/SKILL.md") && !java.files.containsKey(".claude/skills/js-testing/SKILL.md")
                 && !java.files.containsKey(".github/agents/ci-fixer.agent.md"));
         check("thin: and back", apply(repo, yml).files.equals(done.files));
+        String on2 = yml.replace("enabled: false", "enabled: true");
+        apply(repo, on2);
+        write(repo, ".gitignore", "*.zip\n");
+        String said = apply(repo, yml).said;
+        check("thin: a rule of the project that ignores *.zip does not hide the archive from git: " + said, Files.exists(repo.resolve(".agent/src.zip")) && !Files.exists(repo.resolve(".agent/src"))
+                && !sdlc.util.Proc.run(repo, "git", "check-ignore", "-q", ".agent/src.zip").ok() && sdlc.util.Proc.run(repo, "git", "check-ignore", "-q", "other.zip").ok() && said.contains("added !.agent/src.zip"));
+        apply(repo, on2);
+        write(repo, ".agent/.gitignore", "*.zip\n");
+        said = apply(repo, yml).said;
+        check("thin: where a rule hides it all the same, the sources stay as they are: " + said, !Files.exists(repo.resolve(".agent/src.zip"))
+                && Files.readString(repo.resolve(".agent/src/sdlc/Main.java")).equals(main) && said.contains(".agent/src stays a folder"));
     }
 
     // upgrade sees what the archive holds, replaces it and packs again

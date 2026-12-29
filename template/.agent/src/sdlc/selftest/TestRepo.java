@@ -76,10 +76,11 @@ final class TestRepo implements AutoCloseable {
     }
 
     static void git(Path repo, String... args) {
-        String[] cmd = new String[args.length + 1];
-        cmd[0] = "git";
-        System.arraycopy(args, 0, cmd, 1, args.length);
-        Proc p = Proc.run(repo, cmd);
+        List<String> cmd = new ArrayList<>(List.of("git"));
+        // a computer may have no name and e-mail set for git, or sign each commit
+        if (args[0].equals("commit")) cmd.addAll(List.of("-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false"));
+        cmd.addAll(List.of(args));
+        Proc p = Proc.run(repo, cmd.toArray(new String[0]));
         if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
     }
 

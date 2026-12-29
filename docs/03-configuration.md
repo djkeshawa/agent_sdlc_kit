@@ -162,6 +162,9 @@ a person may have edited, or an older kit made. To clear that list:
   tool that is not in `tools`, of another language than `stack`, or of the workflow. Only a file that
   holds what the kit shipped is moved. One that somebody changed stays where it is.
 
+Commit `.agent/src.zip` like the rest. Where your `.gitignore` ignores `*.zip`, the kit adds the line
+`!.agent/src.zip` and says so. Where git ignores it all the same, `.agent/src` stays a folder.
+
 Nothing is lost. When you add a tool, change `stack` or turn the workflow on, run `config apply`, and
 the files come back. To look inside:
 
