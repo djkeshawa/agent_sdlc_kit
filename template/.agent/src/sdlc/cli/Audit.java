@@ -10,6 +10,7 @@ import java.nio.file.StandardOpenOption;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.HashMap;
@@ -18,6 +19,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -26,6 +28,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import sdlc.check.Change;
+import sdlc.check.Integrity;
 import sdlc.core.AgentRun;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
@@ -56,7 +59,8 @@ public final class Audit {
 
     public enum Tests {
         PASSED("tested on exactly its files"), FAILED("tests failed on its files"), OTHER_FILES("tests ran on other files"), NOT_RUN("not tested: verify not run"),
-        STALE("record is for other files"), DOCS_ONLY("docs only; the tests had passed before them"), NOT_KNOWN("test result not known"), NONE("");
+        FAILED_BEFORE("last test run failed, on other files than these"), DOCS_SINCE("passed; only documents changed since"),
+        STALE("record is for other files"), NOT_KNOWN("test result not known"), NONE("");
 
         final String says;
 
@@ -65,9 +69,10 @@ public final class Audit {
         }
     }
 
-    // The seven lines of a valid record, read; -1 for a count that is not known.
-    public record Rec(String tree, String program, String model, String session, int commands, int refused, int asked, String verify, int off, int waived,
-            int guardrail, String rules) {}
+    // The seven lines of a valid record, read; -1 for a count that is not known. kinds: what the calls that needed a yes were about,
+    // empty where the line does not say, and then neither how they ended.
+    public record Rec(String tree, String program, String model, String session, int commands, int refused, int asked, String kinds, int allowed, String verify,
+            int off, int waived, int guardrail, String rules) {}
 
     // record: null unless a valid one; changes: there is something to approve, which of a merge only where it holds lines no parent has.
     public record Commit(String id, String tree, String author, String committer, String when, String subject, By by, Rec record, Tests tests, List<String> notes,
@@ -80,8 +85,12 @@ public final class Audit {
     // sign: "!!" a failure or an invalid record, "!" needs a look, "?" cannot be told, "i" for information. ids: the commits it is about.
     public record Look(String kind, String sign, String title, String why, List<String> ids) {}
 
-    // known: "yes", "part" or "no".
-    public record Answer(String question, String answer, String source, String known) {}
+    // known: "yes", "part" or "no". lines: what the answer lists, one to a line.
+    public record Answer(String question, String answer, String source, String known, List<String> lines) {
+        Answer(String question, String answer, String source, String known) {
+            this(question, answer, source, known, List.of());
+        }
+    }
 
     public record Report(String repo, String range, String from, String to, String made, String verdict, List<Look> looks, List<Commit> commits,
             List<Answer> answers, List<String> limits) {}
@@ -98,8 +107,9 @@ public final class Audit {
     private static final List<String> NAMES = List.of("Version", "Tree", "Agent", "Run", "Verify", "Checks", "Rules");
     private static final List<Pattern> FORMS = forms("1", "[0-9a-f]{40}|[0-9a-f]{64}|not known",
             "(claude-code|codex|copilot|gemini-cli|cursor|program not known)(?:, version not known| [0-9]{1,4}(?:\\.[0-9]{1,6}){1,3}); model ([a-z0-9 ,.\\[\\]-]{1,400}); session (not known|[0-9a-f]{8})",
-            "(?:([0-9]{1,9}) commands|commands not known); (?:guard refusals and questions not known|guard refused ([0-9]{1,9}), asked a person ([0-9]{1,9}))",
-            "(?:passed|failed) on (?:the files of this commit|other files)|not run|not known",
+            "(?:([0-9]{1,9}) commands|commands not known); (?:guard refusals and questions not known|guard refused ([0-9]{1,9}), (?:asked a person ([0-9]{1,9})"
+                    + "|asked ([0-9]{1,9}) \\(((?:KIND)(?:, (?:KIND)){0,20})\\), allowed ([0-9]{1,9}|not known)))".replace("KIND", String.join("|", CommitRecord.KINDS)),
+            "(?:passed|failed) on (?:the files of this commit|other files)|passed; only documents changed since|not run|not known",
             "tests switched off ([0-9]{1,9}); secret checks waived ([0-9]{1,9}); guardrail files changed ([0-9]{1,9})|not known",
             "sdlc\\.yml [0-9a-z ]{1,40}; org\\.yml [0-9a-z ]{1,40}; kit code [0-9a-z ]{1,40}; kit version [0-9A-Za-z .-]{1,80}");
     private static final Pattern LOOKALIKE = Pattern.compile("(?i)[\\s\\p{Z}\uFEFF\u200B]*Audit-(" + String.join("|", NAMES) + ")[\\s\\p{Z}\u200B]*:.*");
@@ -247,7 +257,7 @@ public final class Audit {
         if (!CommitRecord.on()) verdict += " New commits get no record here: to turn it on, put commitRecord: on under audit: in .agent/sdlc.yml.";
         Path name = Ctx.root.getFileName();
         return new Report(name == null ? "" : name.toString(), label, base.substring(0, 9), head.substring(0, 9), LocalDate.now().toString(),
-                verdict, looks(commits, found, approval), commits, answers(commits, found, approval, here), List.of(CANNOT_PROVE, WORDS));
+                verdict, looks(commits, found, approval), commits, answers(commits, found, approval, here, lessons(base, head, commits)), List.of(CANNOT_PROVE, WORDS));
     }
 
     private static String commit(String ref) {
@@ -258,15 +268,20 @@ public final class Audit {
 
     // This repository's own settings change nothing of what is read, and no program of theirs runs for a diff.
     private static Proc git(String... args) {
-        List<String> cmd = new ArrayList<>(List.of("git", "--no-replace-objects", "-c", "core.commentChar=#", "-c", "trailer.separators=:", "-c", "log.showSignature=false"));
+        List<String> cmd = new ArrayList<>(List.of("git", "--no-replace-objects", "-c", "core.commentChar=#", "-c", "trailer.separators=:", "-c", "log.showSignature=false", "-c", "core.quotePath=false"));
         cmd.addAll(List.of(args));
         return Proc.run(Ctx.root, cmd.toArray(String[]::new));
     }
 
     private static String logged(String base, String head, String... options) {
+        return logged(base, head, List.of(), options);
+    }
+
+    private static String logged(String base, String head, List<String> paths, String... options) {
         List<String> args = new ArrayList<>(List.of("log", "--no-decorate", "--no-notes", "--no-color", "--encoding=UTF-8"));
         args.addAll(List.of(options));
         args.addAll(List.of(base + ".." + head, "--"));
+        args.addAll(paths);
         Proc p = git(args.toArray(String[]::new));
         if (!p.ok()) throw new UsageException("git log failed: " + SafeOut.oneLine(p.err().strip()));
         return p.out();
@@ -282,7 +297,7 @@ public final class Audit {
         Set<String> changing = fields.stream().noneMatch(c -> c[1].contains(" ")) ? Set.of() : filesOf(logged(base, head, "--merges", "--cc", "-p", "--unified=0",
                 "--no-ext-diff", "--no-textconv", "--format=%x01%H"), line -> line.startsWith("diff --cc ") || line.startsWith("diff --combined ")).keySet();
         List<Commit> out = fields.stream().map(c -> read(c, changing.contains(c[0]))).collect(Collectors.toCollection(ArrayList::new));
-        docsOnly(base, head, out);
+        deletedTests(base, head, out);
         return out;
     }
 
@@ -297,14 +312,48 @@ public final class Audit {
         return out;
     }
 
-    // Verify passed, and only documents came after it: there is nothing a test would say of them.
-    private static void docsOnly(String base, String head, List<Commit> commits) {
-        Predicate<Commit> after = c -> c.tests() == Tests.OTHER_FILES && c.record().verify().equals("passed on other files");
-        if (commits.stream().noneMatch(after)) return;
-        Map<String, List<String>> files = filesOf(logged(base, head, "--no-merges", "--no-renames", "--name-only", "--format=%x01%H"), line -> !line.isEmpty());
-        Predicate<String> doc = Glob.matching(Ctx.cfg.list("paths.doc")), guarded = Glob.matching(Ctx.cfg.list("paths.protected"));
-        commits.replaceAll(c -> after.test(c) && files.containsKey(c.id()) && files.get(c.id()).stream().allMatch(doc.and(guarded.negate()))
-                ? new Commit(c.id(), c.tree(), c.author(), c.committer(), c.when(), c.subject(), c.by(), c.record(), Tests.DOCS_ONLY, c.notes(), c.merge(), c.changes()) : c);
+    private static final String DELETED = "test files deleted: ";
+
+    // From git, not from the record, which counts only tests switched off in files that are there. A test file that is moved is not deleted.
+    private static void deletedTests(String base, String head, List<Commit> commits) {
+        Map<String, List<String>> gone = filesOf(logged(base, head, "--no-merges", "-M", "--name-status", "--diff-filter=DR", "--format=%x01%H"), line -> !line.isEmpty());
+        Predicate<String> test = Integrity.testFiles();
+        for (Commit c : commits) {
+            long n = gone.getOrDefault(c.id(), List.of()).stream().map(line -> line.split("\t"))
+                    .filter(f -> test.test(f[1]) && (f[0].startsWith("D") || !test.test(f[f.length - 1]))).count();
+            if (n > 0) c.notes().add(DELETED + n);
+        }
+    }
+
+    private static long deleted(Commit c) {
+        return c.notes().stream().filter(n -> n.startsWith(DELETED)).mapToLong(n -> Long.parseLong(n.substring(DELETED.length()))).sum();
+    }
+
+    private static final int LESSONS_SHOWN = 30, LESSON_LENGTH = 200;
+
+    // What the range writes into the lessons file, where what a person told an agent is to be written down.
+    private static List<String> lessons(String base, String head, List<Commit> commits) {
+        Map<String, Commit> byId = commits.stream().collect(Collectors.toMap(Commit::id, c -> c));
+        Set<String> heading = Setup.LESSONS_TEXT.lines().collect(Collectors.toSet());
+        List<String> out = new ArrayList<>();
+        Commit commit = null;
+        boolean hunk = false;
+        for (String line : logged(base, head, List.of(Setup.LESSONS), "--no-merges", "--reverse", "--no-renames", "-p", "--unified=0", "--no-ext-diff",
+                "--no-textconv", "--format=%x01%H %cs").split("\n")) {
+            if (line.startsWith("\u0001")) commit = byId.get(line.substring(1, line.indexOf(' ')));
+            if (line.startsWith("\u0001") || line.startsWith("diff --")) hunk = false;
+            else if (line.startsWith("@@")) hunk = true;
+            else if (hunk && commit != null && line.startsWith("+")) {
+                String text = line.substring(1).stripTrailing();
+                if (text.isBlank() || heading.contains(text)) continue;
+                out.add(commit.shortId() + " " + commit.when().substring(0, Math.min(10, commit.when().length())) + ", " + (agent(commit) ? "agent's commit" : commit.by().says)
+                        + ": " + (text.length() > LESSON_LENGTH ? text.substring(0, LESSON_LENGTH - 3) + "..." : text));
+            }
+        }
+        if (out.size() <= LESSONS_SHOWN) return out;
+        List<String> first = new ArrayList<>(out.subList(0, LESSONS_SHOWN));
+        first.add("and " + (out.size() - LESSONS_SHOWN) + " more lines");
+        return first;
     }
 
     private static Commit read(String[] f, boolean changingMerge) {
@@ -366,8 +415,11 @@ public final class Audit {
         }
         String tree = m.get(1).group(), verify = m.get(4).group();
         if (!tree.equals("not known") && tree.length() != idLength) return null;
+        Matcher run = m.get(3);
+        String kinds = Objects.toString(run.group(5), "");
         return new Rec(tree, own.get(2).substring("Audit-Agent: ".length()).split(";")[0].replace(", version not known", ""), m.get(2).group(2), m.get(2).group(3),
-                number(m.get(3), 1), number(m.get(3), 2), number(m.get(3), 3), verify, number(m.get(5), 1), number(m.get(5), 2), number(m.get(5), 3), m.get(6).group());
+                number(run, 1), number(run, 2), number(run, kinds.isEmpty() ? 3 : 4), kinds, kinds.isEmpty() || run.group(6).equals("not known") ? -1 : number(run, 6),
+                verify, number(m.get(5), 1), number(m.get(5), 2), number(m.get(5), 3), m.get(6).group());
     }
 
     private static int number(Matcher m, int group) {
@@ -380,7 +432,9 @@ public final class Audit {
         return switch (r.verify()) {
             case "passed on the files of this commit" -> Tests.PASSED;
             case "failed on the files of this commit" -> Tests.FAILED;
-            case "passed on other files", "failed on other files" -> Tests.OTHER_FILES;
+            case "passed on other files" -> Tests.OTHER_FILES;
+            case "failed on other files" -> Tests.FAILED_BEFORE;
+            case "passed; only documents changed since" -> Tests.DOCS_SINCE;
             case "not run" -> Tests.NOT_RUN;
             default -> Tests.NOT_KNOWN;
         };
@@ -400,6 +454,14 @@ public final class Audit {
         return c.by() == By.AGENT || c.by() == By.UNRECORDED || c.by() == By.JOINED;
     }
 
+    static boolean red(Commit c) {
+        return c.tests() == Tests.FAILED || c.tests() == Tests.FAILED_BEFORE;
+    }
+
+    static boolean passedBefore(Commit c) {
+        return c.tests() == Tests.DOCS_SINCE;
+    }
+
     private static boolean noSign(Commit c) {
         return c.by() == By.NO_SIGN_OF_AGENT || c.by() == By.MERGE;
     }
@@ -411,13 +473,15 @@ public final class Audit {
         String out = count(all, "commit", "commits") + (merges > 0 ? " (" + count(merges, "a merge", "merges") + ")" : "") + ": ";
         if (agents == 0) out += invalid > 0 ? "no valid record of an AI agent" : "none shows a sign of an AI agent";
         else {
-            int passed = where(commits, c -> agent(c) && c.tests() == Tests.PASSED).size(), failed = where(commits, c -> agent(c) && c.tests() == Tests.FAILED).size();
-            int rest = agents - passed - failed;
+            int passed = where(commits, c -> agent(c) && c.tests() == Tests.PASSED).size(), failed = where(commits, c -> agent(c) && red(c)).size();
+            int since = where(commits, c -> agent(c) && passedBefore(c)).size(), rest = agents - passed - failed - since;
             out += agents + " by an AI agent";
             if (passed == agents) out += agents == 1 ? ", tested on exactly its files" : ", all of them tested on exactly their files";
+            else if (since == agents) out += ", passed before only " + (agents == 1 ? "its" : "their") + " documents changed";
             else if (rest == agents) out += agents == 1 ? ", with no test result for its files" : ", none of them with a test result for its files";
             else {
                 if (passed > 0) out += ", " + passed + " of them tested on exactly their files";
+                if (since > 0) out += ", " + since + " that passed before only documents changed";
                 if (failed > 0) out += ", " + failed + " with failed tests";
                 if (rest > 0) out += ", " + rest + " with no test result for " + (rest == 1 ? "its" : "their") + " files";
             }
@@ -431,6 +495,8 @@ public final class Audit {
     private static List<Look> looks(List<Commit> commits, AuditHost.Found found, AuditHost.Approval approval) {
         List<Look> out = new ArrayList<>();
         look(out, "failed", "Tests failed on these files", "The last verify of exactly these files failed.", where(commits, c -> c.by() == By.AGENT && c.tests() == Tests.FAILED));
+        look(out, "failed-before", "Committed after a red test run", "The last verify before the commit failed, and it has not passed on these files since.",
+                where(commits, c -> c.by() == By.AGENT && c.tests() == Tests.FAILED_BEFORE));
         look(out, "invalid", "Record lines that are not a valid record", "Typed, doubled, cut or changed lines. Nothing they say is used here.",
                 where(commits, c -> c.by() == By.INVALID));
         look(out, "no-record", "Agent commit without a record", "The message names an agent, but the kit's hook wrote nothing: it was off, or the commit was made elsewhere.",
@@ -471,6 +537,11 @@ public final class Audit {
                     approval.why().stream().filter(w -> !w.startsWith(AuditHost.NOWHERE)).collect(Collectors.joining("; ")), approval.none()));
         }
         if (!approval.unsure().isEmpty()) out.add(new Look("approval-unknown", "?", "Approval not known", approval.why().contains(alone) ? alone : why, approval.unsure()));
+        List<Commit> deleting = where(commits, c -> deleted(c) > 0);
+        if (!deleting.isEmpty()) {
+            out.add(new Look("tests-deleted", "i", "For information: " + count(deleting.stream().mapToLong(Audit::deleted).sum(), "test file", "test files") + " deleted",
+                    "Not a fault by itself: read why. Counted from git, not from the record; a moved test file is not one.", deleting.stream().map(Commit::id).toList()));
+        }
         refusals(out, commits);
         return out;
     }
@@ -494,13 +565,13 @@ public final class Audit {
     }
 
     private static void look(List<Look> out, String kind, String title, String why, List<Commit> commits) {
-        String sign = kind.equals("invalid") || kind.equals("failed") ? "!!" : "!";
+        String sign = kind.equals("invalid") || kind.startsWith("failed") ? "!!" : "!";
         if (!commits.isEmpty()) out.add(new Look(kind, sign, title, why, commits.stream().map(Commit::id).toList()));
     }
 
     // ---- the auditor's questions: each answer with where it comes from; what is not recorded is said so ----
 
-    private static List<Answer> answers(List<Commit> commits, AuditHost.Found found, AuditHost.Approval approval, String branch) {
+    private static List<Answer> answers(List<Commit> commits, AuditHost.Found found, AuditHost.Approval approval, String branch, List<String> lessons) {
         if (commits.isEmpty()) return List.of();
         List<Commit> recorded = where(commits, c -> c.record() != null), current = where(recorded, c -> c.tests() != Tests.STALE);
         int agents = where(commits, Audit::agent).size(), unrecorded = where(commits, c -> c.by() == By.UNRECORDED).size();
@@ -538,11 +609,12 @@ public final class Audit {
                 recorded.isEmpty() ? "not recorded" : "record in the commit", recorded.isEmpty() ? "no" : agents > recorded.size()
                         || recorded.stream().anyMatch(c -> (c.record().program() + c.record().model()).contains("not known") || !c.record().program().contains(" ")) ? "part" : "yes"));
 
-        Map<String, Integer> commands = new LinkedHashMap<>(), refused = new LinkedHashMap<>(), asked = new LinkedHashMap<>();
+        Map<String, Integer> commands = new LinkedHashMap<>(), refused = new LinkedHashMap<>();
+        Map<String, Rec> asked = new LinkedHashMap<>();
         for (Commit c : recorded) {
             if (c.record().commands() >= 0) commands.merge(session(c), c.record().commands(), Math::max);
             if (c.record().refused() >= 0) refused.merge(session(c), c.record().refused(), Math::max);
-            if (c.record().asked() >= 0) asked.merge(session(c), c.record().asked(), Math::max);
+            if (c.record().asked() >= 0) asked.merge(session(c), c.record(), (was, now) -> now.asked() >= was.asked() ? now : was);
         }
         // commits, not sessions: a record need not tell its session (Copilot), and one session may count some commits and not others
         int uncounted = where(recorded, c -> c.record().commands() < 0).size(), unguarded = where(recorded, c -> c.record().refused() < 0).size();
@@ -551,24 +623,29 @@ public final class Audit {
                         + (uncounted > 0 ? "For " + uncounted + " of the commits here the number is not known. " : "")
                         + "The commands themselves are not in the commits.", commands.isEmpty() ? "not recorded" : "record in the commit (a count)", commands.isEmpty() ? "no" : "part"));
         out.add(new Answer("What was refused or needed a person's yes, and what was the answer?", refused.isEmpty() ? "Not known."
-                : "The guard refused " + count(sum(refused), "call", "calls") + " and asked a person " + count(sum(asked), "time", "times")
-                        + " in these sessions. " + (unguarded > 0 ? "For " + unguarded + " of the commits here the numbers are not known. " : "")
-                        + "What it refused or asked, and the answers, are not in the commits.",
+                : "The guard refused " + count(sum(refused), "call", "calls") + needed(asked.values())
+                        + (unguarded > 0 ? "For " + unguarded + " of the commits here the numbers are not known. " : "")
+                        + "The calls themselves are not in the commits.",
                 refused.isEmpty() ? "not recorded" : "record in the commit (counts)", refused.isEmpty() ? "no" : "part"));
 
         int passed = where(commits, c -> agent(c) && c.tests() == Tests.PASSED).size();
+        int since = where(commits, c -> agent(c) && passedBefore(c)).size(), before = where(commits, c -> agent(c) && c.tests() == Tests.FAILED_BEFORE).size();
         String checks = found.pulls().stream().filter(p -> !p.closed()).map(p -> " On the host, at " + p.head().substring(0, 9) + " of #" + p.number() + ": "
                 + (p.checks().isEmpty() ? "no checks" : p.checks().stream().collect(Collectors.groupingBy(AuditHost.Check::word, LinkedHashMap::new,
                         Collectors.mapping(AuditHost.Check::name, Collectors.toList()))).entrySet().stream()
                         .map(e -> e.getValue().size() + " " + e.getKey() + " (" + String.join(", ", e.getValue()) + ")").collect(Collectors.joining("; "))) + ".")
                 .collect(Collectors.joining());
         out.add(new Answer("Which tests and checks ran on exactly these files, with what result?", (agents == 0 ? "No agent commit, so no record of a test run."
-                : "The kit's verify passed on exactly the files of " + passed + " of " + count(agents, "agent commit", "agent commits") + ". Which tests it ran is not recorded.")
+                : "The kit's verify passed on exactly the files of " + passed + " of " + count(agents, "agent commit", "agent commits") + ". "
+                        + (since > 0 ? since + " more had passed before only documents changed. " : "")
+                        + (before > 0 ? "The last test run before " + before + " of them had failed. " : "") + "Which tests it ran is not recorded.")
                 + checks, agents == 0 && checks.isEmpty() ? "not recorded" : (agents == 0 ? "" : "record in the commit") + (checks.isEmpty() ? "" : (agents == 0 ? "" : "; ") + "git host"),
                 agents == 0 && checks.isEmpty() ? "no" : "part"));
 
-        out.add(new Answer("Which rule or answer said by a person decided this?",
-                "Not recorded. What was said in a conversation is in the repository only where somebody wrote it down.", "not recorded", "no"));
+        String said = "Which rule or answer said by a person decided this?";
+        out.add(lessons.isEmpty() ? new Answer(said, "Not recorded. What was said in a conversation is in the repository only where somebody wrote it down.", "not recorded", "no")
+                : new Answer(said, "These lines are what the range adds to " + Setup.LESSONS + ", where what a person tells an agent is to be written down. They are shown "
+                        + "as the file holds them: that a person said them is not checked, and what else was said is not recorded.", "commits", "part", lessons));
 
         List<Commit> judged = where(current, c -> c.record().off() >= 0);
         out.add(new Answer("Was a check skipped, weakened or switched off?", judged.isEmpty() ? "Not known."
@@ -577,7 +654,7 @@ public final class Audit {
                         + ", guardrail files changed " + judged.stream().mapToInt(c -> c.record().guardrail()).sum() + ". "
                         + (agents > judged.size() ? "Not known for " + count(agents - judged.size(), "other agent commit", "other agent commits") + ". " : "")
                         + "Not counted again here: a fixup or a squash can leave them short. A hook that was skipped leaves no line at all.",
-                judged.isEmpty() ? "not recorded" : "record in the commit", judged.isEmpty() ? "no" : "part"));
+                judged.isEmpty() ? "not recorded" : "record in the commit", judged.isEmpty() ? "no" : "part", deletions(commits)));
 
         out.add(new Answer("Which rules and guard were in force?", recorded.isEmpty() ? "Not known."
                 : tally(recorded, c -> c.record().rules()) + ". Settings outside the repository are not recorded.",
@@ -588,6 +665,42 @@ public final class Audit {
                         + "can drop the lines. A branch on the host that refuses a force push keeps them: whether this one does was not checked.",
                 "how git works", "yes"));
         return out;
+    }
+
+    // How the calls that needed a yes ended, over the sessions: of each the record that counted most.
+    private static String needed(Collection<Rec> sessions) {
+        int all = 0, allowed = 0, not = 0, unrecorded = 0, unknown = 0;
+        Set<String> kinds = new LinkedHashSet<>();
+        for (Rec r : sessions) {
+            all += r.asked();
+            if (r.kinds().isEmpty()) unrecorded += r.asked();
+            else {
+                kinds.addAll(List.of(r.kinds().split(", ")));
+                if (r.allowed() < 0) unknown += r.asked();
+                else {
+                    allowed += r.allowed();
+                    not += r.asked() - r.allowed();
+                }
+            }
+        }
+        if (all == 0) return "; none needed a person's yes in these sessions. ";
+        List<String> ended = new ArrayList<>();
+        if (unrecorded == all) ended.add("outcome not recorded");
+        else if (unknown == all) ended.add("outcome not known");
+        else {
+            if (all > unrecorded + unknown) ended.add(allowed + " allowed, " + not + " not allowed");
+            if (unrecorded > 0) ended.add("outcome not recorded for " + unrecorded);
+            if (unknown > 0) ended.add((unrecorded > 0 ? "" : "outcome ") + "not known for " + unknown);
+        }
+        return ". " + count(all, "call", "calls") + " needed a person's yes in these sessions" + (kinds.isEmpty() ? "" : " (" + String.join(", ", kinds) + ")") + ": "
+                + String.join(", ", ended) + ". ";
+    }
+
+    private static List<String> deletions(List<Commit> commits) {
+        List<Commit> deleting = where(commits, c -> deleted(c) > 0);
+        if (deleting.isEmpty()) return List.of();
+        return List.of(DELETED + deleting.stream().mapToLong(Audit::deleted).sum() + " (" + deleting.stream().limit(6).map(Commit::shortId).collect(Collectors.joining(", "))
+                + (deleting.size() > 6 ? ", ..." : "") + ")");
     }
 
     private static boolean keys(String text, boolean subject, Set<String> into) {

@@ -47,6 +47,8 @@ final class AuditTests {
                 forged(repo);
                 counts(repo);
                 unknownCounts(repo);
+                truth(repo);
+                brokenThenDocuments(repo);
                 recordOff(repo);
                 noKeys(repo);
                 text(repos, repo);
@@ -293,7 +295,7 @@ final class AuditTests {
         String none = "commands not known; guard refusals and questions not known";
         commit(repo, "feat: a", record(PASSED, "2 commands; guard refused 1, asked a person 0", CLEAN));
         String said = "2 shell commands in 1 session, counted up to the last commit here. ", rest = "The commands themselves are not in the commits.";
-        String refused = "The guard refused 1 call and asked a person 0 times in these sessions. ", after = "What it refused or asked, and the answers, are not in the commits.";
+        String refused = "The guard refused 1 call; none needed a person's yes in these sessions. ", after = "The calls themselves are not in the commits.";
         Audit.Report r = report();
         check("audit: with every count known, none is said to be missing: " + r.answers().get(5).answer() + r.answers().get(6).answer(),
                 r.answers().get(5).answer().equals(said + rest) && r.answers().get(6).answer().equals(refused + after));
@@ -311,6 +313,135 @@ final class AuditTests {
                 r.answers().get(5).answer().equals(said + "For 3 of the commits here the number is not known. " + rest));
         check("audit: and for refusals and questions: " + r.answers().get(6).answer(),
                 r.answers().get(6).answer().equals(refused + "For 3 of the commits here the numbers are not known. " + after));
+    }
+
+    // What a report said that misled, from the reading of saved runs: a red run, a question nobody answered, a deleted test, a
+    // pass that documents came after, and a rule that was written down.
+    private static void truth(Path repo) throws IOException {
+        fresh(repo, "feature/red");
+        commit(repo, "feat: red", record("failed on other files", QUIET, CLEAN));
+        Audit.Report r = report();
+        check("audit: a red run is not said as a pass is: " + last(r).tests() + looks(r), last(r).tests().name().equals("FAILED_BEFORE")
+                && looks(r).equals(List.of("failed-before", "approval-unknown")) && r.looks().get(0).sign().equals("!!"));
+        check("audit: a red run is counted: " + r.verdict(), r.verdict().startsWith("1 commit: 1 by an AI agent, 1 with failed tests. "));
+        check("audit: a red run shows in the answers: " + r.answers().get(7).answer(), r.answers().get(7).answer().contains("The last test run before 1 of them had failed."));
+        String text = AuditPage.text(r), page = html(repo);
+        check("audit: a red run carries the sign of a failure: " + text, text.contains("\n !!  ") && text.contains("last test run failed") && page.contains("sign bad")
+                && page.contains("last test run failed"));
+
+        fresh(repo, "feature/asked");
+        commit(repo, "feat: a", record(PASSED, "4 commands; guard refused 0, asked 1 (build file), allowed 1", CLEAN));
+        commit(repo, "feat: b", record(PASSED, "6 commands; guard refused 0, asked 3 (build file, branch change), allowed 1", CLEAN));
+        r = report();
+        String answer = r.answers().get(6).answer();
+        check("audit: what needed a yes, and how it ended: " + answer, last(r).by() == Audit.By.AGENT && answer.startsWith("The guard refused 0 calls. 3 calls needed a person's yes "
+                + "in these sessions (build file, branch change): 1 allowed, 2 not allowed.") && !answer.contains("asked a person"));
+        fresh(repo, "feature/asked-old");
+        commit(repo, "feat: a", record(PASSED, "4 commands; guard refused 1, asked a person 2", CLEAN));
+        commit(repo, "feat: b", record("TREE", "session abcd1234", PASSED, "4 commands; guard refused 0, asked 1 (network), allowed not known", CLEAN));
+        answer = report().answers().get(6).answer();
+        check("audit: a line from before says that the outcome is not recorded: " + answer, answer.startsWith("The guard refused 1 call. 3 calls needed a person's yes in these sessions "
+                + "(network): outcome not recorded for 2, not known for 1.") && !answer.contains("asked a person"));
+        fresh(repo, "feature/asked-old");
+        commit(repo, "feat: a", record(PASSED, "4 commands; guard refused 0, asked a person 1", CLEAN));
+        answer = report().answers().get(6).answer();
+        check("audit: an old line alone: " + answer, answer.startsWith("The guard refused 0 calls. 1 call needed a person's yes in these sessions: outcome not recorded."));
+        for (String run : new String[] {"4 commands; guard refused 0, asked 1 (rm -rf /), allowed 0", "4 commands; guard refused 0, asked 1 (), allowed 0",
+                "4 commands; guard refused 0, asked 1, allowed 0"}) {
+            fresh(repo, "feature/asked-typed");
+            commit(repo, "feat: typed", record(PASSED, run, CLEAN));
+            check("audit: a kind the kit does not write is not read: " + run, last(report()).by() == Audit.By.INVALID);
+        }
+
+        fresh(repo, "feature/only-docs");
+        commit(repo, "feat: a", record("passed; only documents changed since", QUIET, CLEAN));
+        r = report();
+        check("audit: a pass that documents came after stands, and is said so: " + last(r).tests() + looks(r) + r.verdict(), last(r).tests().name().equals("DOCS_SINCE")
+                && looks(r).equals(List.of("approval-unknown")) && AuditPage.text(r).contains("passed; only documents changed since") && AuditPage.text(r).contains("\n ok  ")
+                && r.verdict().startsWith("1 commit: 1 by an AI agent, passed before only its documents changed. ") && r.answers().get(7).answer().contains("1 more had passed before only documents changed."));
+
+        fresh(repo, "feature/deleted");
+        write(repo, "test/old.test.js", "test('old', () => {})\n");
+        write(repo, "test/moved.test.js", "test('moved', () => {\n  one()\n  two()\n})\n");
+        git(repo, "add", "-A");
+        git(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "test: two\n\n" + record(out(repo, "write-tree"), "session 1234abcd", PASSED, QUIET, CLEAN));
+        git(repo, "rm", "-q", "test/old.test.js");
+        git(repo, "mv", "test/moved.test.js", "test/named.test.js");
+        git(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "refactor: drop\n\n" + record(out(repo, "write-tree"), "session 1234abcd", PASSED, QUIET, CLEAN));
+        r = report();
+        check("audit: a deleted test file is told, as no fault: " + looks(r) + last(r).notes(), looks(r).equals(List.of("approval-unknown", "tests-deleted"))
+                && r.looks().get(1).sign().equals("i") && r.looks().get(1).title().equals("For information: 1 test file deleted") && r.looks().get(1).ids().equals(List.of(last(r).id()))
+                && last(r).notes().equals(List.of("test files deleted: 1")));
+        text = AuditPage.text(r);
+        check("audit: on its own line in the answers: " + text, text.contains("\n       - test files deleted: 1") && text.contains("\n ok  " + last(r).id().substring(0, 9)));
+
+        fresh(repo, "feature/rules");
+        String head = "# Lessons\n\nWhat people told agents in this repository, and bugs not to repeat. One line each: first the file\n"
+                + "or folder, then the lesson. Agents add lines (see AGENTS.md); people correct or remove them in review.\n\n";
+        write(repo, "docs/agent/lessons.md", head);
+        git(repo, "add", "-A");
+        git(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "docs: lessons\n\n" + record(out(repo, "write-tree"), "session 1234abcd", PASSED, QUIET, CLEAN));
+        check("audit: the file's own heading is no rule: " + report().answers().get(8).answer(), report().answers().get(8).known().equals("no") && !AuditPage.text(report()).contains("\n       - "));
+        write(repo, "docs/agent/lessons.md", head + "- src/: sick pay is <b>half</b> \u001b[2J\n" + "- src/: " + "long ".repeat(80) + "\n");
+        git(repo, "add", "-A");
+        git(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "docs: a rule\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n");
+        r = report();
+        Audit.Answer rule = r.answers().get(8);
+        text = AuditPage.text(r);
+        List<String> listed = text.lines().filter(l -> l.startsWith("       - ")).toList();
+        check("audit: the lines added to the lessons file, with commit and date: " + text, rule.known().equals("part") && !rule.answer().startsWith("Not recorded") && listed.size() == 2
+                && listed.get(0).matches("       - " + last(r).id().substring(0, 9) + " [0-9]{4}-[0-9]{2}-[0-9]{2}, agent's commit: - src/: sick pay.*") && !text.replaceAll("\\s+", " ").contains("long ".repeat(60)));
+        page = html(repo);
+        check("audit: the JSON of the rules", run(repo, "audit", "main..HEAD", "--no-host", "--json") == 0);
+        check("audit: a rule's text is shown as all text of others is", !text.contains("\u001b") && text.contains("<U+001B>") && !page.contains("<b>half") && page.contains("&lt;b&gt;half")
+                && !page.contains("\u001b") && !said.contains("\u001b") && said.contains("sick pay"));
+    }
+
+    // A commit of documents alone says nothing of the code under it: where that changed after the last passing verify, the report does
+    // not say that the tests had passed, whoever committed the change.
+    private static void brokenThenDocuments(Path repo) throws IOException {
+        Map<String, String> person = AgentRun.useEnv(Map.of("CLAUDECODE", "1", "CLAUDE_CODE_SESSION_ID", "s", "GIT_EDITOR", ":"));
+        PrintStream out = System.out;
+        try (PrintStream quiet = new PrintStream(java.io.OutputStream.nullOutputStream(), false, StandardCharsets.UTF_8)) {
+            System.setOut(quiet);
+            for (boolean byAgent : new boolean[] {true, false}) {
+                String who = byAgent ? "an agent" : "a person";
+                fresh(repo, "feature/broken");
+                write(repo, "src/a.js", "works\n");
+                git(repo, "add", "-A");
+                check("audit: verify passes before the code is broken", Verify.run() == 0);
+                write(repo, "src/a.js", "broken by " + who + "\n");
+                git(repo, "add", "-A");
+                if (byAgent) agentCommits(repo, "feat: broken");
+                else git(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "feat: broken");
+                write(repo, "docs/agent/lessons.md", "- src/: a note\n");
+                git(repo, "add", "-A");
+                agentCommits(repo, "docs: a note");
+                Audit.Report r = report();
+                String lessons = last(r).id(), text = AuditPage.text(r);
+                check("audit: documents over code that " + who + " broke are not said to have passed: " + last(r).record().verify() + r.verdict(),
+                        last(r).record().verify().equals("passed on other files") && last(r).tests() == Audit.Tests.OTHER_FILES && !r.verdict().contains("passed before")
+                        && !r.answers().get(7).answer().contains("had passed before"));
+                check("audit: and stand under what needs a look, with no tick: " + text, r.looks().stream().anyMatch(l -> l.kind().equals("other-files") && l.ids().contains(lessons))
+                        && !text.contains("\n ok  " + lessons.substring(0, 9)));
+            }
+        } finally {
+            System.setOut(out);
+            AgentRun.useEnv(person);
+        }
+    }
+
+    private static void agentCommits(Path repo, String subject) throws IOException {
+        Path message = repo.resolve(".git/COMMIT_EDITMSG");
+        Files.writeString(message, subject + "\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n");
+        GitHooks.run("commit-msg", new String[] {message.toString()}, "");
+        git(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-F", message.toString());
+    }
+
+    private static String html(Path repo) throws IOException {
+        Path page = repo.resolve(".git/truth.html");
+        check("audit: the page is written", run(repo, "audit", "main..HEAD", "--no-host", "--html", page.toString()) == 0);
+        return Files.readString(page);
     }
 
     // A project from before the setting has none: the report says why new commits show no record.
@@ -675,19 +806,6 @@ final class AuditTests {
         Audit.Report r = report();
         check("audit: what was switched off not being known needs a look, and gets no tick: " + looks(r), looks(r).get(0).equals("checks-not-known")
                 && AuditPage.text(r).contains("\n  !  "));
-        fresh(repo, "feature/smaller");
-        commit(repo, "feat: tested", record(PASSED, QUIET, CLEAN));
-        file(repo, "docs/how.md", "how\n", "docs: how\n\n" + record(out(repo, "rev-parse", "HEAD^{tree}"), "session 1234abcd", "passed on other files", QUIET, CLEAN));
-        git(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "--amend", "-m", "docs: how\n\n" + record(out(repo, "rev-parse", "HEAD^{tree}"), "session 1234abcd", "passed on other files", QUIET, CLEAN));
-        r = report();
-        check("audit: documents alone after a passing verify ask for no look: " + last(r).tests() + looks(r), last(r).tests().name().equals("DOCS_ONLY")
-                && looks(r).equals(List.of("approval-unknown")));
-        for (String path : new String[] {"src/more.js", "docs/test-locks/PAY-1.md"}) {
-            write(repo, path, "x\n");
-            git(repo, "add", "-A");
-            git(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "docs: more\n\n" + record(out(repo, "write-tree"), "session 1234abcd", "passed on other files", QUIET, CLEAN));
-            check("audit: code or a guardrail file is not documents alone: " + path, last(report()).tests() == Audit.Tests.OTHER_FILES && looks(report()).contains("other-files"));
-        }
         fresh(repo, "feature/refused");
         String base = out(repo, "rev-parse", "HEAD");
         commit(repo, "feat: later", record(PASSED, "9 commands; guard refused 5, asked a person 0", CLEAN));

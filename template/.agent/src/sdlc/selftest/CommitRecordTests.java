@@ -439,10 +439,10 @@ final class CommitRecordTests {
         hook(repo, "git reset --hard", SESSION, main.toString());
         hook(repo, "git push origin develop", "another", main.toString());
         String run = line(repo, "Run");
-        check("commit record: refusals and questions of this session are counted: " + run, run.equals("1 commands; guard refused 2, asked a person 1"));
+        check("commit record: refusals and questions of this session are counted: " + run, run.equals("1 commands; guard refused 2, asked 1 (discard work), allowed not known"));
         Map<String, Object> unattended = new LinkedHashMap<>(Map.of("tool_name", "Bash", "session_id", SESSION, "tool_input", Map.of("command", "git reset --hard"), "cwd", repo.toString(), "permission_mode", "dontAsk"));
         Hooks.run("pre-tool-use", Json.write(unattended), HookFormat.of("claude"), null);
-        check("commit record: a question nobody could answer counts as refused: " + line(repo, "Run"), line(repo, "Run").equals("1 commands; guard refused 3, asked a person 1"));
+        check("commit record: a question nobody could answer counts as refused: " + line(repo, "Run"), line(repo, "Run").equals("1 commands; guard refused 3, asked 1 (discard work), allowed not known"));
         check("commit record: the session's note holds no command", !Files.readString(repo.resolve(".git/sdlc/audit/" + ID)).contains("push"));
 
         git(repo, "worktree", "add", "-q", "-b", "feature/tree", repos.temp("sdlc-record-tree").resolve("tree").toString());
@@ -452,14 +452,84 @@ final class CommitRecordTests {
         Path file = tree.resolve("message");
         Files.writeString(file, "feat: x\n");
         GitHooks.run("commit-msg", new String[] {file.toString()}, "");
-        check("commit record: a linked worktree reads the repository's note of the session", Files.readString(file).contains("guard refused 3, asked a person 1"));
+        check("commit record: a linked worktree reads the repository's note of the session", Files.readString(file).contains("guard refused 3, asked 1 (discard work), allowed not known"));
         Ctx.init(repo);
+        answers(repo, main);
+    }
+
+    // What each call that needed a yes was about, as a kind, and whether it then ran, which the transcript says.
+    private static void answers(Path repo, Path main) throws IOException {
+        Files.delete(repo.resolve(".git/sdlc/audit/" + ID));
+        Map<String, Object> ran = Map.of("tool_name", "Bash", "tool_input", Map.of("command", "git branch -D secret-plan")),
+                edit = Map.of("tool_name", "Edit", "tool_input", Map.of("file_path", repo.resolve("tsconfig.json").toString(), "old_string", "a", "new_string", "secret-plan")),
+                network = Map.of("tool_name", "Bash", "tool_input", Map.of("command", "curl https://secret-plan.invalid"));
+        int n = 0;
+        for (Map<String, Object> call : List.of(ran, edit, network)) {
+            Map<String, Object> input = new LinkedHashMap<>(call);
+            input.putAll(Map.of("session_id", SESSION, "cwd", repo.toString(), "transcript_path", main.toString(), "tool_use_id", "a" + ++n));
+            Hooks.run("pre-tool-use", Json.write(input), HookFormat.of("claude"), null);
+        }
+        String asked = "guard refused 0, asked 3 (branch change, build file, network), allowed ", calls = said("claude-x", "1.2", "a1", "Bash", "a2", "Edit", "a3", "Bash");
+        String yes = result("a1", "\"content\":\"done\"", ""), no = result("a2", "\"content\":\"Needs human approval: secret-plan\",\"is_error\":true", ",\"toolDenialKind\":\"user-rejected\""),
+                failed = result("a3", "\"content\":\"Exit code 6\",\"is_error\":true", ",\"toolUseResult\":\"Error: Exit code 6\"");
+        Files.writeString(main, calls + yes + no + failed);
+        String run = line(repo, "Run");
+        check("commit record: what needed a yes, and what then ran, a command that failed too: " + run, run.equals("2 commands; " + asked + "2"));
+        check("commit record: and no word or path of what was asked about", !run.contains("secret") && !run.contains("tsconfig")
+                && !Files.readString(repo.resolve(".git/sdlc/audit/" + ID)).matches("(?s).*(secret-plan|tsconfig|curl).*"));
+        // a program from before toolDenialKind says it in the result
+        Files.writeString(main, calls + yes + result("a2", "\"content\":\"The user doesn't want to proceed with this tool use. The tool use was rejected\",\"is_error\":true", "") + failed);
+        check("commit record: a refusal told in the result's words: " + line(repo, "Run"), line(repo, "Run").equals("2 commands; " + asked + "2"));
+        for (String[] c : new String[][] {{"a call with no result yet", calls + yes + no},
+                {"a call that was interrupted, whatever its result says", calls + yes + no + result("a3", "\"content\":\"Exit code 137\",\"is_error\":true", ",\"toolDenialKind\":\"interrupted\"")},
+                {"an error that does not say whether the call ran", calls + yes + no + result("a3", "\"content\":\"something else\",\"is_error\":true", "")}}) {
+            Files.writeString(main, c[1]);
+            check("commit record: " + c[0] + " gives not known: " + line(repo, "Run"), line(repo, "Run").equals("2 commands; " + asked + "not known"));
+        }
+        // a denial that only the entry's kind tells, not the words of the result
+        Files.writeString(main, calls + yes + no + result("a3", "\"content\":\"Permission for this action was denied by the Claude Code auto mode classifier.\",\"is_error\":true",
+                ",\"toolDenialKind\":\"automode-blocked\""));
+        check("commit record: a call that the auto mode blocked did not run: " + line(repo, "Run"), line(repo, "Run").equals("2 commands; " + asked + "1"));
+        write(main.resolveSibling(SESSION).resolve("subagents"), "agent-1.jsonl", failed);
+        Files.writeString(main, calls + yes + no);
+        check("commit record: a subagent's result counts: " + line(repo, "Run"), line(repo, "Run").equals("2 commands; " + asked + "2"));
+        TestRepo.delete(main.resolveSibling(SESSION));
+    }
+
+    private static String result(String id, String part, String beside) {
+        return "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"" + id + "\"," + part + "}]}" + beside + "}\n";
     }
 
     // ---- verify ----
 
     private static String verdict(Path repo) throws IOException {
         return line(repo, "Verify").replace(" on the files of this commit", "");
+    }
+
+    // A pass stays where only documents came after it (paths.doc), and the record says that they did.
+    private static void documentsAfter(Path repo) throws IOException {
+        for (String[] c : new String[][] {{"documents written after verify", "docs/how.md", "README.md", "passed; only documents changed since"},
+                {"the lessons file written after verify", "docs/agent/lessons.md", "", "passed; only documents changed since"},
+                {"code written after verify beside a document", "docs/how.md", "src/a.js", "passed on other files"},
+                {"a guardrail file written after verify", ".agent/sdlc.yml", "", "passed on other files"}}) {
+            write(repo, "src/a.js", "after\n");
+            check("commit record: verify passes for " + c[0], Verify.run() == 0);
+            for (String path : new String[] {c[1], c[2]}) {
+                if (!path.isEmpty()) write(repo, path, (path.endsWith(".yml") ? ON : "") + "# written after\n");
+            }
+            git(repo, "add", "-A");
+            check("commit record: " + c[0] + ": " + verdict(repo), verdict(repo).equals(c[3]));
+            if (c[3].startsWith("passed;")) {
+                // a later run that failed on the same code takes the pass away, whatever documents came with it
+                String passed = Files.readString(repo.resolve(".sdlc/verify.json"));
+                write(repo, ".sdlc/verify-failed.json", passed.replaceFirst("\"tree\"\\s*:\\s*\"[0-9a-f]+\"", "\"tree\": \"1\"").replaceFirst("\"at\"\\s*:\\s*\"[^\"]*\"", "\"at\": \"2999-01-01T00:00:00Z\""));
+                check("commit record: and a later failure on that code is said: " + verdict(repo), verdict(repo).equals("failed on other files"));
+                Files.delete(repo.resolve(".sdlc/verify-failed.json"));
+            }
+            git(repo, "reset", "-q");
+            TestRepo.reset(repo);
+            Ctx.init(repo);
+        }
     }
 
     /** Runs verify on the files as they are, stages what is named and says what the record then says; the repository is as before. */
@@ -482,6 +552,7 @@ final class CommitRecordTests {
         write(repo, "src/a.js", "b\n");
         write(repo, "src/new.js", "new\n");
         verified(repo, "a change and a new file, both committed", "passed", "add", "-A");
+        documentsAfter(repo);
         write(repo, "src/a.js", "b\n");
         check("commit record: verify passes", Verify.run() == 0);
         git(repo, "add", "-A");

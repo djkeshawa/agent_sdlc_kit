@@ -222,6 +222,8 @@ refused, whether `verify` passed on these files. It is a record, not a proof.
   guard refuses the first two to an agent. A reverted commit gets no lines. A picked or rebased one,
   and one a person amends, keeps the old ones: `Audit-Tree` shows it where the files differ. So a
   commit with no lines says nothing: not that a person made it, and not that an agent did not.
+- **Whether a question was answered with yes** (`allowed`) is read from the agent's transcript, which
+  the agent's own programs can write. It says that the call ran, not who said yes.
 - **`Audit-Checks` counts what was staged when the lines were written.** A fixup or a squash can leave
   one record on the changes of several commits: switched-off tests, waived secret checks and changed
   guardrail files of the others are then not counted, and `audit` does not count them again.

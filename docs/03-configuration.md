@@ -194,14 +194,15 @@ Audit-Rules: sdlc.yml f732d9be16; org.yml none; kit code b25655e53e15; kit versi
 | --- | --- |
 | `Audit-Tree` | the files the lines were written for (`git rev-parse <commit>^{tree}`). Where it differs from the commit's own tree, git carried the lines to other files: a cherry-pick, a rebase, or an amend by a person |
 | `Audit-Agent` | the agent's program and version, the models that answered in the session so far (its subagents too), and a short hash of the session's id |
-| `Audit-Run` | shell commands the agent called in the session so far, this commit's one included, and calls the guard refused or asked a person about. Commits of one session count up |
-| `Audit-Verify` | `passed` or `failed`, each `on the files of this commit` or `on other files`; `not run`; or `not known`. "On the files of this commit" means that when `verify` started, the work tree as git would commit it (modes, links and submodules too, untracked files too) was exactly this commit's tree. **Ignored files are not looked at**, nor anything outside the repository: a build that reads them may pass here and fail elsewhere |
+| `Audit-Run` | shell commands the agent called in the session so far, this commit's one included, and calls the guard refused or asked about. Commits of one session count up. Where a call needed a person's yes it reads, for example, `asked 2 (build file, branch change), allowed 0`: how many, what each was about as one of a fixed list of kinds (`build file`, `branch change`, `recursive delete`, `discard work`, `network`, `inline code`, `unreviewed code`, `install`, `outside file`, `remote`, `MCP action`, `infrastructure`, `other`), and how many of them then ran. That is read from Claude Code's transcript: 0 where a person said no or nobody was there, `not known` where it does not say. An older kit wrote `asked a person 2`, with no outcome; it does not read the longer form and calls such a record not valid |
+| `Audit-Verify` | `passed` or `failed`, each `on the files of this commit` or `on other files`; `passed; only documents changed since` (after the passing run only files of `paths.doc` that are no guardrail files differ; for the record only, a push wants what it wanted before); `not run`; or `not known`. "On the files of this commit" means that when `verify` started, the work tree as git would commit it (modes, links and submodules too, untracked files too) was exactly this commit's tree. **Ignored files are not looked at**, nor anything outside the repository: a build that reads them may pass here and fail elsewhere |
 | `Audit-Checks` | what the commit adds against its first parent: tests switched off, lines marked `guard:allow-secret`, guardrail files (`paths.protected`) changed. `not known` where an amend cannot be told from a new commit (Windows, a commit within seconds of the one before) |
 | `Audit-Rules` | git's ids of `.agent/sdlc.yml` and `org.yml` (compare `git rev-parse <commit>:.agent/sdlc.yml`), and the version of the kit's code that ran |
 
 The short rules ask an agent to run `verify` before it commits code, so such a commit reads `passed on the files of
-this commit`, as long as the commit takes in every change `verify` saw. A commit of docs or lessons alone needs no
-run: it reads `not run`, or `passed on other files` where an earlier `verify` is on record.
+this commit`, as long as the commit takes in every change `verify` saw, or only documents changed since. A commit of
+docs or lessons alone needs no run: it reads `not run`, or `passed; only documents changed since` where an earlier
+`verify` passed.
 
 `verify` reads `not known` where a file is marked `assume-unchanged` or `skip-worktree` (a sparse
 checkout), a submodule has changes of its own or is not checked out, or the last run was by an older
@@ -269,7 +270,17 @@ A comfort needs proof: what the report cannot see reads `not known`.
   several commits, so they can be short; `audit` does not count them again from the commit.
 - **A squash** that puts whole records into one message is told from a typed record by its shape, and
   reads `joined from N commits`. None of those records says anything about the files of the squash.
-- **Documents alone** (`paths.doc`, and no guardrail file) after a passing verify ask for no look.
+- **Documents alone** (`paths.doc`, and no guardrail file) after a passing verify read `passed; only
+  documents changed since` and ask for no look. The record says so, `audit` does not guess it from the
+  files of the commit: code under them may have changed since the run.
+- **A red run** shows as `!!`: tests failed on these files, or the last run before the commit failed on
+  other files and none passed on these.
+- **Questions of the guard** are told by kind and outcome, never as if a person was asked: `2 allowed, 0
+  not allowed`, or `outcome not recorded` for lines of an older kit.
+- **Deleted test files** are counted from git, for every commit of the range, and are no fault by
+  themselves. A moved test file is not a deleted one.
+- **Rules said by a person**: the report lists the lines the range adds to `docs/agent/lessons.md`, with
+  commit and date. It cannot tell that a person said them.
 - **The git host** is read only through your own `gh`: one list and at most two GraphQL queries, and
   nothing is written. A pull request counts when it holds a commit of the range (never by the name of
   a branch). An approval counts where the latest review of a reviewer approves the pull request's

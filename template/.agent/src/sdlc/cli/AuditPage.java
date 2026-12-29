@@ -18,12 +18,12 @@ public final class AuditPage {
     static final String START = "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"generator\" content=\"sdlc audit\">";
     private static final int WIDTH = 100, ROWS = 40, NAMED = 6, LINKED = 12;
     // a look that does not mark a commit: it is about the range or the host, or only tells
-    private static final Set<String> NO_MARK = Set.of("approval", "approval-unknown", "host-checks", "refused");
+    private static final Set<String> NO_MARK = Set.of("approval", "approval-unknown", "host-checks", "refused", "tests-deleted");
     private static final String NOTHING = "Nothing in the records asks for a look. That says nothing about the quality of the code.";
 
     // A commit's sign, readable without colour: the terminal's, the page's, the page's class.
     private enum Sign {
-        BAD("!!", "\u2715", "tests failed or record not valid"), LOOK(" !", "!", "needs a look"), OK("ok", "\u2713", "tested on exactly its files"),
+        BAD("!!", "\u2715", "tests failed or record not valid"), LOOK(" !", "!", "needs a look"), OK("ok", "\u2713", "tested on its files, or before only documents changed"),
         NO_SIGN(" -", "\u2013", "no sign of an agent"), UNKNOWN(" ?", "?", "not known"), INFO(" i", "i", "for information");
 
         final String text, mark, says;
@@ -36,9 +36,9 @@ public final class AuditPage {
     }
 
     private static Sign sign(Audit.Commit c, Audit.Report r) {
-        if (c.by() == Audit.By.INVALID || c.tests() == Audit.Tests.FAILED) return Sign.BAD;
+        if (c.by() == Audit.By.INVALID || Audit.red(c)) return Sign.BAD;
         if (r.looks().stream().anyMatch(l -> !NO_MARK.contains(l.kind()) && l.ids().contains(c.id()))) return Sign.LOOK;
-        if (c.tests() == Audit.Tests.PASSED) return Sign.OK;
+        if (c.tests() == Audit.Tests.PASSED || Audit.passedBefore(c)) return Sign.OK;
         return c.by() == Audit.By.NO_SIGN_OF_AGENT || c.by() == Audit.By.MERGE ? Sign.NO_SIGN : Sign.UNKNOWN;
     }
 
@@ -101,6 +101,7 @@ public final class AuditPage {
             Audit.Answer a = r.answers().get(i);
             out.append(String.format("%3d. %s%n", i + 1, a.question()));
             wrap(out, "     ", visible(a.answer()) + " [" + a.source() + "]");
+            a.lines().forEach(l -> wrap(out, "       ", "- " + visible(l)));
         }
         out.append('\n');
         r.limits().forEach(l -> wrap(out, "", l));
@@ -132,10 +133,11 @@ public final class AuditPage {
                 "committer", c.committer(), "by", c.by().name().toLowerCase(java.util.Locale.ROOT), "tests", c.tests().name().toLowerCase(java.util.Locale.ROOT),
                 "record", c.record() == null ? null : Store.map("tree", c.record().tree(), "agent", c.record().program(), "model", c.record().model(),
                         "session", c.record().session(), "commands", known(c.record().commands()), "refused", known(c.record().refused()), "asked", known(c.record().asked()),
+                        "askedAbout", c.record().kinds().isEmpty() ? null : List.of(c.record().kinds().split(", ")), "allowed", known(c.record().allowed()),
                         "verify", c.record().verify(), "testsSwitchedOff", known(c.record().off()), "secretChecksWaived", known(c.record().waived()),
                         "guardrailFilesChanged", known(c.record().guardrail()), "rules", c.record().rules()),
                 "notes", c.notes())).toList();
-        List<Object> answers = r.answers().stream().<Object>map(a -> Store.map("question", a.question(), "answer", a.answer(), "source", a.source(), "known", a.known())).toList();
+        List<Object> answers = r.answers().stream().<Object>map(a -> Store.map("question", a.question(), "answer", a.answer(), "source", a.source(), "known", a.known(), "lines", a.lines())).toList();
         String text = Json.pretty(Store.map("repo", r.repo(), "range", r.range(), "from", r.from(), "to", r.to(), "made", r.made(), "verdict", r.verdict(),
                 "needsALook", looks, "commits", commits, "questions", answers, "limits", r.limits()));
         StringBuilder out = new StringBuilder(text.length());
@@ -247,7 +249,9 @@ public final class AuditPage {
                 Audit.Answer a = r.answers().get(i);
                 String known = a.known().equals("yes") ? "Answered" : a.known().equals("part") ? "Answered in part" : "Not known";
                 out.append("<li><span class=\"number\">").append(i + 1).append("</span><div><h3>").append(escape(a.question())).append("</h3><p>").append(escape(a.answer()))
-                        .append("</p><p class=\"source\">").append(known).append(" &middot; source: ").append(escape(a.source())).append("</p></div></li>\n");
+                        .append("</p>");
+                if (!a.lines().isEmpty()) out.append("<ul class=\"ids\">").append(a.lines().stream().map(l -> "<li>" + escape(l) + "</li>").collect(Collectors.joining())).append("</ul>");
+                out.append("<p class=\"source\">").append(known).append(" &middot; source: ").append(escape(a.source())).append("</p></div></li>\n");
             }
             out.append("</ol>\n");
         }

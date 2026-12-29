@@ -92,13 +92,13 @@ public final class Hooks {
             }
         }
         if (d.kind() == Decision.Kind.ALLOW && kept.isEmpty()) {
-            CommitRecord.seen(input, "ALLOW");
+            CommitRecord.seen(input, "ALLOW", "");
             return 0;
         }
         // the logs call a question nobody could answer UNANSWERED, with the question as its reason; the agent gets a refusal
         Decision answer = d.kind() == Decision.Kind.ASK ? unanswered(d, AgentRun.nobodyThere(input.get("permission_mode")), format) : d;
         String decision = answer == d ? d.kind().name() : "UNANSWERED";
-        CommitRecord.seen(input, decision);
+        CommitRecord.seen(input, decision, d.reason());
         String story = Work.currentStory(), branch = Git.branch();
         if (d.kind() != Decision.Kind.ALLOW) {
             Store.log("guard-decisions", Store.map("tool", tool, "decision", decision, "reason", d.reason(), "story", story, "branch", branch));
