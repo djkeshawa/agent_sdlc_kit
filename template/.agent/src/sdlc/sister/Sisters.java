@@ -13,8 +13,10 @@ import java.util.regex.Pattern;
 
 import sdlc.core.Ctx;
 import sdlc.core.Git;
+import sdlc.guard.FileRules;
 import sdlc.sister.Functions.Function;
 import sdlc.util.Glob;
+import sdlc.workflow.Gates;
 
 // The functions that do a job like the ones a fix changed. Two functions are alike as far as they share words that few others use. Of the fix only
 // the code before it is compared, as a sister with the same mistake looks like that.
@@ -26,13 +28,14 @@ final class Sisters {
     record Changed(Function before, Set<String> added) {}
 
     private static final double SAME_NAME = 0.25;
-    private static final int FEW = 8, MAX_CHARS = 1 << 20;
+    private static final int FEW = 8;
     private static final Pattern TEST = Pattern.compile("(^|/)(\\w*tests?|__tests__|specs?|e2e)/|(^|/)test_|_test\\.|[.-](test|spec)\\.|Tests?\\.java$");
 
     final List<Changed> changed = new ArrayList<>();
     final List<Sister> found = new ArrayList<>();
     final Map<String, Integer> uses = new HashMap<>();
     private final Predicate<String> tests = Glob.matching(Ctx.cfg.list("paths.test")).or(p -> TEST.matcher(p).find());
+    private final FileRules rules = Gates.guard(null).files;
     private final Set<String> own = new HashSet<>();
     private int functions;
 
@@ -53,9 +56,10 @@ final class Sisters {
         return s;
     }
 
-    // Code that the kit reads and that is no test. .agent/ is the kit itself, installed in the project.
+    // Code that the kit reads and that is no test. .agent/ is the kit itself, installed in the project. A file the guard keeps from agents is not
+    // read, and so not named.
     private boolean mainCode(String path) {
-        return Functions.reads(path) && !path.startsWith(".agent/") && !tests.test(path);
+        return Functions.reads(path) && !path.startsWith(".agent/") && !tests.test(path) && !rules.isSecret(path);
     }
 
     private void add(Function f, Function now) {
@@ -74,7 +78,7 @@ final class Sisters {
         List<Function> all = new ArrayList<>();
         List<String> files = (tree.isEmpty() ? Git.names("ls-files", "-z") : Git.names("ls-tree", "-r", "--name-only", "-z", tree)).stream().filter(this::mainCode).toList();
         Git.readFiles(Ctx.root, tree, files, (path, text) -> {
-            if (text != null && text.length() <= MAX_CHARS) all.addAll(Functions.of(path, text));
+            if (text != null) all.addAll(Functions.of(path, text));
         });
         functions = all.size();
         Map<String, Integer> names = new HashMap<>();

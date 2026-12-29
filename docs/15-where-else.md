@@ -1,4 +1,4 @@
-# 14. Where else?
+# 15. Where else?
 
 A bug report names one place. The same mistake often sits in the functions next to it, which were written
 the same way. When a fix mends only the reported place, the bug comes back under another name.
@@ -61,6 +61,13 @@ files or more than 6 functions.
 - **The same mistake in another layer.** The command line and the server do one job with other words. After you
   mend the one, think of the other yourself.
 - **Places in other repositories.**
+- **Some shapes of function are not read:**
+  - an arrow function given to a call, as in `app.get("/", async (req, res) => {`, or written after `name:`
+  - a body without braces: `x => x.id`, and Kotlin, C# or Scala bodies written after `=` or `=>`
+  - a TypeScript function whose return type is written as `{ ... }` or as an arrow
+  - a `function` whose arguments have a default written as an arrow, as in `({ onClose = () => {} })`
+- **Some files are not read:** those the guard keeps from agents, such as `secrets/`, and those with a line of more than
+  5,000 characters or more than about 500,000 characters in all, such as bundles.
 - **A fix that adds no new name**, such as two lines in another order: then a place that is right already is listed too.
 
 ## How well it does

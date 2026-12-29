@@ -2,6 +2,7 @@ package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
 import static sdlc.selftest.TestRepo.commit;
+import static sdlc.selftest.TestRepo.commitStaged;
 import static sdlc.selftest.TestRepo.git;
 import static sdlc.selftest.TestRepo.write;
 
@@ -29,6 +30,8 @@ final class WhereElseTests {
             asked(repo);
             atCommit(repo);
             languages(repos.temp("sdlc-where-else-languages"));
+            shapes(repos.temp("sdlc-where-else-shapes"));
+            leftOut(repos.temp("sdlc-where-else-left-out"));
             rareWords(repos.temp("sdlc-where-else-words"));
         });
     }
@@ -79,7 +82,7 @@ final class WhereElseTests {
         git(repo, "checkout", "-q", "--", ".");
         write(repo, "notes.md", "A line\n");
         sdlc(repo, "where-else");
-        check("where-else says when a change edits no function: " + out, code == 0 && out.startsWith("This change edits no function"));
+        check("where-else says when a change edits no function, and names what it reads: " + out, code == 0 && out.startsWith("This change edits no function") && out.contains("(Java, Kotlin, Groovy, Scala, C#, Go, Rust, JavaScript, TypeScript or Python)"));
         java.nio.file.Files.delete(repo.resolve("notes.md"));
         sdlc(repo, "where-else", "nope");
         check("where-else refuses a name that is no commit: " + out, code == 3 && out.contains("nope is not a commit of this repository"));
@@ -99,7 +102,8 @@ final class WhereElseTests {
         check("workflow off: the commit of a fix gets no note: " + out, code == 0 && !out.contains(TEXT));
         git(repo, "reset", "-q");
         write(repo, ".agent/sdlc.yml", "stack: java-maven\njira:\n  projectKeys: [PAY]\n");
-        git(repo, "commit", "-q", "-m", "Switch the workflow on", "--", ".agent/sdlc.yml");
+        git(repo, "add", ".agent/sdlc.yml");
+        commitStaged(repo, "Switch the workflow on");
         message(repo, "fix(PAY-1): save an order once");
         check("the commit of a fix says nothing of a file that is not staged: " + out, code == 0 && !out.contains(TEXT));
         git(repo, "add", "-A");
@@ -176,6 +180,48 @@ final class WhereElseTests {
         sdlc(repo, "where-else");
         check("a struct of Rust with pub(crate) in front is no function: " + out, code == 0 && out.startsWith("This change edits no function"));
         git(repo, "checkout", "-q", "--", ".");
+    }
+
+    // Signatures with brackets, braces or a = between the name and the body.
+    private static void shapes(Path repo) throws IOException {
+        git(repo, "init", "-q", "-b", "main");
+        write(repo, ".agent/sdlc.yml", "stack: java-maven\nworkflow:\n  enabled: false\n");
+        String[][] shapes = {
+                {"web/list%s.jsx", "function List%s({ tenant }) {\n  const rows = useRows(tenant);\n  return paint(rows);\n}\n", "List"},
+                {"web/grid%s.tsx", "export const Grid%s = ({ owner }: { owner: string; page: number }) => {\n  const cells = useCells(owner);\n  return draw(cells);\n};\n", "Grid"},
+                {"store/get%s.go", "package store\n\nfunc (s *Store) Fetch%s(key interface{}) (*Row, error) {\n\trow := s.lookup(key)\n\treturn row.decode()\n}\n", "Fetch"},
+                {"core/flush%s.rs", "pub fn flush_%s(sink: &mut Sink) -> Result<(), Fault> {\n    let queued = sink.drain_queue();\n    sink.transmit(queued)\n}\n", "flush_"},
+                {"app/Rate%s.scala", "object Holder%1$s {\n  def rate%1$s[T](quote: Quote): Map[String, (Int, T)] = {\n    val spread = market.spreadOf(quote)\n    ledger.book(spread)\n  }\n}\n", "rate"},
+                {"lib/sum%s.js", "exports.sum%s = function (basket) {\n  const lines = basket.entries();\n  return lines.reduce(addPrice, zero);\n};\n", "sum"},
+        };
+        for (String[] s : shapes) for (String n : new String[] {"One", "Two"}) write(repo, s[0].formatted(n), s[1].formatted(n));
+        commit(repo, "Shapes");
+        for (String[] s : shapes) {
+            String file = s[0].formatted("One"), text = s[1].formatted("One"), twin = s[0].formatted("Two");
+            // the new line goes before the last line of the body
+            int end = text.lastIndexOf('\n', text.lastIndexOf(file.endsWith(".scala") ? "  }" : "}") - 2);
+            write(repo, file, text.substring(0, end) + "\n  guardAgainstEmpty(1)" + text.substring(end));
+            sdlc(repo, "where-else");
+            check("where-else reads " + file + ": " + out, code == 0 && out.startsWith(TEXT + s[2] + "One.") && out.contains("\n  " + twin + "  " + s[2] + "Two:"));
+            git(repo, "checkout", "-q", "--", ".");
+        }
+    }
+
+    // What the guard keeps from agents is not read, and neither is a file with a line that no person wrote.
+    private static void leftOut(Path repo) throws IOException {
+        git(repo, "init", "-q", "-b", "main");
+        write(repo, ".agent/sdlc.yml", "stack: java-maven\nworkflow:\n  enabled: false\n");
+        write(repo, SRC + "OrderListener.java", listener("Order", "Order", "orders", PLAIN));
+        write(repo, SRC + "PaymentListener.java", listener("Payment", "Payment", "payments", PLAIN));
+        write(repo, "secrets/VaultListener.java", listener("Vault", "Vault", "vaults", PLAIN));
+        write(repo, SRC + "BundleListener.java", listener("Bundle", "Bundle", "bundles", PLAIN) + "// " + "x".repeat(6000) + "\n");
+        commit(repo, "Listeners");
+        write(repo, ".ssh/KeyListener.java", listener("Key", "Key", "keys", PLAIN));
+        write(repo, ".aws/CloudListener.java", listener("Cloud", "Cloud", "clouds", PLAIN));
+        write(repo, SRC + "PaymentListener.java", listener("Payment", "Payment", "payments", ONCE));
+        sdlc(repo, "where-else");
+        check("where-else names no function of a private file: " + out, code == 0 && out.contains("onOrder:6") && !out.contains("onVault") && !out.contains("onKey") && !out.contains("onCloud"));
+        check("where-else skips a file with a very long line: " + out, code == 0 && !out.contains("onBundle"));
     }
 
     // The words that every function uses say little: the one that shares a rare word comes first, though another shares more of the others.

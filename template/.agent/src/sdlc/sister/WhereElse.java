@@ -35,7 +35,7 @@ public final class WhereElse {
         Change change = change(a.length == 2 ? a[1] : "");
         Sisters s = Sisters.changedBy(change.files.stream().map(Change.File::path).toList(), change::before, change::after);
         if (s.changed.isEmpty()) {
-            out.println("This change edits no function that the kit can read (Java, Kotlin, JavaScript, TypeScript, Python, Go, Rust, C#), so it has nothing to compare.");
+            out.println("This change edits no function that the kit can read (Java, Kotlin, Groovy, Scala, C#, Go, Rust, JavaScript, TypeScript or Python), so it has nothing to compare.");
             return 0;
         }
         s.lookIn(change.head);
