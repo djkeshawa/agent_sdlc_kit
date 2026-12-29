@@ -151,7 +151,10 @@ final class CommitHookTests {
                 code[0] == 0 && writes.lines().count() == 1 && writes.startsWith("[sdlc] verify says nothing of this commit: files changed while the build ran"));
         git(repo, "checkout", "-q", "src/a.js");
 
-        if (Proc.WINDOWS) return; // cmd has no sleep
+        if (Proc.WINDOWS || !Proc.run(repo, "sh", "-c", "command -v sleep").ok()) {
+            System.out.println("(a verify that outlasts its time was not tried at a commit: sleep is not on the PATH, or this is Windows)");
+            return;
+        }
         Ctx.cfg = Config.parse(OFF + verify("sleep 30") + "  commitVerifySeconds: 1\n");
         write(repo, "src/a.js", "exports.a = 4;\n");
         git(repo, "add", "src/a.js");
