@@ -107,11 +107,11 @@ final class AloneTextTests {
         check("workflow off: AGENTS.md and Copilot's instructions hold the short text", alone.text(RULES).equals(SHORT) && alone.text(COPILOT).equals("# Short for Copilot\n\nRead AGENTS.md.\n"));
         Set<String> made = made(alone);
         check("workflow off: only what needs no story is made, and what a team added itself: " + made, made.equals(new TreeSet<>(Set.of(".claude/settings.json", ".claude/agents/checker.md", ".claude/agents/ci-fixer.md", ".claude/agents/helper.md",
-                ".claude/commands/deploy.md", ".claude/commands/fix-ci.md", ".claude/commands/ticket-check.md", ".claude/skills/java-testing/SKILL.md", ".claude/skills/ours/SKILL.md",
+                ".claude/commands/deploy.md", ".claude/commands/fix-ci.md", ".claude/commands/ticket-check.md", ".claude/skills/ours/SKILL.md",
                 ".codex/hooks.json", ".codex/agents/checker.toml", ".codex/agents/ci-fixer.toml", ".codex/agents/helper.toml",
-                ".agents/skills/deploy/SKILL.md", ".agents/skills/fix-ci/SKILL.md", ".agents/skills/ticket-check/SKILL.md", ".agents/skills/java-testing/SKILL.md", ".agents/skills/ours/SKILL.md"))));
+                ".agents/skills/deploy/SKILL.md", ".agents/skills/fix-ci/SKILL.md", ".agents/skills/ticket-check/SKILL.md", ".agents/skills/ours/SKILL.md"))));
         check("workflow off: no empty folder stays behind", !Files.exists(repo.resolve(".agents/skills/feature")) && !Files.exists(repo.resolve(".claude/skills/code-review")));
-        check("workflow off: config apply says what it removed: " + alone.said, alone.said.contains("- removed 20 generated file(s) of the workflow, which is off (workflow.enabled: false)\n") && alone.said.contains("(skills and /deploy, /fix-ci, /ticket-check)"));
+        check("workflow off: config apply says what it removed: " + alone.said, alone.said.contains("- removed 22 generated file(s) of the workflow, which is off (workflow.enabled: false)\n") && alone.said.contains("(skills and /deploy, /fix-ci, /ticket-check)"));
         boolean own = true;
         for (String file : List.of(".claude/agents/ci-fixer.md", ".codex/agents/ci-fixer.toml")) own &= alone.text(file).contains("Fix the checks alone.") && !alone.text(file).contains("story") && alone.text(file).contains("from .agent/templates/alone;");
         for (String file : List.of(".claude/commands/fix-ci.md", ".agents/skills/fix-ci/SKILL.md")) own &= alone.text(file).contains("Fix them alone.") && !alone.text(file).contains("orchestrator");
@@ -433,16 +433,14 @@ final class AloneTextTests {
             Done off = apply(repo, OFF);
             String rules = off.text(RULES).replace("\r\n", "\n");
             int words = rules.trim().split("\\s+").length;
-            check("short rules: 120 to 220 words: " + words, words >= 120 && words <= 220 && rules.equals(shipped.get(ALONE + "rules.md").replace("\r\n", "\n")));
+            check("short rules: 60 to 150 words: " + words, words >= 60 && words <= 150 && rules.equals(shipped.get(ALONE + "rules.md").replace("\r\n", "\n")));
             for (String text : List.of(rules, off.text(COPILOT))) {
                 check("short rules: no word of a step that does not hold", !Pattern.compile("(?i)\\b(stor(y|ies)|pages?|tasks?|approv\\w*|roles?|LLD|test design|Jira|Confluence|orchestrator)\\b").matcher(text).find());
                 check("short rules: the first line is not in the full text, so that an edited short text is known", !shipped.get(RULES).contains(text.lines().findFirst().orElse("")) && !shipped.get(COPILOT).contains(text.lines().findFirst().orElse("")));
             }
             for (String rule : List.of("When a person tells you something beyond the ticket that holds for later, add it as one line to\n`docs/agent/lessons.md`", "and commit it with the code. Write down nothing else there.",
-                    "Work on a branch of its own. Never commit, merge, tag or push to a protected branch: people merge.", "Test single files, not the whole suite: your commit runs the build and says the result, and its files.",
-                    "`/ticket-check` is for a person to ask for. Do not start it yourself.", "`git ls-files ':!.*'` and `git grep -n TEXT -- ':!.*'`",
-                    "A guard stops most typed code (`node -e`, `python3 -c`) and variable paths (`$TMPDIR/x`).", "file in your scratch folder instead and run it in a command of its own.", "Never work around it.",
-                    "Never skip or weaken a test or a check. Say what is not done or not verified.")) {
+                    "`git ls-files ':!.*'` and `git grep -n TEXT -- ':!.*'`",
+                    "A guard stops most typed code (`node -e`, `python3 -c`) and variable paths (`$TMPDIR/x`).", "file in your scratch folder instead and run it in a command of its own.")) {
                 check("short rules: " + rule, rules.contains(rule));
             }
             git(repo, "symbolic-ref", "HEAD", "refs/heads/feature/x");
@@ -457,6 +455,15 @@ final class AloneTextTests {
                 check("short rules: the guard lets a script of the scratch folder run: " + d.reason(), d.kind() == sdlc.guard.Decision.Kind.ALLOW);
             }
             check("short rules: what people say is the first sentence after the title", rules.indexOf("When a person tells you") == rules.indexOf("\n\n") + 2);
+            for (String demand : List.of("branch", "single files", "/ticket-check", "Never", "Say what"))
+                check("short rules: no demand: " + demand, !rules.contains(demand));
+            check("workflow off: the agent is not offered /ticket-check, a person still is", off.text(".claude/commands/ticket-check.md").contains("disable-model-invocation: true")
+                    && !off.text(".claude/commands/fix-ci.md").contains("disable-model-invocation"));
+            thin(kit, repos.temp("sdlc-thin"));
+            packedUpgrade(kit, repos.temp("sdlc-packed"), repos.temp("sdlc-packed-next"));
+            List<String> listed = Files.readAllLines(kit.resolve((ALONE + "shipped.txt"))), now = sdlc.cli.Thin.listing(kit);
+            check("thin: shipped.txt names the kit's files as they are now. It should hold these lines:\n" + String.join("\n", now), listed.equals(now));
+            Ctx.init(repo);
             Set<String> agents = names(off, ".claude/agents/", ".md"), commands = names(off, ".claude/commands/", ".md"), codex = names(off, ".codex/agents/", ".toml");
             check("workflow off: of the kit's agents the checker and the CI fixer are made: " + agents + codex, agents.equals(Set.of("checker", "ci-fixer")) && codex.equals(agents));
             check("workflow off: of the kit's commands /ticket-check and /fix-ci are made: " + commands, commands.equals(Set.of("ticket-check", "fix-ci")));
@@ -479,12 +486,92 @@ final class AloneTextTests {
             check("rules.askFirst off again: the shipped short rules are as before", apply(repo, OFF).files.equals(off.files));
             Done back = apply(repo, ON);
             check("workflow on again: the shipped texts come back sign for sign", back.text(RULES).equals(shipped.get(RULES)) && back.text(COPILOT).equals(shipped.get(COPILOT)) && !back.text(RULES).equals(off.text(RULES)));
-            write(repo, RULES, rules.replace("Work in your own way.", "Work as Ann says."));
+            write(repo, RULES, rules.replace("A guard stops", "A guard of Ann stops"));
             String edited = apply(repo, ON).said;
             write(repo, RULES, shipped.get(RULES).replaceFirst("\\R", " by Ann$0"));
             Done full = apply(repo, ON), none = apply(repo, OFF);
             check("workflow on: an edited short text is known by its lines, and an edited full one is not taken for it: " + edited, edited.contains("- AGENTS.md left as it is") && !full.said.contains("left as it is") && none.said.contains("- AGENTS.md left as it is"));
         });
+    }
+
+    // without the workflow only what the project uses stays
+    private static void thin(Path kit, Path repo) throws IOException {
+        for (String part : List.of(".github", ".agent/templates")) copy(kit, repo, part);
+        Files.copy(kit.resolve(RULES), repo.resolve(RULES));
+        git(repo, "init", "-q", "-b", "develop");
+        write(repo, ".agent/src/sdlc/Main.java", "class Main {}\n");
+        Ctx.init(repo);
+        write(repo, ".github/agents/checker.agent.md", Files.readString(repo.resolve(".github/agents/checker.agent.md")) + "Ann's own line.\n");
+        String yml = "stack: node\ntools: [claude]\nworkflow:\n  enabled: false\n";
+        Done done = apply(repo, yml);
+        check("thin: of the kit's files for Copilot only the one somebody changed stays: " + done.said, done.files.keySet().stream().filter(f -> f.startsWith(".github/")
+                && (f.contains("/agents/") || f.contains("/prompts/") || f.contains("/instructions/") || f.contains("/skills/") || f.contains("/hooks/") || f.endsWith("copilot-instructions.md")))
+                .toList().equals(List.of(".github/agents/checker.agent.md")) && !done.files.containsKey(".vscode/mcp.json"));
+        check("thin: no skill of another language or of the workflow: " + done.files.keySet(), done.files.containsKey(".claude/skills/js-testing/SKILL.md")
+                && !done.files.containsKey(".claude/skills/java-testing/SKILL.md") && !done.files.containsKey(".claude/skills/code-review/SKILL.md")
+                && done.files.containsKey(".claude/agents/ci-fixer.md") && done.files.containsKey(".claude/commands/ticket-check.md"));
+        check("thin: the sources are one file", done.files.containsKey(".agent/src.zip") && !Files.exists(repo.resolve(".agent/src")));
+        Done again = apply(repo, yml);
+        check("thin: a second apply changes nothing and says nothing of the kit's files: " + again.said, again.files.equals(done.files) && !again.said.contains(".agent/src.zip"));
+        check("thin: it said what it packed and removed, in one line", done.said.lines().filter(l -> l.contains(".agent/src.zip")).count() == 1);
+        String main = "class Main {}\n", orchestrator = Files.readString(kit.resolve(".github/agents/orchestrator.agent.md"));
+        Done on = apply(repo, "stack: node\ntools: [claude]\nworkflow:\n  enabled: true\n");
+        check("thin: with the workflow on again every file is back and the archive is gone: " + on.said, !on.files.containsKey(".agent/src.zip") && on.text(".agent/src/sdlc/Main.java").equals(main)
+                && on.text(".github/agents/orchestrator.agent.md").equals(orchestrator) && on.files.containsKey(".claude/agents/orchestrator.md") && on.files.containsKey(".claude/skills/code-review/SKILL.md"));
+        check("thin: only without the workflow a hook runs at the end of a Claude Code session", done.text(".claude/settings.json").contains("hook session-end --for claude")
+                && !on.text(".claude/settings.json").contains("session-end"));
+        check("thin: and off again it is as before", apply(repo, yml).files.equals(done.files));
+        Done copilot = apply(repo, yml.replace("[claude]", "[claude, copilot]"));
+        check("thin: a tool that is added brings its files back: " + copilot.said, copilot.files.containsKey(".github/agents/ci-fixer.agent.md") && copilot.files.containsKey(".github/skills/js-testing/SKILL.md")
+                && copilot.files.containsKey(".github/copilot-instructions.md") && !copilot.files.containsKey(".github/agents/orchestrator.agent.md") && !copilot.files.containsKey(".github/skills/java-testing/SKILL.md"));
+        Done java = apply(repo, yml.replace("node", "java-maven"));
+        check("thin: another stack changes the skills: " + java.said, java.files.containsKey(".claude/skills/java-testing/SKILL.md") && !java.files.containsKey(".claude/skills/js-testing/SKILL.md")
+                && !java.files.containsKey(".github/agents/ci-fixer.agent.md"));
+        check("thin: and back", apply(repo, yml).files.equals(done.files));
+    }
+
+    // upgrade sees what the archive holds, replaces it and packs again
+    private static void packedUpgrade(Path kit, Path repo, Path next) throws IOException {
+        String yml = "stack: node\ntools: [claude]\nworkflow:\n  enabled: false\n", skill = ".github/skills/js-testing/SKILL.md", checker = ".github/agents/checker.agent.md";
+        for (Path to : List.of(repo, next)) {
+            for (String part : List.of(".github", ".agent/templates")) copy(kit, to, part);
+            Files.copy(kit.resolve(RULES), to.resolve(RULES));
+            write(to, ".agent/Sdlc.java", "class Sdlc {}\n");
+            write(to, ".agent/src/sdlc/Main.java", "class Main {}\n");
+        }
+        write(repo, ".agent/sdlc.yml", yml);
+        git(repo, "init", "-q", "-b", "develop");
+        Ctx.init(repo);
+        apply(repo, yml);
+        sdlc.selftest.TestRepo.commit(repo, "Packed");
+        String same = said(() -> Upgrade.run(next.toString(), "r1", true));
+        check("packed upgrade: against the same kit nothing differs: " + same, same.contains("The kit is up to date with r1."));
+        byte[] first = Files.readAllBytes(repo.resolve(".agent/src.zip"));
+        said(() -> Upgrade.run(next.toString(), "r1", false));
+        check("packed upgrade: with nothing to write the archive keeps all it holds", java.util.Arrays.equals(first, Files.readAllBytes(repo.resolve(".agent/src.zip"))));
+        write(next, skill, Files.readString(next.resolve(skill)) + "A newer line.\n");
+        write(next, ".agent/src/sdlc/Main.java", "class Main { int two; }\n");
+        write(next, (ALONE + "shipped.txt"), String.join("\n", sdlc.cli.Thin.listing(next)) + "\n");
+        String listed = said(() -> Upgrade.run(next.toString(), "r2", true));
+        check("packed upgrade: --check names what changed and writes nothing: " + listed, listed.contains("changed  " + skill) && listed.contains("changed  .agent/src/sdlc/Main.java")
+                && !listed.contains("added    ") && !Files.exists(repo.resolve(skill)));
+        write(repo, ".agent/src.zip.keep", "");
+        byte[] archive = Files.readAllBytes(repo.resolve(".agent/src.zip"));
+        Files.write(repo.resolve(".agent/src.zip"), new byte[] {1}, java.nio.file.StandardOpenOption.APPEND);
+        String refused = tried(() -> {
+            Upgrade.run(next.toString(), "r2", false);
+        });
+        check("packed upgrade: an archive that is not committed as it is stops it: " + refused, refused.contains("Commit it, then run upgrade again") && !Files.exists(repo.resolve(skill)));
+        Files.write(repo.resolve(".agent/src.zip"), archive);
+        write(repo, checker, Files.readString(next.resolve(checker)) + "Ann's own line.\n");
+        sdlc.selftest.TestRepo.commit(repo, "Ann's line");
+        String done = said(() -> Upgrade.run(next.toString(), "r2", false));
+        check("packed upgrade: the team's edit that goes is named: " + done, done.contains(checker) && done.contains("git restore -p"));
+        check("packed upgrade: packed again, with the new files inside and none loose", !Files.exists(repo.resolve(".agent/src")) && !Files.exists(repo.resolve(skill))
+                && !Files.exists(repo.resolve(checker)) && done.contains("packed .agent/src into .agent/src.zip"));
+        apply(repo, yml.replace("false", "true"));
+        check("packed upgrade: what the archive holds afterwards is the new kit's", Files.readString(repo.resolve(skill)).contains("A newer line.")
+                && Files.readString(repo.resolve(".agent/src/sdlc/Main.java")).contains("int two"));
     }
 
     private static Set<String> names(Done done, String folder, String suffix) {
@@ -499,6 +586,21 @@ final class AloneTextTests {
             sdlc.util.Fs.makeParent(at);
             Files.copy(f, at);
         }
+    }
+
+    private static String tried(Callable call) {
+        try {
+            return said(() -> {
+                call.run();
+                return 0;
+            });
+        } catch (IOException | sdlc.core.UsageException e) {
+            return e.getMessage();
+        }
+    }
+
+    private interface Callable {
+        void run() throws IOException;
     }
 
     private static String session() throws IOException {

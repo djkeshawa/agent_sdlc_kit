@@ -42,6 +42,10 @@ public final class Hooks {
             case "post-tool-use" -> postToolUse(input, format, sync);
             case "stop" -> stop(format, sync);
             case "session-start" -> sessionStart(input, format);
+            case "session-end" -> {
+                OwnBranch.end(input);
+                yield 0;
+            }
             case "subagent-start" -> subagentStart(input, format);
             default -> 0;
         };
@@ -300,9 +304,11 @@ public final class Hooks {
 
     // core.hooksPath is local to a clone: a fresh clone has no git hooks until a person runs setup. A warning, no refusal.
     static int sessionStart(Map<String, Object> input, HookFormat format) {
-        String scratch = scratchFolder(input);
+        String from = OwnBranch.make(input, format), scratch = scratchFolder(input);
+        String status = Status.text();
+        if (!from.isEmpty()) status = new StringBuilder(status).insert(status.indexOf('\n'), " (your own, made from " + from + " at this start and switched to)").toString();
         String text = (GitHooks.active() ? "" : "Warning: git hooks are not active in this clone, so commits and pushes are not checked. Ask a person to run: java .agent/Sdlc.java setup\n")
-                + Status.text() + (Ctx.cfg.workflow() ? workflowRules() : RulesText.isShort("AGENTS.md") ? "" : RULES + FULL_TEXT + " People merge pull requests.") + lessons() + (scratch.isEmpty() ? "" : "\n" + scratch);
+                + status + (Ctx.cfg.workflow() ? workflowRules() : RulesText.isShort("AGENTS.md") ? "" : RULES + FULL_TEXT + " People merge pull requests.") + lessons() + (scratch.isEmpty() ? "" : "\n" + scratch);
         System.out.println(Json.write(format.context("SessionStart", text)));
         QuickStart.refresh(false);
         return 0;
@@ -325,7 +331,7 @@ public final class Hooks {
         try {
             Path file = Links.none(Ctx.root.resolve(Setup.LESSONS));
             if (!Files.isRegularFile(file) || Files.size(file) > 1 << 20) return "";
-            List<String> seed = Setup.LESSONS_TEXT.lines().toList();
+            List<String> seed = (Setup.LESSONS_TEXT + Setup.LESSONS_ALONE).lines().toList();
             text = String.join("\n", new String(Files.readAllBytes(file), StandardCharsets.UTF_8).lines().filter(l -> !l.isBlank() && !seed.contains(l)).toList());
         } catch (IOException | UsageException e) {
             return "";

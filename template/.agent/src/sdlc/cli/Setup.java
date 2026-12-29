@@ -25,6 +25,15 @@ public final class Setup {
     private Setup() {}
 
     static final String LESSONS = "docs/agent/lessons.md";
+    // without the workflow nobody asks an agent to write down bugs, and the lines come with the start of a session
+    static final String LESSONS_ALONE = """
+            # Lessons
+
+            What people told agents in this repository. One line each: first the file or folder, then the
+            lesson. Agents add lines (see AGENTS.md) and are shown them when a session starts; people correct
+            or remove them in review.
+
+            """;
     static final String LESSONS_TEXT = """
             # Lessons
 
@@ -112,7 +121,7 @@ public final class Setup {
         }
         try {
             sdlc.util.Fs.makeParent(file);
-            Files.writeString(file, LESSONS_TEXT, StandardOpenOption.CREATE_NEW);
+            Files.writeString(file, Ctx.cfg.workflow() ? LESSONS_TEXT : LESSONS_ALONE, StandardOpenOption.CREATE_NEW);
             return true;
         } catch (FileAlreadyExistsException e) {
             return false;
@@ -126,7 +135,7 @@ public final class Setup {
         return false;
     }
 
-    private static void addLines(Path file, List<String> lines) throws IOException {
+    static void addLines(Path file, List<String> lines) throws IOException {
         List<String> have = Files.exists(file) ? Files.readAllLines(file) : new ArrayList<>();
         StringBuilder add = new StringBuilder();
         for (String l : lines) if (!have.contains(l)) add.append(l).append('\n');
@@ -152,6 +161,7 @@ public final class Setup {
     }
 
     public static int configApply() throws IOException {
+        java.util.Set<String> had = Thin.restore(false); // the kit's files that an earlier apply removed, so that this one works with all there
         Map<Path, String> updates = new LinkedHashMap<>();
         for (Path f : AgentTools.list(Ctx.root.resolve(".github/agents"), ".agent.md")) {
             String text = Files.readString(f);
@@ -167,8 +177,13 @@ public final class Setup {
             System.out.println("- " + agentName(u.getKey()) + ": model " + (model.isBlank() ? "(the model picker's choice)" : model));
         }
         AgentTools.write(plan);
+        Thin.apply(had);
         QuickStart.refresh(true);
-        if (generate) {
+        if (!Ctx.cfg.workflow() && !Ctx.cfg.list("tools").contains("copilot")) {
+            if (generate && Files.deleteIfExists(mcp)) System.out.println("- .vscode/mcp.json removed: tools has no copilot");
+            Path editor = sdlc.util.Fs.parent(mcp);
+            if (Files.isDirectory(editor) && sdlc.util.Fs.children(editor).isEmpty()) Files.delete(editor);
+        } else if (generate) {
             Store.writeText(mcp, Json.pretty(mcpConfig()) + "\n");
             System.out.println("- .vscode/mcp.json generated (Atlassian" + (Ctx.cfg.bool("mcp.servers.github", true) ? ", GitHub" : "") + (sonarMcp() ? ", SonarQube" : "") + ", all read-only)");
         } else {

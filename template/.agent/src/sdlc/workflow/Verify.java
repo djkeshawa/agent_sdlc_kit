@@ -51,6 +51,16 @@ public final class Verify {
 
     private Verify() {}
 
+    private static final String SLOW = "commit-verify-slow.json";
+
+    private static void quick() {
+        try {
+            Files.deleteIfExists(Ctx.work(SLOW));
+        } catch (IOException e) {
+            // the next commit does not wait for verify then; the push runs it
+        }
+    }
+
     public static int run() {
         return run(0);
     }
@@ -59,6 +69,12 @@ public final class Verify {
     // prints only the first failing lines are said. A run that did not end is recorded as none. Never a refusal: the push refuses.
     public static void atCommit(int seconds) {
         PrintStream out = System.out, err = System.err;
+        // a build that did not end in this time before is not waited for again, until one is seen to be quicker or the setting changes
+        Map<String, Object> slow = Map.of("command", Ctx.cfg.verifyCommand(), "seconds", String.valueOf(seconds));
+        if (slow.equals(Store.read(Ctx.work(SLOW)))) {
+            System.out.println("[sdlc] verify not run: it did not finish within " + seconds + " s before (build.commitVerifySeconds); the push runs it.");
+            return;
+        }
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         PrintStream quiet = new PrintStream(bytes, true, StandardCharsets.UTF_8);
         System.setOut(quiet);
@@ -75,8 +91,10 @@ public final class Verify {
         }
         List<String> said = bytes.toString(StandardCharsets.UTF_8).lines().filter(l -> !l.isBlank()).toList();
         String failing = said.stream().filter(l -> l.startsWith(FIRST_FAILING)).findFirst().orElse(null);
-        if (code == Proc.TIMED_OUT) System.out.println("[sdlc] verify did not finish within " + seconds + " s (build.commitVerifySeconds): not run for this commit; the push runs it.");
-        else if (code == 0) passed("");
+        if (code == Proc.TIMED_OUT) {
+            Store.write(Ctx.work(SLOW), slow);
+            System.out.println("[sdlc] verify did not finish within " + seconds + " s (build.commitVerifySeconds): not run for this commit, nor for the next ones; the push runs it.");
+        } else if (code == 0) passed("");
         else if (failing != null) System.out.println("[sdlc] verify FAILED: the commit is made, and the push will refuse until it passes. First failing lines:\n" + failing);
         else System.out.println("[sdlc] verify says nothing of this commit: " + (said.isEmpty() ? "exit " + code : said.get(said.size() - 1).replace("[sdlc] ", "")));
     }
@@ -124,9 +142,10 @@ public final class Verify {
 
     // Runs the build and says whether it passed.
     private static int judge(BuildLog log, String cmd, String before, String saw, String tested, int seconds) {
-        long end = System.nanoTime() + seconds * 1_000_000_000L;
+        long begin = System.nanoTime(), end = begin + seconds * 1_000_000_000L;
         int code = build(log, cmd, seconds);
         if (code == Proc.TIMED_OUT) return code;
+        if (System.nanoTime() - begin < Ctx.cfg.num("build.commitVerifySeconds", 60) * 1_000_000_000L) quick();
         if (code == 0) {
             if (!fingerprint().equals(before)) return Console.TERMINAL.fail(CHANGED);
             if (log != null) log.counts().forEach(System.out::println);

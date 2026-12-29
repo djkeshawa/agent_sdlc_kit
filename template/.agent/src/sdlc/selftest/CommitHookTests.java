@@ -59,6 +59,39 @@ final class CommitHookTests {
             }
         });
         lessons();
+        tells();
+    }
+
+    private static void tells() throws IOException {
+        TestRepo.run(repos -> {
+            Path repo = repos.temp("sdlc-tells");
+            git(repo, "init", "-q", "-b", "develop");
+            write(repo, ".gitignore", ".sdlc/\n");
+            write(repo, "test/a.test.js", "it('a', () => {});\n");
+            write(repo, "test/b.test.js", "it('b', () => {});\n");
+            write(repo, "test/data.json", "{}\n");
+            commit(repo, "Start");
+            git(repo, "switch", "-q", "-c", "one");
+            Ctx.init(repo);
+            Ctx.cfg = Config.parse(OFF);
+            git(repo, "mv", "test/b.test.js", "b.test.js");
+            git(repo, "rm", "-q", "test/a.test.js", "test/data.json");
+            String person = said(() -> GitHooks.run("pre-commit", new String[0], ""));
+            var saved = AgentRun.useEnv(Map.of("CLAUDECODE", "1", "CLAUDE_CODE_SESSION_ID", "s"));
+            try {
+                String agent = said(() -> GitHooks.run("pre-commit", new String[0], ""));
+                check("tells: a person's commit that deletes a test gets no such line: " + person, !person.contains("Tell the person"));
+                check("tells: an agent's one names the deleted test, not the moved one or the data: " + agent,
+                        agent.contains("Tell the person: this commit deletes test/a.test.js. Say why.") && !agent.contains("b.test.js") && !agent.contains("data.json"));
+                git(repo, "reset", "-q", "--hard");
+                write(repo, "test/a.test.js", "it.skip('a', () => {});\n");
+                git(repo, "add", "-A");
+                String off = said(() -> GitHooks.run("pre-commit", new String[0], ""));
+                check("tells: a test switched off is named in the line: " + off, off.contains("Tell the person: this commit switches a test off in test/a.test.js. Say why."));
+            } finally {
+                AgentRun.useEnv(saved);
+            }
+        });
     }
 
     private static void agent(Path repo, Path message, Config passes) throws IOException {
@@ -128,6 +161,16 @@ final class CommitHookTests {
         check("commit hook: a verify that outlasts build.commitVerifySeconds is stopped: " + seconds + " s", code[0] == 0 && seconds < 20);
         check("commit hook: it is not run, neither passed nor failed, and the push runs it: " + slow, slow.lines().count() == 1 && slow.contains("did not finish within 1 s")
                 && slow.contains("the push runs it") && !Files.exists(repo.resolve(".sdlc/verify-failed.json")) && !Verify.current());
+        start = System.nanoTime();
+        String next = said(() -> code[0] = GitHooks.run("pre-commit", new String[0], ""));
+        check("commit hook: the next commit does not wait for that build again, and says so in one line: " + next, code[0] == 0 && next.lines().count() == 1
+                && next.contains("verify not run: it did not finish within 1 s before") && (System.nanoTime() - start) / 1_000_000_000L < 20);
+        Ctx.cfg = passes;
+        check("commit hook: a changed verify command or time is tried again", said(() -> GitHooks.run("pre-commit", new String[0], "")).contains("verify passed"));
+        Ctx.cfg = Config.parse(OFF + verify("sleep 30") + "  commitVerifySeconds: 1\n");
+        write(repo, "src/a.js", "exports.a = 5;\n");
+        git(repo, "add", "src/a.js");
+        check("commit hook: and after a verify that was quick enough, the slow one too", said(() -> GitHooks.run("pre-commit", new String[0], "")).contains("did not finish within 1 s (build"));
     }
 
     private static void lessons() throws IOException {

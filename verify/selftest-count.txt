@@ -336,4 +336,5 @@
 # lines added to the lessons file: 11476 less 4.
 # A commit of documents is no longer guessed to have passed, and two kinds of denial have tests: 11482 less 4.
 # The pom rule and the audit report joined: 11600 less 4.
-11596
+# Without the workflow the project holds only what it uses (packed sources, a branch of its own for a session): 11663 less 4.
+11659

@@ -34,7 +34,9 @@ run() {
     # cannot open too: the classes it was made of come next.
     # Whether the sources changed since then: diff compares them with the copy that QuickStart keeps, in a tenth of the time Java needs for it.
     # Where it finds a difference, or no copy, Java looks itself, as it does without the jar. BusyBox ends with 0 over a file that it cannot read, but says so.
-    if said=$(diff -rq "$dir/src" "$dir/.build/src" 2>&1) && test -z "$said"; then checked=-Dsdlc.bootstrapped=true; fi
+    from=src
+    test -d "$dir/src" || from=src.zip
+    if said=$(diff -rq "$dir/$from" "$dir/.build/$from" 2>&1) && test -z "$said"; then checked=-Dsdlc.bootstrapped=true; fi
     java -XX:SharedArchiveFile="$dir/.build/kit.jsa" -Xshare:auto -Xlog:disable -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:-UsePerfData ${checked:+"$checked"} -cp "$dir/.build/kit.jar:$dir/.build" sdlc.Main "$@"
   elif test -f "$dir/.build/sdlc/Main.class" && test -f "$dir/.build/.stamp"; then
     java -cp "$dir/.build" sdlc.Main "$@"

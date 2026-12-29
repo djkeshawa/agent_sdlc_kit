@@ -145,6 +145,10 @@ java .agent/Sdlc.java config check
 java .agent/Sdlc.java config apply
 ```
 
+With `workflow.enabled: false` these pack the tool's sources into `.agent/src.zip` and move the kit's files
+that you do not use in there too: [what the project holds](03-configuration.md#what-the-project-holds-with-false).
+`upgrade` works on such a project as on any other.
+
 ## Step 4. Tokens in `.agent/local.env`
 
 `local.env` is git-ignored, and hooks block direct agent reads. Code running under your account can still access it. Use narrowly scoped credentials. Environment
