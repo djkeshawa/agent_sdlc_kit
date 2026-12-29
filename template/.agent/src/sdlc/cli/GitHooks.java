@@ -142,6 +142,8 @@ public final class GitHooks {
         } else if (Ctx.cfg.workflow() && !Ctx.cfg.keyPattern().matcher(first).find()) {
             errors.add("Commit subject must name an issue of project(s) " + Ctx.cfg.projectKeys());
         }
+        String elsewhere = errors.isEmpty() ? sdlc.sister.WhereElse.atCommit(first, () -> staged("M")) : "";
+        if (!elsewhere.isEmpty()) System.out.println("[sdlc commit-msg] " + elsewhere);
         return report("commit-msg", errors, List.of());
     }
 

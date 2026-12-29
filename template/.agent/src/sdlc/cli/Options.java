@@ -27,7 +27,7 @@ public final class Options {
             options("doctor", ""),
             options("selftest", "--quick --kit-texts"),
             options("config", ""),
-            options("status", ""), options("analyse", ""), options("verify", ""), options("trace", ""), options("sync", ""), options("classify", ""),
+            options("status", ""), options("where-else", ""), options("analyse", ""), options("verify", ""), options("trace", ""), options("sync", ""), options("classify", ""),
             options("check-pr", "--title V --story V"),
             options("docs find", ""), options("docs pull", ""), options("docs publish", "--file V"),
             options("approval", ""),
